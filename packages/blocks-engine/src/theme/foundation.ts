@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+import { sourceStylesheet } from './asset-paths.js';
 import * as cheerio from 'cheerio';
 import { parsePaletteColor } from './css-values.js';
 import type { FoundationAggregates, FoundationTokens, SiteModel, SitePage } from './types.js';
@@ -71,8 +72,8 @@ function collectCssFragments(site: SiteModel): CssFragment[] {
       const rel = ($(element).attr('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
       if (!rel.includes('stylesheet')) return;
 
-      const cssPath = resolveStylesheetPath(root, page, $(element).attr('href'));
-      if (!cssPath || linked.has(cssPath) || !existsSync(cssPath)) return;
+      const cssPath = sourceStylesheet(root, $(element).attr('href'), dirname(page.relPath));
+      if (!cssPath || linked.has(cssPath)) return;
 
       linked.add(cssPath);
       fragments.push({
@@ -98,32 +99,6 @@ function sortedPages(pages: SitePage[]): SitePage[] {
     if (rel !== 0) return rel;
     return a.slug.localeCompare(b.slug);
   });
-}
-
-function resolveStylesheetPath(root: string, page: SitePage, href: string | undefined): string | null {
-  const cleanHref = cleanLocalHref(href);
-  if (!cleanHref) return null;
-
-  const cssPath = cleanHref.startsWith('/')
-    ? resolve(root, `.${cleanHref}`)
-    : resolve(root, dirname(page.relPath), cleanHref);
-
-  return isInside(root, cssPath) ? cssPath : null;
-}
-
-function cleanLocalHref(href: string | undefined): string | null {
-  const trimmed = href?.trim();
-  if (!trimmed) return null;
-  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(trimmed)) return null;
-
-  const withoutHash = trimmed.split('#', 1)[0] ?? '';
-  const withoutQuery = withoutHash.split('?', 1)[0] ?? '';
-  return withoutQuery || null;
-}
-
-function isInside(root: string, file: string): boolean {
-  const rel = relative(root, file);
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/'));
 }
 
 function stripCssComments(css: string): string {

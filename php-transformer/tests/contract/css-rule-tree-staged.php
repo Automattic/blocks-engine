@@ -154,5 +154,13 @@ $early = null;
         CssRuleTreeCache::parse('.copy-' . $i . '{--v:"' . str_repeat('x', 1048576) . '"}');
     }
     if (null !== $early->get()) throw new RuntimeException('Forty 1 MB stylesheet trees did not evict an older tree.');
+    // A tree's offsets take a multiple of its text in heap, so all trees
+    // share a budget well below the largest one tree kept alone (#8039).
+    $current = (new ReflectionProperty(CssRuleTreeCache::class, 'current'))->getValue();
+    $bytes = 0;
+    foreach (array_keys((new ReflectionProperty(CssRuleTreeCache::class, 'trees'))->getValue($current)) as $source) $bytes += strlen((string) $source);
+    if ($bytes > CssRuleTreeCache::TREE_BUDGET_BYTES) throw new RuntimeException(sprintf('Unretained trees held %d bytes of text, over their %d byte budget.', $bytes, CssRuleTreeCache::TREE_BUDGET_BYTES));
+    $large = '.large{--v:"' . str_repeat('x', CssRuleTreeCache::TREE_BUDGET_BYTES) . '"}';
+    if (CssRuleTreeCache::parse($large) !== CssRuleTreeCache::parse($large)) throw new RuntimeException('A tree over the shared budget but within the single-tree limit must still be cached alone.');
 });
 echo "Staged CSS tokenization contract passed\n";

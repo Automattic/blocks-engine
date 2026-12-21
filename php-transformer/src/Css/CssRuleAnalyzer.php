@@ -81,9 +81,11 @@ final class CssRuleAnalyzer
      * Entries do not bound bytes: a projected stylesheet's selectors can be
      * long marker lists whose parsed form is many times their text, and one
      * stream per route copy of a shared sheet then retained hundreds of
-     * megabytes. The streams' serialized size bounds the cache too.
+     * megabytes. The streams' serialized size bounds the cache too. Their
+     * nested entries take about twice that size in heap: a 32 MiB budget
+     * held about 66 MB of a device-selected capture's 512 MB import (#8039).
      */
-    private const STREAM_CACHE_BYTE_BUDGET = 33554432;
+    private const STREAM_CACHE_BYTE_BUDGET = 8388608;
     private static int $streamEntries = 0;
     private static int $streamBytes = 0;
     /** @var array<string, int> */
@@ -209,6 +211,7 @@ final class CssRuleAnalyzer
      * Name/value pairs of a declaration list (a rule body or a `style`
      * attribute) in source order. `;` splits only at top level, outside
      * strings, comments and functions; a segment without `:` is skipped.
+     * Rules nested in the body are not its declarations and are skipped.
      * Names are trimmed and lowercased, except case-sensitive custom
      * properties; values are trimmed.
      *
@@ -216,6 +219,12 @@ final class CssRuleAnalyzer
      */
     public static function declarationList(string $css): array
     {
+        if ( str_contains($css, '{') ) {
+            $tree = CssRuleTreeCache::parse($css);
+            if ( $tree->recoverable ) {
+                $css = $tree->declarationText();
+            }
+        }
         $declarations = array();
         foreach ( CssValueSplitter::splitTopLevel($css, array( ';' )) as $declaration ) {
             $colon = strpos($declaration, ':');

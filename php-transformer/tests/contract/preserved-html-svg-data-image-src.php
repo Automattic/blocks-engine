@@ -57,7 +57,8 @@ $assert(str_contains($tag('r'), 'src="' . $svg . '"'), 'The ratio holder keeps i
 $assert(str_contains($tag('pic-img'), 'src="' . $svg64 . '"'), 'A picture image keeps a base64 data:image/svg+xml src: ' . $tag('pic-img'));
 $assert(str_contains($tag('pic-source'), 'srcset="' . $svg64 . ' 1x"'), 'A picture source keeps a data:image/svg+xml srcset: ' . $tag('pic-source'));
 
-foreach (array('neg-iframe' => 'src', 'neg-object' => 'data', 'neg-embed' => 'src', 'neg-link' => 'href', 'neg-text-html' => 'src') as $class => $attribute) {
+$assert('' === $tag('neg-object') && '' === $tag('neg-embed'), 'Active embedding elements are removed.');
+foreach (array('neg-iframe' => 'src', 'neg-link' => 'href', 'neg-text-html' => 'src') as $class => $attribute) {
     $element = $tag($class);
     $assert('' !== $element, "The {$class} element is still preserved: " . $island);
     $assert(! preg_match('/\s' . $attribute . '\s*=/i', $element) && ! str_contains($element, 'data:'), "The {$class} {$attribute} data URL is stripped: {$element}");

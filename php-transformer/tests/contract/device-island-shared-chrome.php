@@ -9,6 +9,7 @@
  */
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 
@@ -58,7 +59,7 @@ foreach ($rows as $shape => [$fixture, $areas, $gateClasses]) {
         $parts = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => $area === ($part['area'] ?? null)));
         if (1 !== count($parts)) { $failures[] = "{$shape}: expected one shared {$area} part, got " . count($parts) . '.'; continue; }
         $dom = new DOMDocument();
-        @$dom->loadHTML('<?xml encoding="utf-8"?><body>' . $parts[0]['canonical_block_markup'] . '</body>');
+        @$dom->loadHTML('<?xml encoding="utf-8"?><body>' . DeviceGateRender::markup((string) $parts[0]['canonical_block_markup']) . '</body>');
         $xpath = new DOMXPath($dom);
         // Each device variant sits under the gate its own device's visibility CSS selects, and only that one.
         foreach ($copies as $id => [$gate, $other]) {

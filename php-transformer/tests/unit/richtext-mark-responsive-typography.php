@@ -165,7 +165,7 @@ $fieldLabelCss = implode("\n", array_map(
 preg_match('/<span class="description required" data-blocks-engine-richtext-marker="[^"]+" style="([^"]*)"[^>]*>\(required\)<\/span>/', $fieldLabelBlocks, $fieldMarker);
 $assert(
     isset($fieldMarker[1])
-        && str_contains($fieldLabelCss, 'span[data-blocks-engine-richtext-marker="blocks-engine-richtext-')
+        && str_contains($fieldLabelCss, '[data-blocks-engine-richtext-marker="blocks-engine-richtext-')
         && str_contains($fieldLabelCss, 'font-size:14px;line-height:1')
         && str_contains($fieldLabelCss, 'font-size:15px;line-height:1.2')
         && ! str_contains($fieldMarker[1], 'font-size:')

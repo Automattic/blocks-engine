@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 
 /**
@@ -126,6 +127,50 @@ final class SourceShells
         return $count;
     }
 
+    /**
+     * Identities of the landmark with each captured panel put back at rest.
+     *
+     * The capture may open a panel on one route and not on another: that
+     * route's trigger carries the opened state, and its panel holds the opened
+     * content with its resting class, style and `hidden` recorded. Without the
+     * capture evidence and at its recorded resting presentation, the panel
+     * either keeps its content (authored at rest) or is empty (filled by the
+     * page script on open), so both readings are returned. An empty list means
+     * no captured panel, or one whose resting presentation was not recorded.
+     *
+     * @return list<string>
+     */
+    public static function restingDialogIdentities(string $markup): array
+    {
+        $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
+        $xpath = new \DOMXPath($dom);
+        $panels = array();
+        foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . ']') ?: array() as $panel) {
+            if (!$panel instanceof \DOMElement) continue;
+            $resting = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting'] ?? null;
+            if (!is_array($resting)) return array();
+            foreach (array('class', 'style') as $name) {
+                $value = $resting[$name] ?? null;
+                if ('class' === $name && is_string($value)) $value = implode(' ', array_diff(SourceDom::tokens($value), array(CaptureEvidence::DIALOG_CLASS, CaptureEvidence::DROPDOWN_CLASS)));
+                if (!is_string($value) || '' === trim($value)) $panel->removeAttribute($name); else $panel->setAttribute($name, $value);
+            }
+            if (true === ($resting['hidden'] ?? null)) $panel->setAttribute('hidden', ''); else $panel->removeAttribute('hidden');
+            foreach (array(CaptureEvidence::DIALOG_PANEL, CaptureEvidence::EXISTING_PANEL, CaptureEvidence::RESTING_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $panel->removeAttribute($attribute);
+            $panels[] = $panel;
+        }
+        if (array() === $panels) return array();
+        foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array() as $trigger) {
+            if (!$trigger instanceof \DOMElement) continue;
+            foreach (array(CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_PANEL_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, CaptureEvidence::DISCLOSURE_LABEL) as $attribute) $trigger->removeAttribute($attribute);
+        }
+        $body = $dom->getElementsByTagName('body')->item(0);
+        $root = $body instanceof \DOMElement ? $body->firstElementChild : null;
+        if (!$root instanceof \DOMElement) return array();
+        $withContent = (string) $dom->saveHTML($root);
+        foreach ($panels as $panel) while ($panel->firstChild) $panel->removeChild($panel->firstChild);
+        return array_values(array_unique(array(self::identity($withContent), self::identity((string) $dom->saveHTML($root)))));
+    }
+
     public static function identity(string $markup, bool $ignoreViewportEntrance = true): string
     {
         $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
@@ -142,6 +187,10 @@ final class SourceShells
             foreach ($dom->getElementsByTagName('*') as $node) {
                 foreach (iterator_to_array($node->attributes) as $attribute) {
                     if (!str_starts_with($attribute->name, 'data-')) continue;
+                    if (CaptureEvidence::DEVICE_INLINE === $attribute->name) {
+                        $node->setAttribute($attribute->name, RenderEquivalentMarkup::canonicalDeviceStyles($attribute->value, true));
+                        continue;
+                    }
                     $value = json_decode($attribute->value, true);
                     if (is_array($value)) $node->setAttribute($attribute->name, (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
                 }
@@ -250,21 +299,26 @@ final class SourceShells
             if (!$node instanceof \DOMElement || in_array($node, $currentNodes, true)) continue;
             if (array() !== array_filter(SourceDom::tokens($node->getAttribute('class')), \Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity::containsCurrentStateToken(...))) $currentNodes[] = $node;
         }
-        foreach ($currentNodes as $node) {
-            // Explicit current tokens are state, not evidence that an item's
-            // other classes must match its structurally different siblings.
-            // Only inside navigation (a nav element or a navigation role):
-            // selected content elsewhere is structure.
+        // Explicit current tokens are state, not evidence that an item's
+        // other classes must match its structurally different siblings.
+        // Only inside navigation (a nav element or a navigation role):
+        // selected content elsewhere is structure. Read before any node is
+        // neutralized: a current link strips its parent item's current token,
+        // which must not turn that item into an unmarked one whose authored
+        // classes are then trimmed to its siblings'.
+        $markedNodes = array();
+        foreach ($currentNodes as $position => $node) {
             $marked = false;
-            $inNavigation = false;
             for ($ancestor = $node; $ancestor instanceof \DOMElement; $ancestor = $ancestor->parentNode) {
                 if (array() !== array_filter(SourceDom::tokens($ancestor->getAttribute('class')), \Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity::containsCurrentStateToken(...)) || str_contains($ancestor->getAttribute('data-blocks-engine-route-resting'), '"class"')) $marked = true;
                 if ('nav' === strtolower($ancestor->tagName) || 'navigation' === strtolower($ancestor->getAttribute('role'))) {
-                    $inNavigation = true;
+                    $markedNodes[$position] = $marked;
                     break;
                 }
             }
-            $marked = $marked && $inNavigation;
+        }
+        foreach ($currentNodes as $position => $node) {
+            $marked = $markedNodes[$position] ?? false;
             // A navigation toggle may be an anchor without href, with no
             // same-tag sibling to establish its resting classes. Known current
             // tokens are route state independently of its computed link colour.

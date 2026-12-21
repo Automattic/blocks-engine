@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\ThemeRootState;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\PassiveIcon;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 
@@ -281,7 +281,7 @@ JS;
 
     private function safeIcon(string $icon): string
     {
-        return SourceDom::isSafeSvgContent($icon) && ! preg_match('/<\/?(?:script|style|foreignobject|iframe|object|embed|link)\b|\son[a-z]+\s*=|javascript\s*:/i', $icon) ? $icon : '';
+        return PassiveIcon::sanitize($icon);
     }
 
     private function safeToken(string $value): string

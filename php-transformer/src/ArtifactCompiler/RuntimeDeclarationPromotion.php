@@ -157,7 +157,17 @@ final class RuntimeDeclarationPromotion
         $collector = new RuntimeEntityCollector($files, $entryPath, $sourceHasPurchaseAffordance, $diagnostics, $sourceStylesheets);
         $collections = $collector->collections($fallbacks);
         $diagnostics = $collector->diagnostics;
+        $productSlugs = array();
         foreach ( $collections as $collection ) {
+            // A grid shows the merged product its card named before the merge.
+            if ('product_grids' === $collection['type'] && array() !== $productSlugs) {
+                foreach ($collection['entities'] as &$grid) {
+                    foreach ($grid['items'] ?? array() as $index => $item) {
+                        if (is_string($item['product'] ?? null) && isset($productSlugs[$item['product']])) $grid['items'][$index]['product'] = $productSlugs[$item['product']];
+                    }
+                }
+                unset($grid);
+            }
             if ('products' === $collection['type']) {
                 foreach ($collection['entities'] as &$row) $this->normalizeProductCurrency($row, $row['source_path'] ?? $entryPath, $diagnostics);
                 unset($row);
@@ -172,7 +182,7 @@ final class RuntimeDeclarationPromotion
                 foreach ($declarations as $index => $declaration) {
                     if ('entity_collection' !== ($declaration['kind'] ?? null) || 'products' !== ($declaration['type'] ?? null) || 'generic/products/v1' !== ($declaration['payload']['schema'] ?? null)) continue;
                     $catalogDeclaration = $declaration;
-                    $collection['entities'] = $this->mergeCatalogProducts($declaration['payload']['entities'], $collection['entities']);
+                    $collection['entities'] = $this->mergeCatalogProducts($declaration['payload']['entities'], $collection['entities'], $productSlugs);
                     unset($declarations[$index], $keys[$entityKey]);
                     $declarations = array_values($declarations);
                     break;
@@ -213,15 +223,38 @@ final class RuntimeDeclarationPromotion
         }
     }
 
-    /** Catalog commerce wins; detected rows retain all compiled page evidence. */
-    private function mergeCatalogProducts(array $catalog, array $detected): array
+    /**
+     * Catalog commerce wins; detected rows retain all compiled page evidence.
+     * Rows pointing at one source route are one product; slug is the fallback.
+     */
+    /** @param array<string,string> $renamed Absorbed row slug => the merged product's slug. */
+    private function mergeCatalogProducts(array $catalog, array $detected, array &$renamed = array()): array
     {
-        $products = array_column($detected, null, 'slug');
+        $products = array();
+        $routes = array();
+        foreach ($detected as $row) {
+            $route = self::productRoute($row);
+            $slug = null !== $route && isset($routes[$route]) ? $routes[$route] : $row['slug'];
+            if (isset($products[$slug])) {
+                // A row named from the route's id yields to the one named from its title.
+                $kept = $products[$slug];
+                unset($products[$slug]);
+                if (null !== $route && $kept['slug'] === basename($route)) list($kept, $row) = array($row, $kept);
+                if ($row['slug'] !== $kept['slug']) $renamed[$row['slug']] = $kept['slug'];
+                $bindings = array_merge($kept['bindings'] ?? array(), $row['bindings'] ?? array());
+                $row = $kept + $row;
+                if (array() !== $bindings) $row['bindings'] = $bindings;
+            }
+            $products[$row['slug']] = $row;
+            if (null !== $route) $routes[$route] = $row['slug'];
+        }
         $merged = array();
         foreach ($catalog as $row) {
-            $slug = $row['slug'];
+            $route = self::productRoute($row);
+            $slug = null !== $route && isset($routes[$route], $products[$routes[$route]]) ? $routes[$route] : $row['slug'];
             if (isset($products[$slug])) {
                 $product = $products[$slug];
+                if ($row['slug'] !== $product['slug']) $renamed[$row['slug']] = $product['slug'];
                 foreach (array('name', 'regular_price', 'sale_price', 'currency', 'description', 'sku', 'source_id', 'image', 'images', 'tags', 'variants', 'stock_status', 'category', 'categories', 'category_paths', 'brands', 'price_presentation', 'gallery') as $field) {
                     if (array_key_exists($field, $row)) $product[$field] = $row[$field];
                 }
@@ -232,5 +265,15 @@ final class RuntimeDeclarationPromotion
             }
         }
         return array_merge($merged, array_values($products));
+    }
+
+    /** Case-insensitive source path without a trailing `/` or `/index.html`. */
+    private static function productRoute(array $row): ?string
+    {
+        $url = $row['source_route'] ?? $row['url'] ?? null;
+        $path = is_string($url) ? parse_url($url, PHP_URL_PATH) : null;
+        if (!is_string($path)) return null;
+        $route = rtrim(preg_replace('~/index\.html$~i', '', rtrim(strtolower($path), '/')) ?? '', '/');
+        return '' === $route ? null : $route;
     }
 }

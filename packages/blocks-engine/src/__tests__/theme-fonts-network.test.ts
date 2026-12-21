@@ -44,7 +44,7 @@ function throwingFetch(error: Error): {
 
 describe('selfHostFonts', () => {
   it('self-hosts Google CSS font files and localizes gstatic URLs', async () => {
-    const fontBytes = new Uint8Array([0, 1, 2, 3, 4]);
+    const fontBytes = new TextEncoder().encode('wOF2');
     const googleCss = `
       @font-face {
         font-family: 'Inter';
@@ -151,7 +151,7 @@ describe('selfHostFonts', () => {
     const transport = vi.mocked(requestPinned).mockReset()
       .mockResolvedValueOnce(remoteResponse('', 'text/plain', 302, final))
       .mockResolvedValueOnce(textResponse("@font-face { font-family: Inter; src: url('inter.woff2'); }"))
-      .mockResolvedValueOnce(bytesResponse(new Uint8Array([1, 2, 3])));
+      .mockResolvedValueOnce(bytesResponse(new TextEncoder().encode('wOF2')));
     const result = await selfHostFonts([googleCssUrl], [], new RemoteAssetFetcher({}, publicLookup));
     expect(String(transport.mock.calls[2][0])).toBe('https://assets.example.test/fonts/inter.woff2');
     expect(result.assets[0]?.relPath).toBe('assets/fonts/inter.woff2');

@@ -1,3 +1,4 @@
+import { SaxesParser } from 'saxes';
 import type { SectionSpec } from './section-spec.js';
 
 /** Registered theme fontFamily token ({slug, family}); used to map a captured
@@ -100,42 +101,99 @@ export function stripChrome(sections: SectionSpec[]): SectionSpec[] {
  * <script>, <foreignObject>, event-handler attributes, or javascript: URLs.
  */
 export function sanitizeSvgAsset(svg: string): string {
-  const sanitized = (
-    svg
-      .replace(/<script[\s\S]*?<\/script\s*>/gi, '')
-      .replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/gi, '')
-      // SMIL animation elements can set event-handler attributes at runtime
-      // (e.g. <set attributeName="onload" to="…">) — a direct-navigation XSS
-      // vector that the on*= attribute strip below misses. A static icon glyph
-      // never animates, so drop these wholesale (both self-closing and paired).
-      .replace(/<(set|animate|animateTransform|animateMotion)\b[\s\S]*?(?:\/>|<\/\1\s*>)/gi, '')
-      // External / script href on <a>/<use>/<image> (tracking + SSRF-ish on
-      // direct navigation). Keep local #fragment refs and inline data:image.
-      .replace(
-        /\s(?:xlink:)?href\s*=\s*["']\s*(?:https?:|\/\/|data:(?!image\/))[^"']*["']/gi,
-        '',
-      )
-      .replace(/\son[a-z]+\s*=\s*"[^"]*"/gi, '')
-      .replace(/\son[a-z]+\s*=\s*'[^']*'/gi, '')
-      .replace(/javascript:/gi, '')
-      .trim()
-  );
-  const root = svgRootStartTag(sanitized);
-  if (!root) return sanitized;
+  const input = svg.trim();
+  const root = svgRootStartTag(input);
+  if (!root) return '';
   const namespaces = root.attributes.filter((attribute) => attribute.name === 'xmlns');
-  if (namespaces.length === 1 && namespaces[0].value === 'http://www.w3.org/2000/svg') return sanitized;
-
-  // Theme icon assets are loaded through <img>, which requires the root SVG
-  // namespace even when the source browser accepted the inline markup without it.
+  let normalized = input;
   if (namespaces.length) {
     const [namespace, ...duplicates] = namespaces;
-    let normalized = sanitized;
     for (const duplicate of duplicates.reverse()) {
       normalized = `${normalized.slice(0, duplicate.leadingStart)}${normalized.slice(duplicate.end)}`;
     }
-    return `${normalized.slice(0, namespace.start)}xmlns="http://www.w3.org/2000/svg"${normalized.slice(namespace.end)}`;
+    normalized = `${normalized.slice(0, namespace.start)}xmlns="${SVG_NS}"${normalized.slice(namespace.end)}`;
+  } else {
+    normalized = `${input.slice(0, root.nameEnd)} xmlns="${SVG_NS}"${input.slice(root.nameEnd)}`;
   }
-  return `${sanitized.slice(0, root.nameEnd)} xmlns="http://www.w3.org/2000/svg"${sanitized.slice(root.nameEnd)}`;
+
+  // Captured HTML often omits the implicit xlink binding. Explicit
+  // namespace declarations still take precedence during XML parsing.
+  const parser = new SaxesParser({ xmlns: true, additionalNamespaces: { xlink: XLINK_NS } });
+  let skip = 0;
+  let depth = 0;
+  let localXlink = false;
+  let rootTagIndex = 0;
+  let previous = 0;
+  const output: string[] = [];
+  const reject = () => { throw new Error('Unsupported SVG document'); };
+  parser.on('doctype', reject);
+  parser.on('processinginstruction', reject);
+  parser.on('xmldecl', ({ encoding }) => {
+    if (encoding && !/^utf-8$/i.test(encoding)) reject();
+  });
+  parser.on('opentag', (tag) => {
+    if (depth++ === 0) {
+      const start = normalized.lastIndexOf('<', parser.position - 1);
+      output.push(normalized.slice(0, start)); // XML declaration and comments only.
+      rootTagIndex = output.length;
+    }
+    if (skip || tag.uri !== SVG_NS || !SVG_ELEMENTS.has(tag.local)) {
+      skip++;
+      return;
+    }
+    const attrs: string[] = [];
+    for (const attr of Object.values(tag.attributes)) {
+      if (attr.name === 'xmlns' && depth === 1) {
+        attrs.push(` xmlns="${SVG_NS}"`);
+        continue;
+      }
+      const name = attr.uri === XLINK_NS && attr.local === 'href' ? 'xlink:href' : !attr.uri ? attr.name : '';
+      if (!SVG_ATTRIBUTES.has(name) && !/^(?:aria-|data-(?!wp-))[a-z0-9_.-]+$/.test(name)) continue;
+      const value = attr.value;
+      if (name === 'href' || name === 'xlink:href') {
+        if (!/^#[-\w:.]+$/.test(value.trim()) &&
+            !(tag.local === 'image' && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=\s]+$/i.test(value))) continue;
+        if (name === 'xlink:href') localXlink = true;
+      }
+      if (SVG_PAINT.has(name) && !safeSvgPaint(value)) continue;
+      if (!attrs.some((item) => item.startsWith(` ${name}=`))) attrs.push(` ${name}="${escapeSvg(value, true)}"`);
+    }
+    output.push(`<${tag.local}${attrs.join('')}${tag.isSelfClosing ? '/>' : '>'}`);
+  });
+  parser.on('closetag', (tag) => {
+    depth--;
+    if (skip) skip--;
+    else if (!tag.isSelfClosing) output.push(`</${tag.local}>`);
+    previous = parser.position;
+  });
+  parser.on('text', (text) => { if (!skip && depth > 0) output.push(escapeSvg(text)); });
+  parser.on('cdata', (text) => { if (!skip && depth > 0) output.push(escapeSvg(text)); });
+  parser.on('comment', (text) => { if (!skip && depth > 0) output.push(`<!--${text}-->`); });
+  try {
+    parser.write(normalized).close();
+  } catch {
+    return '';
+  }
+  if (localXlink) {
+    output[rootTagIndex] = output[rootTagIndex].replace(` xmlns="${SVG_NS}"`, ` xmlns="${SVG_NS}" xmlns:xlink="${XLINK_NS}"`);
+  }
+  return output.join('') + normalized.slice(previous);
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+const SVG_ELEMENTS = new Set('svg a g defs symbol use image path circle ellipse rect line polyline polygon text tspan textPath title desc linearGradient radialGradient stop clipPath mask pattern marker filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence'.split(' '));
+const SVG_ATTRIBUTES = new Set('XMLNS href xlink:href id class style role focusable tabindex title width height x y x1 x2 y1 y2 cx cy r rx ry d points pathLength viewBox preserveAspectRatio transform transform-origin color fill fill-rule fill-opacity opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset paint-order vector-effect clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform marker-start marker-mid marker-end markerUnits markerWidth markerHeight refX refY orient gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity filter filterUnits primitiveUnits in in2 result mode type values operator stdDeviation dx dy flood-color flood-opacity text-anchor dominant-baseline startOffset font-family font-weight font-size letter-spacing overflow display visibility pointer-events'.split(' '));
+const SVG_PAINT = new Set('style fill stroke filter clip-path mask marker-start marker-mid marker-end'.split(' '));
+
+function safeSvgPaint(value: string): boolean {
+  if (/[<@\\]|\/\*|(?:image(?:-set)?|src|expression)\s*\(/i.test(value)) return false;
+  return !/\burl\s*\((?!\s*(?:"#[-\w:.]+"|'#[-\w:.]+'|#[-\w:.]+)\s*\))/i.test(value);
+}
+
+function escapeSvg(value: string, attribute = false): string {
+  const escaped = value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return attribute ? escaped.replace(/"/g, '&quot;') : escaped.replace(/>/g, '&gt;');
 }
 
 interface SvgRootAttribute {
@@ -159,11 +217,6 @@ function svgRootStartTag(svg: string): { nameEnd: number; attributes: SvgRootAtt
       const end = svg.indexOf('-->', cursor + 4);
       if (end < 0) return null;
       cursor = end + 3;
-      continue;
-    }
-    if (svg.startsWith('<!DOCTYPE', cursor)) {
-      cursor = endOfDoctype(svg, cursor);
-      if (cursor < 0) return null;
       continue;
     }
     break;
@@ -220,44 +273,6 @@ function endOfPreamble(svg: string, start: number, terminator: string): number {
       continue;
     }
     if (svg.startsWith(terminator, cursor)) return cursor + terminator.length;
-  }
-  return -1;
-}
-
-function endOfDoctype(svg: string, start: number): number {
-  let quote = '';
-  let subsetDepth = 0;
-  for (let cursor = start + '<!DOCTYPE'.length; cursor < svg.length; cursor++) {
-    const char = svg[cursor];
-    if (quote) {
-      if (char === quote) quote = '';
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-    if (svg.startsWith('<!--', cursor)) {
-      const end = svg.indexOf('-->', cursor + 4);
-      if (end < 0) return -1;
-      cursor = end + 2;
-      continue;
-    }
-    if (svg.startsWith('<?', cursor)) {
-      const end = endOfPreamble(svg, cursor, '?>');
-      if (end < 0) return -1;
-      cursor = end - 1;
-      continue;
-    }
-    if (char === '[') {
-      subsetDepth++;
-      continue;
-    }
-    if (char === ']') {
-      subsetDepth = Math.max(0, subsetDepth - 1);
-      continue;
-    }
-    if (char === '>' && subsetDepth === 0) return cursor + 1;
   }
   return -1;
 }

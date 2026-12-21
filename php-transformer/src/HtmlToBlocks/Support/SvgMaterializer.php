@@ -7,14 +7,17 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\SvgArtworkBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\SvgElementMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssVariableExpander;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeImageLeafPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
@@ -113,34 +116,27 @@ final class SvgMaterializer implements SvgElementMaterializer
         // severs page-local fragment consumers, even when CSS supplies the URL.
         // Keep their authored box (including zero dimensions) in the document.
         if ($definitionsOnly && self::isPassiveSvgMarkup($element)) {
-            return $this->svgArtworkBlock($element, $this->restoreSvgCasing($html));
+            return $this->svgArtworkBlock($element, $html);
         }
         if ($definitionsOnly) {
             // Non-passive document stores retain their existing inline fallback;
             // they must not enter any standalone image materialization path.
             $this->recordGutenbergIncompatibility($element, 'svg_requires_inline_document_context', 'SVG definition store requires inline document context.');
-            return $this->createBlock->createBlock('core/html', array('content' => $this->restoreSvgCasing($html)), array(), $element);
+            return $this->createBlock->createBlock('core/html', array('content' => $html), array(), $element);
         }
 
-        // Paint addressed through a retained interaction host must stay in
-        // the page cascade, rather than being frozen in an isolated image.
-        if ($this->hasInteractionHost($element)) {
-            $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
-            if (null !== $image) {
-                // The attachment is Core's editable image. Keep its original
-                // document-context rendering only until that image is replaced.
-                $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
-                    'svg' => $this->restoreSvgCasing($html),
-                    'src' => $image['attrs']['url'],
-                );
-                return $image;
-            }
-            return $this->svgArtworkBlock($element, $this->restoreSvgCasing($html));
+        // Paint addressed through a retained interaction host, and page CSS
+        // animating the SVG's descendants, must stay in the page cascade rather
+        // than being frozen in an isolated image document. Core's image keeps
+        // the editable surface; the front end renders the vector inline.
+        $animated = $this->hasPageCssAnimatedDescendant($element);
+        if ($this->hasInteractionHost($element) || ($animated && self::inlineSvgImageRuntimeKeeps($element))) {
+            return $this->inPageSvgImageBlock($element, $html) ?? $this->svgArtworkBlock($element, $html);
         }
 
         // Standalone images need intrinsic dimensions; inline artwork must
         // keep the authored box, with the viewBox supplying only its ratio.
-        $inlineHtml = $this->restoreSvgCasing($html);
+        $inlineHtml = $html;
         $html = $this->materializeSanitizedSvgMarkup($html, $element);
         $imageBlock = $this->inlineSvgImageBlockFromMarkup($element, $html);
         if ( null !== $imageBlock ) {
@@ -150,11 +146,22 @@ final class SvgMaterializer implements SvgElementMaterializer
         // Links and author web fonts only work in the parent document, not an
         // image document. Reuse the typed artwork companion, but only when they
         // are the sole reason this SVG fails the native image compatibility checks.
-        if ( ( $this->hasSvgRegionLink($element) || $this->usesAuthorFontFace($html) ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
+        // Author web-font text needs no companion when the in-page image
+        // runtime renders the SVG: the front end keeps the page document and
+        // its @font-face, and the asset is the editor's replaceable frame.
+        $regionLink = $this->hasSvgRegionLink($element);
+        $authorFont = $this->usesAuthorFontFace($html);
+        if ( $authorFont && ! $regionLink && self::inlineSvgImageRuntimeKeeps($element) ) {
+            $image = $this->inPageSvgImageBlock($element, $inlineHtml);
+            if ( null !== $image ) {
+                return $image;
+            }
+        }
+        if ( ( $regionLink || $authorFont ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
             return $this->svgArtworkBlock($element, $inlineHtml);
         }
 
-        if ( $this->hasPageCssAnimatedDescendant($element) ) {
+        if ( $animated ) {
             return $this->svgArtworkBlock($element, $inlineHtml);
         }
 
@@ -174,7 +181,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             : $this->ensureInlineSvgSizing($html, $element);
         $html = $this->bakeCascadedSvgTextLayout($this->resolveMaterializedSvgColors($html, $element), $element);
 
-        return $this->restoreSvgCasing($this->withReferencedDefinitions($html, $element));
+        return $this->withReferencedDefinitions($html, $element);
     }
 
     /** Sanitized SVG markup that renders as an isolated image, author paint included. */
@@ -185,7 +192,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             return '';
         }
 
-        return $this->withStandaloneDescendantPaint($element, $this->materializeSanitizedSvgMarkup($html, $element));
+        return SvgSanitizer::markup($this->withStandaloneDescendantPaint($element, $this->materializeSanitizedSvgMarkup($html, $element)), true);
     }
 
     /**
@@ -242,11 +249,46 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * Core's editable image whose front end renders the source SVG inline, in
+     * the page document, until the image is replaced (InlineSvgImageRuntime).
+     *
      * @return array<string, mixed>|null
      */
-    private function inlineSvgImageBlockFromMarkup(DOMElement $element, string $html): ?array
+    private function inPageSvgImageBlock(DOMElement $element, string $html): ?array
     {
-        $attrs = $this->inlineSvgImageAttributesFromMarkup($element, $html);
+        $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element), true);
+        if ( null === $image ) {
+            return null;
+        }
+        $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
+            'svg' => $html,
+            'src' => $image['attrs']['url'],
+        );
+
+        return $image;
+    }
+
+    /**
+     * The inline SVG image runtime (InlineSvgImageRuntime) renders only plain
+     * shape and text markup; artwork using any other element keeps the typed
+     * artwork.
+     */
+    private static function inlineSvgImageRuntimeKeeps(DOMElement $element): bool
+    {
+        $allowed = array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text', 'tspan', 'title', 'desc' );
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( ! in_array(strtolower($descendant->localName ?? ''), $allowed, true) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function inlineSvgImageBlockFromMarkup(DOMElement $element, string $html, bool $animatedInPage = false): ?array
+    {
+        $assetPath = null;
+        $attrs = $this->inlineSvgImageAttributesFromMarkup($element, $html, false, $assetPath, $animatedInPage);
         if ( null === $attrs ) {
             return null;
         }
@@ -254,6 +296,8 @@ final class SvgMaterializer implements SvgElementMaterializer
         if ($element->hasAttribute(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::VIEWPORT_ENTRANCE)) {
             $attrs = array_replace_recursive($attrs, $this->styleResolver->presentationAttributes($element));
             if ($element->hasAttribute('id')) $attrs['anchor'] = $element->getAttribute('id');
+        } else {
+            $attrs['className'] = $this->styleResolver->mergePresentationClassNames((string) ($attrs['className'] ?? ''), $this->inlineImageBoxClassNames($element));
         }
         $block = $this->createBlock->createBlock('core/image', $attrs, array(), $element);
         // Like a lowered <img>, core/image saves the SVG's classes and id on
@@ -270,13 +314,36 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * The figure replaces the SVG's box, as it replaces a lowered <img>'s:
+     * the SVG's inline position, insets, opacity and z-index move to the
+     * figure, and its placement (transform, margins) to the image leaf. The
+     * leaf geometry already owns the media box and display, and an animation
+     * is not part of the resting box.
+     */
+    private function inlineImageBoxClassNames(DOMElement $element): string
+    {
+        $leafOwned = array_keys(array_filter(
+            SourceDeclarations::inline($element),
+            static fn (string $property): bool => NativeImageLeafPresentation::isPlacementProperty($property)
+                || in_array($property, array( 'display', 'vertical-align', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'aspect-ratio', 'object-fit', 'object-position' ), true)
+                || str_starts_with($property, 'animation'),
+            ARRAY_FILTER_USE_KEY
+        ));
+
+        return $this->styleResolver->mergePresentationClassNames(
+            $this->styleResolver->inlineStyle()->inlineGeometryClassName($element, $leafOwned),
+            $this->styleResolver->imageBox()->imageLeafPlacementClassName($element)
+        );
+    }
+
+    /**
      * Materialize a passive SVG as the native image object accepted by RichText.
      *
      * @return array<string, mixed>|null
      */
-    private function inlineSvgImageAttributesFromMarkup(DOMElement $element, string $html, bool $richTextImage = false, ?string &$assetPath = null): ?array
+    private function inlineSvgImageAttributesFromMarkup(DOMElement $element, string $html, bool $richTextImage = false, ?string &$assetPath = null, bool $animatedInPage = false): ?array
     {
-        if ( ! $this->isNativeImageCompatibleSvg($element, $html) ) {
+        if ( ! $this->isNativeImageCompatibleSvg($element, $html, false, $animatedInPage) ) {
             return null;
         }
         $html = $this->withStandaloneDescendantPaint($element, $html);
@@ -296,8 +363,11 @@ final class SvgMaterializer implements SvgElementMaterializer
             $html = preg_replace_callback('/<svg\b[^>]*>/i', static fn (array $match): string => preg_replace('/\s(?:viewBox|width|height)\s*=\s*(["\']).*?\1/i', '', $match[0]) ?? $match[0], $html, 1) ?? $html;
             $html = preg_replace('/<svg\b/i', '<svg viewBox="' . $overflow['viewBox'] . '" width="' . $overflow['width'] . '" height="' . $overflow['height'] . '"', $html, 1) ?? $html;
         }
-        $assetHtml = $html;
-        $visualPayload = $this->svgImageAssetIdentity($html);
+        $assetHtml = SvgSanitizer::markup(StandaloneSvgAsset::withoutHostBoxPresentation($html), true);
+        if ( '' === $assetHtml ) {
+            return null;
+        }
+        $visualPayload = $this->svgImageAssetIdentity($assetHtml);
         $path = $this->materializedInlineSvgPath($element, $visualPayload);
         $assetPath = $path;
         $url = $this->sourceRelativeMaterializedSvgPath($path);
@@ -350,6 +420,13 @@ final class SvgMaterializer implements SvgElementMaterializer
         $dimensions = $this->cssOwnsMediaBox($element) ? array() : $this->svgImageDimensions($element, $html);
         $presentation = $this->styleResolver->presentationDeclarations($element);
         $sourceDisplay = CssValueInspector::declared($presentation, 'display');
+        // An absolutely positioned SVG is blockified and sits on no line, so
+        // its image must not keep an inline line box: its strut would grow
+        // the figure below the image and move a bottom-anchored image up.
+        if ( ! $richTextImage && in_array($sourceDisplay, array( '', 'inline', 'inline-block' ), true)
+            && in_array(CssValueInspector::declared($presentation, 'position'), array( 'absolute', 'fixed' ), true) ) {
+            $sourceDisplay = 'block';
+        }
         $parent = $element->parentNode;
         $parentPresentation = $parent instanceof DOMElement ? $this->styleResolver->structuralPresentationDeclarations($parent) : array();
         // display:contents is not a percentage containing block. The effective
@@ -499,7 +576,16 @@ final class SvgMaterializer implements SvgElementMaterializer
                 || null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
             );
             $figureWidthRule = $figureFillsContainer ? '{width:100%}' : '';
+            // A block-display flex or grid item image (`svg{display:block}`)
+            // loses the support rule's resting `max-width:none` the same way
+            // a standalone one does. The SVG's own max-width is read only from
+            // rules matching the source <svg>; the restatement follows the
+            // image rule so it outranks it, and its conditioned values follow.
+            $maxWidthImageRules = $isFlexOrGridItem && ! $richTextImage && ! $fillsContainingBlockWidth
+                ? $this->conditionedMaxWidthImageRules($element, $presentation)
+                : array();
             $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . $figureWidthRule . implode("\n", $conditionedBox) . implode("\n", $conditionedItemDisplay)
+                . (array() === $maxWidthImageRules ? '' : "\nmax-width:" . implode("\n", $maxWidthImageRules))
                 . (array() === $conditionedFills ? '' : "\nfill:" . implode("\n", array_map(static fn (array $conditions): string => implode('{', $conditions), $conditionedFills))));
             // The image rule must outrank the generic author image bridge
             // (`:where(figure):not(<type>).wp-block-image > img{display:block}`),
@@ -511,7 +597,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 . ($richTextImage
                     ? '.' . $geometryClass . $rule
                     : '.wp-block-image.' . $geometryClass . '>img,.wp-block-image.' . $geometryClass . '>a' . $rule);
-            foreach ( array_merge($conditionedItemDisplay, $conditionedBox) as $conditionedRule ) {
+            foreach ( array_merge($conditionedItemDisplay, $conditionedBox, $maxWidthImageRules) as $conditionedRule ) {
                 $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $conditionedRule);
             }
             foreach ( $conditionedFills as $conditions ) {
@@ -528,8 +614,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             // Core/image rejects typography.lineHeight. A standalone SVG still
             // needs its source line box removed when it becomes a figure.
             $rule = '{line-height:0}';
-            $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule);
-            $this->session->layoutGeometryState()->registerRule($geometryClass, '.' . $geometryClass . $rule);
+            $imageRules = $isFlexOrGridItem ? $this->conditionedMaxWidthImageRules($element, $presentation) : array();
+            $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . implode("\n", $imageRules));
+            $this->session->layoutGeometryState()->registerRule(
+                $geometryClass,
+                '.' . $geometryClass . $rule . str_replace('.{carrier}', '.' . $geometryClass, implode('', $imageRules))
+            );
         }
         $attrs = array_filter(array_merge(array(
             'url'          => $url,
@@ -625,6 +715,43 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
 
         return $markup;
+    }
+
+    /**
+     * Carry sprite artwork in a native control tree without relying on the
+     * front-end inline SVG filter, which cannot keep its symbol references.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function controlSpriteImageBlock(DOMElement $element): ?array
+    {
+        $html = $this->sanitizeInlineSvgMarkup($element);
+        if (!SourceDom::isSafeSvgContent($html)) return null;
+        return $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
+    }
+
+    /** Materialize referenced artwork before serializing a retained control's content. */
+    public function materializeControlSpriteImages(DOMElement $source, DOMElement $clone): void
+    {
+        // Snapshot the copies before replacing any of them. Resolve CSS and
+        // sprite definitions on the attached source node, not its detached copy.
+        $copies = iterator_to_array($clone->getElementsByTagName('svg'), false);
+        foreach ($source->getElementsByTagName('svg') as $index => $svg) {
+            $copy = $copies[$index] ?? null;
+            if (!$copy instanceof DOMElement || !$clone->contains($copy) || 0 === $svg->getElementsByTagName('use')->length) continue;
+            $markup = $this->inlineSvgRichTextImageMarkup($svg, false);
+            if (null === $markup || '' === $markup) continue;
+            $image = HtmlSerialization::parseFragment($markup)->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement) continue;
+            $replacement = $clone->ownerDocument->importNode($image, true);
+            foreach ($copy->attributes as $attribute) {
+                $name = $attribute->nodeName;
+                if (preg_match('/^(?:id|role|title|aria-[\w-]+|data-[\w:-]+)$/i', $name)) {
+                    $replacement->setAttribute($name, $attribute->nodeValue ?? '');
+                }
+            }
+            $copy->parentNode->replaceChild($replacement, $copy);
+        }
     }
 
     private function collapsedRestingRichTextPresentation(DOMElement $element): bool
@@ -756,8 +883,8 @@ final class SvgMaterializer implements SvgElementMaterializer
             return array();
         }
 
-        $href = trim(SourceDom::attr($parent, 'href'));
-        if ( '' === $href || preg_match('/^\s*javascript\s*:/i', $href) ) {
+        $href = UrlSafety::sanitize(SourceDom::attr($parent, 'href'));
+        if ( '' === $href ) {
             return array();
         }
 
@@ -1251,6 +1378,51 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * The image of a flex or grid item SVG whose max-width is set only under
+     * a media condition. A source max-width opts its transparent figure out
+     * of the support rule that restates `max-width:none` (that rule could
+     * outrank the projected source rule), so core's `max-width:100%` would
+     * apply where the condition does not: a percentage max-width makes the
+     * image compressible, dropping its min-content contribution to the flex
+     * line or grid track. Restate the SVG's resting `none` on the carrier and
+     * follow it with the conditioned values at the same specificity, so each
+     * still wins under its condition.
+     *
+     * @param array<string, string> $presentation
+     * @return list<string> Rules with a `.{carrier}` placeholder.
+     */
+    private function conditionedMaxWidthImageRules(DOMElement $element, array $presentation): array
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'image-shape') as $rule ) {
+            if ( 'max-width' !== ($rule['property'] ?? '') ) {
+                continue;
+            }
+            $conditions = array_filter(
+                (array) ($rule['conditions'] ?? array()),
+                static fn ($condition): bool => ! preg_match('/^@layer\b/i', trim((string) $condition))
+            );
+            // A resting source max-width owns the resting value, and a
+            // container query is context the carrier cannot restate.
+            if ( array() === $conditions || array() !== preg_grep('/^@container\b/i', $conditions) ) {
+                return array();
+            }
+        }
+        if ( isset($presentation['max-width']) && '' !== trim((string) $presentation['max-width']) ) {
+            return array();
+        }
+        $selector = '.wp-block-image.{carrier}>img,.wp-block-image.{carrier}>a>img';
+        $conditioned = array_map(
+            static fn (string $rule): string => str_replace('.{carrier}>img{', $selector . '{', $rule),
+            $this->mediaConditionedBoxRules($element, '>img', array( 'max-width' ))
+        );
+        if ( array() === $conditioned ) {
+            return array();
+        }
+
+        return array_merge(array( $selector . '{max-width:none}' ), $conditioned);
+    }
+
+    /**
      * Restate media-scoped author sizing on the materialized image carrier.
      *
      * Source rules that size an inline SVG from a wrapper (`.icon svg{width:24px}`)
@@ -1262,14 +1434,13 @@ final class SvgMaterializer implements SvgElementMaterializer
      *
      * Returns rule strings with a `.{carrier}` placeholder for the class.
      *
+     * @param list<string> $properties
      * @return list<string>
      */
-    private function mediaConditionedBoxRules(DOMElement $element, string $selectorSuffix): array
+    private function mediaConditionedBoxRules(DOMElement $element, string $selectorSuffix, array $properties = array( 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio' )): array
     {
         // Both resting sizes and unsized-axis defaults belong to this
         // carrier. Project their conditioned replacements at the same tier.
-        $properties = array( 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio' );
-
         $rules = array();
         $current = null;
         foreach ( $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, $properties) as $entry ) {
@@ -1326,6 +1497,11 @@ final class SvgMaterializer implements SvgElementMaterializer
      */
     public function withReferencedDefinitions(string $html, DOMElement $element): string
     {
+        return SvgSanitizer::markup($this->copyReferencedDefinitions($html, $element));
+    }
+
+    private function copyReferencedDefinitions(string $html, DOMElement $element): string
+    {
         if ( ! $element->ownerDocument instanceof \DOMDocument ) {
             return $html;
         }
@@ -1364,8 +1540,8 @@ final class SvgMaterializer implements SvgElementMaterializer
             while ( $defs instanceof DOMElement && 'defs' !== strtolower($defs->tagName) ) {
                 $defs = $defs->parentNode;
             }
-            $copy = $defs instanceof DOMElement ? SourceDom::safeFallbackHtml($defs, $this->session->authorSelectorProjectionState()->tagMarkers())
-                : ( in_array(strtolower($definition->tagName), array( 'symbol', 'svg' ), true) ? '<defs>' . SourceDom::safeFallbackHtml($definition, $this->session->authorSelectorProjectionState()->tagMarkers()) . '</defs>' : '' );
+            $copy = $defs instanceof DOMElement ? $this->sanitizeInlineSvgMarkup($defs)
+                : ( in_array(strtolower($definition->tagName), array( 'symbol', 'svg' ), true) ? '<defs>' . $this->sanitizeInlineSvgMarkup($definition) . '</defs>' : '' );
             // A <use> instance inherits custom properties from the <use>, so
             // its copied paint resolves var() in that scope.
             $definitions[] = str_contains($copy, 'var(') ? $this->resolveCssVariablesInSvgMarkup($copy, $this->svgReferrer($element, $id)) : $copy;
@@ -1378,10 +1554,11 @@ final class SvgMaterializer implements SvgElementMaterializer
         // inherits the SVG's color.
         $copied = implode('', array_unique($definitions));
         if ( false !== stripos($copied, 'currentColor') ) {
-            $copied = preg_replace('/\bcurrentColor\b/i', $this->inheritedSvgColor($element), $copied) ?? $copied;
+            $color = htmlspecialchars($this->inheritedSvgColor($element), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $copied = preg_replace_callback('/\bcurrentColor\b/i', static fn (): string => $color, $copied) ?? $copied;
         }
 
-        return preg_replace('/<\/svg>\s*$/i', $copied . '</svg>', $html, 1) ?? $html;
+        return preg_replace_callback('/<\/svg>\s*$/i', static fn (): string => $copied . '</svg>', $html, 1) ?? $html;
     }
 
     /** The element inside $svg that references #$id, or $svg itself. */
@@ -1481,7 +1658,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
                 $tag = $this->resolveCssVariablesInSvgMarkup($match[0], $source);
                 return false !== stripos($tag, 'currentColor')
-                    ? (preg_replace('/\bcurrentColor\b/i', $this->inheritedSvgColor($source), $tag) ?? $tag)
+                    ? (preg_replace_callback('/\bcurrentColor\b/i', fn (): string => htmlspecialchars($this->inheritedSvgColor($source), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $tag) ?? $tag)
                     : $tag;
             }, $html) ?? $html;
         }
@@ -1518,10 +1695,6 @@ final class SvgMaterializer implements SvgElementMaterializer
             },
             $html
         ) ?? $html;
-
-        if ( false !== strpos($html, 'var(') ) {
-            $html = $this->styleResolver->customProperties->resolve($html, $element);
-        }
 
         return $html;
     }
@@ -1638,8 +1811,8 @@ final class SvgMaterializer implements SvgElementMaterializer
         $escaped = htmlspecialchars($style, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
         return preg_match('/\sstyle\s*=\s*(["\'])(.*?)\1/i', $tag)
-            ? (preg_replace('/(\sstyle\s*=\s*)(["\'])(.*?)\2/i', '$1$2' . $escaped . '$2', $tag, 1) ?? $tag)
-            : (preg_replace('/>$/', ' style="' . $escaped . '">', $tag, 1) ?? $tag);
+            ? (preg_replace_callback('/(\sstyle\s*=\s*)(["\'])(.*?)\2/i', static fn (array $m): string => $m[1] . $m[2] . $escaped . $m[2], $tag, 1) ?? $tag)
+            : (preg_replace_callback('/>$/', static fn (): string => ' style="' . $escaped . '">', $tag, 1) ?? $tag);
     }
 
     private function resolvedCascadedSvgPaint(DOMElement $element, string $property): ?string
@@ -1726,8 +1899,8 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $escapedStyle = htmlspecialchars($style, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $newTag = preg_match('/\sstyle\s*=\s*(["\'])(.*?)\1/i', $tag)
-            ? ( preg_replace('/(\sstyle\s*=\s*)(["\'])(.*?)\2/i', '$1$2' . $escapedStyle . '$2', $tag, 1) ?? $tag )
-            : ( preg_replace('/<svg\b/i', '<svg style="' . $escapedStyle . '"', $tag, 1) ?? $tag );
+            ? ( preg_replace_callback('/(\sstyle\s*=\s*)(["\'])(.*?)\2/i', static fn (array $m): string => $m[1] . $m[2] . $escapedStyle . $m[2], $tag, 1) ?? $tag )
+            : ( preg_replace_callback('/<svg\b/i', static fn (): string => '<svg style="' . $escapedStyle . '"', $tag, 1) ?? $tag );
 
         return substr($html, 0, $tagMatch[0][1]) . $newTag . substr($html, $tagMatch[0][1] + strlen($tag));
     }
@@ -1792,13 +1965,15 @@ final class SvgMaterializer implements SvgElementMaterializer
      * instead: region links and author `@font-face` families then work, and
      * every other image check still applies.
      */
-    private function isNativeImageCompatibleSvg(DOMElement $element, string $html, bool $inPageDocument = false): bool
+    private function isNativeImageCompatibleSvg(DOMElement $element, string $html, bool $inPageDocument = false, bool $animatedInPage = false): bool
     {
         if ( ! $this->isPassiveSvgMarkup($element, $inPageDocument) ) {
             return false;
         }
 
-        if ( $this->hasPageCssAnimatedDescendant($element) ) {
+        // An image the front end renders inline keeps page animations and
+        // author web fonts; its asset is only the editor's replaceable frame.
+        if ( ! $animatedInPage && $this->hasPageCssAnimatedDescendant($element) ) {
             return false;
         }
 
@@ -1821,11 +1996,18 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
         // Only anchor destinations are exempt; external use/image references
         // must continue to fail the ordinary image compatibility checks.
+        // A raster embedded as base64 data is part of the image document.
         $referenceMarkup = $inPageDocument ? (preg_replace('/<a\b[^>]*>/i', '', $html) ?? $html) : $html;
-        if ( preg_match('/\s(?:href|xlink:href)\s*=\s*(["\'])(?!#)[^"\']+\1/i', $referenceMarkup) ) {
-            return false;
+        preg_match_all('/<([a-z][\w:-]*)\b([^>]*)>/i', $referenceMarkup, $tags, PREG_SET_ORDER);
+        foreach ( $tags as $tag ) {
+            preg_match_all('/\s(?:href|xlink:href)\s*=\s*(["\'])((?!#)[^"\']+)\1/i', $tag[2], $references);
+            foreach ( $references[2] as $reference ) {
+                if ( ! CarriedAsset::embeddedSvgRaster(html_entity_decode($reference, ENT_QUOTES | ENT_HTML5), $tag[1]) ) {
+                    return false;
+                }
+            }
         }
-        if ( ! $inPageDocument && $this->usesAuthorFontFace($html) ) {
+        if ( ! $inPageDocument && ! $animatedInPage && $this->usesAuthorFontFace($html) ) {
             return false;
         }
 
@@ -1864,12 +2046,15 @@ final class SvgMaterializer implements SvgElementMaterializer
             if ( ! $descendant instanceof DOMElement ) {
                 continue;
             }
-            $declarations = $this->styleResolver->cascade->declarations($descendant);
-            foreach ( array( 'animation', 'animation-name' ) as $property ) {
-                $value = strtolower(trim((string) ($declarations[$property] ?? '')));
-                $value = trim((string) preg_replace('/\s*!important\s*$/i', '', $value));
-                if ( '' !== $value && 1 !== preg_match('/^(?:none|initial|inherit|unset|revert)(?:\s|$)/', $value) ) {
-                    return true;
+            // This is a document-context check, not a reference viewport
+            // calculation: motion preferences and width queries remain live.
+            $animations = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($descendant, array( 'animation', 'animation-name' ));
+            foreach ( $animations as $values ) {
+                foreach ( $values as $declaration ) {
+                    $value = CssValueInspector::comparable($declaration);
+                    if ( '' !== $value && 1 !== preg_match('/^(?:none|initial|inherit|unset|revert)(?:\s|$)/', $value) ) {
+                        return true;
+                    }
                 }
             }
         }
@@ -2052,7 +2237,7 @@ final class SvgMaterializer implements SvgElementMaterializer
         if ( isset($declarations['width']) || isset($declarations['height']) ) {
             unset($declarations['width'], $declarations['height']);
             $rootStyle = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
-            $attrs = preg_replace('/\sstyle\s*=\s*(["\']).*?\1/is', '' === $rootStyle ? '' : ' style="' . htmlspecialchars($rootStyle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"', $attrs, 1) ?? $attrs;
+            $attrs = preg_replace_callback('/\sstyle\s*=\s*(["\']).*?\1/is', static fn (): string => '' === $rootStyle ? '' : ' style="' . htmlspecialchars($rootStyle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"', $attrs, 1) ?? $attrs;
         }
         $tag = '<svg' . $attrs . ' width="' . $intrinsicWidth . '" height="' . $intrinsicHeight . '">';
 
@@ -2096,10 +2281,10 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $escapedStyle = htmlspecialchars($style, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         if ( preg_match('/<svg\b([^>]*)\sstyle\s*=\s*(["\'])(.*?)\2([^>]*)>/i', $html) ) {
-            return preg_replace('/(<svg\b[^>]*\sstyle\s*=\s*)(["\'])(.*?)\2/i', '$1$2' . $escapedStyle . '$2', $html, 1) ?? $html;
+            return preg_replace_callback('/(<svg\b[^>]*\sstyle\s*=\s*)(["\'])(.*?)\2/i', static fn (array $m): string => $m[1] . $m[2] . $escapedStyle . $m[2], $html, 1) ?? $html;
         }
 
-        return preg_replace('/<svg\b([^>]*)>/i', '<svg$1 style="' . $escapedStyle . '">', $html, 1) ?? $html;
+        return preg_replace_callback('/<svg\b([^>]*)>/i', static fn (array $m): string => '<svg' . $m[1] . ' style="' . $escapedStyle . '">', $html, 1) ?? $html;
     }
 
     private function normalizedSvgDimension(float $value): string
@@ -2133,7 +2318,7 @@ final class SvgMaterializer implements SvgElementMaterializer
     /** Sanitized inline SVG markup with its parser-lowercased names restored. */
     public function inlineSvgMarkup(DOMElement $element): string
     {
-        return $this->restoreSvgCasing($this->sanitizeInlineSvgMarkup($element));
+        return $this->sanitizeInlineSvgMarkup($element);
     }
 
     /**
@@ -2289,9 +2474,9 @@ final class SvgMaterializer implements SvgElementMaterializer
             'height', 'id', 'image-rendering', 'lengthadjust', 'letter-spacing', 'marker-end', 'marker-mid', 'marker-start',
             'intercept', 'k1', 'k2', 'k3', 'k4', 'kernelmatrix', 'kernelunitlength',
             'lighting-color', 'limitingconeangle', 'markerheight', 'markerunits', 'markerwidth', 'mask',
-            'maskcontentunits', 'maskunits', 'mode',
+            'mask-type', 'maskcontentunits', 'maskunits', 'mode',
             'numoctaves', 'offset', 'opacity', 'operator', 'order', 'orient', 'overflow', 'paint-order',
-            'href', 'patterncontentunits', 'patterntransform', 'patternunits', 'pathlength', 'points',
+            'href', 'patterncontentunits', 'patterntransform', 'patternunits', 'pathlength', 'pointer-events', 'points',
             'pointsatx', 'pointsaty', 'pointsatz',
             'preservealpha', 'preserveaspectratio', 'primitiveunits', 'r', 'radius', 'refx', 'refy',
             'result', 'role', 'rotate', 'rx', 'ry', 'scale', 'seed', 'shape-rendering', 'slope',
@@ -2299,7 +2484,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             'spreadmethod', 'stop-color', 'stop-opacity', 'stroke', 'stroke-dasharray',
             'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
             'stitchtiles', 'stroke-opacity', 'stroke-width', 'stddeviation', 'style', 'surfacescale',
-            'tablevalues', 'targetx', 'targety', 'text-anchor', 'text-rendering', 'textlength', 'startoffset',
+            'tabindex', 'tablevalues', 'targetx', 'targety', 'text-anchor', 'text-rendering', 'textlength', 'startoffset',
             'transform', 'type',
             'values', 'vector-effect', 'version', 'viewbox', 'width', 'x', 'x1', 'x2',
             'xchannelselector', 'xlink:href', 'xml:space', 'y', 'y1', 'y2', 'ychannelselector', 'zoomandpan', 'in', 'in2', 'title',

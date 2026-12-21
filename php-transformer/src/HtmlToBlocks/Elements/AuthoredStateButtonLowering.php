@@ -56,7 +56,7 @@ final class AuthoredStateButtonLowering
             return null;
         }
         $icon = $this->svgMaterializer->inlineSvgMarkup($svg);
-        if ( '' === $icon || ! SourceDom::isSafeSvgContent($icon) || ! SourceDom::isSafeInlineSvgMarkup($icon) ) {
+        if ( ! SourceDom::isSafeInlineSvgMarkup($icon) ) {
             return null;
         }
         $pressed = strtolower(trim(SourceDom::attr($element, 'aria-pressed')));

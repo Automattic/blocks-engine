@@ -86,5 +86,28 @@ foreach ((new HtmlTransformer())->transform($renamedHtml)->toArray()['assets'] ?
 }
 $assert(!str_contains($renamed['editor'], 'padding-top:29px'), 'A pre-renamed variant id pair is covered, not replayed in the editor sheet.');
 $assert(str_contains($renamed['projected'], '.blocks-engine-editor-anchor-shell)') && str_contains($renamed['projected'], '.blocks-engine-editor-anchor-shell--data-blocks-engine-capture-mobile)'), 'The main projection gives both names of a pre-renamed pair their editor anchor.');
+// A rule gated on an ancestor's data attribute binds each id-carrying
+// subject by its own id (`:where(#id)`), and the editor sheet restates that
+// on the editor anchor class. A heading or paragraph subject must carry the
+// class too: the canvas renders the block's id as block-<clientId>, so
+// without it the canvas drops the rule (the subject's font) entirely.
+$boundHtml = '<style>[data-theme="serif"] .title{font-family:Georgia,serif}</style><main data-theme="serif"><h2 class="title" id="contact">Contact us</h2><p class="title" id="stay">Stay connected</p></main>';
+$bound = (new HtmlTransformer())->transform($boundHtml)->toArray();
+$boundEditor = implode("\n", array_column(array_filter($bound['assets'] ?? array(), static fn(array $asset): bool => 'editor-static-state' === ($asset['source'] ?? '')), 'content'));
+$boundMarkup = (string) ($bound['serialized_blocks'] ?? '');
+foreach (array('h2' => 'contact', 'p' => 'stay') as $tag => $id) {
+    $assert(str_contains($boundEditor, '.blocks-engine-editor-anchor-' . $id . ')') && str_contains($boundEditor, 'font-family:Georgia'), 'The editor sheet restates the id-bound ' . $tag . ' rule on its anchor class.');
+    $assert(1 === preg_match('/<' . $tag . '\b[^>]*class="[^"]*\bblocks-engine-editor-anchor-' . $id . '\b/', $boundMarkup), 'An id-bound ' . $tag . ' carries the editor anchor class its editor repair names.');
+}
+// The same holds under a published device-document gate: the preparer leaves
+// that gate live, yet the projection still binds the subject by its id.
+$gatedHtml = '<style>:where([data-blocks-engine-capture-device-document="desktop"]) .title{font-family:Georgia}</style>';
+foreach (array('desktop', 'mobile') as $device) {
+    $gatedHtml .= '<div data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope=""><main><h2 class="title" id="title-' . $device . '">Contact us</h2><p>Body</p></main></div>';
+}
+$gated = (new HtmlTransformer())->transform($gatedHtml)->toArray();
+$gatedEditor = implode("\n", array_column(array_filter($gated['assets'] ?? array(), static fn(array $asset): bool => 'editor-static-state' === ($asset['source'] ?? '')), 'content'));
+$assert(str_contains($gatedEditor, '.blocks-engine-editor-anchor-title-desktop)'), 'The editor sheet restates the device-gated id-bound rule on its anchor class.');
+$assert(1 === preg_match('/<h2\b[^>]*class="[^"]*\bblocks-engine-editor-anchor-title-desktop\b/', (string) ($gated['serialized_blocks'] ?? '')), 'A device-gated id-bound h2 carries the editor anchor class its editor repair names.');
 fwrite(STDOUT, 'Multi-page fixture editor-static-state bytes: ' . $bytes . PHP_EOL);
 exit($failures ? 1 : 0);

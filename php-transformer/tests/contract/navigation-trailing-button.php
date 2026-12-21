@@ -25,7 +25,9 @@ $assert(1 === count($plan['menus']), 'One saved navigation entity');
 $assert(str_contains($header, '"ref":"{{wordpress-site-plan:navigation:'), 'Header references the saved navigation entity');
 $css = implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null)), 'content'));
 $assert((bool) preg_match('/<!-- wp:navigation \{[^>]*"className":"[^"]*(blocks-engine-navigation-instance-[a-f0-9]{12}-\d+)/', $header, $instance), 'Navigation has an instance scope');
-$assert(str_contains($css, '.wp-block-navigation.' . $instance[1] . ' .wp-block-navigation-item__content{color:'), 'Items keep the source link colour');
+// The links share one resting colour, so the navigation owns it natively
+// instead of restating it in an instance-scoped item rule.
+$assert(str_contains($header, '"customTextColor":"rgb(90,90,90)"') && ! str_contains($css, '.wp-block-navigation.' . $instance[1] . ' .wp-block-navigation-item__content{color:'), 'Navigation owns the source link colour');
 $assert((bool) preg_match('/@media\(max-width:[0-9]+px\)\{\.wp-block-group\.blocks-engine-menu-fold-[a-z0-9]+\{display:flex!important\}/', $css), 'Responsive source wrapper exposes the owned toggle');
 $menu = $plan['menus'][0]['block_markup'];
 $assert(3 === substr_count($menu, '<!-- wp:navigation-link '), 'Menu contains exactly three links');

@@ -193,16 +193,20 @@ final class NavigationStyleProjector
                 $engineRules[] = $boxRule;
             }
         }
-        // An inline layout carrier is `display:contents` so its inline content
-        // lays out in the source's own box. In the editor that paragraph is
-        // the RichText root, and a boxless element cannot take focus: putting
-        // the caret in it to replace its text (a `<time>` date line) left focus
-        // outside, and the typed text never reached the block (issue #5797).
-        // Give the carrier an inline box only while it is being edited: at
-        // rest the canvas keeps the front end's boxless layout, and the front
-        // end never matches this editor-only rule.
+        // A boxless RichText root cannot take focus. Hover reaches the carrier
+        // through its painted child before the first click and gives the root
+        // a box; selection or focus keeps it editable after the pointer leaves.
+        // At rest it still matches the frontend's boxless layout. A block-styled
+        // bold label can make Chromium lose the insertion point when replacing
+        // all text, so keep that format inline during the interaction. Hover
+        // cannot reach a carrier through a click-through link; that carrier
+        // keeps the block box it takes at rest (EngineSupportCss).
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
-            $rules[] = ':root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '[contenteditable="true"]:is(.is-selected,:focus){display:inline}';
+            $carrier = ':root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '[contenteditable="true"]:not([inert]):not(:has(>a)):is(:hover,.is-selected,:focus)';
+            $unstyled = $carrier . ':not([style*=margin],[style*=padding],[style*=border])';
+            $rules[] = $unstyled . '{display:inline}'
+                . $unstyled . ':has(>:is(b,strong):only-child){display:block}'
+                . $carrier . '>:is(b,strong):only-child{display:inline}';
         }
         foreach ( self::focusedEmptyRichTextRepairRules($projectedAuthorCss) as $repairRule ) {
             $rules[] = $repairRule;
@@ -282,8 +286,11 @@ final class NavigationStyleProjector
             // controls at the top of the document. Withhold that picker, and
             // reserve no height for it: the source layer is painted out of
             // normal flow, so any reserved height displaces every block after
-            // it and moves the composition down the canvas.
-            $engineRules[] = $selector . '{min-height:0!important;overflow:hidden!important}'
+            // it and moves the composition down the canvas. Leave its overflow
+            // to the source: a hidden overflow makes the box a new formatting
+            // context, and an empty clearfix group then clears only its own
+            // floats, so the blocks after it slide up under a floated column.
+            $engineRules[] = $selector . '{min-height:0!important}'
                 . $selector . '>*{display:none!important}'
                 // Core's large empty-group placeholder has a more specific
                 // display declaration than the generic child selector.
@@ -2011,6 +2018,8 @@ final class NavigationStyleProjector
         $rules = array();
         $currentColors = array();
         $defaultColors = array();
+        $defaultSuffixes = array();
+        $defaultContents = array();
         foreach ( $matches as $match ) {
             $attrs = json_decode($match[1], true);
             if ( ! is_array($attrs) ) {
@@ -2049,6 +2058,8 @@ final class NavigationStyleProjector
                     . $content . $restingSuffix;
                 $rules[$expectedClass] = $selector . '{color:' . $color . '}';
                 $defaultColors[$expectedClass] = $color;
+                $defaultSuffixes[$expectedClass] = $restingSuffix;
+                $defaultContents[$expectedClass] = $content;
             }
 
             if ( in_array('blocks-engine-current-navigation-item', $classes, true) ) {
@@ -2070,6 +2081,17 @@ final class NavigationStyleProjector
 
                 $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
                 foreach ( $classes as $className ) {
+                    if ( isset($defaultColors[$className]) ) {
+                        // A navigation with a text colour owns its links'
+                        // resting colour: the links at its default colour rest
+                        // at the navigation's, past the author's rules for the
+                        // link classes on the item and adaptive chrome on the
+                        // anchor. Their states keep their rules, and the
+                        // current item's rule stays more specific.
+                        $item = '.has-text-color.' . $className . ' .wp-block-navigation-item.' . $className;
+                        $restingSuffix = $defaultSuffixes[$className];
+                        $rules['owned:' . $className] = $item . $restingSuffix . ',' . $item . $defaultContents[$className] . $restingSuffix . '{color:inherit}';
+                    }
                     if ( isset($defaultColors[$className]) && in_array('blocks-engine-native-responsive-navigation', $classes, true) ) {
                         $selector = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $className;
                         $rules['responsive:' . $className] = $selector . '>.wp-block-navigation__responsive-container-open,'

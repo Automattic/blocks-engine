@@ -45,7 +45,7 @@ final class ChromeIdentity
     private static function runtimeStateIdentity(string $markup, ?array $references = null): string
     {
         $attribute = CaptureEvidence::RUNTIME_STATE_CLASSES;
-        $hasEvidence = str_contains($markup, $attribute);
+        $hasEvidence = str_contains($markup, $attribute) || str_contains($markup, CaptureEvidence::VIEWPORT_ENTRANCE);
         if (!$hasEvidence && null === $references) return $markup;
         $pieces = $hasEvidence
             ? preg_split('/(<!--.*?-->|<[a-zA-Z](?:[^<>"\']++|"[^"]*"|\'[^\']*\')*>)/s', $markup, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup)
@@ -56,7 +56,7 @@ final class ChromeIdentity
         $blockState = null;
         foreach ($pieces as &$piece) {
             if (str_starts_with($piece, '<!--') && str_contains($piece, 'wp:')) $blockState = null;
-            if (str_contains($piece, $attribute) || null !== $blockState) {
+            if (str_contains($piece, $attribute) || str_contains($piece, CaptureEvidence::VIEWPORT_ENTRANCE) || null !== $blockState) {
                 if (preg_match('/^<!--\s*wp:(\S+)\s+(\{.*\})\s*(\/?)-->$/s', $piece, $block)) {
                     $attrs = json_decode($block[2], true);
                     if (is_array($attrs) && self::stripRuntimeStateFromBlock($attrs, $blockState)) {
@@ -69,9 +69,11 @@ final class ChromeIdentity
                     }
                 } elseif (preg_match('/^<([a-zA-Z][^\s\/>]*)/', $piece, $tag)) {
                     $attrs = HtmlTagScanner::attributes($piece);
+                    // A block's evidence covers all of its own HTML up to its
+                    // first inner block: a synthetic paragraph records the
+                    // state of the link it wraps.
                     if (is_string($blockState)) $attrs[$attribute] ??= $blockState;
-                    $blockState = null;
-                    if (isset($attrs[$attribute])) {
+                    if (isset($attrs[$attribute]) || isset($attrs[CaptureEvidence::VIEWPORT_ENTRANCE])) {
                         self::stripRuntimeStateFromBlock($attrs);
                         if (null !== $references && isset($attrs['class'])) {
                             $attrs['class'] = self::documentClassIdentity($attrs['class'], false);
@@ -98,11 +100,29 @@ final class ChromeIdentity
         return implode(' ', $classes);
     }
 
+    /**
+     * Class tokens a viewport entrance adds (its recorded after state minus
+     * its before state) are the same runtime state as declared runtime-state
+     * classes: a route captured before or after the entrance ran renders one
+     * chrome.
+     */
+    private static function viewportEntranceClasses(mixed $evidence): string
+    {
+        $class = is_string($evidence) ? (json_decode($evidence, true)['attributes']['class'] ?? null) : null;
+        if (!is_string($class['before'] ?? null) || !is_string($class['after'] ?? null)) return '';
+        return implode(' ', array_diff(
+            preg_split('/[\t\n\f\r ]+/', $class['after'], -1, PREG_SPLIT_NO_EMPTY) ?: array(),
+            preg_split('/[\t\n\f\r ]+/', $class['before'], -1, PREG_SPLIT_NO_EMPTY) ?: array()
+        ));
+    }
+
     /** Remove capture evidence and its listed tokens from serialized attribute maps. */
     private static function stripRuntimeStateFromBlock(array &$attrs, ?string &$blockState = null): bool
     {
         $name = CaptureEvidence::RUNTIME_STATE_CLASSES;
         $state = $attrs[$name] ?? $attrs['metadata']['blocksEngineRuntimeAttributes'][$name] ?? null;
+        $entrance = self::viewportEntranceClasses($attrs[CaptureEvidence::VIEWPORT_ENTRANCE] ?? $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::VIEWPORT_ENTRANCE] ?? null);
+        if ('' !== $entrance) $state = trim((is_string($state) ? $state : '') . ' ' . $entrance);
         $changed = is_string($state);
         if ($changed) {
             $blockState = $state;
@@ -172,14 +192,86 @@ final class ChromeIdentity
         return hash('sha256', (string) json_encode($decoded));
     }
 
+    private const RULE_MATCH_CLASS = '/(?<![\w-])' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[a-f0-9]{10,}(?![\w-])/';
+
+    /**
+     * Rule-match classes ({@see BoxTree::RULE_MATCH_CLASS_PREFIX}) are a
+     * per-route compilation of author selectors. A route captured without a
+     * box tree, or whose capture refused a selector, keeps the authored
+     * selector instead, so the same chrome carries a different set of these
+     * classes on each route. The authored classes stay beside them. Chrome
+     * that differs only by them is the same chrome.
+     */
+    public static function withoutRuleMatchClasses(string $markup): string
+    {
+        if (!str_contains($markup, BoxTree::RULE_MATCH_CLASS_PREFIX)) return $markup;
+        // A subject class restating a rule-match class
+        // ({@see EngineMarker::subjectClassClass()}) goes with it, also on a
+        // wrapper that carries it for the element wearing the class.
+        preg_match_all(self::RULE_MATCH_CLASS, $markup, $matches);
+        $subjects = array_fill_keys(array_map(static fn(string $class): string => EngineMarker::subjectClassClass($class), array_unique($matches[0])), true);
+        $classes = static fn(string $value): string => implode(' ', array_filter(preg_split('/\s+/', trim((string) preg_replace(self::RULE_MATCH_CLASS, '', $value)), -1, PREG_SPLIT_NO_EMPTY) ?: array(), static fn(string $class): bool => !isset($subjects[$class])));
+        $named = static fn(string $value): bool => str_contains($value, BoxTree::RULE_MATCH_CLASS_PREFIX) || array() !== array_intersect_key($subjects, array_flip(preg_split('/[\s"]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()));
+        // An attribute map left holding only empty values once its compiled
+        // classes are gone was written for those classes alone.
+        $walk = static function (array $attrs) use (&$walk, $classes): ?array {
+            $stripped = false;
+            foreach ($attrs as $key => $value) {
+                if ('className' === $key && is_string($value) && $value !== $classes($value)) {
+                    $stripped = true;
+                    if ('' === $classes($value)) unset($attrs[$key]); else $attrs[$key] = $classes($value);
+                } elseif (is_array($value)) {
+                    $walked = $walk($value);
+                    if (null === $walked || (array() === $walked && array() !== $value)) { unset($attrs[$key]); $stripped = true; } else $attrs[$key] = $walked;
+                }
+            }
+            return $stripped && array() === array_filter($attrs, static fn(mixed $value): bool => '' !== $value) ? null : $attrs;
+        };
+        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk, $named): string {
+            $attrs = json_decode($match[2], true);
+            if (!is_array($attrs) || !$named($match[2])) return $match[0];
+            $attrs = $walk($attrs) ?? array();
+            $encoded = array() === $attrs ? '' : BlockAttributes::encode($attrs);
+            return '<!-- wp:' . $match[1] . ('' === $encoded ? '' : ' ' . $encoded) . ' ' . ($match[3] ? '/' : '') . '-->';
+        }, $markup) ?? $markup;
+        return preg_replace_callback('/\sclass="([^"]*)"/', static fn(array $match): string => !$named($match[1]) ? $match[0] : ('' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"'), $markup) ?? $markup;
+    }
+
+    /**
+     * Keys of the copies of one chrome that carry its most common set of
+     * rule-match classes, in input order. A set with classes wins over none:
+     * a route without them renders the classed copy through its authored
+     * classes, while a route whose stylesheet uses them loses that styling
+     * on a copy without them.
+     *
+     * @param array<array-key,string> $markups
+     * @return list<array-key>
+     */
+    public static function commonRuleMatchCopies(array $markups): array
+    {
+        $sets = array();
+        foreach ($markups as $key => $markup) {
+            preg_match_all(self::RULE_MATCH_CLASS, $markup, $matches);
+            $classes = array_count_values($matches[0]);
+            ksort($classes, SORT_STRING);
+            $sets[$key] = http_build_query($classes);
+        }
+        $counts = array_count_values($sets);
+        uksort($counts, static fn(string $left, string $right): int => ('' === $left) <=> ('' === $right) ?: $counts[$right] <=> $counts[$left]);
+        return array_keys($sets, (string) array_key_first($counts), true);
+    }
+
     public static function markup(string $markup): string
     {
-        $markup = self::runtimeStateIdentity($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
         // Emission-only landmark transport must not prevent producer/capture matching.
         $markup = str_replace(array(',"className":"blocks-engine-shell-landmark"', ' blocks-engine-shell-landmark'), '', $markup);
         $markup = RestingNavigation::markup($markup, true);
+        // After the resting rewrite: a current item takes its peers' classes
+        // but keeps the runtime-state evidence it carries. Read before, the
+        // evidence is gone and the peers' classes it names come back.
+        $markup = self::runtimeStateIdentity($markup);
         $markup = self::capturedPanelStructureIdentity($markup);
         $markup = self::normalizeRenderIds($markup);
         $markup = self::withoutScrollStateCarrierIdentity($markup);
@@ -383,6 +475,8 @@ final class ChromeIdentity
         foreach ($attrs as $name => &$value) {
             if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) {
                 unset($attrs[$name]);
+            } elseif (CaptureEvidence::DEVICE_INLINE === $name && is_string($value)) {
+                $value = RenderEquivalentMarkup::canonicalDeviceStyles($value, true);
             } elseif (is_array($value)) {
                 $hadValues = array() !== $value;
                 self::canonicalizeIdentityStyles($value);

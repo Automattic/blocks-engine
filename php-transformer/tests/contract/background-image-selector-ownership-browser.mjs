@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,7 @@ $css = '';
 foreach ($result['assets'] as $asset) if (str_ends_with($asset['path'] ?? '', '.css')) $css .= $asset['content'];
 echo json_encode(array('source' => $source, 'native' => '<style>' . $css . '</style>' . $result['serialized_blocks']));
 `, root], { encoding: 'utf8' }));
-const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage();
     const presentation = selector => page.locator(selector).evaluate(element => {

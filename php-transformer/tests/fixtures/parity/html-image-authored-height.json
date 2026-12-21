@@ -30,7 +30,7 @@
     {
       "path": "assets.1.content",
       "assert": "contains",
-      "value": "> a > img{display:block;object-fit:inherit;object-position:inherit}"
+      "value": "> a > img{display:block}"
     },
     {
       "path": "assets.1.content",

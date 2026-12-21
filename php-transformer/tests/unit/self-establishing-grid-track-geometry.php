@@ -105,8 +105,8 @@ $assert(
     $resolvedCss
 );
 $assert(
-    ! (bool) preg_match('/#comp-motpujyc3(?::not\(\.comp-motpujyc3-container\)| \.comp-motpujyc3-container)\{[^}]*grid-template-rows:min-content/', $resolvedCss)
-        && ! (bool) preg_match('/\[id\^="comp-motpujyg1__"\]\{[^}]*grid-template-rows:min-content/', $resolvedCss),
+    ! (bool) preg_match('/#comp-motpujyc3(?::not\(\.comp-motpujyc3-container\)| \.comp-motpujyc3-container)\{[^}]*grid-template-rows:minmax\(auto,max-content\)/', $resolvedCss)
+        && ! (bool) preg_match('/\[id\^="comp-motpujyg1__"\]\{[^}]*grid-template-rows:minmax\(auto,max-content\)/', $resolvedCss),
     'none of the three reported-broken selectors have their row track collapsed',
     $resolvedCss
 );
@@ -129,7 +129,7 @@ $genuinelyIntrinsic = ( new HtmlTransformer() )->transform(
     . '</style><main>' . $slideshowMarkup() . '</main>'
 )->toArray();
 $assert(
-    str_contains($css($genuinelyIntrinsic), '#comp-motpujyc3:not(.comp-motpujyc3-container){display:var(--l_display,var(--container-display));grid-template-columns:minmax(0, 1fr);--container-display:grid;grid-template-rows:min-content}'),
+    str_contains($css($genuinelyIntrinsic), '#comp-motpujyc3:not(.comp-motpujyc3-container){display:var(--l_display,var(--container-display));grid-template-columns:minmax(0, 1fr);--container-display:grid;grid-template-rows:minmax(auto,max-content)}'),
     'a genuinely intrinsic-sizing min-height (min-content) still disqualifies the chain and collapses the row track',
     $css($genuinelyIntrinsic)
 );
@@ -150,7 +150,7 @@ $noSelfEstablishingTrack = ( new HtmlTransformer() )->transform(
     . '</style><main>' . $slideshowMarkup() . '</main>'
 )->toArray();
 $assert(
-    str_contains($css($noSelfEstablishingTrack), '#comp-motpujyc3:not(.comp-motpujyc3-container){display:var(--l_display,var(--container-display));grid-template-columns:minmax(0, 1fr);--container-display:grid;grid-template-rows:min-content}'),
+    str_contains($css($noSelfEstablishingTrack), '#comp-motpujyc3:not(.comp-motpujyc3-container){display:var(--l_display,var(--container-display));grid-template-columns:minmax(0, 1fr);--container-display:grid;grid-template-rows:minmax(auto,max-content)}'),
     'with no self-establishing track anywhere in the chain and the top opted out of stretch, the row track still collapses',
     $css($noSelfEstablishingTrack)
 );

@@ -29,6 +29,13 @@ final class DataAttributeReferences
             }
         }
 
+        return self::isScriptReferenced($element, $attribute);
+    }
+
+    /** Whether a document script names the data attribute or its `dataset` property. */
+    public static function isScriptReferenced(DOMElement $element, string $attribute): bool
+    {
+        $attribute = strtolower($attribute);
         $document = $element->ownerDocument;
         if ( ! $document instanceof DOMDocument ) {
             return false;

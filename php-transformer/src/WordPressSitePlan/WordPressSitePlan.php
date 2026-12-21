@@ -166,8 +166,11 @@ final class WordPressSitePlan
         foreach ( $plan['assets'] as $asset ) {
             $assetContent = is_array($asset) ? (is_string($asset['content_base64'] ?? null) ? $asset['content_base64'] : ($asset['content'] ?? null)) : null;
             $reference = is_array($asset['payload_reference'] ?? null) ? $asset['payload_reference'] : null;
-            if ( ! is_array($asset) || ! self::safePath($asset['source_path'] ?? null) || ! self::safePath($asset['target_path'] ?? null) || !is_string($asset['source'] ?? null) || !is_string($asset['role'] ?? null) || !is_string($asset['mime_type'] ?? null) || !is_int($asset['bytes'] ?? null) || $asset['bytes'] < 0 || !is_string($asset['token'] ?? null) || !self::hash($asset['reconciliation_identity'] ?? null) || !self::hash($asset['content_hash'] ?? null) || (!is_string($assetContent) && !CompiledAssets::payloadReference($reference)) || $asset['reconciliation_identity'] !== self::identity('asset', $asset['source_path'], $asset['target_path']) || (is_string($assetContent) && $asset['content_hash'] !== self::contentHash($assetContent)) || (is_string($asset['content_base64'] ?? null) && ($asset['transport_sha256'] ?? null) !== $asset['content_hash']) || (is_array($reference) && (!CompiledAssets::referenceBackedBinary($asset) || isset($asset['content'], $asset['content_base64'], $asset['transport_sha256']) || $asset['content_hash'] !== $reference['sha256'] || ($asset['raw_sha256'] ?? null) !== $reference['sha256']) ) ) {
+            if ( ! is_array($asset) || ! self::safePath($asset['source_path'] ?? null) || ! self::safePath($asset['target_path'] ?? null) || !is_string($asset['source'] ?? null) || !is_string($asset['role'] ?? null) || !is_string($asset['mime_type'] ?? null) || !is_int($asset['bytes'] ?? null) || $asset['bytes'] < 0 || !is_string($asset['token'] ?? null) || !self::hash($asset['reconciliation_identity'] ?? null) || !self::hash($asset['content_hash'] ?? null) || $asset['reconciliation_identity'] !== self::identity('asset', $asset['source_path'], $asset['target_path']) || (is_string($assetContent) && $asset['content_hash'] !== self::contentHash($assetContent)) || (is_string($asset['content_base64'] ?? null) && ($asset['transport_sha256'] ?? null) !== $asset['content_hash']) || (is_array($reference) && (!CompiledAssets::referenceBackedBinary($asset) || isset($asset['content'], $asset['content_base64'], $asset['transport_sha256']) || $asset['content_hash'] !== $reference['sha256'] || ($asset['raw_sha256'] ?? null) !== $reference['sha256']) ) ) {
                 throw new InvalidArgumentException('WordPress site plan asset is structurally invalid.');
+            }
+            if (!CompiledAssets::allows($asset['target_path'], $asset)) {
+                throw new InvalidArgumentException('WordPress site plan asset type is not permitted in theme writes.');
             }
             if ('css' === $asset['kind']) {
                 StylesheetScopes::assertValid($asset['scopes'] ?? null);
@@ -235,7 +238,7 @@ final class WordPressSitePlan
         $routeSources = array(); foreach ($plan['routes'] as $route) { self::unique($routeSources, $route['source_path'], 'route source'); $page = $pagesBySource[$route['source_path']] ?? null; if (!is_array($page) || $route['target_path'] !== $page['route']['path'] || $route['target_slug'] !== $page['slug']) throw new InvalidArgumentException('WordPress site plan routes do not match canonical page routes.'); }
         if (count($routeSources) !== count($pagePaths)) throw new InvalidArgumentException('WordPress site plan must export every canonical page route.');
         // Source identities compare case-insensitively, as unique() keys them.
-        PlanReporting::assertValid($plan['reporting'], array_merge($pagePaths, array_change_key_case(array_fill_keys(array_filter(array_column($plan['templates'], 'source_path'), 'is_string'), true), CASE_LOWER)), $tokens, $plan['diagnostics']);
+        PlanReporting::assertValid($plan['reporting'], array_merge($pagePaths, array_change_key_case(array_fill_keys(array_keys(SharedTagTemplate::reportingSources($plan['templates'])), true), CASE_LOWER)), $tokens, $plan['diagnostics']);
         PageOperations::assertValid($plan['operations'], $plan['pages']);
         $templateTargets = array();
         foreach ( $plan['templates'] as $template ) {
@@ -255,6 +258,17 @@ final class WordPressSitePlan
         foreach ( $plan['writes'] as $write ) {
             $mimeType = is_array($write) ? ($assetMimeTypes[$write['target_path'] ?? ''] ?? null) : null;
             PlanWrites::assertValid($write, $tokens, !isset($plan['resolution']) && (null === $mimeType || in_array($mimeType, array('text/css', 'text/html', 'image/svg+xml'), true)));
+            if ('theme_asset' === $write['kind']) {
+                if (null === $mimeType) throw new InvalidArgumentException('WordPress site plan asset write lacks a corresponding asset.');
+                if ('image/svg+xml' === $mimeType && !CompiledAssets::allows($write['target_path'], array(
+                    'mime_type' => $mimeType,
+                    'content' => match ($write['payload']['encoding']) {
+                        'utf8' => $write['payload']['data'],
+                        'base64' => base64_decode($write['payload']['data'], true),
+                        default => null,
+                    },
+                ))) throw new InvalidArgumentException('WordPress site plan SVG write is not passive markup.');
+            }
             self::unique($writeTargets, $write['target_path'], 'write target', (string) ($write['source_path'] ?? ''));
             $writesByTarget[$write['target_path']] = $write;
         }

@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 
 /** Rewrites retained stylesheet rules to read editable WordPress presets. @internal */
@@ -81,6 +82,7 @@ final class PresetStylesheetBinding
     private function bindRuleBody(CssStylesheetTransformer $transformer, string $body, bool $rootSelector = false, string $selector = ''): string
     {
         $result = '';
+        $restateBackground = false;
         foreach ($transformer->splitStyleRuleBody($body) as $part) {
             if (!isset($part['declarations'])) {
                 $nested = '' === $part['at_rule'] || in_array($part['at_rule'], array('media', 'supports', 'container', 'layer', 'scope'), true);
@@ -98,10 +100,28 @@ final class PresetStylesheetBinding
             $changed = false;
             $rewritten = array();
             foreach (CssValueSplitter::splitTopLevel($declarations, array(';')) as $declaration) {
+                $derivedCount = count($this->derivedDeclarations);
                 $bound = $this->bindDeclaration($declaration, $rootSelector, $selector);
                 // Only source bytes are projected. Newly emitted preset reads
                 // must keep WordPress's namespace so Global Styles owns them.
                 $bound = $bound === $declaration ? self::sourcePresets($declaration) : $bound;
+                $hasDerivation = count($this->derivedDeclarations) !== $derivedCount;
+                if ($restateBackground || $hasDerivation) {
+                    [$name, $value] = array_pad(explode(':', CssSyntaxScanner::withoutComments($declaration), 2), 2, '');
+                    $property = strtolower(trim($name));
+                    // A derived shorthand can contain gradient stops, not just
+                    // background-color. Replay later background declarations in
+                    // order so its resets don't win over the source overrides.
+                    if ($hasDerivation && 'background' === $property) $restateBackground = true;
+                    if ($restateBackground && !$hasDerivation) {
+                        if ('background' === $property || (str_starts_with($property, 'background-') && 'background-blend-mode' !== $property)) {
+                            $this->derivedDeclarations[] = $bound;
+                        } elseif ('all' === $property && preg_match('/^\s*(?:initial|inherit|unset|revert(?:-layer)?)(?:\s*!\s*important)?\s*$/i', $value)) {
+                            // Replay an all reset only for the background longhands.
+                            $this->derivedDeclarations[] = 'background:' . $value;
+                        }
+                    }
+                }
                 $changed = $changed || $bound !== $declaration;
                 $rewritten[] = $bound;
             }
@@ -173,7 +193,8 @@ final class PresetStylesheetBinding
             $important = '!important';
             $value = trim(substr($value, 0, -strlen($match[0])));
         }
-        if ('' === $value) return $declaration;
+        // Token binding is optional; keep oversized or deeply nested values intact.
+        if ('' === $value || strlen($value) > 16384 || !self::withinFunctionDepth($value)) return $declaration;
         if ('font' === $property) {
             // Bind only the family tail: expanding the shorthand into longhands
             // would lose its resets and could change the source cascade.
@@ -282,6 +303,27 @@ final class PresetStylesheetBinding
         if (!$this->derivedNearShade) return $rewritten;
         $this->derivedDeclarations[] = $rewritten;
         return $source;
+    }
+
+    private static function withinFunctionDepth(string $value): bool
+    {
+        $depth = 0;
+        $quote = '';
+        for ($index = 0, $length = strlen($value); $index < $length; ++$index) {
+            $byte = $value[$index];
+            if ('\\' === $byte) {
+                ++$index;
+            } elseif ('' !== $quote) {
+                if ($quote === $byte) $quote = '';
+            } elseif ('"' === $byte || "'" === $byte) {
+                $quote = $byte;
+            } elseif ('(' === $byte) {
+                if (++$depth > 16) return false;
+            } elseif (')' === $byte) {
+                $depth = max(0, $depth - 1);
+            }
+        }
+        return true;
     }
 
     /**

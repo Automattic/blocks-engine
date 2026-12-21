@@ -71,10 +71,10 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /**
-     * Format tags RichText keeps by name, with the user-agent styling a bare
-     * tag carries.
+     * Format tags RichText keeps by name only, stripping their class and
+     * style, with the user-agent styling a bare tag carries.
      */
-    private const FORMAT_TAG_DEFAULTS = array(
+    public const FORMAT_TAG_DEFAULTS = array(
         'strong' => array( 'font-weight' => 'bolder' ),
         'b' => array( 'font-weight' => 'bolder' ),
         'em' => array( 'font-style' => 'italic' ),
@@ -126,28 +126,57 @@ final class RichTextMaterializer implements RichTextMaterialization
         return $declarations;
     }
 
+    private const BREAK_RUN_TAGS = array('br', 'span', 'font', 'em', 'i', 'strong', 'b', 'mark', 'small', 'sub', 'sup');
+
+    /**
+     * RichText treats a lone or trailing break as padding. Keep an editable
+     * space on each authored line, without touching mixed text or attributes.
+     * @param array<int, string> $excludedTags
+     */
+    private function preserveBreakOnlyRun(DOMElement $root, array $excludedTags): void
+    {
+        $breaks = array();
+        $comments = array();
+        $walk = static function (DOMNode $node) use (&$walk, $root, $excludedTags, &$breaks, &$comments): bool {
+            foreach ( $node->childNodes as $child ) {
+                if ( $child instanceof DOMElement ) {
+                    if ( $node === $root && in_array($child->tagName, $excludedTags, true) ) continue;
+                    if ( ! in_array($child->tagName, self::BREAK_RUN_TAGS, true) ) return false;
+                    if ( 'br' === $child->tagName ) $breaks[] = $child;
+                    if ( ! $walk($child) ) return false;
+                } elseif ( XML_COMMENT_NODE === $child->nodeType ) {
+                    $comments[] = $child;
+                } elseif ( XML_TEXT_NODE !== $child->nodeType || '' !== trim($child->textContent) ) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if ( ! $walk($root) || array() === $breaks ) return;
+        foreach ( $comments as $comment ) $comment->parentNode?->removeChild($comment);
+        $last = array_pop($breaks);
+        foreach ( $breaks as $break ) {
+            $break->parentNode?->insertBefore($root->ownerDocument->createEntityReference('nbsp'), $break);
+            $break->parentNode?->replaceChild($root->ownerDocument->createElement('br'), $break);
+        }
+        $last->parentNode?->replaceChild($root->ownerDocument->createEntityReference('nbsp'), $last);
+    }
+
     /** @param array<int, string> $excludedTags */
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
-        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
-        // `<wbr>` is a void presentation hint, not editable RichText markup.
-        // Browsers can serialize malformed source as a closing `</wbr>` too;
-        // remove both forms so it cannot become structural HTML in a block.
-        $content = preg_replace('/<\/?wbr\b[^>]*>/i', '', $content) ?? $content;
-        // A break-only phrasing run is a real line box, not an empty source
-        // paragraph. RichText treats a lone/trailing <br> as padding; use an
-        // editable NBSP on each line instead. Keep inline carriers so their
-        // typography survives, and leave empty wrappers and mixed text alone.
-        $withoutComments = preg_replace('/<!--.*?-->/s', '', $content) ?? $content;
-        $breakCount = preg_match_all('/<br\b[^>]*>/i', $withoutComments);
-        $remainder = preg_replace('/<\/?(?:br|span|font|em|i|strong|b|mark|small|sub|sup)\b[^>]*>/i', '', $withoutComments);
-        if ( 0 < $breakCount && '' === trim((string) $remainder) ) {
-            $breakIndex = 0;
-            $content = preg_replace_callback('/<br\b[^>]*>/i', static function () use (&$breakIndex, $breakCount): string {
-                return ++$breakIndex < $breakCount ? '&nbsp;<br>' : '&nbsp;';
-            }, $withoutComments) ?? $content;
+        // Legacy libxml may put following text inside an HTML5 void <wbr>.
+        foreach ( iterator_to_array($serialized->getElementsByTagName('wbr')) as $hint ) {
+            while ( null !== $hint->firstChild ) {
+                $hint->parentNode?->insertBefore($hint->firstChild, $hint);
+            }
+            $hint->parentNode?->removeChild($hint);
         }
+        if ( (!$includeElement || in_array($serialized->tagName, self::BREAK_RUN_TAGS, true)) && $serialized->getElementsByTagName('br')->length > 0 ) {
+            $this->preserveBreakOnlyRun($serialized, $includeElement ? array() : $excludedTags);
+        }
+        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
         $content = $this->normalizeMarkupAttributes($content);
         if ( '' === $content || ( ! preg_match('/<(?:span|font|em|i|strong|b|mark|small|sub|sup)\b/i', $content) && ! RichTextInlineTags::containsUnknownElement($content) ) ) {
             return $content;
@@ -443,11 +472,15 @@ final class RichTextMaterializer implements RichTextMaterialization
      * typography stay owned by the retained classes. A colour that changes
      * with breakpoints or interaction states stays with its class rules: an
      * inline resting value would freeze it. Format tags (`<b>`, `<em>`) are
-     * kept by name only, so RichText would drop a style they carried. A link
-     * is the core/link format, which keeps no style either: its colour stays
-     * with its class rule, as in paragraph RichText.
+     * kept by name only, so RichText would drop a style they carried: their
+     * colour moves to an inline colour mark nested inside the tag, as
+     * paragraph RichText nests one. A link is the core/link format, which
+     * keeps no style either: its colour stays with its class rule, as in
+     * paragraph RichText. With `$ownElementColor`, the colour an author rule
+     * paints on the element itself (a caption, which has no colour support of
+     * its own) moves to a mark around its content the same way.
      */
-    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement): string
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string
     {
         $copy = $element->cloneNode(true);
         if ( ! $copy instanceof DOMElement ) {
@@ -459,27 +492,148 @@ final class RichTextMaterializer implements RichTextMaterialization
             array_unshift($sources, $element);
             array_unshift($targets, $copy);
         }
+        $colored = array();
         foreach ( $sources as $index => $source ) {
             $target = $targets[$index] ?? null;
-            if ( ! $source instanceof DOMElement || ! $target instanceof DOMElement || '' === trim($source->textContent ?? '')
-                || in_array(strtolower($source->tagName), array( 'svg', 'a' ), true) || isset(self::FORMAT_TAG_DEFAULTS[strtolower($source->tagName)]) || SourceDom::hasAncestorTag($source, array( 'svg' ))
-                || isset(SourceDeclarations::inline($source)['color']) || $this->styleResolver->hasStateStyleFamily($source, 'color') ) {
+            if ( ! $source instanceof DOMElement || ! $target instanceof DOMElement
+                || in_array(strtolower($source->tagName), array( 'svg', 'a' ), true) || SourceDom::hasAncestorTag($source, array( 'svg' )) ) {
                 continue;
             }
-            $color = $this->inlineVisualDeclarations($source)['color'] ?? null;
-            if ( ! is_string($color) ) {
+            $color = $this->ownedTextColor($source);
+            if ( null === $color ) {
                 continue;
             }
-            $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
-            if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
-                continue;
+            $colored[] = $target;
+            $this->colorTarget($target, $color);
+        }
+        if ( $ownElementColor && ! $includeElement ) {
+            $color = $this->ownedTextColor($element);
+            if ( null !== $color && $this->laysOutChildren($element) ) {
+                // A mark around a flex or grid container's content would be
+                // its only item. Each item owns the colour instead, so the
+                // container still lays out the source's items.
+                foreach ( iterator_to_array($copy->childNodes) as $child ) {
+                    if ( $child instanceof DOMElement ) {
+                        if ( ! in_array($child, $colored, true) && ! in_array(strtolower($child->tagName), array( 'svg', 'a' ), true)
+                            && '' !== trim($child->textContent) && ! isset(SourceDeclarations::inline($child)['color']) ) {
+                            $this->colorTarget($child, $color);
+                        }
+                    } elseif ( $child instanceof \DOMText && '' !== trim($child->data) ) {
+                        $mark = self::colorMark($copy->ownerDocument, $color);
+                        $copy->replaceChild($mark, $child);
+                        $mark->appendChild($child);
+                    }
+                }
+            } elseif ( null !== $color ) {
+                self::wrapContentInColorMark($copy, $color);
             }
-            $declarations = SourceDeclarations::inline($target);
-            $declarations['color'] = $color;
-            $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
 
         return $includeElement ? SourceDom::outerHtml($copy) : SourceDom::innerHtml($copy);
+    }
+
+    /**
+     * Carry the colour of plain format runs into a structural clone before
+     * it is detached and edited for RichText. A contextual rule or inherited
+     * custom property may no longer resolve after that point. Keep the
+     * format element itself so its layout and selector hooks are unchanged.
+     */
+    public function carryFormatRunColors(DOMElement $source, DOMElement $copy): void
+    {
+        $targets = iterator_to_array($copy->getElementsByTagName('*'));
+        foreach ( $source->getElementsByTagName('*') as $index => $element ) {
+            if ( ! isset(self::FORMAT_TAG_DEFAULTS[strtolower($element->tagName)]) || 0 !== $element->childElementCount ) {
+                continue;
+            }
+            $target = $targets[$index] ?? null;
+            if ( $target instanceof DOMElement && null !== ( $color = $this->ownedTextColor($element) ) ) {
+                $this->colorTarget($target, $color);
+            }
+        }
+    }
+
+    /**
+     * The static text colour author rules paint on an element with text, or
+     * null when none does or when it is not the element's alone to freeze
+     * inline: an inline source colour, a state or breakpoint variant, or a
+     * CSS-wide keyword.
+     */
+    private function ownedTextColor(DOMElement $source): ?string
+    {
+        if ( '' === trim($source->textContent ?? '') || isset(SourceDeclarations::inline($source)['color'])
+            || $this->styleResolver->hasStateStyleFamily($source, 'color') ) {
+            return null;
+        }
+        $color = $this->inlineVisualDeclarations($source)['color'] ?? null;
+        if ( ! is_string($color) ) {
+            return null;
+        }
+        $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
+        if ( ! is_string($color) || CssValueInspector::isImportant($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true) ) {
+            return null;
+        }
+        if ( ! str_contains($color, 'var(') ) {
+            return $color;
+        }
+        // An author custom property may be undefined where the run lands, or
+        // redefined by a breakpoint or state: own only its static value.
+        if ( $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($source, array( 'color' )) ) {
+            return null;
+        }
+        $resolved = trim($this->styleResolver->customProperties->resolve($color, $source));
+
+        return '' === $resolved || 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved) || 1 === preg_match('/[;{}<>"]/', $resolved) ? null : $resolved;
+    }
+
+    /**
+     * Gives a copied element its owned colour: a format tag, which RichText
+     * keeps by name only, through a mark around its content, and any other
+     * inline element through its style.
+     */
+    private function colorTarget(DOMElement $target, string $color): void
+    {
+        if ( isset(self::FORMAT_TAG_DEFAULTS[strtolower($target->tagName)]) ) {
+            self::wrapContentInColorMark($target, $color);
+            return;
+        }
+        $declarations = SourceDeclarations::inline($target);
+        $declarations['color'] = $color;
+        $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+    }
+
+    /** Whether the element lays its children out as flex or grid items. */
+    private function laysOutChildren(DOMElement $element): bool
+    {
+        $display = CssValueInspector::declared($this->styleResolver->resolvedPresentationDeclarations($element), 'display');
+
+        return in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+    }
+
+    private static function colorMark(DOMDocument $document, string $color): DOMElement
+    {
+        $mark = $document->createElement('mark');
+        $mark->setAttribute('style', 'color:' . $color . ';background-color:transparent');
+        $mark->setAttribute('role', 'none');
+
+        return $mark;
+    }
+
+    /**
+     * Moves an element's content into the inline colour mark paragraph
+     * RichText uses for a run's own colour: transparent, so it adds no
+     * highlight, and with no mark role for assistive technology.
+     */
+    private static function wrapContentInColorMark(DOMElement $target, string $color): void
+    {
+        $document = $target->ownerDocument;
+        if ( ! $document instanceof DOMDocument || null === $target->firstChild ) {
+            return;
+        }
+        $mark = self::colorMark($document, $color);
+        while ( null !== $target->firstChild ) {
+            $mark->appendChild($target->firstChild);
+        }
+        $target->appendChild($mark);
     }
 
     public function contentWithoutDecorativeSvg(DOMElement $element): string
@@ -493,8 +647,18 @@ final class RichTextMaterializer implements RichTextMaterialization
             return $content;
         }
 
+        $document = HtmlSerialization::parseFragment('<body>' . $content . '</body>');
+        $body = $document->getElementsByTagName('body')->item(0);
+        if ( ! $body instanceof DOMElement ) {
+            return null;
+        }
+        $targets = iterator_to_array($body->getElementsByTagName('svg'));
+        $sources = iterator_to_array($element->getElementsByTagName('svg'));
+        if ( count($targets) !== count($sources) ) {
+            return null;
+        }
         $generatedAssets = $this->session->assetMaterializationState()->checkpoint();
-        foreach ( $element->getElementsByTagName('svg') as $svg ) {
+        foreach ( $sources as $index => $svg ) {
             if ( ! $svg instanceof DOMElement ) {
                 continue;
             }
@@ -506,17 +670,20 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( null !== $imageMarkup && '' !== $image ) {
                 $image = (string) $imageMarkup($svg, $image);
             }
-            // RichText preparation may normalize SVG casing, so DOM serialization
-            // is not a stable replacement key.
-            $replaced = preg_replace('@<svg\b[^>]*>.*?</svg>@is', $image, $content, 1);
-            if ( ! is_string($replaced) || $replaced === $content ) {
+            $target = $targets[$index];
+            if ( '' === $image ) {
+                $target->parentNode?->removeChild($target);
+                continue;
+            }
+            $replacement = HtmlSerialization::parseFragment($image)->getElementsByTagName('img')->item(0);
+            if ( ! $replacement instanceof DOMElement ) {
                 $this->session->assetMaterializationState()->restore($generatedAssets);
                 return null;
             }
-            $content = $replaced;
+            $target->parentNode?->replaceChild($document->importNode($replacement, true), $target);
         }
 
-        return $content;
+        return SourceDom::innerHtml($body);
     }
 
     /**
@@ -595,18 +762,29 @@ final class RichTextMaterializer implements RichTextMaterialization
             return;
         }
 
-        $declarations = $this->inlineVisualDeclarations($sourceButton);
-        if ( ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
-            $declarations['background-color'] = 'transparent';
-        }
-        if ( ! isset($declarations['color']) ) {
-            $declarations['color'] = 'inherit';
-        }
-
         $mark = $document->createElement('mark');
-        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
-        $mark->setAttribute('role', 'button');
-        $mark->setAttribute('tabindex', '0');
+        if ( $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($sourceButton) ) {
+            // The source paints nothing here at rest (a focus-revealed control
+            // such as an `sr-only` pause button). The mark has no behavior and
+            // an inline style cannot reveal it on focus, so it stays a visually
+            // hidden carrier: its resolved box (the source's focused look)
+            // would paint and take a line, and a tab stop would be invisible.
+            // `role="none"` keeps it from reading as highlighted text, as on
+            // every other mechanical carrier.
+            $mark->setAttribute('style', SourceDom::VISUALLY_HIDDEN_STYLE);
+            $mark->setAttribute('role', 'none');
+        } else {
+            $declarations = $this->inlineVisualDeclarations($sourceButton);
+            if ( ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
+                $declarations['background-color'] = 'transparent';
+            }
+            if ( ! isset($declarations['color']) ) {
+                $declarations['color'] = 'inherit';
+            }
+            $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            $mark->setAttribute('role', 'button');
+            $mark->setAttribute('tabindex', '0');
+        }
 
         while ( null !== $targetButton->firstChild ) {
             $mark->appendChild($targetButton->firstChild);
@@ -654,8 +832,38 @@ final class RichTextMaterializer implements RichTextMaterialization
 
     public function stripDecorativeSvg(string $content): string
     {
-        $content = preg_replace('/<(?:span|i|b)\b(?=[^>]*\baria-hidden\s*=\s*(["\'])true\1)[^>]*>\s*<svg\b[\s\S]*?<\/svg>\s*<\/(?:span|i|b)>\s*/i', '', $content) ?? $content;
-        return preg_replace('/<svg\b(?=[^>]*\baria-hidden\s*=\s*(["\'])true\1)[\s\S]*?<\/svg>\s*/i', '', $content) ?? $content;
+        if ( ! preg_match('/<svg\b/i', $content) ) {
+            return $content;
+        }
+        $body = HtmlSerialization::parseFragment('<body>' . $content . '</body>')->getElementsByTagName('body')->item(0);
+        if ( ! $body instanceof DOMElement ) {
+            return $content;
+        }
+        $changed = false;
+        foreach ( iterator_to_array($body->getElementsByTagName('svg')) as $svg ) {
+            $parent = $svg->parentNode;
+            $wrapper = $parent instanceof DOMElement && in_array($parent->tagName, array('span', 'i', 'b'), true)
+                && SourceDom::isAriaHidden($parent) && 1 === SourceDom::childElementCount($parent);
+            if ( $wrapper ) {
+                foreach ( $parent->childNodes as $child ) {
+                    if ( $child !== $svg && ( XML_TEXT_NODE !== $child->nodeType || '' !== trim($child->textContent) ) ) {
+                        $wrapper = false;
+                        break;
+                    }
+                }
+            }
+            if ( ! $wrapper && ! SourceDom::isAriaHidden($svg) ) {
+                continue;
+            }
+            $node = $wrapper ? $parent : $svg;
+            $next = $node->nextSibling;
+            if ( $next instanceof \DOMText ) {
+                $next->data = ltrim($next->data);
+            }
+            $node->parentNode?->removeChild($node);
+            $changed = true;
+        }
+        return $changed ? SourceDom::innerHtml($body) : $content;
     }
 
     /**

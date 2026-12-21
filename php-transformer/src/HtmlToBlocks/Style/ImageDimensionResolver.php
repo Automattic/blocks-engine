@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -25,7 +26,7 @@ use DOMElement;
  */
 final class ImageDimensionResolver
 {
-    public function __construct(private readonly StyleResolver $styles)
+    public function __construct(private readonly StyleResolver $styles, private readonly HtmlTransformerSession $session)
     {
     }
 
@@ -45,9 +46,13 @@ final class ImageDimensionResolver
      * style carries BOTH an explicit, well-formed aspect-ratio AND
      * object-fit:cover|contain. Plain images gain nothing.
      *
+     * This is the crop the reference viewport resolves, whether or not it can
+     * become block attributes; {@see shapeConstraintAttributes()} keeps only
+     * the part that can.
+     *
      * @return array<string, string>
      */
-    public function shapeConstraintAttributes(DOMElement $image, string $width, string $height): array
+    public function shapeConstraint(DOMElement $image, string $width, string $height): array
     {
         $declarations = $this->styles->imageBox()->imageShapeDeclarations($image);
         $aspectRatio  = $this->normalizedAspectRatio(
@@ -92,6 +97,37 @@ final class ImageDimensionResolver
             'aspectRatio' => $aspectRatio,
             'scale'       => $scale,
         );
+    }
+
+    /**
+     * The part of {@see shapeConstraint()} that core/image may save as
+     * attributes.
+     *
+     * core/image saves aspectRatio and scale as inline styles on the <img>,
+     * and an inline style outranks every projected author rule. When a source
+     * condition (`@media (max-width:767px){.pano img{aspect-ratio:1.45}}`)
+     * also sets the property, the source's conditioned value beats its resting
+     * value; the saved inline style would beat both. Such a property stays in
+     * the projected stylesheet, which keeps its conditions and cascade order,
+     * exactly as conditioned width and height do in
+     * {@see imageDisplayDimension()}. A source inline value outranks the
+     * conditions in the source too, so it is still lowered.
+     *
+     * @param array<string, string> $shape The result of {@see shapeConstraint()}.
+     * @return array<string, string>
+     */
+    public function shapeConstraintAttributes(DOMElement $image, array $shape): array
+    {
+        $declarations = $this->styles->imageBox()->imageShapeDeclarations($image);
+        foreach (array( 'aspectRatio' => 'aspect-ratio', 'scale' => 'object-fit' ) as $attribute => $property) {
+            if (isset($shape[$attribute])
+                && ($declarations[$property]['inline'] ?? false) !== true
+                && $this->styles->imageBox()->imageAxisVariesByViewport($image, $property)) {
+                unset($shape[$attribute]);
+            }
+        }
+
+        return $shape;
     }
 
     /** @param array<string, array<string, mixed>> $declarations */
@@ -551,7 +587,12 @@ final class ImageDimensionResolver
      *
      * A viewport-invariant dimension ({@see imageDisplayDimension()}) answers
      * this directly. Otherwise the width is read from the author cascade at
-     * the desktop and mobile reference viewports. A captured responsive
+     * the desktop and mobile reference viewports. A definite, non-percentage
+     * height with an `auto` width also sets it there: the used width is that
+     * height times the image's aspect ratio, whichever candidate is chosen,
+     * not the intrinsic width a `w` descriptor derives from `sizes`. A
+     * percentage height can resolve to `auto` against its container, so it
+     * does not count. A captured responsive
      * document variant is displayed only inside its own viewport branch, so a
      * reference viewport where that document is `display:none` places no
      * demand on the image: a width declared in that branch's
@@ -573,7 +614,13 @@ final class ImageDimensionResolver
                 continue;
             }
             $displayed = true;
-            if ( '' === $this->imageDimensionValue(CssValueInspector::withoutImportant($this->styles->authorViewport->$atViewport($image, array( 'width' ))['width'] ?? '')) ) {
+            $declarations = $this->styles->authorViewport->$atViewport($image, array( 'width', 'height' ));
+            $width = CssValueInspector::withoutImportant($declarations['width'] ?? '');
+            if ( '' !== $this->imageDimensionValue($width) ) {
+                continue;
+            }
+            $height = $this->imageDimensionValue(CssValueInspector::withoutImportant($declarations['height'] ?? ''));
+            if ( '' === $height || str_ends_with($height, '%') || ! in_array(CssValueInspector::comparable($width), array( '', 'auto' ), true) ) {
                 return false;
             }
         }
@@ -681,16 +728,39 @@ final class ImageDimensionResolver
             && 1 === preg_match('/^(?:\d+|\d*\.\d+)v(?:w|h)$/i', $second);
     }
 
+    /**
+     * Rewrite an inline image size that stands for "fill the parent" as the
+     * `100%` it is, before any reader resolves the image's dimensions:
+     *
+     * - a viewport-unit pair (see {@see imageViewportPairFillsParent()});
+     * - a pixel axis a page script measured from the parent. The capture
+     *   froze the value the script wrote at the capture viewport, but box-tree
+     *   evidence shows the image's border box is its parent's content box at
+     *   every captured viewport and not that pixel size at some of them. A
+     *   pixel axis the evidence never contradicts stays as authored.
+     */
     public function fillParentImageViewportPair(DOMElement $image): void
     {
         $declarations = SourceDeclarations::inline($image);
         $width = trim(CssValueInspector::withoutImportant((string) ($declarations['width'] ?? '')));
         $height = trim(CssValueInspector::withoutImportant((string) ($declarations['height'] ?? '')));
-        if ( ! $this->imageViewportPairFillsParent($width, $height) ) {
+        if ( $this->imageViewportPairFillsParent($width, $height) ) {
+            $fills = array( 'width', 'height' );
+        } else {
+            $pixels = array();
+            foreach ( array( 'width' => $width, 'height' => $height ) as $axis => $value ) {
+                if ( 1 === preg_match('/^(?:\d+|\d*\.\d+)px$/i', $value) ) {
+                    $pixels[$axis] = (float) $value;
+                }
+            }
+            $fills = array() === $pixels ? array() : $this->session->boxTreeWrapperEvidence()->parentFilledAxesUnlike($image, $pixels);
+        }
+        if ( array() === $fills ) {
             return;
         }
-        $declarations['width'] = '100%';
-        $declarations['height'] = '100%';
+        foreach ( $fills as $axis ) {
+            $declarations[$axis] = '100%';
+        }
         $style = array();
         foreach ( $declarations as $property => $value ) {
             $style[] = $property . ':' . $value;

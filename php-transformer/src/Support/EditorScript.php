@@ -8,6 +8,8 @@ final class EditorScript
 {
     private const SHARED_HELPERS = array(
         '/* __ESCAPE_ATTRIBUTE__ */' => 'shared/escape-attribute.js',
+        '/* __SAFE_URL__ */' => 'shared/safe-url.js',
+        '/* __PASSIVE_ICON__ */' => 'shared/passive-icon.js',
         '/* __STYLE_OBJECT__ */' => 'shared/style-object.js',
     );
 
@@ -39,6 +41,9 @@ final class EditorScript
         $replacements = array("'__BLOCK_NAME__'" => $jsonBlockName ? json_encode($blockName, JSON_THROW_ON_ERROR) : "'" . $blockName . "'");
         if ( str_contains($script, '__BLOCK_ATTRIBUTES__') ) {
             $replacements['__BLOCK_ATTRIBUTES__'] = json_encode($attributes, JSON_THROW_ON_ERROR | $attributeJsonFlags);
+        }
+        if ( str_contains($script, '__PASSIVE_ICON_POLICY__') ) {
+            $replacements['__PASSIVE_ICON_POLICY__'] = PassiveIcon::editorPolicy();
         }
         $replacements += $placeholders;
 

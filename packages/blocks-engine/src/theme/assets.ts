@@ -1,5 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { sourceStylesheet } from './asset-paths.js';
 import { collectStaticAssets, type StaticImgRef } from './assets-static.js';
 import { parseFontFaces, type ParsedFontFace } from './font-faces.js';
 import { selfHostFonts } from './fonts-network.js';
@@ -106,7 +107,7 @@ function collectLinkedStylesheetCss(ctx: StageCtx): string[] {
       const rel = (attrs.get('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
       if (!rel.includes('stylesheet')) continue;
 
-      const cssPath = resolveLocalStylesheet(root, page, attrs.get('href'));
+      const cssPath = sourceStylesheet(root, attrs.get('href'), dirname(page.relPath));
       if (!cssPath || cssByPath.has(cssPath)) continue;
 
       try {
@@ -120,22 +121,6 @@ function collectLinkedStylesheetCss(ctx: StageCtx): string[] {
   return Array.from(cssByPath.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([, css]) => css);
-}
-
-function resolveLocalStylesheet(
-  root: string,
-  page: SitePage,
-  href: string | undefined
-): string | null {
-  const cleanHref = cleanLocalRef(href);
-  if (!cleanHref) return null;
-
-  const path = cleanHref.startsWith('/')
-    ? resolve(root, `.${cleanHref}`)
-    : resolve(root, dirname(page.relPath), cleanHref);
-
-  if (!isInside(root, path) || !isFile(path)) return null;
-  return path;
 }
 
 function googleFontCssImports(css: string): string[] {
@@ -183,41 +168,6 @@ function decodeHtmlRef(ref: string | undefined): string {
     .replace(/&amp;/gi, '&')
     .replace(/&#38;/g, '&')
     .replace(/&#x26;/gi, '&');
-}
-
-function cleanLocalRef(ref: string | undefined): string | null {
-  const trimmed = ref?.trim();
-  if (!trimmed || trimmed.startsWith('#')) return null;
-  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(trimmed)) return null;
-
-  const withoutHash = trimmed.split('#', 1)[0] ?? '';
-  const withoutQuery = withoutHash.split('?', 1)[0] ?? '';
-  if (!withoutQuery) return null;
-
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(withoutQuery);
-  } catch {
-    return null;
-  }
-
-  const clean = decoded.trim();
-  if (!clean || clean.startsWith('#') || clean.includes('\0')) return null;
-  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(clean)) return null;
-  return clean;
-}
-
-function isInside(root: string, file: string): boolean {
-  const rel = relative(root, file);
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/'));
-}
-
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
 }
 
 function isRemoteFontFace(face: ParsedFontFace): boolean {

@@ -33,6 +33,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 
@@ -144,6 +145,29 @@ $assert(
 );
 
 // ---------------------------------------------------------------------
+// 4b. Unlayered fluid `font` shorthand: a fluid size keeps the shorthand
+//     whole at parse time (pendingFont), but it still declares the size
+//     and owns it over a layered `h2{font-size:inherit}` preflight. That
+//     preflight must not be baked inline over the author rule (#7868).
+// ---------------------------------------------------------------------
+foreach ( array(
+    'font:500 clamp(42px,4vw,58px)/1.05 Cormorant Garamond,serif',
+    'font:min(4vw,58px) serif',
+    'font:var(--h) serif;--h:40px',
+    'font-size:2rem;font:500 clamp(42px,4vw,58px)/1.05 serif',
+) as $fluidDeclaration ) {
+    $fluidHtml = '<style>@layer base{h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}}'
+        . '.reviews-heading h2{' . $fluidDeclaration . '}</style>'
+        . '<div class="reviews-heading"><h2>Section</h2></div>';
+    $fluid = $findFirst(( new HtmlTransformer() )->transform($fluidHtml, array())->toArray()['blocks'] ?? array(), 'core/heading');
+    $assert(
+        null !== $fluid && '' === $fontSizeOf($fluid),
+        'an unlayered fluid font shorthand keeps ownership over a layered font-size:inherit preflight: ' . $fluidDeclaration,
+        'got: ' . ('' === $fontSizeOf($fluid ?? array()) ? '(missing)' : $fontSizeOf($fluid ?? array()))
+    );
+}
+
+// ---------------------------------------------------------------------
 // 5. Inline priority: an authored inline font-size keeps its normal
 //    cascade priority; the conditional winner must not replace it.
 // ---------------------------------------------------------------------
@@ -179,6 +203,24 @@ $assert(
     'a responsive paragraph carries the conditional font-size winner the same way',
     'class: ' . (string) ($paragraph['attrs']['className'] ?? '')
 );
+
+// ---------------------------------------------------------------------
+// 8. A `font` shorthand whose size is fluid or a var() (kept whole at
+//    parse time) still sets font-size, so it beats a lower-specificity
+//    `font-size:inherit` preflight as the responsive desktop base
+//    (Automattic/blocks-engine#7861).
+// ---------------------------------------------------------------------
+$fluid = ( new ArtifactCompiler() )->compile(array(
+    'entrypoint' => 'index.html',
+    'files'      => array( 'index.html' => (string) file_get_contents(dirname(__DIR__) . '/fixtures/font-shorthand-fluid-heading-size.html') ),
+))->toArray();
+$fluidCss = implode("\n", array_column($fluid['assets'], 'content'));
+preg_match_all('/<h[12]\b[^>]*>/', (string) $fluid['serialized_blocks'], $fluidHeadings);
+foreach ( array( 'clamp(54px,5.2vw,78px)', 'min(4vw,58px)', '31px' ) as $index => $expected ) {
+    preg_match('/blocks-engine-responsive-typography-[a-f0-9]+/', $fluidHeadings[0][ $index ] ?? '', $class);
+    $base = '' === ($class[0] ?? '') || ! preg_match('/(?:^|[}\s]):root \.' . $class[0] . '\{font-size:([^}]*)\}/', $fluidCss, $rule) ? '(none)' : $rule[1];
+    $assert($expected === $base, 'a fluid font shorthand is the responsive base over a font-size:inherit preflight', 'expected ' . $expected . ', got ' . $base);
+}
 
 if ( 0 < $failures ) {
     fwrite(STDERR, "Heading responsive font-size contract failed ({$failures} failing, {$passes} passing)\n");

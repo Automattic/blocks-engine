@@ -29,7 +29,7 @@ final class SourceProvenance
     public function entry(string $blockName, DOMElement $element): array
     {
         $sourceHtml = SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers());
-        return array_merge(array(
+        return ReportBounds::record(array_merge(array(
             'block_name'        => $blockName,
             'tag'               => strtolower($element->tagName),
             'selector'          => SourceDom::elementSelector($element),
@@ -39,7 +39,7 @@ final class SourceProvenance
             'source_bytes'      => strlen($sourceHtml),
             'source_path'       => $this->session->transformationProvenanceState()->fallback()['source'] ?? '',
             'context'           => $this->sourceElementDescription->sourceContext($element),
-        ), $this->sourceConversionMetadata($blockName, $element), $this->navigationSourceOwnership($blockName, $element));
+        ), $this->sourceConversionMetadata($blockName, $element), $this->navigationSourceOwnership($blockName, $element)));
     }
 
     /** @return array<string, array<string, array<string, string>>> */

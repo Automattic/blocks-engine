@@ -1,0 +1,48 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
+
+// Each page's container carries a page-unique id (and classes derived from
+// it) and wraps the site header and footer, as a Wix page does. The inner
+// pages share one layout, so they share one template instead of one
+// template per page, and each page keeps the container rules it matched.
+// One inner page's frame also matches an attribute selector its own
+// stylesheet names; the shared frame carries that hook, gated off the rest.
+$fail = static function (string $message): never { fwrite(STDERR, "FAIL: {$message}\n"); exit(1); };
+$nav = '<a href="index.html">Home</a> <a href="about.html">About</a> <a href="a.html">A</a> <a href="b.html">B</a>';
+$page = static fn(string $title, string $id, string $rows, string $motion = ''): string => '<!doctype html><html><head><title>' . $title . '</title><style>#' . $id . '{display:grid;background:#fafafa}.' . $id . ' .' . $id . '-container{display:grid;grid-template-rows:' . $rows . '}' . ('' === $motion ? '' : '[data-motion="' . $motion . '"]{outline:3px solid #c03}') . '</style></head><body><div id="root"><div id="' . $id . '" class="page ' . $id . '"' . ('' === $motion ? '' : ' data-motion="' . $motion . '"') . '><div class="' . $id . '-container"><header class="site">' . $nav . '</header><main><h1>' . $title . '</h1><p>' . $title . ' text.</p></main><footer class="site"><p>© Co</p></footer></div></div></div></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $page('Home', 'home1', 'auto auto auto auto'),
+    'about.html' => $page('About', 'abt12', 'auto 40px auto', 'reveal'),
+    'a.html' => $page('Alpha', 'pga11', 'auto 10px auto'),
+    'b.html' => $page('Beta', 'pgb22', 'auto 20px auto'),
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$custom = array_diff(array_keys($templates), WordPressSitePlan::NATIVE_TEMPLATE_SLUGS);
+if (array() !== $custom) $fail('inner pages that differ only by their container id render through the generic page template, got ' . implode(', ', $custom));
+foreach ($plan['pages'] as $page) if (isset($page['metadata']['post_meta']['_wp_page_template'])) $fail($page['slug'] . ' should not select a route template');
+preg_match('/"anchor":"(abt12|pga11|pgb22)"/', $templates['page'] ?? '', $shared) || $fail('the page template keeps one inner page container id');
+$shared = $shared[1];
+if (str_contains($templates['front-page'] ?? '', $shared) || !str_contains($templates['front-page'] ?? '', '"anchor":"home1"')) $fail('the entry route keeps its own frame');
+
+$roots = array_column(array_map(static fn(array $page): array => array('slug' => $page['slug'], 'class' => (string) ($page['document_metadata']['root_attributes']['class'] ?? '')), $plan['pages']), 'class', 'slug');
+$route = static fn(string $slug): string => preg_match('/be-r-[0-9a-f]+/', $roots[$slug] ?? '', $match) ? $match[0] : $fail($slug . ' carries a route class');
+$css = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
+foreach (array('abt12', 'pga11', 'pgb22') as $id) if ($id !== $shared && str_contains($css, $id)) $fail('no stylesheet still names the replaced container id ' . $id);
+$inner = array('about' => 'auto 40px auto', 'a' => 'auto 10px auto', 'b' => 'auto 20px auto');
+foreach ($inner as $slug => $rows) {
+    preg_match('/\\.' . $shared . '(:where\\(:root:(is|not)\\(([^)]*)\\) \\*\\)) \\.' . $shared . '-container\\1\\{display:grid;grid-template-rows:' . preg_quote($rows, '/') . '\\}/', $css, $rule) || $fail($slug . ' keeps its own container rows under one route gate');
+    $classes = explode(',', str_replace('.', '', $rule[3]));
+    $others = array_map($route, array_keys(array_diff_key($inner, array($slug => true))));
+    // A renamed route matches its own gate; the template's own route matches wherever no other member's route class is.
+    if ('is' === $rule[2] ? array($route($slug)) !== $classes : array() !== array_diff($others, $classes) || in_array($route($slug), $classes, true)) $fail($slug . ' rows are gated to its route alone');
+}
+preg_match('/([^{}]*)\\{outline:3px solid #c03\\}/', $css, $motion) || $fail('the about frame keeps its attribute rule');
+preg_match_all('/be-r-[0-9a-f]+/', $motion[1], $gated);
+if (array() !== array_diff(array($route('a'), $route('b')), $gated[0]) || in_array($route('about'), $gated[0], true) || !str_contains($motion[1], ':not(')) $fail('the about-only attribute rule is gated off the other inner routes, got ' . $motion[1]);
+echo "ok\n";

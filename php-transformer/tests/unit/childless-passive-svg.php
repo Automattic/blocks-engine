@@ -48,7 +48,7 @@ foreach ($fixtures as $label => $content) {
 foreach (array(
     '<svg viewBox="0 0 696 812"><script>alert(1)</script></svg>' => 'html_unsafe_inline_svg',
     '<svg viewBox="0 0 696 812" onload="alert(1)">stray text</svg>' => 'html_unsafe_inline_svg',
-    '<svg viewBox="0 0 696 812"><foreignObject>stray text</foreignObject></svg>' => 'html_inline_svg_fallback',
+    '<svg viewBox="0 0 696 812"><foreignObject>stray text</foreignObject></svg>' => 'html_unsafe_inline_svg',
     '<svg viewBox="0 0 696 812"><image href="https://example.test/house.png" width="696" height="812"></image></svg>' => null,
 ) as $svg => $diagnostic) {
     $document = new DOMDocument();

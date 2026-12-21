@@ -1,3 +1,5 @@
+import { cssBraceRuns } from './flat-css-rules.js';
+
 /**
  * Match-based "rich source CSS" signal.
  *
@@ -46,8 +48,8 @@ function dedupeTrimmed(values: readonly string[]): string[] {
 function selectorPreludes(css: string): string {
   const noComments = css.replace(COMMENT_RE, '');
   const preludes: string[] = [];
-  for (const match of noComments.matchAll(/([^{}]*)\{/g)) {
-    preludes.push(match[1]);
+  for (const { start, end } of cssBraceRuns(noComments)) {
+    if (noComments[end] === '{') preludes.push(noComments.slice(start, end));
   }
   return preludes.join('\n');
 }

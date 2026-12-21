@@ -103,6 +103,13 @@ $spriteDom = new DOMDocument();
 $spriteLinks = array();
 foreach ($spriteDom->getElementsByTagName('a') as $anchor) $spriteLinks[$anchor->getAttribute('aria-label')] = $anchor->getElementsByTagName('symbol')->item(0)?->getAttribute('id');
 $assert(array('LinkedIn' => 'linkedin-icon', 'Facebook' => 'facebook-icon') === $spriteLinks, 'Each sprite icon link carries the symbol its <use> draws.');
+$animatedArtwork = (new HtmlTransformer())->transform('<div class="social"><a href="https://facebook.com/example" aria-label="Custom Facebook"><svg viewBox="0 0 24 24"><use href="#icon"><set attributeName="href" to="#other"/><animate attributeName="href" values="#icon;https://example.test/icon.svg#mark"/></use></svg></a></div><svg style="display:none"><symbol id="icon"><path d="M0 0h12v12z"><set attributeName="href" to="#other"/></path><text aria-label="$0 $1 ${1} \1">$0 $1 ${1} \1</text></symbol></svg>')->toArray()['serialized_blocks'];
+$assert(str_contains($animatedArtwork, '<symbol id="icon"') && str_contains($animatedArtwork, 'M0 0h12v12z'), 'Social artwork retains its copied symbol and geometry.');
+$assert(!preg_match('/<(?:set|animate)\b/i', $animatedArtwork), 'Neither social artwork nor copied definitions retain href animation.');
+$artworkDom = new DOMDocument();
+$artworkDom->loadHTML($animatedArtwork, LIBXML_NOERROR | LIBXML_NOWARNING);
+$text = $artworkDom->getElementsByTagName('symbol')->item(0)?->getElementsByTagName('text')->item(0);
+$assert('$0 $1 ${1} \1' === $text?->textContent && $text->textContent === $text->getAttribute('aria-label'), 'Copied SVG text and attributes preserve literal replacement sequences.');
 $dropdown = (new HtmlTransformer())->transform(require dirname(__DIR__) . '/fixtures/scoped-mixed-dropdown.php')->toArray();
 $assert(!str_contains($dropdown['serialized_blocks'], 'wp:html'), 'Both scoped dropdown copies contain only native blocks.');
 if (in_array('--json', $argv, true)) {

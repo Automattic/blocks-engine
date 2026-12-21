@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Closure;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -69,6 +71,12 @@ final class AuthorSelectorProjectionState
     /** @var array<string, true> Source paths whose stylesheet background a core/cover consumed. */
     private array $consumedCoverBackgroundPaths = array();
 
+    /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
+    private array $containerOwnedLinkColors = array();
+
+    /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
+    private array $compiledSelectorSources = array();
+
     /** @var array<string, true> */
     private array $buttonLabelPaths = array();
 
@@ -90,6 +98,9 @@ final class AuthorSelectorProjectionState
 
     /** @var array<string, string> */
     private array $attributeMarkers = array();
+
+    /** @var array<string, true> Paths an attribute-ancestry rule binds by their own id. */
+    private array $idBoundPaths = array();
 
     /** @var array<string, array<string, string>> */
     private array $stableAttributeMarkers = array();
@@ -189,6 +200,19 @@ final class AuthorSelectorProjectionState
      */
     private array $navigationSourcePaths = array();
 
+    /** @var array<string, true> */
+    private array $inlineFlowNavigationLists = array();
+
+    public function markInlineFlowNavigationList(string $path): void
+    {
+        $this->inlineFlowNavigationLists[$path] = true;
+    }
+
+    public function isInlineFlowNavigationList(string $path): bool
+    {
+        return isset($this->inlineFlowNavigationLists[$path]);
+    }
+
     /** @var array<string, true> Source menus whose navigation absorbed an equivalent device copy. */
     private array $mergedDeviceNavigationPaths = array();
 
@@ -271,6 +295,22 @@ final class AuthorSelectorProjectionState
         }
     }
 
+    /** @var array<string, array{element:DOMElement, host:string, part:string}> Native parts that replace direct children of a lowered host. */
+    private array $innerHostChildren = array();
+
+    public function installInnerHostChild(DOMElement $element, string $host, string $part): void
+    {
+        $path = $element->getNodePath() ?? '';
+        $this->installInnerSubject($path, $host . ' ' . $part);
+        $this->innerHostChildren[$path] = array( 'element' => $element, 'host' => $host, 'part' => $part );
+    }
+
+    /** @return array<string, array{element:DOMElement, host:string, part:string}> */
+    public function innerHostChildren(): array
+    {
+        return $this->innerHostChildren;
+    }
+
     /** @return array{selector:string, pseudo_element:string, author_precedence:bool, universal_reached:bool}|null */
     public function innerSubject(string $path): ?array
     {
@@ -285,6 +325,26 @@ final class AuthorSelectorProjectionState
     public function navigationSubject(string $path): string
     {
         return $this->navigationSubjects[$path] ?? '';
+    }
+
+    /** @var array<string, string> Source item list path => its rendered top-level item container, '' when two navigations claim it. */
+    private array $navigationItemContainers = array();
+
+    /**
+     * Record the rendered container (`.wp-block-navigation.<instance>
+     * .wp-block-navigation__container`) whose child items are the items of a
+     * source list. A list whose items reach more than one navigation has no
+     * single container.
+     */
+    public function installNavigationItemContainer(string $listPath, string $selector): void
+    {
+        $existing = $this->navigationItemContainers[$listPath] ?? null;
+        $this->navigationItemContainers[$listPath] = null === $existing || $existing === $selector ? $selector : '';
+    }
+
+    public function navigationItemContainer(string $listPath): string
+    {
+        return $this->navigationItemContainers[$listPath] ?? '';
     }
 
     /** @var array<string,true> Source classes that mark the served route's navigation item. */
@@ -382,13 +442,40 @@ final class AuthorSelectorProjectionState
         return preg_replace_callback('/\[\s*(data-[a-z0-9_-]+)[^\]]*\]/i', fn(array $match): string => isset($this->currentNavigationAttributes[strtolower($match[1])]) && $this->selectsCurrentNavigationState($match[0]) ? '' : $match[0], $selector) ?? $selector;
     }
 
+    /** CSS attribute selector semantics for one recorded attribute value. */
+    private static function attributePredicateMatches(string $operator, string $expected, ?string $value, bool $insensitive): bool
+    {
+        if (null === $value) return false;
+        if ('' === $operator) return true;
+        if ($insensitive) {
+            $expected = strtolower($expected);
+            $value = strtolower($value);
+        }
+        return match ($operator) {
+            '=' => $value === $expected,
+            '~=' => '' !== $expected && in_array($expected, preg_split('/[ \t\n\f\r]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true),
+            '|=' => $value === $expected || str_starts_with($value, $expected . '-'),
+            '^=' => '' !== $expected && str_starts_with($value, $expected),
+            '$=' => '' !== $expected && str_ends_with($value, $expected),
+            '*=' => '' !== $expected && str_contains($value, $expected),
+            default => false,
+        };
+    }
+
     /** Whether a selector addresses the served route's current-item state. */
     public function selectsCurrentNavigationState(string $selector, ?DOMElement $element = null): bool
     {
         foreach ($this->currentNavigationAttributes as $name => $state) {
-            preg_match_all('/\[\s*' . preg_quote($name, '/') . '\s*(?:=\s*["\']?([^"\'\]\\s]+)["\']?\s*)?\]/i', $selector, $attributes, PREG_SET_ORDER);
+            preg_match_all('/\[\s*' . preg_quote($name, '/') . '\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s"\']+))\s*([iIsS])?\s*)?\]/', $selector, $attributes, PREG_SET_ORDER);
             foreach ($attributes as $attribute) {
-                if (isset($attribute[1]) ? $attribute[1] === $state['current'] : null === $state['rest']) return true;
+                // A predicate names current state only when the current value
+                // matches it and the resting value does not: `[data-state~=selected]`
+                // against `menu selected link` / `menu false link`.
+                $operator = $attribute[1] ?? '';
+                $expected = ($attribute[2] ?? '') . ($attribute[3] ?? '') . ($attribute[4] ?? '');
+                $insensitive = 'i' === strtolower($attribute[5] ?? '');
+                if (self::attributePredicateMatches($operator, $expected, $state['current'], $insensitive)
+                    && !self::attributePredicateMatches($operator, $expected, $state['rest'], $insensitive)) return true;
             }
         }
         if (1 === preg_match('/\[\s*(?:aria-current\b|data-status\s*=\s*["\']?active\b)/i', $selector)) return true;
@@ -410,12 +497,26 @@ final class AuthorSelectorProjectionState
 
     /**
      * A navigation subject while its item is the served route. Shared menus
-     * render every item on every route; WordPress marks the current one with
-     * aria-current, so a source current-state rule follows that hook rather
-     * than the item the source snapshot happened to select.
+     * render every item on every route; a source current-state rule follows
+     * WordPress's current-item markers rather than the item the source
+     * snapshot happened to select.
      */
     public static function currentNavigationSubject(string $subject): string
     {
+        // A shared subject can be a group of structural paths. Rewrite each
+        // path before rejoining it; a guard on the last item in the string
+        // would leave every earlier alternative unconditional.
+        if (str_starts_with($subject, ':is(')) {
+            $close = CssSyntaxScanner::matchingClose($subject, 3);
+            if (null !== $close) {
+                $arms = CssStylesheetTransformer::splitSelectorList(substr($subject, 4, $close - 4));
+                if (null !== $arms && array() !== $arms) {
+                    $suffix = substr($subject, $close + 1);
+                    $current = array_values(array_unique(array_map(static fn(string $arm): string => self::currentNavigationSubject(trim($arm) . $suffix), $arms)));
+                    return 1 === count($current) ? $current[0] : ':is(' . implode(',', $current) . ')';
+                }
+            }
+        }
         // The captured item's marker is not a runtime constraint: another
         // item must receive this paint when Core renders another route.
         // Source boxes restored around the anchor are not necessarily direct
@@ -436,7 +537,7 @@ final class AuthorSelectorProjectionState
         // Every route's served item reaches here with its own position; the
         // runtime current link already names the item, so no position stays.
         $subject = (string) preg_replace('/(\.wp-block-navigation-item)(?![\w-]):nth-child\(\d+\)/', '$1', $subject);
-        return (string) preg_replace('/\.wp-block-navigation-item(?![\w-])(?!.*\.wp-block-navigation-item(?![\w-]))/', '.wp-block-navigation-item:has(>.wp-block-navigation-item__content[aria-current="page"],>:not(.wp-block-navigation__submenu-container) .wp-block-navigation-item__content[aria-current="page"])', $subject, 1);
+        return (string) preg_replace('/\.wp-block-navigation-item(?![\w-])(?!.*\.wp-block-navigation-item(?![\w-]))/', '.wp-block-navigation-item:is(.current-menu-item,:has(>.wp-block-navigation-item__content[aria-current="page"],>:not(.wp-block-navigation__submenu-container) .wp-block-navigation-item__content[aria-current="page"]))', $subject, 1);
     }
 
     /**
@@ -497,6 +598,36 @@ final class AuthorSelectorProjectionState
     public function consumedCoverBackground(string $path): bool
     {
         return isset($this->consumedCoverBackgroundPaths[$path]);
+    }
+
+    /** A container block's link colour control owns the declared colour of the link at `$path`. */
+    public function recordContainerOwnedLinkColor(string $path, string $value): void
+    {
+        if ( '' !== $path ) {
+            $this->containerOwnedLinkColors[$path] = $value;
+        }
+    }
+
+    /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
+    public function installCompiledSelectorSources(array $sources): void
+    {
+        $this->compiledSelectorSources = $sources;
+    }
+
+    /**
+     * The source selector behind a selector arm {@see RuleMatchSelectorCompilation}
+     * wrote as an engine class, so its structure (`.article-body a`) can be
+     * read; any other selector as is.
+     */
+    public function sourceSelector(string $selector): string
+    {
+        return $this->compiledSelectorSources[$selector] ?? $selector;
+    }
+
+    /** The declared colour a container block owns for the link at `$path`; '' when none. */
+    public function containerOwnedLinkColor(string $path): string
+    {
+        return $this->containerOwnedLinkColors[$path] ?? '';
     }
 
     public function markSocialAnchor(DOMElement $anchor): string
@@ -897,8 +1028,11 @@ final class AuthorSelectorProjectionState
         return $this->imageLinkMarkers;
     }
 
-    /** Remember which figure a source image became, and what identity the figure carries. */
-    public function recordImageFigure(string $path, string $className, string $anchor, bool $linked, string $leafMarker = ''): void
+    /**
+     * Remember which figure a source image became, what identity the figure
+     * carries, and the classes its saved inner link keeps from the source link.
+     */
+    public function recordImageFigure(string $path, string $className, string $anchor, bool $linked, string $leafMarker = '', string $linkClassName = ''): void
     {
         if ( '' === $path ) {
             return;
@@ -908,10 +1042,11 @@ final class AuthorSelectorProjectionState
             'anchor' => $anchor,
             'linked' => $linked,
             'leafMarker' => $leafMarker,
+            'linkClasses' => array_values(array_filter(SourceDom::tokens($linkClassName), static fn (string $class): bool => '' !== $class)),
         );
     }
 
-    /** @return array{classes: list<string>, anchor: string, linked: bool, leafMarker: string}|null */
+    /** @return array{classes: list<string>, anchor: string, linked: bool, leafMarker: string, linkClasses: list<string>}|null */
     public function imageFigure(string $path): ?array
     {
         return $this->imageFigures[$path] ?? null;
@@ -965,6 +1100,13 @@ final class AuthorSelectorProjectionState
     public function semanticMarker(string $path): string
     {
         return $this->semanticMarkers[$path] ?? '';
+    }
+
+    /** The source element a semantic marker was allocated for, if still addressable. */
+    public function semanticSourceElement(string $marker): ?DOMElement
+    {
+        $path = array_search($marker, $this->semanticMarkers, true);
+        return false === $path ? null : $this->authorStyles?->sourceElementAtPath((string) $path);
     }
 
     public function ensureRichTextMarker(string $path): string
@@ -1179,6 +1321,31 @@ final class AuthorSelectorProjectionState
         return $markers;
     }
 
+    /**
+     * Whether every semantic marker a path carries comes from a selector
+     * whose only data predicate on an ancestor is the device-document gate.
+     * That gate is engine evidence the output document still carries, so
+     * such a marker records no author state. A RichText marker reaches the
+     * subject just as well under the live gate.
+     */
+    public function marksOnlyThroughDeviceGate(string $path): bool
+    {
+        if ( '' === $path || '' !== $this->semanticMarker($path) || isset($this->attributeMarkers[$path])
+            || array() !== $this->attributeStateMarkers($path) || '' !== $this->rootChildMarker($path)
+            || array() === ($this->stableAttributeMarkers[$path] ?? array()) ) {
+            return false;
+        }
+        $deviceGate = '/\[\s*(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . ')\s*=\s*(?:"[^"\r\n]*"|\'[^\'\r\n]*\')\s*\]/i';
+        foreach ( array_keys($this->stableAttributeMarkers[$path]) as $identity ) {
+            if ( true !== ($this->ancestorContextAttributeIdentities[$path][$identity] ?? false)
+                || ! preg_match($deviceGate, (string) $identity)
+                || preg_match('/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i', (string) preg_replace($deviceGate, '', (string) $identity)) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public function attributeMarker(string $path, ?string $stableIdentity = null): string
     {
         if ( null !== $stableIdentity ) {
@@ -1216,6 +1383,24 @@ final class AuthorSelectorProjectionState
         }
 
         return false;
+    }
+
+    /**
+     * Records a subject that an attribute-ancestry rule binds by its own id
+     * (`:where(#id)`) instead of by a marker class. The editor canvas renders
+     * a block's id as `block-<clientId>`, so such a subject needs its editor
+     * anchor class there whatever its tag.
+     */
+    public function bindByOwnId(string $path): void
+    {
+        if ( '' !== $path ) {
+            $this->idBoundPaths[$path] = true;
+        }
+    }
+
+    public function isBoundByOwnId(string $path): bool
+    {
+        return isset($this->idBoundPaths[$path]);
     }
 
     /** Records an author selector whose data predicates stay live in the output. */

@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Caption with an icon</title>
+<style>
+body{margin:0;font-family:sans-serif;color:#172619}
+.icon{width:1.25rem;height:1.25rem;flex:none;display:inline-block;stroke:currentColor;fill:none;stroke-width:2}
+.photo{position:relative;margin:0}
+.photo img{display:block;width:100%;height:500px;object-fit:cover}
+.photo figcaption{position:absolute;inset:auto auto 1rem 1rem;display:flex;align-items:center;gap:.65rem;padding:.55rem .8rem;background:#fff;color:#172619;font-size:.8rem;font-weight:800;line-height:1.4}
+.photo figcaption .icon{color:#2f7a3d}
+.photo figcaption small{display:block;color:#48564a;font-size:.73rem}
+</style></head><body><main>
+<figure class="photo"><img src="https://picsum.photos/id/10/800/500" alt="A house" width="800" height="500">
+<figcaption><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 10-8 10s-8-5-8-10a8 8 0 1 1 16 0Z"></path><circle cx="12" cy="10" r="2.6"></circle></svg><span>Place name<small>Town · Region</small></span></figcaption>
+</figure>
+</main></body></html>

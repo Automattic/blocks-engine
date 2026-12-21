@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CarouselLoopCopies;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
@@ -41,6 +42,8 @@ final class AuthoredCarouselBlockGenerator
     public const LOCAL_NAME = 'authored-carousel';
     /** Marks a rebuilt control whose artwork is author-painted generated content. */
     private const SOURCE_PAINTED_CONTROL_CLASS = 'blocks-engine-authored-carousel__control--source-painted';
+    /** Marks a track carousel whose source slides float, so the engine owns the track row. */
+    private const FLOATED_SLIDES_CLASS = 'blocks-engine-authored-carousel--floated-slides';
     /**
      * Below a recorded breakpoint the rail is hidden and the stage spans the
      * carousel. The root attribute scopes each rule to opted-in instances.
@@ -181,6 +184,12 @@ const slidesOf = ( ref ) => {
 
 const rootOf = ( ref ) => ref.closest( '.blocks-engine-authored-carousel' ) || ref.closest( '[data-wp-interactive="blocks-engine/carousel"]' );
 
+// A slideshow showing several frames per view hides its inactive frames with
+// display:none, which slidesOf skips. Its frames are read once, before that
+// rule applies, so paging never loses the frames it has just hidden.
+const slideshowFrames = new WeakMap();
+const framesOf = ( root ) => slideshowFrames.get( root ) ?? slidesOf( root );
+
 const visibleCount = ( ref ) => {
     const viewport = ref.querySelector( '.blocks-engine-authored-carousel__viewport' );
     const slides = slidesOf( ref );
@@ -268,7 +277,7 @@ const syncSlideshow = ( root, context, reveal = false ) => {
     const visible = Math.max( 1, Number( view?.framesPerView ) || 1 );
     root.classList.toggle( 'blocks-engine-authored-carousel--multiple', visible > 1 );
     root.style.setProperty( '--blocks-engine-carousel-visible', String( visible ) );
-    slidesOf( root ).forEach( ( slide, index ) => {
+    framesOf( root ).forEach( ( slide, index ) => {
         const active = index >= context.index && index < context.index + visible;
         slide.classList.toggle( 'blocks-engine-authored-carousel__slide--active', active );
         slide.setAttribute( 'aria-hidden', active ? 'false' : 'true' );
@@ -363,6 +372,7 @@ store( 'blocks-engine/carousel', {
         init() {
             const context = getContext();
             const { ref } = getElement();
+            if ( 'slideshow' === context.presentation ) slideshowFrames.set( ref, slidesOf( ref ) );
             context.count = slidesOf( ref ).length;
             context.visible = 'slideshow' === context.presentation || 'src-swap' === context.presentation ? 1 : visibleCount( ref );
             context.index = Math.min( context.index, maximumIndex( context ) );
@@ -448,7 +458,11 @@ JS;
         // block through the inserted wrappers. Min-height slideshows must keep
         // auto-height wrappers so their controls do not inflate normal flow.
         $style .= '.blocks-engine-authored-carousel--positioned-stage>.blocks-engine-authored-carousel__source-stage{height:100%;flex-shrink:0}.blocks-engine-authored-carousel--positioned-stage .blocks-engine-authored-carousel__viewport{height:100%}';
-        $style .= '.blocks-engine-authored-carousel--full-bleed{width:100vw;max-width:none;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}.blocks-engine-authored-carousel--slideshow{display:block;gap:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__viewport,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{width:100%;height:var(--blocks-engine-carousel-height,auto)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{position:relative;display:block!important}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{position:absolute!important;inset:0!important;width:100%;opacity:0;visibility:hidden;transition:opacity var(--blocks-engine-carousel-transition,300ms) ease,visibility var(--blocks-engine-carousel-transition,300ms) ease}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>:first-child,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{position:relative!important;inset:auto!important;height:auto!important;opacity:1;visibility:visible;z-index:1}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track:has(>.blocks-engine-authored-carousel__slide--active)>:first-child:not(.blocks-engine-authored-carousel__slide--active){position:absolute!important;inset:0!important;height:auto!important;opacity:0;visibility:hidden;z-index:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.wp-block-image img{width:100%;height:100%;aspect-ratio:auto;object-fit:cover}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted)),.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted)){position:absolute;top:50%;z-index:3;width:3rem;height:3rem;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.32);color:#fff;font-size:0}:where(.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__previous:not(.blocks-engine-authored-carousel__control--source-painted),.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__next:not(.blocks-engine-authored-carousel__control--source-painted)){transform:translateY(-50%)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted)){left:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted)){right:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{display:block;font-size:2rem;line-height:1;content:"\\2039"}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{content:"\\203a"}.blocks-engine-authored-carousel__dots{position:absolute;right:0;bottom:1.25rem;left:0;z-index:3;display:flex;justify-content:center;gap:.65rem}.blocks-engine-authored-carousel__dot{width:.75rem;height:.75rem;padding:0;border:1px solid currentColor;border-radius:50%;background:transparent;color:#fff;cursor:pointer}.blocks-engine-authored-carousel__dot--active{background:currentColor}@media(prefers-reduced-motion:reduce){.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{transition:none}}';
+        // The in-flow active slide inherits the track's computed height, so it
+        // fills a track sized by any rule (inline, stylesheet px, vh or vw)
+        // and stays auto when the track is content-sized. A percentage would
+        // resolve against an ancestor in quirks mode when the track is auto.
+        $style .= '.blocks-engine-authored-carousel--full-bleed{width:100vw;max-width:none;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}.blocks-engine-authored-carousel--slideshow{display:block;gap:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__viewport,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{width:100%;height:var(--blocks-engine-carousel-height,auto)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{position:relative;display:block!important}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{position:absolute!important;inset:0!important;width:100%;opacity:0;visibility:hidden;transition:opacity var(--blocks-engine-carousel-transition,300ms) ease,visibility var(--blocks-engine-carousel-transition,300ms) ease}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>:first-child,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{position:relative!important;inset:auto!important;height:inherit!important;opacity:1;visibility:visible;z-index:1}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track:has(>.blocks-engine-authored-carousel__slide--active)>:first-child:not(.blocks-engine-authored-carousel__slide--active){position:absolute!important;inset:0!important;height:auto!important;opacity:0;visibility:hidden;z-index:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.wp-block-image img{width:100%;height:100%;aspect-ratio:auto;object-fit:cover}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted)),.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted)){position:absolute;top:50%;z-index:3;width:3rem;height:3rem;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.32);color:#fff;font-size:0}:where(.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__previous:not(.blocks-engine-authored-carousel__control--source-painted),.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__next:not(.blocks-engine-authored-carousel__control--source-painted)){transform:translateY(-50%)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted)){left:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted)){right:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{display:block;font-size:2rem;line-height:1;content:"\\2039"}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{content:"\\203a"}.blocks-engine-authored-carousel__dots{position:absolute;right:0;bottom:1.25rem;left:0;z-index:3;display:flex;justify-content:center;gap:.65rem}.blocks-engine-authored-carousel__dot{width:.75rem;height:.75rem;padding:0;border:1px solid currentColor;border-radius:50%;background:transparent;color:#fff;cursor:pointer}.blocks-engine-authored-carousel__dot--active{background:currentColor}@media(prefers-reduced-motion:reduce){.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{transition:none}}';
         // A positioned slideshow stage fills its root: the viewport and track
         // take the root height (a pixel viewport height still wins inline) and
         // every slide fills the track, as the source percentage chain did.
@@ -480,6 +494,14 @@ JS;
         $style .= '.blocks-engine-authored-carousel--overlay-controls>.blocks-engine-authored-carousel__source-stage{grid-column:1/-1}'
             . ':where(.blocks-engine-authored-carousel__control--source-box){display:grid;align-content:start;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:inherit}';
         $style .= '.blocks-engine-authored-carousel--source-control-artwork .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before,.blocks-engine-authored-carousel--source-control-artwork .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{content:none}';
+        // Floated slides line up only inside a track wide enough to hold them,
+        // a width the source runtime set inline and the rebuilt track does not
+        // carry. A source track rule (`display:block` on its class) must not
+        // replace the engine row with a block that wraps the floats into rows.
+        // The grid needs no float clearing: the source's generated clearfix
+        // boxes would otherwise take grid slots ahead of the first slide.
+        $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}'
+            . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::before,.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::after{content:none}';
         $style .= '.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track{display:flex!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>*{display:none!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{display:block!important;position:relative!important;flex:0 0 calc(100% / var(--blocks-engine-carousel-visible));width:calc(100% / var(--blocks-engine-carousel-visible))}';
         $style .= '[data-carousel-arrows="false"]>.blocks-engine-authored-carousel__controls{display:none!important}';
         $style .= '.blocks-engine-authored-carousel--show-status>.blocks-engine-authored-carousel__status{position:static;width:auto;height:auto;margin:0;clip:auto;overflow:visible;white-space:normal}';
@@ -938,6 +960,11 @@ JS;
             return null;
         }
 
+        // A looping slider's copies of its own slides are not slides. The
+        // source window and its state are still measured over the full list.
+        $sourceItems = $items;
+        [$items, $firstOriginal] = CarouselLoopCopies::originals(array_values($items));
+
         $slides = array();
         $capturedGallery = $list->hasAttribute(CaptureEvidence::GALLERY_INITIAL);
         if ($capturedGallery) foreach ($items as $item) {
@@ -949,59 +976,66 @@ JS;
                 $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
-        foreach ( $items as $sourceItem ) {
-            [$item, $temporary] = $this->carouselItemInRoot($sourceItem, $element, $localList);
-            // Only simple image slides can use caption conversion. Rich slides
-            // retain their media, links and authored text through child conversion.
-            $image = $this->sourceElementClassifier->isSingleMediaSlide($item, 'img') && ! $this->ownsAuthoredSlideBox($item, $styleResolver) ? $item->getElementsByTagName('img')->item(0) : null;
-            if ( $image instanceof DOMElement ) {
-                // A slide image wrapped in its own link keeps that link.
-                $link = $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) && $image->parentNode !== $item ? $image->parentNode : null;
-                $slide = $convertImage($image, $link);
-                if ( null === $slide || 'core/image' !== ($slide['blockName'] ?? null) ) {
-                    if ( $temporary ) {
-                        $item->parentNode?->removeChild($item);
-                    }
-                    return null;
-                }
-                $caption = $this->carouselItemCaption($item, $runtime);
-                if ( '' !== $caption ) {
-                    $slide['attrs']['caption'] = $caption;
-                    $slide = $blockFactory->create('core/image', $slide['attrs'], array());
-                }
-                $slide = $this->imageSlideContainers($slide, $image, $item, $styleResolver, $createBlock);
-            } else {
-                $geometryStyles = $this->carrySourceGeometryIntoBlockTree($item, $styleResolver);
-                try {
-                    $slideFallbacks = array();
-                    if ( $this->hasBackgroundImage($item) ) {
-                        // Convert the painted owner itself: child-only conversion
-                        // loses its background, including entirely empty slides.
-                        $item->setAttribute('style', $styleResolver->specificityResolvedPresentationStyle($item));
-                        $slide = $tree->element($item, $slideFallbacks, true);
-                        $children = null === $slide ? array() : array($slide);
-                    } else {
-                        $children = $tree->children($item, $slideFallbacks, true);
-                        $slide = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), $children, $item);
-                    }
-                    if ( array() === $children || array() !== $slideFallbacks ) {
+        $trackShareWidths = $this->withoutTrackShareWidths($items, $styleResolver);
+        try {
+            foreach ( $items as $sourceItem ) {
+                [$item, $temporary] = $this->carouselItemInRoot($sourceItem, $element, $localList);
+                // Only simple image slides can use caption conversion. Rich slides
+                // retain their media, links and authored text through child conversion.
+                $image = $this->sourceElementClassifier->isSingleMediaSlide($item, 'img') && ! $this->ownsAuthoredSlideBox($item, $styleResolver) ? $item->getElementsByTagName('img')->item(0) : null;
+                if ( $image instanceof DOMElement ) {
+                    // A slide image wrapped in its own link keeps that link.
+                    $link = $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) && $image->parentNode !== $item ? $image->parentNode : null;
+                    $slide = $convertImage($image, $link);
+                    if ( null === $slide || 'core/image' !== ($slide['blockName'] ?? null) ) {
                         if ( $temporary ) {
                             $item->parentNode?->removeChild($item);
                         }
                         return null;
                     }
-                } finally {
-                    $this->restoreInlineStyles($geometryStyles);
+                    $caption = $this->carouselItemCaption($item, $runtime);
+                    if ( '' !== $caption ) {
+                        $slide['attrs']['caption'] = $caption;
+                        $slide = $blockFactory->create('core/image', $slide['attrs'], array());
+                    }
+                    $slide = $this->imageSlideContainers($slide, $image, $item, $styleResolver, $createBlock);
+                } else {
+                    $geometryStyles = $this->carrySourceGeometryIntoBlockTree($item, $styleResolver);
+                    try {
+                        $slideFallbacks = array();
+                        if ( $this->hasBackgroundImage($item) ) {
+                            // Convert the painted owner itself: child-only conversion
+                            // loses its background, including entirely empty slides.
+                            $item->setAttribute('style', $styleResolver->specificityResolvedPresentationStyle($item));
+                            $slide = $tree->element($item, $slideFallbacks, true);
+                            $children = null === $slide ? array() : array($slide);
+                        } else {
+                            $children = $tree->children($item, $slideFallbacks, true);
+                            $slide = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), $children, $item);
+                        }
+                        if ( array() === $children || array() !== $slideFallbacks ) {
+                            if ( $temporary ) {
+                                $item->parentNode?->removeChild($item);
+                            }
+                            return null;
+                        }
+                    } finally {
+                        $this->restoreInlineStyles($geometryStyles);
+                    }
+                }
+                $slide = $this->carrySourceSlideLayout($slide, $item, $styleResolver);
+                $slides[] = $slide;
+                if ( $temporary ) {
+                    $item->parentNode?->removeChild($item);
                 }
             }
-            $slide = $this->carrySourceSlideLayout($slide, $item, $styleResolver);
-            $slides[] = $slide;
-            if ( $temporary ) {
-                $item->parentNode?->removeChild($item);
-            }
+        } finally {
+            $this->restoreInlineStyles($trackShareWidths);
         }
 
-        [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $items, $pagerItems, $capturedGallery, $styleResolver);
+        [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
+        // A copy shown first stands for its original.
+        $initialSlide = (($initialSlide - $firstOriginal) % count($items) + count($items)) % count($items);
 
         $bullets = $this->bulletControls($element, $list, count($slides));
         $showDots = $paginationCount >= 2 || $this->hasSlideIndexControl($element) || count($this->paginationControls($element)) >= 2 || array() !== $bullets;
@@ -1011,7 +1045,7 @@ JS;
         $geometryList = $localList instanceof DOMElement ? $localList : $list;
         $geometryDeclarations = $styleResolver->structuralPresentationDeclarations($geometryList);
         [$positionedStage, $viewportHeight, $stageMinHeight, $fullBleed] = $this->stageGeometry($element, $geometryDeclarations, $styleResolver);
-        $positionedStage = $positionedStage || ( 0 === $viewportHeight && $this->stageFillsRoot($element, $geometryDeclarations, $items, $styleResolver) );
+        $positionedStage = $positionedStage || ( 0 === $viewportHeight && $this->stageFillsRoot($element, $geometryList, $geometryDeclarations, $items, $styleResolver) );
 
         $thumbnails = $this->thumbnails($pagerItems, count($slides));
         $thumbnailPosition = array() === $thumbnails
@@ -1075,6 +1109,7 @@ JS;
                 SourceDom::boundedClassTokens((string) $sourceScope['stageClassName']),
                 $positionedStage ? array('blocks-engine-authored-carousel--positioned-stage') : array(),
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
+                'track' === $presentation && $this->hasFloatedSlides($items, $styleResolver) ? array(self::FLOATED_SLIDES_CLASS) : array(),
                 $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
             'sourceControlClasses' => $sourceScope['controlClassName'],
@@ -1126,8 +1161,8 @@ JS;
 
 
     /**
-     * A carousel the engine already emitted, round-tripped through its own
-     * marker: its attributes are authoritative and each child is one slide.
+     * Captured slideshow settings can also appear in source HTML. Accept
+     * only settings that cannot supply saved markup or attribute names.
      *
      * @return array<string, mixed>|null
      */
@@ -1135,6 +1170,22 @@ JS;
     {
         $attributes = json_decode($element->getAttribute('data-blocks-engine-slideshow'), true);
         if (!is_array($attributes)) return null;
+        $settings = array('presentation' => 'slideshow');
+        foreach (array('itemsPerView', 'initialSlide', 'autoplayInterval') as $key) {
+            if (is_int($attributes[$key] ?? null) && $attributes[$key] >= 0) $settings[$key] = $attributes[$key];
+        }
+        foreach (array('showArrows', 'showDots', 'keyboard', 'swipe') as $key) {
+            if (is_bool($attributes[$key] ?? null)) $settings[$key] = $attributes[$key];
+        }
+        if (is_array($attributes['capturedViews'] ?? null)) {
+            $settings['capturedViews'] = array();
+            foreach ($attributes['capturedViews'] as $view) {
+                if (is_array($view) && is_int($view['width'] ?? null) && $view['width'] > 0
+                    && is_int($view['framesPerView'] ?? null) && $view['framesPerView'] > 0) {
+                    $settings['capturedViews'][] = array_intersect_key($view, array('width' => true, 'framesPerView' => true));
+                }
+            }
+        }
         $slides = array();
         foreach ($element->childNodes as $item) {
             if (!$item instanceof DOMElement) continue;
@@ -1144,7 +1195,9 @@ JS;
             else $slides[] = $createBlock->createBlock('core/group', array('layout' => array('type' => 'default')), $children, $item);
         }
         $registry->register(self::class, $this->definition($registry->namespace()));
-        return $this->carouselBlock($registry, $attributes, $slides);
+        // The saved dot count follows the actual slides, not a source-provided loop bound.
+        $settings['slideCount'] = count($slides);
+        return $this->carouselBlock($registry, $settings, $slides);
     }
 
     /**
@@ -1171,11 +1224,9 @@ JS;
             $slides[] = $slide;
         }
         // Sanitize the borrowed markup before adding the carousel's own directives.
-        $sourceMarkup = '';
-        foreach ($element->childNodes as $child) $sourceMarkup .= $element->ownerDocument?->saveHTML($child) ?: '';
-        $sourceMarkup = SourceDom::safeFallbackHtmlString($sourceMarkup);
-        $sourceMarkup = preg_replace('/<!--.*?-->/s', '', $sourceMarkup) ?? $sourceMarkup;
-        $sourceDocument = HtmlSerialization::parseFragment('<div>' . $sourceMarkup . '</div>');
+        $clean = SourceDom::safeFallbackHtmlString(SourceDom::outerHtml($element), stripComments: true);
+        if ('' === $clean) return null;
+        $sourceDocument = HtmlSerialization::parseFragment($clean);
         $sourceRoot = $sourceDocument->documentElement;
         if (!$sourceRoot instanceof DOMElement) return null;
         foreach ($sourceRoot->getElementsByTagName('button') as $control) {
@@ -1193,7 +1244,10 @@ JS;
         $sourceIdentityAttributes = array();
         foreach ($element->attributes as $attribute) {
             $name = strtolower($attribute->name);
-            if ('id' === $name || str_starts_with($name, 'data-') || str_starts_with($name, 'aria-')) $sourceIdentityAttributes[$name] = $attribute->value;
+            if ('id' === $name || str_starts_with($name, 'data-') || str_starts_with($name, 'aria-')) {
+                $safe = SourceDom::safeSourceAttribute($element, $name, $attribute->value);
+                if (null !== $safe) $sourceIdentityAttributes[$name] = $safe;
+            }
         }
         $sourceIdentityAttributes[CaptureEvidence::GALLERY_INDEX] = '0';
         $registry->register(self::class, $this->definition($registry->namespace()));
@@ -1368,9 +1422,10 @@ JS;
      *
      * @param array<int, DOMElement> $items
      * @param array<int, DOMElement> $pagerItems
+     * @param int $firstSlide The item shown first when no source state says otherwise.
      * @return array{0: string, 1: int, 2: int} Presentation, initial slide and the source's visible track slide count (0 when unknown).
      */
-    private function slidePresentation(DOMElement $element, DOMElement $list, array $items, array $pagerItems, bool $capturedGallery, StyleResolver $styleResolver): array
+    private function slidePresentation(DOMElement $element, DOMElement $list, array $items, array $pagerItems, bool $capturedGallery, StyleResolver $styleResolver, int $firstSlide): array
     {
         $listIdentity = strtolower(implode(' ', array($list->tagName, SourceDom::attr($list, 'class'), SourceDom::attr($list, 'role'))));
         $rootIdentity = strtolower((string) preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', implode(' ', array($element->tagName, SourceDom::attr($element, 'id'), SourceDom::attr($element, 'class')))));
@@ -1410,7 +1465,7 @@ JS;
         if ( 1 < count($pagerItems) ) {
             $presentation = 'slideshow';
         }
-        $initialSlide = 0;
+        $initialSlide = $firstSlide;
         // Cross-faded frames (FlexSlider's fade animation): every frame
         // declares its opacity and exactly one of them is opaque.
         $opaque = array();
@@ -1648,18 +1703,29 @@ JS;
     }
 
     /**
-     * Whether the source track fills a sized carousel root through a full
-     * percentage height that its items either fill or, out of flow, leave as
-     * its only size, so the inserted stage wrappers must keep that chain
-     * instead of collapsing to the slide's natural ratio or to nothing.
+     * Whether the source track fills a sized carousel root, through a full
+     * percentage height or by growing along the root's flex column, with a
+     * size its items either fill or, out of flow, leave as its only size, so
+     * the inserted stage wrappers must keep that chain instead of collapsing
+     * to the slide's natural ratio or to nothing.
      *
      * @param array<string, mixed> $geometryDeclarations
      * @param array<int, DOMElement> $items
      */
-    private function stageFillsRoot(DOMElement $element, array $geometryDeclarations, array $items, StyleResolver $styleResolver): bool
+    private function stageFillsRoot(DOMElement $element, DOMElement $geometryList, array $geometryDeclarations, array $items, StyleResolver $styleResolver): bool
     {
-        $rootHeight = CssValueInspector::declared($styleResolver->structuralPresentationDeclarations($element), 'height');
-        if ( array() === $items || '' === $this->safeCssDimension($rootHeight) || '100%' !== CssValueInspector::declared($geometryDeclarations, 'height') ) {
+        $rootDeclarations = $styleResolver->structuralPresentationDeclarations($element);
+        if ( array() === $items || '' === $this->safeCssDimension(CssValueInspector::declared($rootDeclarations, 'height')) ) {
+            return false;
+        }
+        // A track that grows in the root's flex column fills the root's free
+        // height, as height:100% would.
+        $flex = CssValueInspector::declared($geometryDeclarations, 'flex');
+        $grow = CssValueInspector::declared($geometryDeclarations, 'flex-grow') ?: (string) (SourceDom::tokens($flex)[0] ?? '');
+        $growsInRootColumn = $element->isSameNode($geometryList->parentNode)
+            && CssValueInspector::isFlexColumn($rootDeclarations)
+            && ( 'auto' === $flex || ( is_numeric($grow) && 0 < (float) $grow ) );
+        if ( ! $growsInRootColumn && '100%' !== CssValueInspector::declared($geometryDeclarations, 'height') ) {
             return false;
         }
         foreach ( $items as $item ) {
@@ -3136,10 +3202,33 @@ JS;
      * that box, letting the track size the bare figure instead, and fold the
      * slide's own text box into a figure caption, so it converts as authored
      * content instead.
+     *
+     * A sized inline-level slide owns its box even around a lone image: the
+     * slides sit side by side as inline boxes in the list's line, and the
+     * block-level figure left by flattening would stack below its neighbours.
      */
     private function ownsAuthoredSlideBox(DOMElement $item, StyleResolver $styleResolver): bool
     {
-        return '' !== trim($item->textContent ?? '') && array() !== $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'));
+        if (array() === $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'))) {
+            return false;
+        }
+        return '' !== trim($item->textContent ?? '')
+            || str_starts_with(CssValueInspector::declared($styleResolver->sourceGeometryPresentationDeclarations($item), 'display'), 'inline-');
+    }
+
+    /**
+     * Whether a source slide floats at the reference viewport.
+     *
+     * @param array<int, DOMElement> $items
+     */
+    private function hasFloatedSlides(array $items, StyleResolver $styleResolver): bool
+    {
+        foreach ($items as $item) {
+            if (in_array(CssValueInspector::declared($styleResolver->authorViewport->reference($item, array('float')), 'float'), array('left', 'right', 'inline-start', 'inline-end'), true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Preserve authored responsive image holders below the runtime slide. */
@@ -3244,6 +3333,34 @@ JS;
             if (array() !== $declarations) {
                 $element->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) . ';' . (string) $oldStyle);
             }
+        }
+        return $snapshot;
+    }
+
+    /**
+     * Floated slides line up in a track the source runtime sized inline, and
+     * an inline percentage width on a slide is a share of that track. The
+     * rebuilt track is a grid that does not carry the runtime width: each
+     * column is already one slide's slot, so the share would shrink the slide
+     * to a sliver of its column. Its width is the column's.
+     *
+     * @param array<int, DOMElement> $items
+     * @return array<int, array{element: DOMElement, style: ?string}> Snapshot for restoreInlineStyles().
+     */
+    private function withoutTrackShareWidths(array $items, StyleResolver $styleResolver): array
+    {
+        if ( ! $this->hasFloatedSlides($items, $styleResolver) ) {
+            return array();
+        }
+        $snapshot = array();
+        foreach ( $items as $item ) {
+            $declarations = SourceDeclarations::parse(SourceDom::attr($item, 'style'));
+            if ( ! str_ends_with(CssValueInspector::withoutImportant($declarations['width'] ?? ''), '%') ) {
+                continue;
+            }
+            $snapshot[] = array('element' => $item, 'style' => $item->getAttribute('style'));
+            unset($declarations['width']);
+            $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
         return $snapshot;
     }

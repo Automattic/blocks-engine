@@ -25,7 +25,7 @@ final class PatternRecognizerRegistry
             new MediaTextPattern($createBlock),
             new CoverPattern($createBlock),
             new ColumnsPattern($createBlock),
-            new MathPattern($runtime, $createBlock),
+            new MathPattern($createBlock),
             new ParameterTablePattern($createBlock),
             new SpacerPattern($createBlock),
             new CodeWindowPattern($createBlock),

@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
 /**
- * Neutralizes a navigation host's box sizing on Core's duplicated container list.
+ * Neutralizes a navigation host's box sizing and placement on Core's duplicated container list.
  *
  * Core renders a core/navigation `className` on both the `<nav>` root and its
  * inner `ul.wp-block-navigation__container`. When the source put the class on
@@ -19,7 +19,18 @@ use DOMElement;
  * one additive rule per host resets only the sizing properties the host sets
  * (width, min-/max-width, inline-axis margin and padding) on the duplicated
  * container.
- * Display, alignment and visibility are left to the author rules.
+ *
+ * The host's placement in its own parent (grid lines, self alignment) is
+ * restated on the container as placement inside the root, so it is reset too.
+ * A grid host lays its links out once: the container, which holds the links,
+ * keeps the source grid, and the root drops its copy of the source tracks, so
+ * it is a single-track grid the container fills rather than a second set of
+ * tracks squeezing the container into the first one.
+ * When the source links are the items of a grid or flex host, Core's `<li>`
+ * becomes the item instead and the link is a content-sized flex item inside
+ * it; the link fills its `<li>` the way it filled the source track, so its
+ * own alignment of the label has the track's free space to use.
+ * Display, alignment of the items and visibility are left to the author rules.
  */
 final class NavigationContainerHostScope
 {
@@ -45,7 +56,36 @@ final class NavigationContainerHostScope
         'padding-inline' => '0',
         'padding-inline-start' => '0',
         'padding-inline-end' => '0',
+        'grid-area' => 'auto',
+        'grid-column' => 'auto',
+        'grid-row' => 'auto',
+        'place-self' => 'auto',
+        'justify-self' => 'auto',
+        'align-self' => 'auto',
     );
+
+    /** Pseudo-property recorded when a host rule makes the host a grid. */
+    private const GRID_HOST = 'display:grid';
+
+    /** Pseudo-property recorded when a host rule makes the host a grid or flex container. */
+    private const ITEM_HOST = 'display:items';
+
+    /**
+     * A source link that was the host's grid or flex item filled its track
+     * (stretch on both axes); Core's `<li>` is that item now and lays the
+     * link out as a flex item, so the link grows into and stretches across
+     * the `<li>`. Zero-specificity scope, so author link rules still win.
+     */
+    private const LINK_ITEM_FILL = 'flex-grow:1;align-self:stretch';
+
+    /**
+     * The root of a grid host keeps its display but no source tracks: one
+     * implicit track the container fills. Core's flex-start justification
+     * on the root would pack that auto track to the container's content
+     * width, so the root's track distribution is reset as well; the
+     * container keeps the author's distribution of the source tracks.
+     */
+    private const GRID_ROOT_RESET = 'grid-template:none;grid-auto-columns:auto;grid-auto-rows:auto;justify-content:normal;align-content:normal';
 
     /**
      * Wrapper host class sets named by a source rule's subjects.
@@ -67,8 +107,9 @@ final class NavigationContainerHostScope
      * container, the sizing properties the projected stylesheet sets on it.
      *
      * @param list<list<string>> $hosts
+     * @param null|callable(string): list<DOMElement> $sourceElements Source elements matching a class compound.
      */
-    public function neutralizingRules(string $css, array $hosts): string
+    public function neutralizingRules(string $css, array $hosts, ?callable $sourceElements = null): string
     {
         if ( '' === $css || array() === $hosts ) {
             return '';
@@ -99,14 +140,26 @@ final class NavigationContainerHostScope
                     $declarations[] = $property . ':' . $value;
                 }
             }
-            $rules .= ':root .wp-block-navigation' . $compound . ' .' . self::CONTAINER_CLASS . $compound . '{' . implode(';', $declarations) . '}';
+            if ( array() !== $declarations ) {
+                $rules .= ':root .wp-block-navigation' . $compound . ' .' . self::CONTAINER_CLASS . $compound . '{' . implode(';', $declarations) . '}';
+            }
+            // Core's container also carries `wp-block-navigation` (from
+            // get_block_wrapper_attributes()) and the copied className, so
+            // the container is excluded for the reset to reach the root alone.
+            if ( in_array(self::GRID_HOST, $properties, true) ) {
+                $rules .= ':root .wp-block-navigation' . $compound . ':not(.' . self::CONTAINER_CLASS . '){' . self::GRID_ROOT_RESET . '}';
+            }
+            if ( in_array(self::ITEM_HOST, $properties, true) && null !== $sourceElements && self::linksAreItems($hosts[ $index ], $sourceElements) ) {
+                $rules .= ':where(.' . self::CONTAINER_CLASS . '>.wp-block-navigation-item):where(.wp-block-navigation' . $compound . ' *)>.wp-block-navigation-item__content{' . self::LINK_ITEM_FILL . '}';
+            }
         }
         return $rules;
     }
 
     /**
      * Neutralized properties a rule body sets to something other than the
-     * container's initial value.
+     * container's initial value, plus the grid-host marker when the body makes
+     * the host a grid.
      *
      * @return list<string>
      */
@@ -120,12 +173,41 @@ final class NavigationContainerHostScope
             [$name, $value] = array_map('trim', explode(':', $declaration, 2));
             $name = strtolower($name);
             $value = strtolower(trim((string) preg_replace('/!\s*important$/i', '', $value)));
+            if ( 'display' === $name && in_array($value, array( 'grid', 'inline-grid' ), true) ) {
+                $properties[] = self::GRID_HOST;
+                $properties[] = self::ITEM_HOST;
+                continue;
+            }
+            if ( 'display' === $name && in_array($value, array( 'flex', 'inline-flex' ), true) ) {
+                $properties[] = self::ITEM_HOST;
+                continue;
+            }
             if ( ! isset(self::RESETS[ $name ]) || in_array($value, array( self::RESETS[ $name ], '0', '0px' ), true) ) {
                 continue;
             }
             $properties[] = $name;
         }
         return $properties;
+    }
+
+    /**
+     * Whether the host's source links are its own children, the items of
+     * its grid or flex layout.
+     *
+     * @param list<string> $classes
+     * @param callable(string): list<DOMElement> $sourceElements
+     */
+    private static function linksAreItems(array $classes, callable $sourceElements): bool
+    {
+        $compound = '.' . implode('.', array_map(static fn (string $class): string => addcslashes($class, '\\.:#[]()'), $classes));
+        foreach ( $sourceElements($compound) as $host ) {
+            foreach ( $host->childNodes as $child ) {
+                if ( $child instanceof DOMElement && 'a' === strtolower($child->tagName) && $child->hasAttribute('href') ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static function escapeClass(string $class): string

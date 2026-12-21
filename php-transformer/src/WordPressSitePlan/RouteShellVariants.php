@@ -11,10 +11,14 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 
 /** Identifies route-specific shell parts and normalizes route-local presentation for sharing. */
 final class RouteShellVariants
 {
+    /** Page key holding each area's bracketed route-edge shell, by area, until shell extraction ends. */
+    public const ROUTE_EDGE_ROWS = '_route_edge_shells';
+
     public function __construct(
         private readonly RouteLinks $links,
         private readonly ShellCandidateDiscovery $discovery,
@@ -98,12 +102,19 @@ final class RouteShellVariants
      * that still carries such a landmark, so it moves to a route variant
      * once it shares a destination, image or text with the shared part.
      *
-     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $diagnostics @param array<int,array<string,mixed>> $runtimeDeclarations @param array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes?:array<string,true>} $stylesheetIds
+     * Bindings stay anchored on the route markup as each variant leaves it:
+     * a later area (a mobile header after a desktop footer in a device
+     * bundle) must read its own bindings at their current positions.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $diagnostics @param array<int,array<string,mixed>> $runtimeDeclarations @param array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes?:array<string,true>,markers?:array<string,true>} $stylesheetIds
      * @param \Closure(string, array<string,mixed>): ?string $withoutNestedShell
+     * @param \Closure(array<int,array<string,mixed>>, array<string,string>, array<string,string>): array<int,array<string,mixed>> $reanchorPageBindings Declarations, route markup before and after, by source path.
      * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>}
      */
-    public function withRouteLocalShellVariants(array $pages, array $parts, array $diagnostics, array $runtimeDeclarations, \Closure $withoutNestedShell, array $stylesheetIds = array('ids' => array(), 'patterns' => array())): array
+    public function withRouteLocalShellVariants(array $pages, array $parts, array $diagnostics, array $runtimeDeclarations, \Closure $withoutNestedShell, \Closure $reanchorPageBindings, array $stylesheetIds = array('ids' => array(), 'patterns' => array())): array
     {
+        $reanchor = static fn(array $declarations, array $before, array $after): array => $before['canonical_block_markup'] === $after['canonical_block_markup'] ? $declarations
+            : $reanchorPageBindings($declarations, array($before['source_path'] => $before['canonical_block_markup']), array($after['source_path'] => $after['canonical_block_markup']));
         foreach ($parts as $part) {
             $area = (string) ($part['area'] ?? '');
             if (!in_array($area, array('header', 'footer'), true)) continue;
@@ -134,10 +145,14 @@ final class RouteShellVariants
                 $excluded = array_filter($diagnostics, static fn(array $d): bool => $area === ($d['area'] ?? null) && (bool) array_filter($d['exclusions'] ?? array(), static fn(array $e): bool => $page['source_path'] === ($e['source_path'] ?? null) && 'non_equivalent' === ($e['reason'] ?? null)));
                 if (array() === $excluded) continue;
                 $rows = $this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']), $page['source_path'], $area, $captureEdges);
-                $bundle = $this->routeDeviceBundlePart($pages, $index, $area, $rows, $parts, $partLandmark, $runtimeDeclarations, $withoutNestedShell);
+                // Without a landmark block, the route's own chrome edge is its
+                // shell, as it is for the routes the shared part came from.
+                $edgeRow = array() === $rows && array() !== ($rows = self::routeEdgeRows($page, $area));
+                $bundle = $this->routeDeviceBundlePart($pages, $index, $area, $rows, $parts, $partLandmark, $runtimeDeclarations, $withoutNestedShell, $stylesheetIds['markers'] ?? array());
                 if (null !== $bundle) {
-                    [$pages, $parts, $diagnostic] = $bundle;
+                    [$pages, $parts, $diagnostic, $runtimeDeclarations] = $bundle;
                     $diagnostics[] = $diagnostic;
+                    $runtimeDeclarations = $reanchor($runtimeDeclarations, $page, $pages[$index]);
                     continue;
                 }
                 if (1 !== count($rows)) continue;
@@ -155,7 +170,9 @@ final class RouteShellVariants
                 // route-specific presentation (#6723), not an article header:
                 // it moves to its own variant part rather than staying content.
                 $copy = self::chromeCopy($row['markup']);
-                $pageChrome = !empty($row['document_level']) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark));
+                // A bracketed route edge is proven chrome by the repeated
+                // blocks around it {@see bracketedEdgeLength()}.
+                $pageChrome = $edgeRow || !empty($row['document_level']) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
@@ -193,6 +210,7 @@ final class RouteShellVariants
                     unset($diagnostic);
                 }
                 $pages = $variants['pages'];
+                $runtimeDeclarations = $reanchor($runtimeDeclarations, $page, $pages[$index]);
                 array_push($parts, ...$variants['parts']);
                 array_push($diagnostics, ...$variants['diagnostics']);
             }
@@ -201,27 +219,51 @@ final class RouteShellVariants
     }
 
     /**
+     * The bracketed route edge recorded for a route {@see bracketedEdgeLength()},
+     * while its range still holds the markup the edge pass recorded.
+     *
+     * @param array<string,mixed> $page
+     * @return list<array<string,mixed>>
+     */
+    private static function routeEdgeRows(array $page, string $area): array
+    {
+        $row = $page[self::ROUTE_EDGE_ROWS][$area] ?? null;
+        if (!is_array($row) || substr((string) $page['canonical_block_markup'], $row['offset'], $row['length']) !== $row['markup']) return array();
+        return array($row);
+    }
+
+    /**
      * A route that keeps one copy of its chrome per device document cannot
      * join a part built from routes with one copy: its shell candidate is a
      * device bundle. Bind that bundle to the route's own template as a
      * route variant part, as the dominant bundle part is bound, instead of
      * leaving every device copy in post content. Routes with the same bundle
-     * markup share one part.
+     * markup share one part, as do routes whose bundles differ only in
+     * engine markers no stylesheet names {@see sameBundleMarkup()}.
+     * Runtime bindings in the bundle (a cart link) move with it, as they do
+     * for the dominant bundle part.
      *
      * @param array<int,array<string,mixed>> $pages @param list<array<string,mixed>> $rows @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param \Closure(string, array<string,mixed>): ?string $withoutNestedShell
-     * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>,2:array<string,mixed>}|null
+     * @param array<string,true> $styledMarkers Engine markers a stylesheet selector names.
+     * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>,2:array<string,mixed>,3:array<int,array<string,mixed>>}|null
      */
-    private function routeDeviceBundlePart(array $pages, int $index, string $area, array $rows, array $parts, string $partLandmark, array $runtimeDeclarations, \Closure $withoutNestedShell): ?array
+    private function routeDeviceBundlePart(array $pages, int $index, string $area, array $rows, array $parts, string $partLandmark, array $runtimeDeclarations, \Closure $withoutNestedShell, array $styledMarkers = array()): ?array
     {
         $page = $pages[$index];
         $candidates = array_values(array_filter($page['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null)));
         if (1 !== count($candidates) || empty($candidates[0]['device_document_bundle']) || count($rows) < 2) return null;
         $candidate = $candidates[0];
-        // Each device copy must show the shared part's chrome.
-        foreach ($rows as $row) if (array() === array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark))) return null;
+        if ('header' === $area && ShellCandidateDiscovery::leavesStyledHeaderAncestors($this->discovery->markupIndex($page['canonical_block_markup']), $rows)) return null;
+        // Each device copy must show the shared part's chrome. A copy is
+        // already its document's own landmark, so the menu items it shares
+        // count too: a header that is only the site menu shows nothing else.
+        $partReferences = array_merge(self::chromeReferences($partLandmark), self::menuItemReferences($partLandmark));
+        foreach ($rows as $row) if (array() === array_intersect(array_merge(self::chromeReferences($row['markup']), self::menuItemReferences($row['markup'])), $partReferences)) return null;
         $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $rows);
-        if ($bindings['blocked'] || array() !== $bindings['refs']) return null;
+        if ($bindings['blocked']) return null;
+        $hoist = array() === $bindings['refs'] ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, array($index), array($index => $bindings['refs']), $candidate, $area);
+        if (array() !== $bindings['refs'] && null === $hoist) return null;
         $withoutShell = $withoutNestedShell($page['canonical_block_markup'], $candidate);
         if (null === $withoutShell || '' === trim($withoutShell) || $this->discovery->retainsResponsiveVariantLandmark($withoutShell, $area)) return null;
         $templateSlug = TemplateSlugs::forPage($page);
@@ -229,25 +271,102 @@ final class RouteShellVariants
         $pages[$index]['canonical_block_markup'] = $withoutShell;
         $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($withoutShell);
         foreach ($parts as $key => $part) {
-            if ('route_device_bundle' !== ($part['provenance']['reason'] ?? null) || $area !== $part['area'] || $markup !== $part['canonical_block_markup']) continue;
+            if ('route_device_bundle' !== ($part['provenance']['reason'] ?? null) || $area !== $part['area'] || !self::sameBundleMarkup($markup, (string) $part['canonical_block_markup'], $styledMarkers)) continue;
+            $joined = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::joinSharedShellBindings($runtimeDeclarations, $bindings['refs'], (string) $part['source_path']);
+            if (null === $joined) continue;
             $parts[$key]['placement']['template_slugs'][] = $templateSlug;
             $parts[$key]['placement']['excluded_template_slugs'] = array_values(array_diff($part['placement']['excluded_template_slugs'], array($templateSlug)));
             $parts[$key]['provenance']['sources'][$page['source_path']] = ArrayField::string($candidate, 'source_hash');
+            if (is_array($candidate['ancestor_context'] ?? null)) $parts[$key]['ancestor_context'] = self::bundleAncestorContext($pages, $area, array_merge_recursive((array) ($part['ancestor_context'] ?? array()), array_intersect_key($candidate['ancestor_context'], array('classes' => true, 'ids' => true))));
             ksort($parts[$key]['provenance']['sources'], SORT_STRING);
-            return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Bound a route's device {$area} copies to an existing route variant part.", 'area' => $area, 'slug' => $part['slug'], 'page_count' => 1, 'source_paths' => array($page['source_path'])));
+            return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Bound a route's device {$area} copies to an existing route variant part.", 'area' => $area, 'slug' => $part['slug'], 'page_count' => 1, 'source_paths' => array($page['source_path'])), $joined);
         }
         // A bound part applies to every route override it does not exclude.
         $otherOverrides = array();
-        foreach ($pages as $other) {
+        // The route's generic template (page.html for the front page) also
+        // renders this shell when it serves no other captured route and no
+        // part binds that area there: otherwise the pages authored later,
+        // which it renders, get no site header or footer at all.
+        $generic = TemplateSlugs::genericForPage($page, array());
+        $templateSlugs = array($templateSlug);
+        foreach ($pages as $otherIndex => $other) {
             if (!empty($other['synthetic'])) continue;
             $otherSlug = TemplateSlugs::forPage($other);
             if ($otherSlug !== $templateSlug && 1 === preg_match('/^(?:page|single)-[a-z0-9_-]+$/', $otherSlug)) $otherOverrides[$otherSlug] = true;
+            if ($otherIndex !== $index && $generic === TemplateSlugs::genericForPage($other, array())) $generic = null;
         }
+        foreach ($parts as $part) if (null !== $generic && $area === $part['area'] && TemplateSlugs::partBindsTemplate($part, $generic)) $generic = null;
+        if (null !== $generic && $generic !== $templateSlug) $templateSlugs[] = $generic;
         $slug = $area . '-' . substr(hash('sha256', $page['source_path']), 0, 12);
         $sourcePath = 'wordpress-site-plan/shared/' . $slug;
         $title = self::routeVariantTitle($area, $page, count($parts) + 1);
-        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array($templateSlug), 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
-        return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])));
+        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs, 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => self::bundleAncestorContext($pages, $area, $candidate['ancestor_context'])) : array());
+        $runtimeDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $sourcePath . '#' . $area);
+        return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])), $runtimeDeclarations);
+    }
+
+    /**
+     * A route variant part's ancestor context, with each ancestor class that
+     * some route's {$area} lacks listed as route state (`route_classes`, as
+     * {@see ShellExtraction} lists a population's). Other routes' parts keep
+     * the same landmark id, so a rule re-anchored through a class only these
+     * routes carry (`#frame.landing #header`) must stay on the routes
+     * carrying it rather than reach every part with that root.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<string,mixed> $context
+     * @return array<string,mixed>
+     */
+    private static function bundleAncestorContext(array $pages, string $area, array $context): array
+    {
+        foreach (array('classes', 'ids') as $kind) $context[$kind] = array_values(array_unique(array_map('strval', (array) ($context[$kind] ?? array()))));
+        $carriers = array();
+        $routes = 0;
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            $classes = array();
+            $seen = false;
+            foreach ($page['shell_candidates'] ?? array() as $candidate) {
+                if ($area !== ($candidate['area'] ?? null) || !is_array($candidate['ancestor_context'] ?? null)) continue;
+                $seen = true;
+                foreach ((array) ($candidate['ancestor_context']['classes'] ?? array()) as $class) $classes[(string) $class] = true;
+            }
+            if (!$seen) continue;
+            ++$routes;
+            foreach (array_keys($classes) as $class) $carriers[$class][] = (string) $page['source_path'];
+        }
+        $routeClasses = array();
+        foreach ($context['classes'] as $class) if (count($carriers[$class] ?? array()) < $routes) $routeClasses[$class] = $carriers[$class] ?? array();
+        unset($context['route_classes']);
+        if (array() !== $routeClasses) $context['route_classes'] = $routeClasses;
+        return $context;
+    }
+
+    /**
+     * Whether two route bundles are one chrome. Engine markers are seeded
+     * by the route that compiled them (its whole author stylesheet and the
+     * element's document context), so one source header compiled on routes
+     * loading different page CSS carries different markers on each route
+     * even where nothing else differs. Styled markers are renamed by the
+     * rules they carry and agree across routes; unstyled ones keep their
+     * route seed. A marker no stylesheet selector
+     * names styles nothing: it is generated noise, not identity, whatever
+     * its kind. A marker a selector names stays identity, since the other
+     * route's rules would not reach the shared copy.
+     *
+     * @param array<string,true> $styledMarkers Engine markers a stylesheet selector names.
+     */
+    private static function sameBundleMarkup(string $markup, string $partMarkup, array $styledMarkers): bool
+    {
+        if ($markup === $partMarkup) return true;
+        $pattern = EngineMarker::pattern();
+        $neutral = static fn(string $value): string => preg_replace_callback($pattern, static fn(array $match): string => 'blocks-engine-' . EngineMarker::markerKind($match[0]), $value) ?? $value;
+        if ($neutral($markup) !== $neutral($partMarkup)) return false;
+        preg_match_all($pattern, $markup, $own);
+        preg_match_all($pattern, $partMarkup, $shared);
+        foreach (array_merge(array_diff($own[0], $shared[0]), array_diff($shared[0], $own[0])) as $marker) {
+            if (isset($styledMarkers[$marker])) return false;
+        }
+        return true;
     }
 
     /**
@@ -273,6 +392,27 @@ final class RouteShellVariants
     {
         preg_match_all('/\s(?:href|src)="([^"#][^"]*)"/i', $markup, $urls);
         return array_values(array_unique(array_merge(self::textRuns($markup), array_map(static fn(string $url): string => 'url:' . html_entity_decode($url, ENT_QUOTES | ENT_HTML5), $urls[1]))));
+    }
+
+    /**
+     * The labels and destinations of a landmark's menu items, in the form
+     * {@see chromeReferences()} reports markup text and links. Native menu
+     * items keep both in block attributes, which markup text never shows.
+     *
+     * @return list<string>
+     */
+    public static function menuItemReferences(string $markup): array
+    {
+        preg_match_all('/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*\/?-->/s', $markup, $items);
+        $references = array();
+        foreach ($items[1] as $json) {
+            $attrs = json_decode($json, true);
+            if (!is_array($attrs)) continue;
+            array_push($references, ...self::textRuns((string) ($attrs['label'] ?? '')));
+            $url = (string) ($attrs['url'] ?? '');
+            if ('' !== $url && !str_starts_with($url, '#')) $references[] = 'url:' . $url;
+        }
+        return array_values(array_unique($references));
     }
 
     /**
@@ -459,6 +599,23 @@ final class RouteShellVariants
                 if ($nested) $candidate += array('nested_shell' => true, 'additional_ranges' => array());
                 $pages[$index]['shell_candidates'] = array_merge(array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area !== ($row['area'] ?? null))), array($candidate));
             }
+            $shared = array_slice($edges[$first], 0, $length);
+            foreach ($edges as $index => $edge) {
+                // Only a route with no candidate of its own: a landmark keeps
+                // its own placement path.
+                if (in_array($index, $group['indexes'], true) || array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area === ($row['area'] ?? null))) continue;
+                $end = self::bracketedEdgeLength($shared, $edge);
+                if (null === $end || $nested !== !empty($edge[0]['nested'])) continue;
+                $range = self::edgeRange($edge, $end);
+                $markup = substr((string) $pages[$index]['canonical_block_markup'], $range['offset'], $range['length']);
+                if (!self::carriesChrome($markup)) continue;
+                $candidate = array('area' => $area, 'markup' => $markup, 'template_part_markup' => ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($markup, $pages[$index]), $area), 'identity_markup' => 'route-edge:' . hash('sha256', implode("\0", array_column(array_slice($edge, 0, $end), 'identity'))), 'source_path' => $pages[$index]['source_path'], 'offset' => $range['offset'], 'length' => $range['length'], 'route_edge' => true);
+                if ($nested) $candidate += array('nested_shell' => true, 'additional_ranges' => array());
+                $pages[$index]['shell_candidates'] = array_merge(array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area !== ($row['area'] ?? null))), array($candidate));
+                // Population passes consume shell candidates; keep the edge
+                // so a route left out of every part can still become a variant.
+                $pages[$index][self::ROUTE_EDGE_ROWS][$area] = $candidate;
+            }
         }
         return compact('pages', 'parts', 'diagnostics');
     }
@@ -491,11 +648,16 @@ final class RouteShellVariants
                 $ranges[$index] = self::edgeRange($edges[$index], $group['length']);
                 if (array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($ranges[$index]))['refs']) continue 2;
             }
-            $first = $group['indexes'][0];
-            $sourceMarkup = substr((string) $pages[$first]['canonical_block_markup'], $ranges[$first]['offset'], $ranges[$first]['length']);
+            // Edge identity ignores rule-match classes; take the copy that
+            // carries the group's most common set of them.
+            $copies = array();
+            foreach ($ranges as $index => $range) $copies[$index] = substr((string) $pages[$index]['canonical_block_markup'], $range['offset'], $range['length']);
+            $copy = ChromeIdentity::commonRuleMatchCopies($copies)[0];
+            $sourceMarkup = $copies[$copy];
             // A route-local landmark is already compiled in its resting page
             // context. Edge normalization would strip its authored paint.
-            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$first]), $area);
+            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$copy]), $area);
+            $first = $group['indexes'][0];
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","area":"' . $area . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             // Replace from the end of each page so earlier offsets stay valid.
             foreach ($group['indexes'] as $index) {
@@ -510,6 +672,9 @@ final class RouteShellVariants
                 }
                 $pages[$index]['canonical_block_markup'] = substr($page, 0, $insert) . $reference . substr($page, $insert, $at - $insert) . substr($page, $end);
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
+                // The part now owns this route's area; its candidates name
+                // markup that left the page.
+                if (null === $routeSlug) $pages[$index]['shell_candidates'] = array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area !== ($row['area'] ?? null)));
             }
             $title = null === $routeSlug && $groupKey === $mainGroup ? ucfirst($area) : self::routeVariantTitle($area, $pages[$first], count($parts) + 1);
             $sourcePath = 'wordpress-site-plan/shared/' . $slug;
@@ -606,7 +771,7 @@ final class RouteShellVariants
             if (str_contains($block, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($block)) { $contentFollows = true; break; }
             if (preg_match('/"tagName":"' . $other . '"|<' . $other . '\b/', $block)) break;
             if ($bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => $offset, 'length' => $range['length'])))['blocked']) { $contentFollows = true; break; }
-            $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity($block), 'nested' => 0 < $depth);
+            $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity(self::withoutEdgeCurrentState($block, $page)), 'nested' => 0 < $depth);
         }
         // Chrome frames content: when only the other area's chrome or the
         // page end follows the edge, its innermost block is the content.
@@ -650,6 +815,21 @@ final class RouteShellVariants
         $markup = preg_replace_callback('/"className":"([^"]*)"/', static function (array $match) use ($state): string {
             return '"className":"' . implode(' ', array_filter(explode(' ', $match[1]), static fn(string $token): bool => !isset($state[$token]))) . '"';
         }, $markup) ?? $markup;
+        // A current-item rule (`[aria-current] .label`) gives the menu labels a
+        // rich-text carrier only on routes where the menu holds the current
+        // item. There the carrier is route state too.
+        if (str_contains($markup, 'blocks-engine-current-navigation-item')) {
+            $markup = preg_replace_callback('/<!--\s*wp:(navigation-(?:link|submenu)) (\{.*?\}) (\/)?-->/s', static function (array $match): string {
+                $attrs = json_decode($match[2], true);
+                if (!is_string($attrs['label'] ?? null) || !str_contains($attrs['label'], 'blocks-engine-')) return $match[0];
+                $label = preg_replace('/\sdata-blocks-engine-richtext-marker="[^"]*"/', '', $attrs['label']) ?? $attrs['label'];
+                $attrs['label'] = preg_replace_callback('/\sclass="([^"]*)"/', static function (array $class): string {
+                    $tokens = array_filter(explode(' ', $class[1]), static fn(string $token): bool => '' !== $token && 'blocks-engine-role-richtext' !== $token && !str_starts_with($token, EngineMarker::SUBJECT_BASE_CLASS));
+                    return array() === $tokens ? '' : ' class="' . implode(' ', $tokens) . '"';
+                }, $label) ?? $label;
+                return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . ($match[3] ?? '') . '-->';
+            }, $markup) ?? $markup;
+        }
         return RestingNavigation::markup($markup);
     }
 
@@ -704,9 +884,15 @@ final class RouteShellVariants
         return $edges;
     }
 
+    /** Routes repeat the same chrome blocks, so each block's identity is derived once per run. */
     private static function edgeBlockIdentity(string $block): string
     {
-        $markup = ChromeIdentity::markup(RestingNavigation::markup($block, true));
+        return (string) CssRuleTreeCache::memo('edge-block-identity', $block, static fn (): array => array(self::deriveEdgeBlockIdentity($block)))[0];
+    }
+
+    private static function deriveEdgeBlockIdentity(string $block): string
+    {
+        $markup = ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup(RestingNavigation::markup($block, true)));
         $markup = preg_replace('/\b(?:id|anchor)="[^"]*"/i', '', $markup) ?? $markup;
         $markup = preg_replace('/"anchor":"[^"]*"/', '', $markup) ?? $markup;
         // A class list is a set: removing a route's current-state class can
@@ -752,6 +938,30 @@ final class RouteShellVariants
             if (self::carriesChrome(substr((string) $pages[$indexes[0]]['canonical_block_markup'], $range['offset'], $range['length']))) $groups[] = array('indexes' => $indexes, 'length' => $best['length']);
             foreach ($indexes as $index) unset($edges[$index]);
         }
+    }
+
+    /**
+     * How many of a route's edge blocks the shared edge brackets: the route's
+     * edge opens with one of the shared edge's blocks and reaches the shared
+     * edge's last block, holding its own blocks between them. Repetition on
+     * both sides proves the blocks between are that route's presentation of
+     * the same chrome (a home page's heading logo), not page content.
+     *
+     * @param list<array{offset:int,length:int,identity:string,nested:bool}> $shared
+     * @param list<array{offset:int,length:int,identity:string,nested:bool}> $edge
+     */
+    private static function bracketedEdgeLength(array $shared, array $edge): ?int
+    {
+        $identities = array_column($shared, 'identity');
+        $last = end($identities);
+        if (count($identities) < 2 || !in_array($edge[0]['identity'] ?? null, array_slice($identities, 0, -1), true)) return null;
+        foreach ($edge as $position => $block) {
+            if (0 === $position || $block['identity'] !== $last) continue;
+            // Some block between the two must be the route's own.
+            $between = array_column(array_slice($edge, 1, $position - 1), 'identity');
+            return array() !== array_diff($between, $identities) ? $position + 1 : null;
+        }
+        return null;
     }
 
     /**
@@ -834,18 +1044,29 @@ final class RouteShellVariants
      * Wordmark evidence is cross-route, not a class-name convention. Only the
      * comparison copy ignores route state; the emitted leaf is a live site title.
      */
-    public static function withWordmarkRouteState(array $pages, array $assets): array
+    public static function withWordmarkRouteState(array $pages, array $assets, ?DesignSystem $designSystem = null): array
     {
         $properties = array('color', 'text-decoration', 'text-decoration-line', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform');
+        // Only rules a wordmark element could be a candidate for are kept.
+        // Every route's sheet of a device-selected capture carries thousands
+        // of gated arms, and keeping each one's parsed selector held over
+        // 100 MB while the shells were extracted (#8039). The limits still
+        // count every rule with a declaration, retained or not.
+        $subjectKeys = self::wordmarkSubjectKeys($pages);
+        $offered = 0;
+        $retain = static function (array $parsed) use ($subjectKeys, &$offered): bool {
+            ++$offered;
+            return self::wordmarkSubjectCandidate($parsed, $subjectKeys);
+        };
         // A truncated analysis leaves the pages as they are, so neither stops
         // short of the rule limit nor walks the stylesheets past it: every
-        // scanned selector is retained, so scanning one more than the limit
-        // is exactly when the rule limit would truncate.
+        // scanned selector is offered to the filter, so offering one more than
+        // the limit is exactly when keeping every rule would have truncated.
         $analysis = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('*'), 4000000, 50000, 100000, 16, null, 50000
+            '', array('*'), 4000000, 50000, 100000, 16, $retain, 50000
         );
-        if ($analysis['truncated']) return $pages;
+        if ($analysis['truncated'] || $offered > 50000) return $pages;
         $entry = null;
         $entryTitle = '';
         foreach ($pages as $page) {
@@ -855,11 +1076,12 @@ final class RouteShellVariants
         }
         if (null === $entry) return $pages;
         $subjectIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($analysis['rules']);
+        $offered = 0;
         $visibility = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('display'), 4000000, 50000, 100000, 16, null, 50000
+            '', array('display'), 4000000, 50000, 100000, 16, $retain, 50000
         );
-        if ($visibility['truncated']) return $pages;
+        if ($visibility['truncated'] || $offered > 50000) return $pages;
         $visibilityIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($visibility['rules']);
         $fragments = array();
         $evidence = array(); $applicable = 0;
@@ -907,7 +1129,7 @@ final class RouteShellVariants
                             // or conditional presentation. Classes alone are not
                             // evidence: unconditional typography can be promoted.
                             if ('a' === $element->tagName && '' !== trim($element->getAttribute('class')) && self::wordmarkAnchorNeedsPresentation($element, $subjectIndex, $properties)) { $valid = false; break; }
-                            $presentation = self::wordmarkPresentation($element, $presentation, $subjectIndex, $properties);
+                            $presentation = self::wordmarkPresentation($element, $presentation, $subjectIndex, $properties, $designSystem);
                             if ('a' === $element->tagName) {
                                 // Core's live title replaces this anchor. Conditional
                                 // visibility belongs to that source box, not its new
@@ -1024,8 +1246,9 @@ final class RouteShellVariants
         $names = static fn (array $attrs, string $route): bool => $urlPath($attrs) === $route;
         $namesAncestor = static fn (array $attrs, string $route): bool => !in_array($urlPath($attrs), array(null, '/'), true) && str_starts_with($route, $urlPath($attrs) . '/');
         // An item's attributes as the shell identity sees them, without
-        // generated markers (a label's per-document semantic class).
-        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->')) ?? '', true) ?: array();
+        // generated markers (a label's per-document semantic class) or the
+        // rule-match classes only some routes compiled.
+        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->'))) ?? '', true) ?: array();
         // Each menu item of a candidate, in order: its key, attributes, comment
         // range, and whether it names the route or (a submenu) holds one that does.
         $items = static function (string $markup, string $area, string $route) use ($item, $names, $asIdentity): array {
@@ -1048,8 +1271,13 @@ final class RouteShellVariants
             }
             return $rows;
         };
-        $design = static fn (array $candidate): string => hash('sha256', (string) preg_replace(array('/"className"\s*:\s*"[^"]*"|\sclass="[^"]*"/', '/[0-9]+/'), array('', '#'), (string) ($candidate['identity_markup'] ?? $candidate['markup'])));
-        $resting = array(); $held = array();
+        // A menu item's presentation is what route state repaints, so it is
+        // not part of the design: the item counts by its label and URL.
+        $design = static fn (array $candidate): string => hash('sha256', (string) preg_replace(array('/"className"\s*:\s*"[^"]*"|\sclass="[^"]*"/', '/[0-9]+/'), array('', '#'), (string) preg_replace_callback($item, static function (array $match): string {
+            $attrs = json_decode($match[3] ?? '', true);
+            return '' !== $match[1] || !is_array($attrs) ? $match[0] : '<!-- wp:navigation-' . $match[2] . ' ' . BlockAttributes::encode(array_intersect_key($attrs, array('label' => true, 'url' => true))) . ' ' . ($match[4] ?? '') . '-->';
+        }, (string) ($candidate['identity_markup'] ?? $candidate['markup']))));
+        $resting = array(); $held = array(); $exact = array();
         foreach ($pages as $page) {
             if (!empty($page['synthetic'])) continue;
             $route = (string) ($page['route']['path'] ?? '');
@@ -1061,7 +1289,11 @@ final class RouteShellVariants
                     // (an item's anchor or label semantic class) do not split it.
                     $look = BlockAttributes::encode($asIdentity($rest));
                     if ($row['holds']) $held[$row['key']][$look] = $rest;
-                    else $resting[$row['key']][$look] = $rest;
+                    else {
+                        $resting[$row['key']][$look] = $rest;
+                        // A look ignores inline presentation; the exact rest keeps it.
+                        $exact[$row['key']][ChromeIdentity::markup('<!-- wp:navigation-link ' . BlockAttributes::encode($rest) . ' /-->')] = true;
+                    }
                 }
             }
         }
@@ -1090,13 +1322,20 @@ final class RouteShellVariants
             });
             if (1 === count($base)) $resting[$key] = $base;
         }
-        foreach ($pages as &$page) {
+        // Each candidate's rested copy, and its identity view: a rested item
+        // read as the routes it does not name show it, without its current
+        // markers, so it keeps its own resting presentation rather than
+        // adopting its peers' (an item that rests unlike its peers, such as a
+        // site title link, would otherwise compare differently on its own route).
+        $plans = array(); $groups = array();
+        foreach ($pages as $pageIndex => $page) {
             if (!empty($page['synthetic']) || !is_array($page['shell_candidates'] ?? null)) continue;
             $route = (string) ($page['route']['path'] ?? '');
-            foreach ($page['shell_candidates'] as &$candidate) {
+            foreach ($page['shell_candidates'] as $candidateIndex => $candidate) {
                 $markup = $candidate['markup'];
-                $rested = $markup;
-                $rows = $items($markup, $design($candidate) . "\0" . $candidate['area'], $route);
+                $rested = $markup; $identityMarkup = $markup;
+                $group = $design($candidate) . "\0" . $candidate['area'];
+                $rows = $items($markup, $group, $route);
                 // Without an item naming the route, the navigation runtime marks
                 // the item naming its longest ancestor current (the served
                 // section), so that item's captured state rests too.
@@ -1107,7 +1346,7 @@ final class RouteShellVariants
                     }
                 }
                 foreach (array_reverse($rows, true) as $position => $row) {
-                    if (!$row['valid'] || !($row['current'] || $position === $section || ('submenu' === $row['kind'] && $row['holds']))) continue;
+                    if (!$row['valid']) continue;
                     // Only one resting look is evidence of the item's own presentation.
                     $rest = $resting[$row['key']] ?? array();
                     if (1 !== count($rest)) continue;
@@ -1118,27 +1357,63 @@ final class RouteShellVariants
                     // identity sees it, keeps its own copy: the stored rest is
                     // one route's raw attributes, and an evidence route's carry
                     // carriers and inline values no other route renders.
-                    if (BlockAttributes::encode($asIdentity($rest)) === BlockAttributes::encode($asIdentity($atRest($row['attrs'])))) continue;
+                    $wearsRest = BlockAttributes::encode($asIdentity($rest)) === BlockAttributes::encode($asIdentity($atRest($row['attrs'])));
+                    if (!($row['current'] || $position === $section || ('submenu' === $row['kind'] && $row['holds']))) continue;
+                    if ($wearsRest) {
+                        // The identity drops a current item's own presentation.
+                        // An item that wears exactly its one observed rest (a
+                        // site title link resting unlike its peers) is read
+                        // without its current markers, as the routes it does
+                        // not name show it, rather than in its peers' look.
+                        $exactRest = $exact[$row['key']] ?? array();
+                        if (array(ChromeIdentity::markup('<!-- wp:navigation-link ' . BlockAttributes::encode($atRest($row['attrs'])) . ' /-->') => true) === $exactRest) {
+                            $identityMarkup = substr_replace($identityMarkup, '<!-- wp:navigation-' . $row['kind'] . ' ' . BlockAttributes::encode($atRest($row['attrs'])) . ($row['closed'] ? ' /-->' : ' -->'), $row['offset'], $row['length']);
+                        }
+                        continue;
+                    }
                     $markers = array_values(array_filter($classes($row['attrs']), $isMarker));
                     if (array() !== $markers) $rest['className'] = trim(($rest['className'] ?? '') . ' ' . implode(' ', $markers));
                     $comment = '<!-- wp:navigation-' . $row['kind'] . ' ' . BlockAttributes::encode($rest) . ($row['closed'] ? ' /-->' : ' -->');
                     $rested = substr_replace($rested, $comment, $row['offset'], $row['length']);
+                    $identityMarkup = substr_replace($identityMarkup, $comment, $row['offset'], $row['length']);
                 }
-                if ($rested === $markup) continue;
-                // Recompute only copies this candidate's own derivation reproduces.
-                $identity = match ($candidate['identity_markup'] ?? null) {
-                    ChromeIdentity::markup($markup) => ChromeIdentity::markup($rested),
-                    ShellCandidateDiscovery::nestedChromeIdentity($markup) => ShellCandidateDiscovery::nestedChromeIdentity($rested),
-                    default => null,
-                };
-                if (null === $identity || ($candidate['template_part_markup'] ?? null) !== ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($markup), $candidate['area'])) continue;
-                $candidate['rest_markup'] = $rested;
-                $candidate['identity_markup'] = $identity;
-                $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($rested), $candidate['area']);
+                $plans[$pageIndex][$candidateIndex] = compact('group', 'rested', 'identityMarkup');
+                if ($identityMarkup !== $rested) $groups[$group] = true;
+            }
+        }
+        // Recompute only copies this candidate's own derivation reproduces.
+        $derive = static fn (array $candidate): ?\Closure => match ($candidate['identity_markup'] ?? null) {
+            ChromeIdentity::markup($candidate['markup']) => ChromeIdentity::markup(...),
+            ShellCandidateDiscovery::nestedChromeIdentity($candidate['markup']) => ShellCandidateDiscovery::nestedChromeIdentity(...),
+            default => null,
+        };
+        $derivations = array();
+        foreach ($plans as $pageIndex => $candidatePlans) foreach ($candidatePlans as $candidateIndex => $plan) {
+            if (!isset($groups[$plan['group']])) continue;
+            $derivation = $derive($pages[$pageIndex]['shell_candidates'][$candidateIndex]);
+            $derivations[$pageIndex][$candidateIndex] = $derivation;
+            // The identity view must reach every copy of a design or none: a
+            // copy whose identity came from elsewhere (an isolated source
+            // artifact) keeps it, so its peers keep their peer-adopting identity.
+            if (null === $derivation) $groups[$plan['group']] = false;
+        }
+        foreach ($plans as $pageIndex => $candidatePlans) foreach ($candidatePlans as $candidateIndex => $plan) {
+            $candidate = &$pages[$pageIndex]['shell_candidates'][$candidateIndex];
+            $markup = $candidate['markup'];
+            $identityView = true === ($groups[$plan['group']] ?? null);
+            $identitySource = $identityView ? $plan['identityMarkup'] : $plan['rested'];
+            if ($identitySource !== $markup) {
+                $derivation = $derivations[$pageIndex][$candidateIndex] ?? $derive($candidate);
+                if (null !== $derivation && ($candidate['template_part_markup'] ?? null) === ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($markup), $candidate['area'])) {
+                    $candidate['identity_markup'] = $derivation($identitySource);
+                    if ($plan['rested'] !== $markup) {
+                        $candidate['rest_markup'] = $plan['rested'];
+                        $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($plan['rested']), $candidate['area']);
+                    }
+                }
             }
             unset($candidate);
         }
-        unset($page);
         return $pages;
     }
 
@@ -1163,8 +1438,63 @@ final class RouteShellVariants
         return false;
     }
 
+    /**
+     * Ids and classes of every element in a fragment withWordmarkRouteState()
+     * reads: header candidates' group, heading and paragraph blocks, parsed as
+     * that pass parses them. Editor anchor classes stand for their ids too, as
+     * CssSubjectIndex::entries() reads them.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array{ids:array<string,true>,classes:array<string,true>}
+     */
+    public static function wordmarkSubjectKeys(array $pages): array
+    {
+        $keys = array('ids' => array(), 'classes' => array());
+        $seen = array();
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            foreach ($page['shell_candidates'] ?? array() as $candidate) {
+                if ('header' !== $candidate['area'] || !empty($candidate['device_document_bundle'])) continue;
+                $markup = $candidate['rest_markup'] ?? $candidate['markup'];
+                foreach (ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup)) as $node) {
+                    if (!in_array($node['name'], array('group', 'heading', 'paragraph'), true)) continue;
+                    $fragment = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                    if (isset($seen[$fragment])) continue;
+                    $seen[$fragment] = true;
+                    $body = HtmlSerialization::parseDocument('<body>' . $fragment . '</body>')->getElementsByTagName('body')->item(0);
+                    if (null === $body) continue;
+                    foreach ($body->getElementsByTagName('*') as $element) {
+                        if ($element->hasAttribute('id')) $keys['ids'][$element->getAttribute('id')] = true;
+                        foreach (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array() as $class) {
+                            $keys['classes'][$class] = true;
+                            $anchoredId = EngineMarker::editorAnchorId($class);
+                            if (null !== $anchoredId) $keys['ids'][$anchoredId] = true;
+                        }
+                    }
+                }
+            }
+        }
+        return $keys;
+    }
+
+    /**
+     * Whether CssSubjectIndex::entries() can return a rule with this selector
+     * for an element carrying only these ids and classes. Tag, attribute and
+     * universal subjects always can.
+     *
+     * @param array<string,mixed> $parsed
+     * @param array{ids:array<string,true>,classes:array<string,true>} $keys
+     */
+    public static function wordmarkSubjectCandidate(array $parsed, array $keys): bool
+    {
+        foreach (\Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::buckets($parsed) as [$bucket, $key]) {
+            if (('ids' !== $bucket && 'classes' !== $bucket) || isset($keys[$bucket][$key])) return true;
+        }
+        return false;
+    }
+
     /** Resolve the single text leaf through its wrappers, not block-support placement. */
-    private static function wordmarkPresentation(\DOMElement $element, array $inherited, array $subjectIndex, array $properties): array
+    private static function wordmarkPresentation(\DOMElement $element, array $inherited, array $subjectIndex, array $properties, ?DesignSystem $designSystem): array
     {
         $facts = array();
         $rules = array_column(\Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::entries($element, $subjectIndex), 'rule');
@@ -1186,6 +1516,12 @@ final class RouteShellVariants
             $value = preg_replace('/var\(--wp--preset--[^,()]+,\s*([^()]+)\)/', '$1', $value) ?? $value;
             if (in_array(strtolower($value), array('inherit', 'unset', 'currentcolor'), true)) continue;
             if ('color' === $property) {
+                // Compare the paint, not whether a route already bound it to
+                // a preset. The extracted site title binds its own color.
+                if (str_starts_with($value, 'var(--wp--preset--color--') && str_ends_with($value, ')')) {
+                    $slug = substr($value, strlen('var(--wp--preset--color--'), -1);
+                    $value = $designSystem?->color($slug) ?? $value;
+                }
                 $color = \Automattic\BlocksEngine\PhpTransformer\Css\CssColor::parse($value);
                 if (null !== $color) $value = json_encode($color);
             }
@@ -1354,17 +1690,22 @@ final class RouteShellVariants
      * assets already carry their route instances and scopes, and rule preludes
      * are read with the same style-rule visitor the scoping uses.
      *
-     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>}
+     * Engine markers are listed on their own: RichText markers are named
+     * through their carrier's style attribute (`mark[style*=…]`) as well as
+     * classes, and any marker a selector names is identity, not noise.
+     *
+     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,markers:array<string,true>}
      */
     public static function stylesheetReferencedShellIds(array $assets, array $sourcePaths): array
     {
-        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array());
+        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'markers' => array());
         if (array() === $sourcePaths) return $inventory;
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || '' === trim($asset['content']) || !StylesheetActivation::active($asset)) continue;
             if (!self::stylesheetAppliesToPages($asset, $sourcePaths)) continue;
             (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $prelude) use (&$inventory): void {
                 foreach ((bool) preg_match_all('/\.(-?[_a-zA-Z][\w-]*)/', $prelude, $classes) ? $classes[1] : array() as $class) $inventory['classes'][(string) $class] = true;
+                foreach ((bool) preg_match_all(EngineMarker::pattern(), $prelude, $markers) ? $markers[0] : array() as $marker) $inventory['markers'][(string) $marker] = true;
                 foreach (self::selectorIdReferences($prelude) as $reference) {
                     if (is_string($reference)) $inventory['ids'][$reference] = true;
                     else $inventory['patterns'][] = $reference;

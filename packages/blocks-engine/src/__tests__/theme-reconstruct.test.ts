@@ -1,3 +1,4 @@
+import { load } from 'cheerio';
 import { describe, expect, it } from 'vitest';
 
 import type { WorkerPool } from '../pool/types.js';
@@ -133,6 +134,28 @@ describe('theme reconstruct coverage gate', () => {
     expect(section.blocks).not.toContain('lib-coverage-island');
     expect(measureSectionCoverage(captureSectionContent(spec), section.blocks).lost).toBe(true);
     expect(section.coverage).toBe(0);
+  });
+
+  it.each(['$&', '$$', '$`', "$'"])('preserves literal section identity containing %s', async (token) => {
+    const value = `sample-${token}--<&>`;
+    const spec = {
+      ...sectionSpec({
+        headings: ['Source identity'],
+        bodyText: ['Keep the authored identifier.'],
+        images: [sectionImage('https://cdn.example.com/uploads/missing.jpg')],
+      }),
+      sourceId: value,
+      sourceClasses: [value],
+    } as SectionSpec;
+    const [section] = await reconstruct([spec], stageCtx(), fakePool(() => ''), {}, 0, {
+      strategy: classifySemanticStrategy,
+    });
+    expect(outerGroupAttrs(section.blocks)).toMatchObject({ anchor: value, className: value });
+    expect(section.blocks.match(/<!-- wp:group /g)).toHaveLength(1);
+    const $ = load(section.blocks, null, false);
+    expect($('section').attr('id')).toBe(value);
+    expect($('section').attr('class')?.split(/\s+/)).toContain(value);
+    expect(Object.keys($('section').attr() ?? {})).toEqual(['id', 'class', 'style']);
   });
 
   it('carries source section identity on image-lost native placeholder groups with canonical classes', async () => {

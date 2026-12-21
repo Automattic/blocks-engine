@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../../vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeCanvasArguments;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeScriptEvidenceAnalyzer;
 
 $assertions = 0;
@@ -71,6 +72,12 @@ $negativeCompoundClass = $analyzer->themePreferenceOwnership('const root=documen
 $assert(null === $negativeCompoundClass, 'A compound drawer selector is rejected as an invalid root class token rather than treated as theme ownership.');
 $truncatedTheme = $analyzer->themePreferenceOwnership(str_repeat('x', 1048577));
 $assert(null === $truncatedTheme, 'Oversized theme preference scripts fail closed.');
+
+$canvasSetup = 'const chart = document.querySelector("#chart"); const unused = document.querySelector("#unused");';
+$canvasUse = 'new Chart(chart, {}); new Chart(document.getElementById("sales"), {}); canvas.getContext("2d");';
+$assert(array('#sales', '#chart') === RuntimeCanvasArguments::selectors(array($canvasSetup, $canvasUse)), 'Canvas arguments are corroborated across scripts without retaining unused lookups.');
+$scriptChunk = str_repeat(' ', intdiv(RuntimeScriptEvidenceAnalyzer::MAX_SCRIPT_BYTES, 2));
+$assert(array() === RuntimeCanvasArguments::selectors(array($canvasSetup, $canvasUse, $scriptChunk, $scriptChunk)), 'Canvas discovery declines when total script bytes exceed the shared budget.');
 
 if ($failures) throw new RuntimeException(implode("\n", $failures));
 fwrite(STDOUT, "runtime-script-evidence-analyzer: {$assertions} assertions\n");

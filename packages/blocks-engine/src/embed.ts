@@ -1,3 +1,6 @@
+import { escapeHtmlText } from './escape.js';
+import { serializeBlockAttrs } from './serialize.js';
+
 type EmbedType = 'video' | 'rich';
 
 interface ProviderDef {
@@ -34,19 +37,19 @@ export function buildEmbedBlock(url: string): string {
   const def = providerDef(url);
   const isVideo = def?.type === 'video';
 
-  const attrParts = [`"url":${JSON.stringify(url)}`];
-  if (def) attrParts.push(`"type":"${def.type}"`);
-  if (def) attrParts.push(`"providerNameSlug":"${def.slug}"`);
-  attrParts.push('"responsive":true');
-  const attrs = `{${attrParts.join(',')}}`;
+  const attrs = serializeBlockAttrs({
+    url,
+    ...(def && { type: def.type, providerNameSlug: def.slug }),
+    responsive: true,
+  });
 
-  const providerClasses = def ? ` is-provider-${def.slug} wp-block-embed-${def.slug}` : '';
+  const providerClasses = def ? ` is-type-${def.type} is-provider-${def.slug} wp-block-embed-${def.slug}` : '';
   const aspectClasses = isVideo ? ' wp-embed-aspect-16-9 wp-has-aspect-ratio' : '';
 
   return (
     `<!-- wp:embed ${attrs} -->\n` +
     `<figure class="wp-block-embed${providerClasses}${aspectClasses}">` +
-    `<div class="wp-block-embed__wrapper">\n${url}\n</div></figure>\n` +
+    `<div class="wp-block-embed__wrapper">\n${escapeHtmlText(url)}\n</div></figure>\n` +
     `<!-- /wp:embed -->`
   );
 }

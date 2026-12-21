@@ -104,7 +104,7 @@ $accordion = (new HtmlTransformer())->transform('<section class="faq"><div class
 $assert('core/accordion' === ($accordion['blocks'][0]['blockName'] ?? null), 'Accordion recognition survives an unsupported panel child.');
 $assert('html_unsupported_element' === ($accordion['fallbacks'][0]['diagnostic_code'] ?? null), 'Accordion commits recursive panel diagnostics through its winning result.');
 $assert(2 === count($accordion['fallbacks'] ?? array()), 'A winning accordion commits every recursive panel fallback.');
-$assert(str_contains((string) ($accordion['fallbacks'][0]['html'] ?? ''), '/first.pdf') && str_contains((string) ($accordion['fallbacks'][1]['html'] ?? ''), '/second.pdf'), 'A winning recognizer commits recursive fallbacks in source order.');
+$assert('/first.pdf' === ($accordion['fallbacks'][0]['attributes']['data'] ?? '') && '/second.pdf' === ($accordion['fallbacks'][1]['attributes']['data'] ?? ''), 'A winning recognizer commits recursive fallbacks in source order.');
 // The accordion above keeps its toggle unwrapped (button carries aria-controls directly);
 // this proves that baseline shape still recognizes after the heading-wrapped fix below.
 

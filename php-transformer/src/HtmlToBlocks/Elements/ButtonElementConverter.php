@@ -82,6 +82,18 @@ final class ButtonElementConverter implements ElementConverter
             return ConversionOutcome::handled($this->context->runtimeButton($element));
         }
 
+        // Block content must not reach core/button's phrasing RichText, which
+        // erases a heading to plain button text and an icon to its alt text,
+        // nor a plain group, which drops the control. Keep one real button
+        // around the editable inner blocks whatever artwork sits beside the
+        // label (#7952); a plain-text button still lowers to core/button below.
+        if ( '' !== trim($element->textContent) && ( $this->sourceElementClassifier->hasBlockLevelDescendant($element) || $this->hasPaintedInnerBox($element) ) ) {
+            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
+            if ( null !== $container ) {
+                return ConversionOutcome::handled($container);
+            }
+        }
+
         if ( $this->sourceElementClassifier->isImageCarrierButton($element) || $this->hasContentScaleImage($element) || ! $this->sourceElementClassifier->isRichTextButtonLabel($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks, true);
             if ( array() !== $children ) {
@@ -98,21 +110,40 @@ final class ButtonElementConverter implements ElementConverter
             return ConversionOutcome::unhandled();
         }
 
-        // Flow content that still reads as one label must not reach
-        // core/button's phrasing RichText, which erases a heading to plain
-        // button text and loses its level, typography and color. Keep one real
-        // button around the editable inner blocks, mirroring the flow-content
-        // anchor path; a plain-text button still lowers to core/button below.
-        if ( '' !== trim($element->textContent) && $this->sourceElementClassifier->hasBlockLevelDescendant($element) ) {
-            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
-            if ( null !== $container ) {
-                return ConversionOutcome::handled($container);
-            }
-        }
-
         // Decide before pattern recognition projects author selectors onto
         // core/button's synthetic wrapper and link.
         return ConversionOutcome::handled($this->createBlock->percentageSizedFormButton($element) ?? $this->context->convertButton($element));
+    }
+
+    /**
+     * Whether a generic box inside a labelled control paints its own surface
+     * around content, such as a filled tile holding an icon above the label.
+     * core/button's phrasing label unwraps every div, and only an empty
+     * painted box can move onto the link's pseudo-elements, so that tile
+     * would vanish with its fill and size.
+     */
+    private function hasPaintedInnerBox(DOMElement $element): bool
+    {
+        $hasVisibleLabel = false;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement
+                ? '' !== trim($child->textContent) && ! $this->presentationResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($child)
+                : XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                $hasVisibleLabel = true;
+                break;
+            }
+        }
+        if ( ! $hasVisibleLabel ) {
+            return false;
+        }
+
+        foreach ( $element->getElementsByTagName('div') as $box ) {
+            if ( null !== $box->firstElementChild && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

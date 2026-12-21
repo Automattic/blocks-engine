@@ -16,12 +16,37 @@ final class BlockMaterializer
     /** Block metadata key holding source hooks a dynamic block renders for scripts. */
     public const RUNTIME_ATTRIBUTES_KEY = 'blocksEngineRuntimeAttributes';
 
+    /** Capture presentation hooks every native block root restores on render. */
+    public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT);
+
     public function __construct(
         private readonly BlockFactory $blockFactory,
         private readonly RuntimeIslandAnalyzer $runtimeIslands
     ) {}
 
     private bool $selectedDocumentVisibility = false;
+
+    /**
+     * The state attributes an element's captured viewport entrance sets when
+     * it plays, as the element carries them now. They are restored with the
+     * entrance on the block root the runtime observes.
+     *
+     * @param array<string, string>|null $interactionAttributes
+     * @return array<string, string>
+     */
+    public static function viewportEntranceStateAttributes(\DOMElement $element, ?array $interactionAttributes = null): array
+    {
+        if (! $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return array();
+        $entrance = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
+        $attributes = array();
+        foreach (array_keys(is_array($entrance) && is_array($entrance['attributes'] ?? null) ? $entrance['attributes'] : array()) as $attribute) {
+            $attribute = (string) $attribute;
+            if (SourceAttribute::isFoldRuntimeAttribute($attribute, $interactionAttributes) && $element->hasAttribute($attribute)) {
+                $attributes[$attribute] = $element->getAttribute($attribute);
+            }
+        }
+        return $attributes;
+    }
 
     public function configureDeviceVisibility(string $sourceHtml): void
     {
@@ -49,7 +74,7 @@ final class BlockMaterializer
             $runtimeAttributes = $this->runtimeIslands->runtimeAttributesCarriedBy($sourceFacts->sourceElement, $name);
             // Capture presentation hooks survive independently of author runtime
             // targeting. The render filter restores them on native block roots.
-            foreach (array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT) as $evidenceAttribute) {
+            foreach (self::RESTORED_CAPTURE_ATTRIBUTES as $evidenceAttribute) {
                 if ($sourceFacts->sourceElement->hasAttribute($evidenceAttribute)
                     && !(CaptureEvidence::VIEWPORT_ENTRANCE === $evidenceAttribute && 'core/buttons' === $name && in_array(strtolower($sourceFacts->sourceElement->tagName), array('a', 'button'), true))) {
                     $runtimeAttributes[$evidenceAttribute] = $sourceFacts->sourceElement->getAttribute($evidenceAttribute);
@@ -61,14 +86,8 @@ final class BlockMaterializer
             }
             $interactionAttributes = SourceAttribute::interactionAttributes($sourceFacts->sourceElement);
             $runtimeAttributes = ($interactionAttributes ?? array()) + $runtimeAttributes;
-            if ($sourceFacts->sourceElement->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) {
-                $entrance = json_decode($sourceFacts->sourceElement->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
-                foreach (array_keys($entrance['attributes'] ?? array()) as $attribute) {
-                    if (SourceAttribute::isFoldRuntimeAttribute($attribute, $interactionAttributes)
-                        && $sourceFacts->sourceElement->hasAttribute($attribute)) {
-                        $runtimeAttributes[$attribute] = $sourceFacts->sourceElement->getAttribute($attribute);
-                    }
-                }
+            foreach (self::viewportEntranceStateAttributes($sourceFacts->sourceElement, $interactionAttributes) as $attribute => $value) {
+                $runtimeAttributes[$attribute] = $value;
             }
             // A synthetic paragraph is only a validity carrier. Its retained
             // anchor already owns the entrance evidence and live class tokens.
@@ -83,6 +102,16 @@ final class BlockMaterializer
             // remove it again (`row.hidden = !phone`).
             if ($sourceFacts->sourceElement->hasAttribute('hidden')) {
                 $runtimeAttributes['hidden'] = $sourceFacts->sourceElement->getAttribute('hidden');
+                // A hidden wrapper keeps its accessibility contract for when
+                // the script reveals it: a live region still announces, a
+                // labelled control pad keeps its name. Group and paragraph
+                // roots are the source element itself.
+                if (in_array($name, array('core/group', 'core/paragraph'), true)) {
+                    foreach ($sourceFacts->sourceElement->attributes ?? array() as $attribute) {
+                        $attributeName = strtolower($attribute->nodeName);
+                        if (self::isHiddenCarriedAriaAttribute($attributeName)) $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+                    }
+                }
             }
             if ( array() !== $runtimeAttributes ) {
                 $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes;
@@ -117,6 +146,16 @@ final class BlockMaterializer
         }
 
         return $block;
+    }
+
+    /**
+     * `aria-*`, which a hidden Group or paragraph carries with `hidden` in its
+     * runtime metadata. A `role` still keeps its layout shell: a hidden
+     * `role="dialog"` panel belongs to the dialog contract.
+     */
+    public static function isHiddenCarriedAriaAttribute(string $name): bool
+    {
+        return 1 === preg_match('/^aria-[a-z]+$/D', $name);
     }
 
     /** @param array<string, mixed> $attrs */

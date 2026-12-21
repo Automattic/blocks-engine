@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { load } from 'cheerio';
 import { describe, expect, it } from 'vitest';
 import {
   collectStaticAssets,
@@ -9,6 +10,7 @@ import {
 } from '../theme/assets-static.js';
 import { ingest } from '../theme/ingest.js';
 import { rewriteHtmlImageSrcs as rewriteCarriedHtmlImageSrcs } from '../theme/source-assets.js';
+import { scanForInjection } from '../theme/injection-scan.js';
 import { themeAssetUrl } from '../theme/theme-asset-url.js';
 import type { SiteModel } from '../theme/types.js';
 
@@ -89,6 +91,22 @@ describe('theme static assets', () => {
     ).toContain(expected);
   });
 
+  it.each(['"', "'"])('encodes decoded filenames in %s-quoted image attributes', (quote) => {
+    withTempSite(({ root }) => {
+      // `"`, `<` and `>` are refused in carried names; the rest must still be escaped.
+      const filename = `sample ' &=.png`;
+      const ref = 'sample%20%27%20%26%3D.png';
+      writeFileSync(join(root, filename), Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'));
+      const html = `<img src=${quote}${ref}${quote} alt="Sample">`;
+      writeFileSync(join(root, 'index.html'), html);
+      const { imgRefsByPage } = collectStaticAssets(ingest(root), 'calm-theme');
+      const rewritten = rewriteHtmlImageSrcs(html, imgRefsByPage.home, 'calm-theme');
+      const $ = load(rewritten, null, false);
+      expect($('img').attr()).toEqual({ src: `/wp-content/themes/calm-theme/assets/${ref}`, alt: 'Sample' });
+      expect(scanForInjection(rewritten)).toEqual([]);
+    });
+  });
+
   it('leaves unrelated src values untouched', () => {
     const refs: StaticImgRef[] = [
       {
@@ -111,8 +129,9 @@ describe('theme static assets', () => {
     withTempSite(({ parent, root }) => {
       mkdirSync(join(root, 'assets'));
       mkdirSync(join(root, 'pages'));
-      writeFileSync(join(root, 'assets/logo.png'), 'png', 'utf8');
-      writeFileSync(join(parent, 'outside.png'), 'png', 'utf8');
+      const png = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1');
+      writeFileSync(join(root, 'assets/logo.png'), png);
+      writeFileSync(join(parent, 'outside.png'), png);
 
       const site: SiteModel = {
         root,

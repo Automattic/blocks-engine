@@ -1,3 +1,5 @@
+import { flatCssRules } from './flat-css-rules.js';
+
 export function buildRevealNeutralizerCss(
   sourceCss: string,
   sourceHtml: readonly string[],
@@ -23,9 +25,9 @@ function hiddenRuntimeSelectors(sourceCss: string, sourceHtml: readonly string[]
   }
 
   const hidden = new Set<string>();
-  for (const match of sourceCss.matchAll(/([^{}@][^{}]*)\{([^{}]*)\}/g)) {
-    if (!/(?:^|;)\s*opacity\s*:\s*0(?:\s*!important)?\s*(?:;|$)/i.test(match[2])) continue;
-    for (const selector of splitSelectorList(match[1])) {
+  for (const [prelude, declarations] of flatCssRules(sourceCss, true)) {
+    if (!/(?:^|;)\s*opacity\s*:\s*0(?:\s*!important)?\s*(?:;|$)/i.test(declarations)) continue;
+    for (const selector of splitSelectorList(prelude)) {
       if (runtimeSelectors.has(selector) && selectorMatchesSourceHtml(selector, sourceHtml)) {
         hidden.add(selector);
       }

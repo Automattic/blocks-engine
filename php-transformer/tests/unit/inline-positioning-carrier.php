@@ -269,6 +269,10 @@ $assert(
     $staticOffsetRules
 );
 
+$nestedInline = $transform('<style>.is-positioned{position:relative;top:2px}</style><div>' . str_repeat('<span>', 60)
+    . '<span class="is-positioned">Nested copy</span>' . str_repeat('</span>', 60) . '</div>');
+$assert(str_contains($nestedInline['serialized_blocks'], 'Nested copy'), 'Deep inline positioning analysis preserves the innermost content.');
+
 if ( 0 < $failures ) {
     fwrite(STDERR, sprintf('inline positioning carrier contract FAILED: %d passed, %d failed%s', $passes, $failures, PHP_EOL));
     exit(1);

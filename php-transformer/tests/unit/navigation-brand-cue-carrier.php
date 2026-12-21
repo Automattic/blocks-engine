@@ -268,6 +268,27 @@ $assert(
     json_encode($imageBrandBlocks)
 );
 
+// A logo beside the site name in one brand link keeps both: lowering only the
+// image to a linked core/image would drop the visible site name.
+$logoNameBrand = $transform(
+    '<nav><a href="/"><img src="logo.png" alt="Mascot"> Northwind Goods</a>'
+        . '<ul><li><a href="#a">Alpha</a></li><li><a href="#b">Beta</a></li></ul></nav>'
+);
+$logoNameBlocks = is_array($logoNameBrand['blocks'] ?? null) ? $logoNameBrand['blocks'] : array();
+$logoNameCarriers = array_values(array_filter(
+    $findBlocks($logoNameBlocks, 'core/group'),
+    static fn (array $block): bool => str_contains((string) ($block['attrs']['className'] ?? ''), 'blocks-engine-brand-navigation-carrier')
+));
+$logoNameMarkup = (string) ($logoNameBrand['serialized_blocks'] ?? '');
+$assert(
+    1 === count($logoNameCarriers)
+        && 1 === count($findBlocks($logoNameBlocks, 'core/navigation'))
+        && 1 === preg_match('/<a href="\/"><img [^>]*alt="Mascot"[^>]*> Northwind Goods<\/a>/', $logoNameMarkup)
+        && ! str_contains($logoNameMarkup, '<!-- wp:html'),
+    'a brand link holding a logo and the site name keeps both inside one link beside the navigation',
+    $logoNameMarkup
+);
+
 $fixedRail = $transform(
     '<style>.rail{position:fixed;inset:0 auto 0 0;width:250px;transform:translateY(0)}.menu{display:block;width:202px}.menu a{color:#fff}</style>'
         . '<nav class="rail"><ul class="menu"><li><a href="/">Home</a></li></ul></nav>'
@@ -533,10 +554,10 @@ $majorityDefaultCarrier = 'blocks-engine-navigation-link-color-' . hash('sha256'
 $majorityCurrentCarrier = 'blocks-engine-navigation-current-color-' . hash('sha256', '#dde6ef' . "\0" . '0');
 $majorityCtaCarrier = 'blocks-engine-navigation-link-color-' . hash('sha256', '#071018' . "\0" . '0');
 $assert(
-    ! isset($majorityNavigation['attrs']['customTextColor'])
+    '#5c7c99' === ($majorityNavigation['attrs']['customTextColor'] ?? null)
         && ! isset($majorityNavigation['attrs']['style']['color']['text'])
         && str_contains($majorityCss, '.' . $majorityDefaultCarrier . '>.wp-block-navigation-item__content{color:#5c7c99}'),
-    'a strict-majority link colour remains in the exact per-link carrier when navigation metadata rejects it',
+    'a strict-majority link colour is owned by the navigation and kept in the exact per-link carrier',
     json_encode($majorityNavigation['attrs'] ?? array())
 );
 $assert(
@@ -577,9 +598,9 @@ $alphaColour = $transform(
 );
 $alphaNavigation = $findBlocks($alphaColour['blocks'] ?? array(), 'core/navigation')[0] ?? array();
 $assert(
-    ! isset($alphaNavigation['attrs']['customTextColor'])
+    'rgba(255,255,255,0.82)' === ($alphaNavigation['attrs']['customTextColor'] ?? null)
         && ! isset($alphaNavigation['attrs']['style']['color']['text']),
-    'strict-majority promotion keeps authored alpha bytes out of rejected navigation metadata',
+    'strict-majority promotion keeps the authored alpha bytes on the navigation',
     json_encode($alphaNavigation['attrs'] ?? array())
 );
 

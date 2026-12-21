@@ -87,4 +87,31 @@ foreach ($rows as $label => $row) {
     }
 }
 
+// A paragraph that holds only an image unwraps into the image figure, which
+// then stands in for the paragraph: a real box with the paragraph's margins.
+// A box-less figure (`display:contents`) would drop the 10px margin below
+// each image, so every later block moved up. The image stays on the figure's
+// line instead, linked or not.
+$html = '<html><head><style>body{font-size:14px;line-height:20px}p{margin:0 0 10px}img{vertical-align:middle}</style></head><body><main>'
+    . '<p>Partner one.</p><p><img alt="" src="logo.png" style="width:75px;height:64px"></p>'
+    . '<p>Partner two.</p><p><a href="https://example.com/"><img alt="" src="badge.png" style="width:57px;height:75px"></a></p>'
+    . '<p>After.</p></main></body></html>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+$document = new DOMDocument();
+@$document->loadHTML('<html><body>' . $result['serialized_blocks'] . '</body></html>');
+$css = '';
+foreach ($result['assets'] as $asset) {
+    if ('css' === ($asset['kind'] ?? '')) $css .= (string) ($asset['content'] ?? '');
+}
+preg_match_all('/([^{}]+)\{([^{}]*)\}/', $css, $rules, PREG_SET_ORDER);
+$figures = (new DOMXPath($document))->query('//figure[contains(concat(" ", @class, " "), " wp-block-image ")]');
+$assert(2 === $figures->length, 'image paragraphs: both images lower to core/image figures.');
+foreach ($figures as $figure) {
+    $display = $cascaded($figure, $rules, 'display');
+    $assert('contents' !== $display, 'image paragraphs: the figure keeps the paragraph box; got display ' . var_export($display, true) . ' on ' . $figure->getAttribute('class'));
+    $assert('0 0 10px' === $cascaded($figure, $rules, 'margin'), 'image paragraphs: the figure keeps the paragraph margin: ' . $figure->getAttribute('class'));
+    $image = $figure->getElementsByTagName('img')->item(0);
+    $assert($image instanceof DOMElement && 'inline' === $cascaded($image, $rules, 'display'), 'image paragraphs: the image stays on the figure line.');
+}
+
 echo "ok\n";

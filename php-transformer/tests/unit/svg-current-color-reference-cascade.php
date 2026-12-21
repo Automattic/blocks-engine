@@ -62,4 +62,18 @@ if ( array() !== $failures ) {
     throw new RuntimeException("SVG currentColor reference cascade failed:\n" . implode("\n", $failures));
 }
 
+$literal = '$0 $1 ${1}';
+$source = '<main><span style="stroke:#333" color="blue&quot; data-extra=&quot;unexpected"><svg width="20" height="20" viewBox="0 0 20 20" style="--label:' . $literal . '"><path d="M0 0h20v20H0z" fill="currentColor"/></svg></span></main>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))->toArray();
+$svgAssets = array_filter($result['assets'], static fn (array $asset): bool => 'image/svg+xml' === ($asset['mime_type'] ?? '') && isset($asset['content']));
+if (array() === $svgAssets) throw new RuntimeException('The paint fixture must emit an SVG asset.');
+foreach ($svgAssets as $asset) {
+    $document = new DOMDocument();
+    if (!$document->loadXML($asset['content']) || 0 !== (new DOMXPath($document))->query('//*[@data-extra]')->length) {
+        throw new RuntimeException('Inherited paint must not change the SVG attribute set.');
+    }
+    if (!str_contains($document->documentElement->getAttribute('style'), $literal)) {
+        throw new RuntimeException('The style merge must preserve literal replacement sequences.');
+    }
+}
 echo 'SVG currentColor reference cascade passed: ' . count($cases) . " assertions\n";

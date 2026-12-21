@@ -3,6 +3,7 @@ import type { CheerioAPI } from 'cheerio';
 
 import { PIPELINE_ISLAND_OPENER } from './block-policy.js';
 import { buildEmbedBlock, guessEmbedProvider } from './embed.js';
+import { serializeBlockAttrs } from './serialize.js';
 import { escapeHtmlAttr as escapeAttr, escapeHtmlText as escapeHtml } from './escape.js';
 import { sanitize } from './sanitize.js';
 import type { ConversionContext } from './types.js';
@@ -193,7 +194,7 @@ function tryCallout(
   // The authored classes are what the site's CSS targets; keep them as is.
   const className = cls.split(/\s+/).filter((name) => name && name !== 'wp-block-group').join(' ');
   return (
-    `<!-- wp:group {"className":${JSON.stringify(className)},"layout":{"type":"constrained"}} -->\n` +
+    `<!-- wp:group ${serializeBlockAttrs({ className, layout: { type: 'constrained' } })} -->\n` +
     `<div class="${escapeAttr(`wp-block-group ${className}`)}">${inner}</div>\n` +
     `<!-- /wp:group -->`
   );

@@ -90,8 +90,9 @@ final class SvgElementConverter implements ElementConverter
         }
 
         if ( $this->materializer->isSafeDecorativeSvgElement($element) ) {
-            $isDecorativeChrome = $this->sourceElementClassifier->isVisualLayerElement($element);
-            if ( ! $isDecorativeChrome && $this->context->hasDrawableContent($element) ) {
+            // aria-hidden or role=presentation only empties the accessible name:
+            // artwork keeps its pixels even when positioned as a visual layer (#7840).
+            if ( $this->context->hasDrawableContent($element) ) {
                 $drawable = $this->materializedBlock($element);
                 if ( null !== $drawable ) {
                     return ConversionOutcome::handled($drawable);

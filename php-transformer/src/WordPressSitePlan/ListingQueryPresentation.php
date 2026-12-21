@@ -33,10 +33,17 @@ final class ListingQueryPresentation
         }
     }
 
+    /**
+     * Transparent transport boxes, so only the source items join the source layout.
+     * WooCommerce's Product Collection render prepends a store-notices region to the
+     * collection box; while it holds nothing but its `data-wp-each` template (server
+     * render) or whitespace (hydrated), it must not take the first grid or flex track.
+     */
     public static function collectionCss(array $declarations, array $records): string
     {
         foreach (self::collections($declarations, $records) as $row) {
-            return '.' . implode(',.', self::COLLECTION_WRAPPERS) . '{display:contents!important;list-style:none;margin:0;padding:0}';
+            return '.' . implode(',.', self::COLLECTION_WRAPPERS) . '{display:contents!important;list-style:none;margin:0;padding:0}'
+                . '.' . self::COLLECTION_WRAPPERS['collection'] . '>.wc-block-components-notices:not(:has(>:not(template))){display:none}';
         }
         return '';
     }

@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssAnalysisLimits;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -15,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormContr
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Closure;
 use DOMDocument;
@@ -55,12 +57,21 @@ final class FormPresentationGraphBuilder
     private const PAINT_PROPERTIES = array(
         'color', 'background', 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size',
     );
-    /** The longhands each winning shorthand resets on the same element. */
+    /**
+     * The longhands each winning shorthand resets on the same element. A box
+     * shorthand sets all four sides, so it also resets the logical sides in any
+     * writing mode; a logical pair resets only its own two sides, since which
+     * physical sides they map to depends on direction.
+     */
     private const SHORTHAND_LONGHANDS = array(
         'background' => array( 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size' ),
         'font' => array( 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight', 'line-height' ),
-        'margin' => array( 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' ),
-        'padding' => array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ),
+        'margin' => array( 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block', 'margin-inline', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end' ),
+        'margin-block' => array( 'margin-block-start', 'margin-block-end' ),
+        'margin-inline' => array( 'margin-inline-start', 'margin-inline-end' ),
+        'padding' => array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end' ),
+        'padding-block' => array( 'padding-block-start', 'padding-block-end' ),
+        'padding-inline' => array( 'padding-inline-start', 'padding-inline-end' ),
         'border' => array(
             'border-width', 'border-style', 'border-color',
             'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
@@ -149,6 +160,40 @@ final class FormPresentationGraphBuilder
     );
     /** Row distribution facts only; element presentation keeps the shared vocabulary. */
     private const ROW_ONLY_PROPERTIES = array('column-gap', 'grid-template-columns');
+    /**
+     * Paint-visibility facts of a radio or checkbox's own element. A source can
+     * hide the native dot or box (`opacity:0`, `visibility:hidden`, a clip) and
+     * let its label paint the choice, so these facts belong to the control role
+     * of a choice control only; every other role keeps the shared vocabulary.
+     */
+    private const CHOICE_CONTROL_PAINT_PROPERTIES = array('opacity', 'visibility', 'clip', 'clip-path');
+    /** The vocabulary a control role (and its variants) may report. */
+    private const CONTROL_PROPERTIES = array(...self::PROPERTIES, ...self::CHOICE_CONTROL_PAINT_PROPERTIES);
+    /**
+     * Paint-visibility facts of a field's own label or required marker. A
+     * source can keep a label in the layout for its control but hide it
+     * (`height:0;visibility:hidden`), and the marker inside it inherits that
+     * unless it declares its own. Visibility hides the text from assistive
+     * technology too, as in the source, without changing the box.
+     */
+    private const LABEL_PAINT_PROPERTIES = array('visibility');
+    /** The vocabulary a label or required-marker role (and its variants) may report. */
+    private const LABEL_PROPERTIES = array(...self::PROPERTIES, ...self::LABEL_PAINT_PROPERTIES);
+    /**
+     * The box a hidden radio or checkbox's visual proxy draws in its place:
+     * the text-free next sibling a custom-drawn choice paints instead of the
+     * native input. Reported as the control's `control_proxy` role.
+     */
+    private const CHOICE_PROXY_PROPERTIES = array(
+        ...self::CONTROL_CONTAINER_PROPERTIES,
+        'background-image', 'background-position', 'background-repeat', 'background-size', 'box-sizing', 'color', 'flex', 'flex-shrink',
+        'height', 'width', 'min-height', 'min-width', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end',
+    );
+    /** The one state condition a graph carries: a proxy painted by its checked control. */
+    private const CHECKED_STATE = array( 'kind' => 'state', 'state' => 'checked' );
+    /** A control proxy glyph's standalone markup budget. */
+    private const MAX_GLYPH_BYTES = 4096;
 
     private array $diagnostics = array();
     /** @var array<string,true> Stylesheet facts, separate from the current element's limits. */
@@ -603,7 +648,7 @@ final class FormPresentationGraphBuilder
         $this->unrepresentable = array();
         $groupCaptions = $this->captionElements($form);
         $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements']);
-        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::ROW_ONLY_PROPERTIES), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -643,7 +688,7 @@ final class FormPresentationGraphBuilder
                 if ( ! $element instanceof DOMElement ) {
                     continue;
                 }
-                $matched = $this->matched($element, $analysis['rules']);
+                $matched = $this->matched($element, $analysis['rules'], paint: self::rolePaintProperties($role, $element));
                 if ( 'control' === $role && self::isWrappedFieldControl($element) ) {
                     $matched = self::withoutParentSlotMargins($matched);
                     if ( $roles['label'] instanceof DOMElement && self::previousElementSibling($element)?->isSameNode($roles['label']) ) {
@@ -748,6 +793,13 @@ final class FormPresentationGraphBuilder
                     }
                 }
             }
+            if ( null !== ($proxy = $this->choiceProxy($control, $index, $row, $analysis['rules'], $customPropertyAnalysis['rules'])) ) {
+                $row['control_proxy'] = $proxy['role'];
+                if ( null !== $proxy['variant'] ) {
+                    if ( count($variants) >= self::MAX_VARIANTS ) { $this->truncated = true; $this->diagnostics[] = 'variant_limit'; }
+                    else $variants[] = $proxy['variant'];
+                }
+            }
             if ( null !== $labelGapFact ) {
                 $this->carryLabelSiblingGapOntoLabel($row, $control, $labelGapFact, $customPropertyAnalysis['rules']);
             }
@@ -819,7 +871,7 @@ final class FormPresentationGraphBuilder
         // visible so a dropped provider presentation graph is actionable.
         $bounds = array_values(array_filter($diagnostics, static fn (string $diagnostic): bool => str_ends_with($diagnostic, '_limit') || str_contains($diagnostic, '_truncated:')));
         $graph = array(
-            'schema' => array() === $visualParts && ! $hasRequiredMarker && ! $hasCaptionLayer && array() === $controlContainers && array() === $captures ? 'generic/computed-form-presentation/v1' : 'generic/computed-form-presentation/v2',
+            'schema' => array() === $visualParts && ! $hasRequiredMarker && ! $hasCaptionLayer && array() === $controlContainers && array() === $captures && array() === array_filter($controls, static fn (array $row): bool => isset($row['control_proxy'])) ? 'generic/computed-form-presentation/v1' : 'generic/computed-form-presentation/v2',
             'basis' => 'source_css_cascade',
             'truncated' => $this->truncated,
             'limits' => array( 'controls' => self::MAX_CONTROLS, 'rules_per_role' => self::MAX_RULES_PER_ROLE ),
@@ -869,13 +921,21 @@ final class FormPresentationGraphBuilder
             $captionIndexes[$caption['index']] = true;
         }
         $seen = array();
+        $proxyIndexes = array();
         foreach ( $graph['controls'] as $row ) {
-            if ( ! is_array($row) || array_diff(array_keys($row), $v2 ? array( 'index', 'control', 'label', 'required_marker', 'caption' ) : array( 'index', 'control', 'label' )) || ! is_int($row['index'] ?? null) || $row['index'] < 0 || $row['index'] >= self::MAX_CONTROLS || isset($seen[$row['index']]) || (! isset($row['control']) && ! isset($row['label']) && ! isset($row['required_marker']) && ! isset($row['caption'])) ) {
+            if ( ! is_array($row) || array_diff(array_keys($row), $v2 ? array( 'index', 'control', 'label', 'required_marker', 'caption', 'control_proxy' ) : array( 'index', 'control', 'label' )) || ! is_int($row['index'] ?? null) || $row['index'] < 0 || $row['index'] >= self::MAX_CONTROLS || isset($seen[$row['index']]) || (! isset($row['control']) && ! isset($row['label']) && ! isset($row['required_marker']) && ! isset($row['caption'])) ) {
                 throw new InvalidArgumentException('Form presentation control is invalid.');
             }
             $seen[$row['index']] = true;
             foreach ( $v2 ? array( 'control', 'label', 'required_marker' ) : array( 'control', 'label' ) as $role ) {
-                if ( isset($row[$role]) ) self::assertRole($row[$role], null, 'required_marker' === $role);
+                if ( isset($row[$role]) ) self::assertRole($row[$role], null, 'required_marker' === $role, self::roleProperties($role));
+            }
+            if ( isset($row['control_proxy']) ) {
+                if ( ! isset($row['control']) ) throw new InvalidArgumentException('Form presentation control proxy has no hidden control.');
+                $proxyRole = $row['control_proxy'];
+                if ( is_array($proxyRole) && array_key_exists('glyph', $proxyRole) ) { self::assertGlyph($proxyRole['glyph']); unset($proxyRole['glyph']); }
+                self::assertRole($proxyRole, null, false, self::CHOICE_PROXY_PROPERTIES);
+                $proxyIndexes[$row['index']] = true;
             }
             if ( isset($row['caption']) ) {
                 $captionLayers[$row['index']] = true;
@@ -908,26 +968,329 @@ final class FormPresentationGraphBuilder
             }
             $isVisualPart = 'visual_part' === ($variant['role'] ?? null); $isVisualGroup = 'visual_group' === ($variant['role'] ?? null);
             $keys = $isVisualPart ? array( 'index', 'role', 'part_id', 'condition', 'style_patch', 'precedence', 'provenance' ) : ($isVisualGroup ? array( 'role', 'group_id', 'condition', 'style_patch', 'precedence', 'provenance' ) : array( 'index', 'role', 'condition', 'style_patch', 'precedence', 'provenance' ));
-            if ( ! is_array($variant) || array_diff(array_keys($variant), $keys) || (! $isVisualGroup && (! is_int($variant['index'] ?? null) || $variant['index'] < 0 || $variant['index'] >= self::MAX_CONTROLS)) || ! in_array($variant['role'] ?? null, $v2 ? array( 'control', 'label', 'required_marker', 'caption', 'control_container', 'visual_part', 'visual_group' ) : array( 'control', 'label' ), true) || ($isVisualPart ? (! is_string($variant['part_id'] ?? null) || ! isset($partIds[$variant['part_id']]) || $variant['index'] !== $partIds[$variant['part_id']]) : ($isVisualGroup ? (! is_string($variant['group_id'] ?? null) || ! isset($groupIds[$variant['group_id']])) : (isset($variant['part_id']) || isset($variant['group_id'])))) || ! is_array($variant['condition'] ?? null) || ! self::validCondition($variant['condition']) || ! is_array($variant['style_patch'] ?? null) || array() === $variant['style_patch'] || ! is_array($variant['precedence'] ?? null) || ! is_array($variant['provenance'] ?? null) ) {
+            if ( ! is_array($variant) || array_diff(array_keys($variant), $keys) || (! $isVisualGroup && (! is_int($variant['index'] ?? null) || $variant['index'] < 0 || $variant['index'] >= self::MAX_CONTROLS)) || ! in_array($variant['role'] ?? null, $v2 ? array( 'control', 'label', 'required_marker', 'caption', 'control_container', 'visual_part', 'visual_group', 'control_proxy' ) : array( 'control', 'label' ), true) || ($isVisualPart ? (! is_string($variant['part_id'] ?? null) || ! isset($partIds[$variant['part_id']]) || $variant['index'] !== $partIds[$variant['part_id']]) : ($isVisualGroup ? (! is_string($variant['group_id'] ?? null) || ! isset($groupIds[$variant['group_id']])) : (isset($variant['part_id']) || isset($variant['group_id'])))) || ! is_array($variant['condition'] ?? null) || ('control_proxy' === $variant['role'] ? (self::CHECKED_STATE !== $variant['condition'] || ! isset($proxyIndexes[$variant['index']])) : ! self::validCondition($variant['condition'])) || ! is_array($variant['style_patch'] ?? null) || array() === $variant['style_patch'] || ! is_array($variant['precedence'] ?? null) || ! is_array($variant['provenance'] ?? null) ) {
                 throw new InvalidArgumentException('Form presentation variant is invalid.');
             }
-            self::assertStyles($variant['style_patch'], 'caption' === $variant['role'] ? self::CAPTION_LAYER_PROPERTIES : self::PROPERTIES);
+            $variantProperties = 'control_proxy' === $variant['role'] ? self::CHOICE_PROXY_PROPERTIES : self::roleProperties($variant['role']);
+            self::assertStyles($variant['style_patch'], 'caption' === $variant['role'] ? self::CAPTION_LAYER_PROPERTIES : $variantProperties);
             if ( 'caption' === $variant['role'] && ! isset($captionLayers[$variant['index']]) ) throw new InvalidArgumentException('Form presentation caption variant has no caption layer.');
             if ( 'control_container' === $variant['role'] ) $containerVariants[$variant['index']] = true;
             foreach ( $variant['precedence'] as $property => $precedence ) {
-                if ( ! in_array($property, self::PROPERTIES, true) || ! isset($variant['style_patch'][self::key($property)]) || ! is_array($precedence) || ! is_int($precedence['source_order'] ?? null) || ! is_int($precedence['specificity'] ?? null) || ! is_bool($precedence['important'] ?? null) ) throw new InvalidArgumentException('Form presentation precedence is invalid.');
+                if ( ! in_array($property, $variantProperties, true) || ! isset($variant['style_patch'][self::key($property)]) || ! is_array($precedence) || ! is_int($precedence['source_order'] ?? null) || ! is_int($precedence['specificity'] ?? null) || ! is_bool($precedence['important'] ?? null) ) throw new InvalidArgumentException('Form presentation precedence is invalid.');
             }
-            self::assertProvenance($variant['provenance'], $variant['style_patch'], $variant['condition']);
+            self::assertProvenance($variant['provenance'], $variant['style_patch'], $variant['condition'], $variantProperties);
         }
         if (array_diff_key($rowOwners, $rowLayouts)) throw new InvalidArgumentException('Form control row has no layout evidence.');
         foreach ( $containerIndexes as $index => $hasBaseStyles ) if (! $hasBaseStyles && ! isset($containerVariants[$index])) throw new InvalidArgumentException('Form presentation conditional control container has no variants.');
     }
 
-    private static function assertRole(mixed $role, ?array $condition, bool $allowEmpty = false): void
+    /** @param list<string> $properties */
+    private static function assertRole(mixed $role, ?array $condition, bool $allowEmpty = false, array $properties = self::PROPERTIES): void
     {
         if ( ! is_array($role) || count($role) !== 2 || array_diff(array_keys($role), array( 'styles', 'provenance' )) || ! is_array($role['styles'] ?? null) || (! $allowEmpty && array() === $role['styles']) || ! is_array($role['provenance'] ?? null) ) throw new InvalidArgumentException('Form presentation role is invalid.');
-        self::assertStyles($role['styles']);
-        self::assertProvenance($role['provenance'], $role['styles'], $condition);
+        self::assertStyles($role['styles'], $properties);
+        self::assertProvenance($role['provenance'], $role['styles'], $condition, $properties);
+    }
+
+    /** @return list<string> The vocabulary a control row role (and its variants) may report. */
+    private static function roleProperties(string $role): array
+    {
+        return match ($role) {
+            'control' => self::CONTROL_PROPERTIES,
+            'label', 'required_marker' => self::LABEL_PROPERTIES,
+            default => self::PROPERTIES,
+        };
+    }
+
+    /** @return list<string> The paint-visibility properties a role's own element reports beyond the shared vocabulary. */
+    private static function rolePaintProperties(string $role, DOMElement $element): array
+    {
+        return match ($role) {
+            'control' => self::isChoiceControl($element) ? self::CHOICE_CONTROL_PAINT_PROPERTIES : array(),
+            'label', 'required_marker' => self::LABEL_PAINT_PROPERTIES,
+            default => array(),
+        };
+    }
+
+    /** A radio or checkbox input, whose own paint can be hidden behind its label. */
+    private static function isChoiceControl(DOMElement $element): bool
+    {
+        return 'input' === strtolower($element->tagName) && in_array(strtolower(trim($element->getAttribute('type'))), array( 'radio', 'checkbox' ), true);
+    }
+
+    /** A choice input's text-free next element sibling: the element a custom-drawn choice may paint in its place. */
+    private static function choiceProxyCandidate(DOMElement $control): ?DOMElement
+    {
+        if ( ! self::isChoiceControl($control) ) return null;
+        for ( $node = $control->nextSibling; null !== $node; $node = $node->nextSibling ) {
+            if ( $node instanceof DOMElement ) return '' === trim($node->textContent) && ! FormControlClassifier::isControlElement($node) ? $node : null;
+            if ( '' !== trim($node->textContent) ) return null;
+        }
+        return null;
+    }
+
+    /** Own paint that removes a choice input from view, leaving its proxy to draw it. */
+    private static function hidesOwnPaint(array $styles): bool
+    {
+        $opacity = trim((string) ($styles['opacity'] ?? ''));
+        $clipPath = strtolower(trim((string) ($styles['clip_path'] ?? 'none')));
+        $clip = strtolower(trim((string) ($styles['clip'] ?? 'auto')));
+        return (is_numeric($opacity) && 0.0 === (float) $opacity) || 'hidden' === strtolower(trim((string) ($styles['visibility'] ?? '')))
+            || ! in_array($clipPath, array( 'none', '' ), true) || ! in_array($clip, array( 'auto', '' ), true);
+    }
+
+    /**
+     * The box a hidden choice input's visual proxy draws, and the paint its
+     * `input:checked + proxy` / `input:checked ~ proxy` rules add. The checked
+     * patch keeps only the properties a checked rule wins in the proxy's
+     * cascade, so a provider can draw its own native input as the source box.
+     *
+     * @param array<string, mixed> $row @param list<array<string, mixed>> $rules @param list<array<string, mixed>> $customRules
+     * @return array{role: array<string, mixed>, variant: array<string, mixed>|null}|null
+     */
+    private function choiceProxy(DOMElement $control, int $index, array $row, array $rules, array $customRules): ?array
+    {
+        $sibling = self::choiceProxyCandidate($control);
+        if ( ! $sibling instanceof DOMElement || ! self::hidesOwnPaint($row['control']['styles'] ?? array()) ) return null;
+        $proxy = $sibling;
+        $base = array_intersect_key($this->matched($proxy, $rules)['base'], array_flip(self::CHOICE_PROXY_PROPERTIES));
+        $outer = array();
+        // A text-free wrapper that paints nothing around one sized box: the
+        // box is the proxy, and the wrapper's outer margins space it from the label.
+        if ( null !== ($nested = $this->wrappedChoiceProxy($sibling, $rules, $customRules)) ) [ $proxy, $base, $outer ] = $nested;
+        elseif ( ! self::hasProxySize($base) ) return null;
+        $keys = array_flip(array_map(self::key(...), self::CHOICE_PROXY_PROPERTIES));
+        $styles = array_intersect_key($this->styles($base, $proxy, null, $customRules), $keys);
+        $facts = $base;
+        if ( array() !== $outer ) {
+            $styles = array_intersect_key($this->styles($outer, $sibling, null, $customRules), $keys) + $styles;
+            $facts += $outer;
+            ksort($styles);
+        }
+        if ( array() === $styles ) return null;
+        $role = array( 'styles' => $styles, 'provenance' => $this->provenance(array_intersect_key($facts, array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles)))), null) );
+        $facts = $proxy === $sibling
+            ? $this->checkedFacts($control, $proxy, null, $base, $rules, self::CHOICE_PROXY_PROPERTIES)
+            : $this->checkedFacts($control, $sibling, $proxy, $base, $rules, self::CHOICE_PROXY_PROPERTIES);
+        $patch = array() === $facts ? array() : array_intersect_key($this->styles($facts, $proxy, self::CHECKED_STATE, $customRules), array_flip(array_map(self::key(...), self::CHOICE_PROXY_PROPERTIES)));
+        ksort($patch);
+        $facts = array_intersect_key($facts, array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($patch))));
+        if ( null !== ($glyph = $this->choiceProxyGlyph($control, $proxy, $styles['color'] ?? null, $patch['color'] ?? $styles['color'] ?? null, $rules, $customRules)) ) $role['glyph'] = $glyph;
+        return array(
+            'role' => $role,
+            'variant' => array() === $patch ? null : array( 'index' => $index, 'role' => 'control_proxy', 'condition' => self::CHECKED_STATE, 'style_patch' => $patch, 'precedence' => $this->precedence($facts), 'provenance' => $this->provenance($facts, self::CHECKED_STATE) ),
+        );
+    }
+
+    /** @param array<string, mixed> $facts */
+    private static function hasProxySize(array $facts): bool
+    {
+        return array() !== array_intersect_key($facts, array_flip(array( 'width', 'height', 'min-width', 'min-height' )));
+    }
+
+    /**
+     * The sized box inside a hidden choice input's text-free sibling, when that
+     * sibling only places it: its one element child, while the sibling itself
+     * paints nothing and has no padding. The sibling's own size only sets the
+     * line box the box sits in (Wix's `height: 1lh` slot), so it is not drawn. Returns the box, the box's proxy facts
+     * without its margins, and the sibling's margins, which space the box from
+     * the label. A box with margins of its own is not resolved.
+     *
+     * @param list<array<string, mixed>> $rules @param list<array<string, mixed>> $customRules
+     * @return array{0: DOMElement, 1: array<string, array<string, mixed>>, 2: array<string, array<string, mixed>>}|null
+     */
+    private function wrappedChoiceProxy(DOMElement $wrapper, array $rules, array $customRules): ?array
+    {
+        $box = self::soleElementChild($wrapper);
+        if ( ! $box instanceof DOMElement || 'svg' === strtolower($box->tagName) || FormControlClassifier::isControlElement($box) ) return null;
+        $margins = array_filter(self::CHOICE_PROXY_PROPERTIES, static fn (string $property): bool => str_starts_with($property, 'margin'));
+        $wrapperFacts = $this->matched($wrapper, $rules)['base'];
+        $wrapperStyles = $this->styles($wrapperFacts, $wrapper, null, $customRules);
+        foreach ( $wrapperStyles as $key => $value ) {
+            $property = str_replace('_', '-', $key);
+            $value = strtolower(trim((string) $value));
+            if ( str_starts_with($property, 'padding') && ! self::zeroLengths($value) ) return null;
+            if ( str_starts_with($property, 'background') && ! in_array($value, array( 'none', 'transparent', '0 0', '0' ), true) && ! CssValueInspector::isTransparentColor($value) ) return null;
+            if ( str_starts_with($property, 'border') && ! str_contains($property, 'radius') && ! str_contains($property, 'color') && ! self::zeroLengths(preg_replace('/\b(?:none|hidden|solid|dashed|dotted|double)\b|#[0-9a-f]+|[a-z]+\([^)]*\)/', '', $value) ?? $value) && ! preg_match('/\b(?:none|hidden)\b/', $value) ) return null;
+            if ( in_array($property, array( 'box-shadow', 'outline' ), true) && ! in_array($value, array( 'none', '0', '' ), true) ) return null;
+        }
+        $boxFacts = $this->matched($box, $rules)['base'];
+        $base = array_intersect_key($boxFacts, array_flip(self::CHOICE_PROXY_PROPERTIES));
+        if ( ! self::hasProxySize($base) ) return null;
+        foreach ( array_intersect_key($this->styles(array_intersect_key($base, array_flip($margins)), $box, null, $customRules), array_flip(array_map(self::key(...), $margins))) as $value ) {
+            if ( ! self::zeroLengths(strtolower(trim((string) $value))) ) return null;
+        }
+        $outer = array_intersect_key($wrapperFacts, array_flip($margins));
+        // A slot that centres its box in a fixed line box places the box
+        // that far from the row's top and bottom edges.
+        if ( null !== ($offset = self::centredSlotOffset($wrapperStyles, $this->styles($base, $box, null, $customRules))) && isset($wrapperFacts['height']) ) {
+            foreach ( array( 'margin-top', 'margin-bottom' ) as $property ) $outer[$property] = array( 'value' => $offset ) + $wrapperFacts['height'];
+        }
+        return array( $box, array_diff_key($base, array_flip($margins)), $outer );
+    }
+
+    /**
+     * The block offset at which a flex or grid slot centres its sole box,
+     * when the slot's height (px, or `lh` against a px font size and a
+     * unitless or px line height) and the box's outer height resolve to px.
+     *
+     * @param array<string, string> $slot @param array<string, string> $box
+     */
+    private static function centredSlotOffset(array $slot, array $box): ?string
+    {
+        $display = strtolower(trim($slot['display'] ?? ''));
+        $centred = 'center' === strtolower(trim($slot['align_items'] ?? '')) || ( str_ends_with($display, 'grid') && 1 === preg_match('/^center\b/i', trim($slot['place_items'] ?? '')) );
+        if ( ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || ! $centred ) return null;
+        $px = static fn (?string $value): ?float => null === $value ? null : CssLength::toPx($value);
+        $height = trim($slot['height'] ?? '');
+        if ( 1 === preg_match('/^(\d+(?:\.\d+)?)lh$/D', $height, $match) ) {
+            $lineHeight = trim($slot['line_height'] ?? '');
+            $line = 1 === preg_match('/^\d+(?:\.\d+)?$/D', $lineHeight) ? ( null === ($fontSize = $px($slot['font_size'] ?? null)) ? null : (float) $lineHeight * $fontSize ) : $px($lineHeight);
+            $slotHeight = null === $line ? null : (float) $match[1] * $line;
+        } else {
+            $slotHeight = $px($height);
+        }
+        $boxHeight = $px($box['height'] ?? null);
+        if ( null === $slotHeight || null === $boxHeight ) return null;
+        if ( 'border-box' !== strtolower(trim($box['box_sizing'] ?? 'content-box')) ) {
+            foreach ( array( 'top', 'bottom' ) as $side ) {
+                $width = $box['border_' . $side . '_width'] ?? $box['border_width'] ?? null;
+                if ( null === $width && isset($box['border']) && 1 !== preg_match('/^(?:none|hidden|0)$/i', trim($box['border'])) ) {
+                    // The shorthand's width, or `medium` when it names none.
+                    $width = 'medium';
+                    foreach ( preg_split('/\s+/', trim($box['border'])) ?: array() as $token ) {
+                        if ( null !== $px($token) ) { $width = $token; break; }
+                    }
+                }
+                $width ??= '0';
+                $widthPx = match ( strtolower(trim($width)) ) { 'thin' => 1.0, 'medium' => 3.0, 'thick' => 5.0, default => $px($width) };
+                if ( null === $widthPx ) return null;
+                $boxHeight += $widthPx;
+            }
+        }
+        $offset = ($slotHeight - $boxHeight) / 2;
+        if ( $offset <= 0 ) return null;
+        return rtrim(rtrim(number_format($offset, 4, '.', ''), '0'), '.') . 'px';
+    }
+
+    private static function soleElementChild(DOMElement $parent): ?DOMElement
+    {
+        $sole = null;
+        foreach ( $parent->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) continue;
+            if ( null !== $sole ) return null;
+            $sole = $child;
+        }
+        return $sole;
+    }
+
+    /** Whether every component of a length list is zero (`0`, `0px 0`). */
+    private static function zeroLengths(string $value): bool
+    {
+        $parts = preg_split('/\s+/', trim($value)) ?: array();
+        foreach ( $parts as $part ) {
+            if ( '' !== $part && 1 !== preg_match('/^[+-]?0*\.?0*(?:px|em|rem|%)?$/D', $part) ) return false;
+        }
+        return true;
+    }
+
+    /**
+     * The facts the control's `input:checked + proxy` / `input:checked ~ proxy`
+     * rules win over `$base` on the proxy, or on one `$descendant` of it when
+     * the rule continues past the proxy (`input:checked + span svg`). Only
+     * facts a checked rule wins are returned.
+     *
+     * @param array<string, array<string, mixed>> $base @param list<array<string, mixed>> $rules @param list<string> $properties
+     * @return array<string, array<string, mixed>>
+     */
+    private function checkedFacts(DOMElement $control, DOMElement $proxy, ?DOMElement $descendant, array $base, array $rules, array $properties): array
+    {
+        $checked = $base;
+        foreach ( $rules as $rule ) {
+            if ( null !== ($rule['condition'] ?? null) || ! is_string($rule['selector'] ?? null) || 1 !== substr_count($rule['selector'], ':checked')
+                || 1 !== preg_match('/^(?<left>.+?):checked(?<right>\s*[+~]\s*[^\s+~>,()]+)(?<tail>(?:\s*>\s*|\s+)[^\s+~>,()]+)?$/D', $rule['selector'], $parts)
+                || ( null === $descendant ) !== ( '' === ($parts['tail'] ?? '') ) ) continue;
+            $left = CssSelectorMatcher::parse($parts['left']);
+            $rewritten = CssSelectorMatcher::parse($parts['left'] . $parts['right'] . ($parts['tail'] ?? ''));
+            if ( ! $left['supported'] || ! $rewritten['supported'] || null !== $left['pseudo_state_suffix_span'] || null !== $rewritten['pseudo_state_suffix_span']
+                || ! CssSelectorMatcher::matches($control, $left)['matches'] || ! CssSelectorMatcher::matches($descendant ?? $proxy, $rewritten)['matches'] ) continue;
+            // The tail must name an element inside this proxy, not one past it.
+            if ( null !== $descendant && ! CssSelectorMatcher::matches($proxy, CssSelectorMatcher::parse($parts['left'] . $parts['right']))['matches'] ) continue;
+            foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {
+                if ( ! in_array($declaration['name'], $properties, true) ) continue;
+                $important = 1 === preg_match('/\s*!important\s*$/i', $declaration['value']);
+                CssCascade::apply($checked, $declaration['name'], array( 'value' => preg_replace('/\s*!important\s*$/i', '', $declaration['value']) ?? $declaration['value'], 'path' => $rule['path'], 'hash' => $rule['hash'], 'selector' => $rule['selector'], 'order' => $rule['order'], 'declaration_order' => $declarationOrder, 'specificity' => CssSelectorMatcher::specificity($rewritten) + 10, 'important' => $important, 'layer' => $rule['layer'] ?? null, 'checked' => true ));
+            }
+        }
+        return array_filter($this->shorthandCascade($checked), static fn (array $fact): bool => ! empty($fact['checked']));
+    }
+
+    /**
+     * The one inline SVG a visual proxy draws inside its box (a consent
+     * checkmark): its sanitized standalone markup, its size, and whether it
+     * shows at rest and while the control is checked. A glyph painted with
+     * `currentColor` keeps that keyword and reports the proxy's colour in
+     * each state, so a transparent resting colour is a hidden glyph.
+     *
+     * @param list<array<string, mixed>> $rules @param list<array<string, mixed>> $customRules
+     * @return array<string, mixed>|null
+     */
+    private function choiceProxyGlyph(DOMElement $control, DOMElement $proxy, ?string $restColor, ?string $checkedColor, array $rules, array $customRules): ?array
+    {
+        $svg = null;
+        foreach ( $proxy->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) continue;
+            if ( null !== $svg || 'svg' !== strtolower($child->tagName) ) return null;
+            $svg = $child;
+        }
+        if ( ! $svg instanceof DOMElement || ! SourceDom::svgHasDrawableContent($svg) ) return null;
+        $markup = trim(SvgSanitizer::fromElement($svg));
+        // A glyph is painted as a standalone image, so its root names the SVG namespace.
+        if ( 1 !== preg_match('/^<svg[^>]*\sxmlns="/', $markup) ) $markup = preg_replace('/^<svg/', '<svg xmlns="http://www.w3.org/2000/svg"', $markup, 1) ?? '';
+        if ( '' === $markup || strlen($markup) > self::MAX_GLYPH_BYTES || ! self::validGlyphMarkup($markup) ) return null;
+        $paint = array( 'display', 'height', 'width', ...self::CHOICE_CONTROL_PAINT_PROPERTIES );
+        $base = array_intersect_key($this->matched($svg, $rules, false, self::CHOICE_CONTROL_PAINT_PROPERTIES)['base'], array_flip($paint));
+        $rest = $this->styles($base, $svg, null, $customRules);
+        $checked = array_merge($rest, ($facts = $this->checkedFacts($control, $proxy, $svg, $base, $rules, $paint)) ? $this->styles($facts, $svg, self::CHECKED_STATE, $customRules) : array());
+        $size = array();
+        foreach ( array( 'width', 'height' ) as $axis ) {
+            $value = $rest[$axis] ?? (null !== ($pixels = $this->dimension(SourceDom::attr($svg, $axis))) ? $pixels . 'px' : null);
+            if ( ! is_string($value) || ! self::validGlyphLength($value) ) return null;
+            $size[$axis] = $value;
+        }
+        $currentColor = 1 === preg_match('/currentcolor/i', $markup);
+        $glyph = array( 'markup' => $markup ) + $size;
+        foreach ( array( 'rest' => array( $rest, $restColor ), 'checked' => array( $checked, $checkedColor ) ) as $state => [ $own, $color ] ) {
+            // A currentColor glyph inherits a colour the proxy does not state; that colour is unknown.
+            if ( $currentColor && null === $color ) return null;
+            $hidden = self::hidesOwnPaint($own) || 'none' === strtolower(trim((string) ($own['display'] ?? '')))
+                || ( $currentColor && CssValueInspector::isTransparentColor((string) $color) );
+            $glyph[$state] = array( 'visible' => ! $hidden ) + ( $currentColor ? array( 'color' => (string) $color ) : array() );
+        }
+        return $glyph['rest']['visible'] || $glyph['checked']['visible'] ? $glyph : null;
+    }
+
+    private static function validGlyphMarkup(string $markup): bool
+    {
+        return str_starts_with($markup, '<svg xmlns="http://www.w3.org/2000/svg"') && SourceDom::isSafeInlineSvgMarkup($markup)
+            && null !== ($document = SvgSanitizer::parse($markup)) && SvgSanitizer::accepts($document, standalone: true, localReferencesOnly: true);
+    }
+
+    private static function validGlyphLength(mixed $value): bool
+    {
+        return is_string($value) && 1 === preg_match('/^(?:[1-9][0-9]{0,3}|0?\.[0-9]{1,4}|[1-9][0-9]{0,3}\.[0-9]{1,4})(?:px|em|rem)$/D', $value);
+    }
+
+    /** A control proxy's glyph: standalone markup, a size, and both states' visibility. */
+    private static function assertGlyph(mixed $glyph): void
+    {
+        $state = static fn (mixed $value): bool => is_array($value) && is_bool($value['visible'] ?? null) && ! array_diff(array_keys($value), array( 'visible', 'color' ))
+            && ( ! isset($value['color']) || ( is_string($value['color']) && '' !== trim($value['color']) && strlen($value['color']) <= self::MAX_STYLE_VALUE_BYTES ) );
+        if ( ! is_array($glyph) || array_diff(array_keys($glyph), array( 'markup', 'width', 'height', 'rest', 'checked' )) || count($glyph) !== 5
+            || ! is_string($glyph['markup']) || strlen($glyph['markup']) > self::MAX_GLYPH_BYTES || ! self::validGlyphMarkup($glyph['markup'])
+            || ! self::validGlyphLength($glyph['width']) || ! self::validGlyphLength($glyph['height']) || ! $state($glyph['rest']) || ! $state($glyph['checked'])
+            || ( 1 === preg_match('/currentcolor/i', $glyph['markup']) ) !== isset($glyph['rest']['color'], $glyph['checked']['color'])
+            || ( ! $glyph['rest']['visible'] && ! $glyph['checked']['visible'] ) ) throw new InvalidArgumentException('Form presentation control proxy glyph is invalid.');
     }
 
     /**
@@ -1510,6 +1873,7 @@ final class FormPresentationGraphBuilder
         $elements = $this->controls($form);
         foreach ( $this->controls($form) as $control ) {
             if (($carrier = self::soleTextCarrier($control)) instanceof DOMElement) $elements[] = $carrier;
+            if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) { $elements[] = $proxy; foreach ($proxy->getElementsByTagName('svg') as $svg) $elements[] = $svg; if (($box = self::soleElementChild($proxy)) instanceof DOMElement) $elements[] = $box; }
             $label = FormControlLabel::element($control);
             if ( $label instanceof DOMElement ) $elements[] = $label;
             $excluded = array( $control );
@@ -1641,12 +2005,15 @@ final class FormPresentationGraphBuilder
         return $this->matchCache->styleRuleCandidates($element, $entry['collection'], $entry['index']);
     }
 
-    /** @param list<array<string, mixed>> $rules */
-    private function matched(DOMElement $element, array $rules, bool $expandFlex = false): array
+    /**
+     * @param list<array<string, mixed>> $rules
+     * @param list<string> $paint Paint-visibility properties this element may also report.
+     */
+    private function matched(DOMElement $element, array $rules, bool $expandFlex = false, array $paint = array()): array
     {
         // One build asks for the same element's facts from several roles;
         // matching against one rule list is answered once per builder.
-        $memoKey = spl_object_id($element) . ':' . (int) $expandFlex;
+        $memoKey = spl_object_id($element) . ':' . (int) $expandFlex . ':' . implode(',', $paint);
         foreach ( $this->matchedMemo[$memoKey] ?? array() as $entry ) {
             if ( $entry['element'] === $element && $entry['rules'] === $rules ) {
                 ++$this->matchedMemoHits;
@@ -1657,7 +2024,7 @@ final class FormPresentationGraphBuilder
             }
         }
         $diagnosticsBefore = count($this->diagnostics);
-        $result = $this->matchedUncached($element, $rules, $expandFlex);
+        $result = $this->matchedUncached($element, $rules, $expandFlex, $paint);
         $diagnostics = array_slice($this->diagnostics, $diagnosticsBefore);
         // The entry holds its element, so the object id stays unique. Only
         // the rule limit truncates, and it always records its diagnostic.
@@ -1957,9 +2324,11 @@ final class FormPresentationGraphBuilder
     }
 
     /** @param list<array<string, mixed>> $rules */
-    private function matchedUncached(DOMElement $element, array $rules, bool $expandFlex): array
+    /** @param list<string> $paint */
+    private function matchedUncached(DOMElement $element, array $rules, bool $expandFlex, array $paint = array()): array
     {
         $allowed = $expandFlex ? array_merge(self::PROPERTIES, self::ROW_ONLY_PROPERTIES) : self::PROPERTIES;
+        $allowed = array_merge($allowed, $paint);
         $rules = $this->candidateRules($element, $rules);
         if ( $element->hasAttribute('style') ) {
             $inline = $element->getAttribute('style');

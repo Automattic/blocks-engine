@@ -120,7 +120,7 @@ final class VisualNodeMapBuilder
             $map[] = $entry;
         }
 
-        $children = $this->nodeList($node);
+        $children = StaticHtmlNodeInspector::nodeList($node);
         if ( empty($children) ) {
             return;
         }
@@ -660,16 +660,5 @@ final class VisualNodeMapBuilder
     private function cssTransformMatrixValues(?array $transform): ?array
     {
         return $this->visualGeometryResolver->cssTransformMatrixValues($transform);
-    }
-
-    private function nodeList(array $container): array
-    {
-        if ( is_array($container['nodes'] ?? null) ) {
-            return array_values($container['nodes']);
-        }
-        if ( is_array($container['children'] ?? null) ) {
-            return array_values($container['children']);
-        }
-        return array();
     }
 }

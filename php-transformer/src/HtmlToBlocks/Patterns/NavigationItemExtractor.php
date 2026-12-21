@@ -93,6 +93,34 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Whether chrome is the captured dialog opener of the element's only other
+     * child, a dialog panel retained as raw markup because it owns its close
+     * control. The pair is one opener/panel unit that only renders together.
+     */
+    private function opensRetainedSiblingDialog(DOMElement $chrome, DOMElement $element): bool
+    {
+        $key = trim(SourceDom::attr($chrome, CaptureEvidence::DIALOG_TRIGGER));
+        if ( '' === $key ) {
+            return false;
+        }
+        $panel = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ! $child->isSameNode($chrome) ) {
+                if ( null !== $panel ) {
+                    return false;
+                }
+                $panel = $child;
+            } elseif ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                return false;
+            }
+        }
+
+        return $panel instanceof DOMElement
+            && $key === trim(SourceDom::attr($panel, CaptureEvidence::DIALOG_PANEL))
+            && $this->discovery->containsDialogCloseTarget($panel);
+    }
+
+    /**
      * @param list<DOMElement>|null $directAnchors Collects, for the caller's
      *        one-to-one check, each direct anchor that became an item of its own.
      * @return array<int, array<string, mixed>>
@@ -171,11 +199,17 @@ final class NavigationItemExtractor
                 continue;
             }
 
-            if ( $child instanceof DOMElement && $this->discovery->isCollapsedNavigationDuplicate($child, $element, $navigationContext) ) {
+            if ( $child instanceof DOMElement && $this->discovery->shouldSkipNavigationChild($child, $element, $navigationContext) ) {
                 continue;
             }
 
             if ( $child instanceof DOMElement && $this->discovery->isNavigationChromeElement($child) ) {
+                // A captured dialog kept as raw markup still needs the opener
+                // beside it: dropping the opener as chrome would leave the
+                // retained dialog with nothing on the page to open it.
+                if ( $this->opensRetainedSiblingDialog($child, $element) ) {
+                    return array( $createBlock('core/html', array('content' => SourceDom::outerHtml($element)), array(), $element) );
+                }
                 if ( $this->discovery->containsDialogCloseTarget($child) ) {
                     $blocks[] = $createBlock('core/html', array('content' => SourceDom::outerHtml($child)), array(), $child);
                     continue;
@@ -286,13 +320,17 @@ final class NavigationItemExtractor
     public function withFlattenedWrapperVisibility(array $blocks, DOMElement $wrapper, ?NavigationPatternContext $navigationContext): array
     {
         // Whether the flattened wrapper's visibility is restated per item is WrapperDecision's (#7471).
-        $className = WrapperDecision::flattenedNavigationWrapper(
+        $decision = WrapperDecision::flattenedNavigationWrapper(
             null !== $navigationContext,
             fn (): bool => $navigationContext->styleResolver()->conditionalStyle()->isDisplayNoneAtEveryViewport($wrapper),
             fn (): array => $navigationContext->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($wrapper, null),
             static fn (string $property, array $values): bool => self::isDistributableWrapperDeclaration($property, $values),
             fn (): string => $navigationContext->recordFlattenedWrapperSubject($wrapper)
-        )['className'];
+        );
+        $className = $decision['className'];
+        if ( '' === $className && null !== $navigationContext && 'undistributable_declaration' === $decision['disposition']->reason ) {
+            $className = $this->restateFlattenedWrapperDisplay($wrapper, $navigationContext);
+        }
         if ( '' === $className ) {
             return $blocks;
         }
@@ -304,6 +342,42 @@ final class NavigationItemExtractor
         unset($block);
 
         return $blocks;
+    }
+
+    /**
+     * A wrapper whose rules also size or paint its box (a mobile drawer's
+     * `display:grid;grid-template-columns:1fr 1fr;margin-top:10px`) cannot
+     * have those rules repeated once per item. Its display still decides
+     * whether its links render at all, so only that is restated on the
+     * items: `none` where the source hides the wrapper, and core's own item
+     * display where it shows it. No other wrapper declaration is copied (#7867).
+     */
+    private function restateFlattenedWrapperDisplay(DOMElement $wrapper, NavigationPatternContext $navigationContext): string
+    {
+        $projection = $navigationContext->sourceTargetProjection();
+        $path = $wrapper->getNodePath() ?? '';
+        if ( null === $projection || '' === $path ) {
+            return '';
+        }
+        $display = $navigationContext->styleResolver()->conditionalStyle()->declaredPresentation($wrapper, 'display');
+        $item = static function (string $value): string {
+            $important = CssValueInspector::isImportant($value) ? '!important' : '';
+            $value = strtolower(trim(preg_replace('/!\s*important\s*$/i', '', $value) ?? $value));
+
+            return ( 'none' === $value ? 'display:none' : 'display:flex' ) . $important;
+        };
+        $marker = 'blocks-engine-navigation-wrapper-display-' . substr(hash('sha256', SourceDom::elementSelector($wrapper) . "\0" . $path), 0, 12);
+        // Outranks core's `.wp-block-navigation .wp-block-navigation-item{display:flex}`.
+        $target = ':root .wp-block-navigation .wp-block-navigation-item.' . $marker;
+        $source = SourceDom::elementSelector($wrapper);
+        if ( '' !== $display->base() ) {
+            $projection->record($source, $target, $item($display->base()));
+        }
+        foreach ( $display->conditional() as $queries => $value ) {
+            $projection->record($source, $target, $item($value), explode('{', (string) $queries));
+        }
+
+        return $marker;
     }
 
     /**
@@ -1182,6 +1256,19 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Whether a list item's link (`<a>`) carries classes of its own: not WordPress
+     * core's navigation classes and not capture or engine markers.
+     */
+    private function isClassedListItemLink(DOMElement $item, DOMElement $anchor): bool
+    {
+        if ('li' !== strtolower($item->tagName) || 'a' !== strtolower($anchor->tagName)) return false;
+        foreach (SourceDom::tokens($anchor->getAttribute('class')) as $className) {
+            if ('' !== $className && 1 !== preg_match('/^(?:wp-block-navigation|(?:data-)?blocks-engine-)/', $className)) return true;
+        }
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $baseAttrs
      * @return array<string, mixed>
      */
@@ -1280,6 +1367,15 @@ final class NavigationItemExtractor
         }
         $itemClasses = SourceDom::tokens((string) ($itemAttrs['className'] ?? ''));
         $anchorClasses = SourceDom::tokens((string) ($anchorAttrs['className'] ?? ''));
+        if ( '' === $subjectMarker && $submenuContainer instanceof DOMElement && $this->isClassedListItemLink($item, $anchor) ) {
+            // A plain linked submenu's link keeps its own classes on Core's
+            // rendered link, not on the item: rules written for the link
+            // (`.dropdown-toggle{padding:…}`) must not style the item. Its
+            // item keeps the plain path, so route-state rules written through
+            // the item (`li.active>a`) stay live on every route.
+            $itemAttrs['metadata']['blocksEngineNavigationAnchor'] = array('style' => '', 'className' => implode(' ', array_filter($anchorClasses, static fn(string $class): bool => '' !== $class)));
+            $anchorClasses = array();
+        }
         $classes = array_values(array_unique(array_filter(array_merge($itemClasses, $anchorClasses, array($subjectMarker, $navigationContext?->navigationLabelWidthMarker($anchor) ?? '')))));
         if ( ! $item->isSameNode($anchor) && null !== $navigationContext ) {
             $classes = array_values(array_unique(array_merge($classes, $navigationContext->sourcePresentationMarkers($item))));
@@ -1367,9 +1463,9 @@ final class NavigationItemExtractor
             }
         }
 
-        // Captures that marked this item current where its URL cannot say so:
-        // the runtime marks it current on exactly those routes.
-        if ( is_array($currentSources) && array() !== $currentSources ) {
+        // An explicit list overrides URL matching, including an empty list
+        // when no capture marks this item current.
+        if ( is_array($currentSources) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSources'] = array_values(array_filter($currentSources, 'is_string'));
         }
         // A URL-less parent painted by route is the section holding the

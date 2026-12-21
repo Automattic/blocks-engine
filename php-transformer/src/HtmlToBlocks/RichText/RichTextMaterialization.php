@@ -10,6 +10,9 @@ interface RichTextMaterialization
     /** @param array<int, string> $excludedTags */
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string;
 
+    /** Inner markup for an element lowered to its own RichText value. */
+    public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string;
+
     public function requiresHtmlFallback(string $content): bool;
 
     public function hasStructuralHtml(string $content): bool;
@@ -52,4 +55,10 @@ interface RichTextMaterialization
     public function containsNativeSvgImageObject(string $content): bool;
 
     public function stripDecorativeSvg(string $content): string;
+
+    /**
+     * The element's markup (its own tag included when `$includeElement`) with
+     * each text run an author rule paints owning that colour inline.
+     */
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string;
 }

@@ -63,11 +63,8 @@ $assert(
     'engine-support CSS restores the source flex container on the link that still generates a box',
     $css
 );
-$assert(
-    str_contains($css, 'padding:inherit!important') && str_contains($css, 'display:flex!important'),
-    'the restored flex container inherits source padding instead of core .wp-element-button chrome',
-    $css
-);
+// Whether the link's padding comes out right against core's button padding is
+// measured in a browser by tests/contract/flex-button-row-projected-padding.php.
 
 // A padded flex control carries its source padding inline on the link; the
 // inherited fallback must leave it alone (the wrapper itself computes none).

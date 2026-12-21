@@ -37,6 +37,7 @@ final class InlineGeometry
      * @param Closure(DOMElement, list<string>): array{int, int, int} $authorNormalDeclarationSpecificity
      * @param Closure(DOMElement, list<string>): array{int, int, int} $authorImportantDeclarationSpecificity
      * @param Closure(DOMElement, array<int, string>): array<string, array<int, string>> $conditionalAuthorDeclaredPropertyValues
+     * @param Closure(DOMElement, array<int, string>): array<string, list<string>> $authorDeclaredValuesAtAnyViewport
      */
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
@@ -56,7 +57,8 @@ final class InlineGeometry
         private readonly Closure $hasConditionalGridTemplateColumns,
         private readonly Closure $authorNormalDeclarationSpecificity,
         private readonly Closure $authorImportantDeclarationSpecificity,
-        private readonly Closure $conditionalAuthorDeclaredPropertyValues
+        private readonly Closure $conditionalAuthorDeclaredPropertyValues,
+        private readonly Closure $authorDeclaredValuesAtAnyViewport
     ) {
     }
 
@@ -72,6 +74,8 @@ final class InlineGeometry
             'align-items',
             'justify-content',
             'gap',
+            'row-gap',
+            'column-gap',
             'grid-gap',
         );
     }
@@ -330,7 +334,7 @@ final class InlineGeometry
      * save native background colour support can opt out of carrying fully
      * mapped solid colours, avoiding an important rule that defeats editing.
      */
-    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false): string
+    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false, bool $preserveCascade = false): string
     {
         $declarations = ($this->cssDeclarations)(SourceDom::attr($element, 'style'));
         $inlineBackground = (string) ($declarations['background'] ?? $declarations['background-image'] ?? $declarations['background-color'] ?? '');
@@ -363,7 +367,7 @@ final class InlineGeometry
             $forced[] = 'opacity';
         }
 
-        return $this->className($element, $excludedProperties, $forced);
+        return $this->className($element, $excludedProperties, $forced, preserveForcedPriority: $preserveCascade);
     }
 
     /**
@@ -406,7 +410,8 @@ final class InlineGeometry
         bool $carrierOwnsInlineGeometry = false,
         bool $imageLeaf = false,
         bool $buttonLinkShadow = false,
-        array $declarationOverrides = array()
+        array $declarationOverrides = array(),
+        bool $preserveForcedPriority = false
     ): string {
         $declarations = $carrierOwnsInlineGeometry
             ? $this->mediaTextInlineCascadeDeclarations(SourceDom::attr($element, 'style'))
@@ -442,7 +447,7 @@ final class InlineGeometry
             if ( ! in_array($inlineDisplay, array( 'flex', 'inline-flex' ), true) ) {
                 $properties = array_values(array_diff(
                     $properties,
-                    array( 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap' )
+                    array( 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'row-gap', 'column-gap' )
                 ));
             }
         } else {
@@ -496,7 +501,12 @@ final class InlineGeometry
             if (in_array($property, $excludedProperties, true)) {
                 continue;
             }
-            $rawValue = trim((string) ($declarations[$property] ?? ($forcedDeclarations[$property] ?? '')));
+            // A forced declaration stands in only for its own forced property.
+            // Mapper-synthesized values (blockGap serialized as `gap`) must not
+            // invent a declaration the source never made: a `gap` would
+            // overwrite the axis a lone row-gap/column-gap leaves at normal.
+            $fallback = in_array($property, $forcedProperties, true) ? ($forcedDeclarations[$property] ?? '') : '';
+            $rawValue = trim((string) ($declarations[$property] ?? $fallback));
             $value = isset($unsupportedProperties[$property])
                 ? CssValueInspector::carriableDeclarationValue($rawValue)
                 : trim(preg_replace('/\s*!\s*important\s*$/i', '', $rawValue) ?? $rawValue);
@@ -513,7 +523,11 @@ final class InlineGeometry
             if ('grid-template-columns' === $property) {
                 $value = $this->containerSafeGridTemplateColumns($value);
             }
-            if ('' !== $value && ! preg_match('~[{}<>;]|/\*~', $value)) {
+            // A `;` inside a url() or string (`url("data:image/png;base64,…")`)
+            // does not end the declaration; only a top-level one does.
+            if ('' !== $value && ! preg_match('~[{}<>]|/\*~', $value)
+                && array( trim($value) ) === CssValueSplitter::splitTopLevel($value, array( ';' ))
+            ) {
                 $geometry[$property] = $value;
             }
         }
@@ -622,6 +636,14 @@ final class InlineGeometry
             // the background that would cover a wrapper-owned inset shadow.
             if ( $buttonLinkShadow && 'box-shadow' === $property ) {
                 $linkShadowDeclarations[] = $property . ':' . $value . ' !important';
+                continue;
+            }
+            // A conditional stylesheet can override normal inline paint with
+            // !important. Do not promote the inline background above it.
+            if ( $preserveForcedPriority && isset($forcedPropertyLookup[$property])
+                && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')) ) {
+                $normalPriorityDeclarations[] = $property . ':' . $value;
+                array_push($normalPriorityOverrides, ...('background' === $property ? $forcedProperties : array($property)));
                 continue;
             }
             if ( ('iframe' === strtolower($element->tagName) && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')))
@@ -1181,7 +1203,7 @@ final class InlineGeometry
                 $layout['flexWrap'] = $flexWrap;
             }
 
-            return $this->withRowCrossAxisStretch($element, $layout, $inlineDeclarations, $mergedDeclarations);
+            return $this->withRowNoWrap($element, $this->withRowCrossAxisStretch($element, $layout, $inlineDeclarations, $mergedDeclarations));
         }
         $styleDeclarations = '' !== trim($mergedStyle) ? $mergedDeclarations : $inlineDeclarations;
         if ( $display($styleDeclarations, 'flex') && ! $vertical($styleDeclarations) ) {
@@ -1189,7 +1211,7 @@ final class InlineGeometry
                 return array();
             }
 
-            return $this->withRowCrossAxisStretch($element, array( 'type' => 'flex' ), $inlineDeclarations, $mergedDeclarations);
+            return $this->withRowNoWrap($element, $this->withRowCrossAxisStretch($element, array( 'type' => 'flex' ), $inlineDeclarations, $mergedDeclarations));
         }
         if ( $display($styleDeclarations, 'grid') ) {
             $trackList = (string) ($mergedDeclarations['grid-template-columns'] ?? $inlineDeclarations['grid-template-columns'] ?? '');
@@ -1403,6 +1425,41 @@ final class InlineGeometry
         }
 
         $layout['verticalAlignment'] = 'stretch';
+
+        return $layout;
+    }
+
+    /**
+     * Core's flex layout wraps its items (`.is-layout-flex{flex-wrap:wrap}`)
+     * unless `flexWrap` says `nowrap`. A source row's `flex-wrap` defaults to
+     * `nowrap`, so a row that never wraps keeps its items on one line and lets
+     * them shrink, while the converted row drops whole items to a second line
+     * once it runs out of room (a header's menu falling under its brand on a
+     * phone, Automattic/blocks-engine#7859). Such a row states `nowrap`.
+     *
+     * Only rows, like the cross-axis default above: a column wraps only under
+     * a fixed height. A row whose source wraps at any viewport keeps core's
+     * default, so a generated container rule cannot outrank the author's
+     * breakpoint.
+     *
+     * @param array<string, string> $layout
+     * @return array<string, string>
+     */
+    private function withRowNoWrap(DOMElement $element, array $layout): array
+    {
+        if ( isset($layout['flexWrap']) || 'vertical' === ($layout['orientation'] ?? '') ) {
+            return $layout;
+        }
+
+        foreach ( ($this->authorDeclaredValuesAtAnyViewport)($element, array( 'flex-direction', 'flex-wrap', 'flex-flow' )) as $values ) {
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::mayWrapOrStackFlexRow((string) $value) ) {
+                    return $layout;
+                }
+            }
+        }
+
+        $layout['flexWrap'] = 'nowrap';
 
         return $layout;
     }

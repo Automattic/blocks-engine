@@ -23,6 +23,36 @@ use DOMElement;
 final class TypographyResolver implements TypographyPresentation
 {
     /**
+     * Typography a tag sets itself in the user-agent stylesheet: an element
+     * with one of these tags does not inherit that property from its parent.
+     */
+    private const TAG_TYPOGRAPHY_DEFAULTS = array(
+        'a' => array( 'color' ),
+        'b' => array( 'font-weight' ),
+        'strong' => array( 'font-weight' ),
+        'th' => array( 'font-weight' ),
+        'em' => array( 'font-style' ),
+        'i' => array( 'font-style' ),
+        'cite' => array( 'font-style' ),
+        'var' => array( 'font-style' ),
+        'dfn' => array( 'font-style' ),
+        'address' => array( 'font-style' ),
+        'h1' => array( 'font-size', 'font-weight' ),
+        'h2' => array( 'font-size', 'font-weight' ),
+        'h3' => array( 'font-size', 'font-weight' ),
+        'h4' => array( 'font-size', 'font-weight' ),
+        'h5' => array( 'font-size', 'font-weight' ),
+        'h6' => array( 'font-size', 'font-weight' ),
+        'small' => array( 'font-size' ),
+        'sub' => array( 'font-size' ),
+        'sup' => array( 'font-size' ),
+        'code' => array( 'font-family' ),
+        'kbd' => array( 'font-family' ),
+        'pre' => array( 'font-family' ),
+        'samp' => array( 'font-family' ),
+    );
+
+    /**
      * @param Closure(array<string, mixed>): array<string, mixed> $stylesheetCascadeFact
      * @param Closure(array<string, array<string, mixed>>, string, string, bool, array<int, int>, int, ?int): void $applyMediaTextCascadeDeclaration
      * @param Closure(DOMElement, string): DeclaredPresentation $declaredPresentation
@@ -173,7 +203,17 @@ final class TypographyResolver implements TypographyPresentation
         foreach ($this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule) {
             $declared = trim((string) ($rule['declarations']['font-size'] ?? ''));
             $selector = (string) ($rule['selector'] ?? '');
-            if ('' === $declared) {
+            // A `font` shorthand left whole at parse time (a fluid or var()
+            // size) still declares the size, and beats the rule's longhand
+            // unless that longhand follows it. A size it cannot read still
+            // owns the cascade slot, carrying nothing so the projected author
+            // rule keeps that size.
+            $font = $rule['pendingFont'] ?? null;
+            $important = CssValueInspector::isImportant($declared);
+            if (null !== $font && ('' === $declared || !in_array('font-size', $rule['pendingFontFollowingProperties'] ?? array(), true))) {
+                $declared = CssFontShorthand::expand($this->customProperties->resolve($font, $element), true)['font-size'] ?? '';
+                $important = CssValueInspector::isImportant($font);
+            } elseif ('' === $declared) {
                 continue;
             }
             $conditions = array_map('trim', $rule['conditions'] ?? array());
@@ -185,7 +225,7 @@ final class TypographyResolver implements TypographyPresentation
                 )),
                 'layer' => $rule['layer'] ?? null,
                 'layerRank' => $rule['layerRank'] ?? null,
-                'important' => CssValueInspector::isImportant($declared),
+                'important' => $important,
                 'order' => (int) ($rule['cascadeOrder'] ?? $index),
                 'specificity' => $this->cascade->specificity($selector),
             );
@@ -524,32 +564,7 @@ final class TypographyResolver implements TypographyPresentation
     {
         // These tag defaults override inheritance even when the authored value
         // equals the parent's value, so removing it would change rendering.
-        $tagDefaults = array(
-            'a' => array( 'color' ),
-            'b' => array( 'font-weight' ),
-            'strong' => array( 'font-weight' ),
-            'th' => array( 'font-weight' ),
-            'em' => array( 'font-style' ),
-            'i' => array( 'font-style' ),
-            'cite' => array( 'font-style' ),
-            'var' => array( 'font-style' ),
-            'dfn' => array( 'font-style' ),
-            'address' => array( 'font-style' ),
-            'h1' => array( 'font-size', 'font-weight' ),
-            'h2' => array( 'font-size', 'font-weight' ),
-            'h3' => array( 'font-size', 'font-weight' ),
-            'h4' => array( 'font-size', 'font-weight' ),
-            'h5' => array( 'font-size', 'font-weight' ),
-            'h6' => array( 'font-size', 'font-weight' ),
-            'small' => array( 'font-size' ),
-            'sub' => array( 'font-size' ),
-            'sup' => array( 'font-size' ),
-            'code' => array( 'font-family' ),
-            'kbd' => array( 'font-family' ),
-            'pre' => array( 'font-family' ),
-            'samp' => array( 'font-family' ),
-        );
-        $ownDefaults = $tagDefaults[strtolower($element->tagName)] ?? array();
+        $ownDefaults = self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($element->tagName)] ?? array();
         $parent = $element->parentNode;
         if ( $parent instanceof DOMElement ) {
             $own = null;
@@ -690,6 +705,11 @@ final class TypographyResolver implements TypographyPresentation
             $value = CssValueInspector::withoutImportant((string) ($declarations[$property] ?? ''));
             $value = $this->customProperties->resolve($value, $current);
             $keyword = strtolower(trim($value));
+            // A tag that sets the property itself (a heading's font size)
+            // does not take it from its parent, and its default is not read.
+            if ( '' === $keyword && in_array($property, self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($current->tagName)] ?? array(), true) ) {
+                return '';
+            }
             if ( '' === $keyword || in_array($keyword, array( 'inherit', 'unset' ), true) ) {
                 continue;
             }
@@ -832,6 +852,8 @@ final class TypographyResolver implements TypographyPresentation
             'text-align',
             'text-transform',
             'white-space',
+            'white-space-collapse',
+            'word-spacing',
         ), true) ) {
             return $none;
         }
@@ -956,7 +978,11 @@ final class TypographyResolver implements TypographyPresentation
                 ($this->applyMediaTextCascadeDeclaration)($cascade, (string) $property, (string) $value, $inline, $specificity, ++$sequence, $layer);
             }
         };
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, $navigationEditor ? 'static-conditional' : 'static') as $rule) {
+        // `$sequence` breaks specificity ties, so rules must arrive in source
+        // order: the conditional collection lists media rules after static
+        // ones, which let an overridden breakpoint value beat a later
+        // unconditional rule and be restated on the navigation instance.
+        foreach ($this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, $navigationEditor ? 'static-conditional' : 'static') as $rule) {
             $declarations = $rule['declarations'];
             $font = $rule['pendingFont'] ?? null;
             $ruleConditions = $rule['conditions'] ?? array();

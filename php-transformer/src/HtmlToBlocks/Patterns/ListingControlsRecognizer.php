@@ -46,10 +46,12 @@ final class ListingControlsRecognizer
     /**
      * @param list<DOMElement> $cards
      * @param list<float|null> $prices Card prices aligned with `$cards`.
+     * @param array<int, true>|null $ownedPlacements Restrict recognition to these already attributed DOM object IDs.
      * @return array{region: DOMElement, controls: list<array<string,mixed>>, card_facets: list<array<string,string>>}|null
      */
-    public function recognize(DOMElement $listing, array $cards, array $prices): ?array
+    public function recognize(DOMElement $listing, array $cards, array $prices, ?array $ownedPlacements = null): ?array
     {
+        if (++$this->attempts > 32 || count($cards) > 256) return null;
         if ( $this->containsChrome($listing) ) {
             return null;
         }
@@ -90,6 +92,10 @@ final class ListingControlsRecognizer
         array_push($controls, ...$this->priceRange($scope, $listing, $prices));
 
         array_push($controls, ...$this->resultCounts($scope, $listing, count($cards)));
+
+        if ( null !== $ownedPlacements ) {
+            $controls = array_values(array_filter($controls, static fn (array $control): bool => isset($ownedPlacements[spl_object_id($control['element'])])));
+        }
 
         // Document order is not ownership: responsive copies can precede the
         // controls beside the grid. Compare their common ancestors instead.
@@ -355,6 +361,14 @@ final class ListingControlsRecognizer
      * the same tag name and class attribute as the listing — a peer listing —
      * the candidate is not this listing's.
      */
+    private int $attempts = 0;
+
+    /** @var \SplObjectStorage<DOMElement,\SplObjectStorage<DOMElement,bool>>|null */
+    private ?\SplObjectStorage $peerBranches = null;
+
+    /** @var \SplObjectStorage<DOMElement,bool>|null */
+    private ?\SplObjectStorage $submissionForms = null;
+
     private function inSiblingListingBranch(DOMElement $listing, DOMElement $candidate): bool
     {
         $ancestor = $this->commonAncestor($listing, $candidate);
@@ -368,10 +382,20 @@ final class ListingControlsRecognizer
         if ( ! $branch instanceof DOMElement ) {
             return false;
         }
+        $cache = $this->peerBranches ??= new \SplObjectStorage();
+        if (!isset($cache[$listing])) $cache[$listing] = new \SplObjectStorage();
+        $branches = $cache[$listing];
+        if (isset($branches[$branch])) return $branches[$branch];
+        return $branches[$branch] = $this->branchContainsPeer($branch, $listing);
+    }
+
+    private function branchContainsPeer(DOMElement $branch, DOMElement $listing): bool
+    {
         $tag = strtolower($listing->tagName);
         $class = $listing->getAttribute('class');
-        foreach ( array_merge(array($branch), iterator_to_array($branch->getElementsByTagName('*'), false)) as $element ) {
-            if ( $element instanceof DOMElement && $element !== $listing && strtolower($element->tagName) === $tag && $element->getAttribute('class') === $class ) {
+        if ($branch !== $listing && strtolower($branch->tagName) === $tag && $branch->getAttribute('class') === $class) return true;
+        foreach ($branch->getElementsByTagName($tag) as $element) {
+            if ($element !== $listing && $element->getAttribute('class') === $class) {
                 return true;
             }
         }
@@ -733,6 +757,9 @@ final class ListingControlsRecognizer
         return array_values(array_unique(array_filter($tokens, static fn (string $token): bool => '' !== $token)));
     }
 
+    /** @var \SplObjectStorage<\DOMDocument,array<string|int,DOMElement>>|null */
+    private ?\SplObjectStorage $labelIds = null;
+
     private function controlLabel(DOMElement $control): string
     {
         // Only a group's own disclosure/fieldset supplies its caption. Never
@@ -768,13 +795,17 @@ final class ListingControlsRecognizer
                 continue;
             }
             $labelElement = '' !== $id && null !== $document ? $document->getElementById($id) : null;
-            if ( null === $labelElement && null !== $document ) {
-                foreach ( $document->getElementsByTagName('*') as $candidate ) {
-                    if ( $candidate instanceof DOMElement && $id === SourceDom::attr($candidate, 'id') ) {
-                        $labelElement = $candidate;
-                        break;
+            if (null === $labelElement && null !== $document) {
+                $cache = $this->labelIds ??= new \SplObjectStorage();
+                if (!isset($cache[$document])) {
+                    $ids = array();
+                    foreach ($document->getElementsByTagName('*') as $candidate) {
+                        $candidateId = $candidate->getAttribute('id');
+                        if ('' !== $candidateId) $ids[$candidateId] ??= $candidate;
                     }
+                    $cache[$document] = $ids;
                 }
+                $labelElement = $cache[$document][$id] ?? null;
             }
             if ( $labelElement instanceof DOMElement ) {
                 return $this->text($labelElement);
@@ -794,6 +825,13 @@ final class ListingControlsRecognizer
         if ( ! $form instanceof DOMElement ) {
             return false;
         }
+        $cache = $this->submissionForms ??= new \SplObjectStorage();
+        if (isset($cache[$form])) return $cache[$form];
+        return $cache[$form] = $this->isSubmissionForm($form);
+    }
+
+    private function isSubmissionForm(DOMElement $form): bool
+    {
         if ( $form->getElementsByTagName('textarea')->length > 0 ) {
             return true;
         }
@@ -819,12 +857,11 @@ final class ListingControlsRecognizer
 
     private function commonAncestor(DOMElement $a, DOMElement $b): DOMElement
     {
-        for ( $node = $a; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( $node === $b || $this->contains($node, $b) ) {
-                return $node;
-            }
+        $ancestors = new \SplObjectStorage();
+        for ($node = $a; $node instanceof DOMElement; $node = $node->parentNode) $ancestors[$node] = true;
+        for ($node = $b; $node instanceof DOMElement; $node = $node->parentNode) {
+            if (isset($ancestors[$node])) return $node;
         }
-
         return $a;
     }
 

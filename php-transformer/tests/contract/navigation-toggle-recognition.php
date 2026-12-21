@@ -46,8 +46,10 @@ $legacy = json_decode((string) file_get_contents(__DIR__ . '/fixtures/navigation
 foreach ( array_diff_key($legacy, $fixtures) as $name => $votes ) {
     throw new RuntimeException('Missing fixture: ' . $name);
 }
-foreach ( $fixtures as $name => [$html, $css] ) {
-    $votes = $legacy[$name] ?? array();
+// Only fixtures with recorded split votes carry assertions; compiling the
+// others would only rebuild recognizer state that nothing checks.
+foreach ( array_intersect_key($fixtures, $legacy) as $name => [$html, $css] ) {
+    $votes = $legacy[$name];
     $compilation = new HtmlCompilation();
     $compilation->transform($html, array('static_css' => $css));
     $document = new DOMDocument();

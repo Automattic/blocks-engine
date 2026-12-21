@@ -45,11 +45,23 @@ final class CommerceStructureRecognizer
     /** @var WeakMap<DOMDocument, bool> Schema evidence is shared by all candidates in a document. */
     private static ?WeakMap $singleProductDocuments = null;
 
-    /** Retain full-page schema evidence when conversion parses only the body. */
-    public static function registerSourceDocument(DOMDocument $document, string $sourceHtml): void
+    /** @var WeakMap<DOMDocument, CatalogProductEvidence> The caller's declared catalog, shared by all candidates in a document. */
+    private static ?WeakMap $catalogDocuments = null;
+
+    /**
+     * Retain full-page schema evidence when conversion parses only the body,
+     * and the caller's declared product catalog for the document's cards.
+     */
+    public static function registerSourceDocument(DOMDocument $document, bool $hasSingleProduct, ?CatalogProductEvidence $catalog = null): void
     {
         self::$singleProductDocuments ??= new WeakMap();
-        self::$singleProductDocuments[$document] = SchemaProductEvidence::hasSingleProduct($sourceHtml);
+        self::$singleProductDocuments[$document] = $hasSingleProduct;
+        self::$catalogDocuments ??= new WeakMap();
+        if (null !== $catalog) {
+            self::$catalogDocuments[$document] = $catalog;
+        } else {
+            unset(self::$catalogDocuments[$document]);
+        }
     }
 
     public function __construct(
@@ -200,16 +212,28 @@ final class CommerceStructureRecognizer
      * `isRecurringPriceCard()`) is never treated as a product merely for
      * pairing a name with a price. This image path requires currency-formatted
      * text; a price class with a bare numeric amount is not enough evidence.
+     * A card whose image and name link name a product of the caller's
+     * declared catalog qualifies with or without a price (see
+     * `CatalogProductEvidence`).
      *
      * @return array<string, mixed>|null
      */
     public function productCardData(DOMElement $card): ?array
     {
-        if ( $this->containsMultipleProducts($card) ) {
+        if (!$this->withinProductCardBudget($card) || $this->containsMultipleProducts($card)) {
             return null;
         }
 
         return $this->singleProductCardData($card);
+    }
+
+    private function withinProductCardBudget(DOMElement $card): bool
+    {
+        $count = 0;
+        foreach ($card->getElementsByTagName('*') as $descendant) {
+            if (++$count > 128) return false;
+        }
+        return true;
     }
 
     /** Reject containers before their first heading can become a product name. */
@@ -265,22 +289,24 @@ final class CommerceStructureRecognizer
     private function recognizeSingleProductCard(DOMElement $card): ?array
     {
         $name = $this->productNameText($card);
+        if ('' === $name) return null;
         $prices = $this->productPriceTexts($card);
+        // A declared catalog product needs no price: its image and its name
+        // linking to the product are the evidence.
+        $isDeclaredProduct = $this->namesCatalogProduct($card, $name);
+        if ((array() === $prices && ! $isDeclaredProduct) || $this->isCartSummary($card)) return null;
         $hasCart = $this->hasCartControl($card);
         $isSchemaProduct = $this->isSchemaProductCard($card);
         $image = $this->productImage($card);
-
-        if ( '' === $name || array() === $prices || $this->isCartSummary($card) ) {
-            return null;
-        }
 
         // A price class also admits bare numeric amounts (e.g. menu prices).
         // Only currency-formatted text corroborates the weaker image path;
         // declared amounts remain valid with schema.org or purchase controls.
         $isCatalogImageCard = null !== $image
+            && isset($prices['price'])
             && $this->looksLikePriceText($prices['price'])
             && ! $this->isRecurringPriceCard($card);
-        if ( ! $isSchemaProduct && ! $hasCart && ! $isCatalogImageCard ) {
+        if ( ! $isSchemaProduct && ! $hasCart && ! $isCatalogImageCard && ! $isDeclaredProduct ) {
             return null;
         }
 
@@ -288,15 +314,32 @@ final class CommerceStructureRecognizer
             'name'             => $name,
             'slug'             => $this->productLinkSlug($card, $name),
             'url'              => $this->productLinkUrl($card, $name),
-            'price'            => $prices['price'],
+            'price'            => $prices['price'] ?? null,
             'price_presentation' => $prices['price_presentation'] ?? null,
             'sale_price'       => $prices['sale_price'] ?? null,
             'description'      => $this->productDescriptionText($card, $name),
             'image'            => $image,
             'category'         => $this->productCategoryText($card),
             'has_cart_control' => $hasCart,
+            // The card names a product of the caller's catalog, which owns
+            // its commerce fields; a card showing no price still binds.
+            'catalog_product'  => $isDeclaredProduct ? true : null,
             'source_selector'  => SourceDom::elementSelector($card),
         ), static fn (mixed $value, string $key): bool => in_array($key, array( 'sale_price', 'description', 'image' ), true) || ( null !== $value && '' !== $value ), ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
+     * Whether the card is a product of the caller's declared catalog: it shows
+     * a product photo (an `img`, not an inline SVG glyph such as a link arrow)
+     * and its name links to a declared product.
+     */
+    private function namesCatalogProduct(DOMElement $card, string $name): bool
+    {
+        $document = $card->ownerDocument;
+        $catalog = $document instanceof DOMDocument ? (self::$catalogDocuments[$document] ?? null) : null;
+        if (null === $catalog) return false;
+        $url = $this->productLinkUrl($card, $name);
+        return null !== $url && $catalog->namesProduct($url) && null !== $this->productPhoto($card);
     }
 
     /**
@@ -313,7 +356,7 @@ final class CommerceStructureRecognizer
      */
     public function unpricedSiblingCardData(DOMElement $card, array $pricedSiblings): ?array
     {
-        if ( $this->isCartSummary($card) || $this->containsMultipleProducts($card) || 1 === preg_match('/\d/', implode(' ', $this->productPriceTexts($card))) ) {
+        if ( !$this->withinProductCardBudget($card) || $this->isCartSummary($card) || $this->containsMultipleProducts($card) || 1 === preg_match('/\d/', implode(' ', $this->productPriceTexts($card))) ) {
             return null;
         }
         $label = null;
@@ -754,21 +797,21 @@ final class CommerceStructureRecognizer
         if ( in_array(strtolower($element->tagName), array( 'html', 'body' ), true) ) {
             return false;
         }
+        $className = strtolower(trim(SourceDom::attr($element, 'class')));
+        $declarations = SourceDeclarations::inline($element);
+        if (!preg_match('/(?:^|[\s_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[\s_-])/', $className)
+            && 'grid' !== CssValueInspector::declared($declarations, 'display') && !isset($declarations['grid-template-columns'])) return false;
+
         // A document wrapper around a real grid is not itself another grid.
         if ( $element->parentNode instanceof DOMElement && 'body' === strtolower($element->parentNode->tagName) ) {
             foreach ( $element->getElementsByTagName('*') as $descendant ) {
-                if ( $this->isProductGridContainer($descendant) && $this->containsMultipleProducts($descendant) ) {
+                if ($this->isProductGridContainer($descendant) && (!$this->withinProductCardBudget($descendant) || $this->containsMultipleProducts($descendant))) {
                     return false;
                 }
             }
         }
 
-        $className = strtolower(trim(SourceDom::attr($element, 'class')));
-        $declarations = SourceDeclarations::inline($element);
-
-        return (bool) preg_match('/(?:^|[\s_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[\s_-])/', $className)
-            || 'grid' === CssValueInspector::declared($declarations, 'display')
-            || isset($declarations['grid-template-columns']);
+        return true;
     }
 
     /**
@@ -849,12 +892,10 @@ final class CommerceStructureRecognizer
                 $candidates[] = $descendant;
             }
         }
-        foreach ( $candidates as $candidate ) {
-            foreach ( $candidates as $other ) {
-                if ( $candidate !== $other && in_array($other, iterator_to_array($candidate->getElementsByTagName('*')), true) ) {
-                    continue 2;
-                }
-            }
+        foreach ($candidates as $index => $candidate) {
+            // Candidate order is preorder; any descendant candidate must
+            // immediately follow this candidate or be preceded by one that does.
+            if (isset($candidates[$index + 1]) && SourceDom::elementContains($candidate, $candidates[$index + 1])) continue;
             return $this->collapsedText($candidate);
         }
 
@@ -1432,11 +1473,12 @@ final class CommerceStructureRecognizer
     }
 
     /**
-     * The card's primary image as a generic { src, alt } pair, or null.
+     * The card's first `img` as a generic { src, alt } pair, or null. Inline
+     * SVG glyphs (arrows, badges) are not photos.
      *
      * @return array<string, string>|null
      */
-    private function productImage(DOMElement $card): ?array
+    private function productPhoto(DOMElement $card): ?array
     {
         foreach ( $card->getElementsByTagName('img') as $image ) {
             if ( ! $image instanceof DOMElement ) {
@@ -1456,6 +1498,19 @@ final class CommerceStructureRecognizer
                 'alt' => trim(SourceDom::attr($image, 'alt')),
             ), static fn (mixed $value): bool => '' !== $value);
         }
+
+        return null;
+    }
+
+    /**
+     * The card's primary image as a generic { src, alt } pair, or null.
+     *
+     * @return array<string, string>|null
+     */
+    private function productImage(DOMElement $card): ?array
+    {
+        $image = $this->productPhoto($card);
+        if (null !== $image) return $image;
 
         if (null !== $this->svgImageReference) {
             $candidates = iterator_to_array($card->getElementsByTagName('svg'));

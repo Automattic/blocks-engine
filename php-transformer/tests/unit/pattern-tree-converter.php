@@ -34,13 +34,13 @@ if ( array( 'core/paragraph' ) !== array_column($blocks, 'blockName') ) {
 if ( array( 'existing_fallback', 'html_unsupported_element', 'html_unsupported_element' ) !== array_column($fallbacks, 'diagnostic_code') ) {
     throw new RuntimeException('Child conversion must append fallback diagnostics in source order.');
 }
-if ( ! str_contains((string) ($fallbacks[1]['html'] ?? ''), '<summary>') || ! str_contains((string) ($fallbacks[2]['html'] ?? ''), '/first.pdf') ) {
+if ( 'summary' !== ($fallbacks[1]['tag'] ?? '') || '/first.pdf' !== ($fallbacks[2]['attributes']['data'] ?? '') ) {
     throw new RuntimeException('Child fallback order must match source order.');
 }
 
 $excludedFallbacks = array();
 $blocks = $compilation->childrenWithoutTags($container, $excludedFallbacks, array( 'summary' ));
-if ( array( 'core/paragraph' ) !== array_column($blocks, 'blockName') || 1 !== count($excludedFallbacks) || ! str_contains((string) ($excludedFallbacks[0]['html'] ?? ''), '/first.pdf') ) {
+if ( array( 'core/paragraph' ) !== array_column($blocks, 'blockName') || 1 !== count($excludedFallbacks) || '/first.pdf' !== ($excludedFallbacks[0]['attributes']['data'] ?? '') ) {
     throw new RuntimeException('Excluded-tag conversion must skip excluded children and retain other diagnostics.');
 }
 

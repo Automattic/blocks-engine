@@ -36,6 +36,8 @@ final class AuthoredFormControlBlockConverter
     /**
      * @param Closure(DOMElement): array<string, mixed>                                                     $authoredPresentationDeclarations
      * @param Closure(DOMElement): ?DOMElement                                                               $projectSourceTags
+     * @param (Closure(DOMElement): ?DOMElement)|null                                                        $projectRuntimeControlContent
+     * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $materializeControlSprite
      * @param Closure(DOMElement): string|null                                                                $richTextLabelContent
      * @param Closure(DOMElement): string|null                                                                $editableLabelContent
      */
@@ -50,7 +52,9 @@ final class AuthoredFormControlBlockConverter
         ?Closure $richTextLabelContent = null,
         ?Closure $editableLabelContent = null,
         private readonly ?WrapperCoalescer $wrapperCoalescer = null,
-        private readonly ?Closure $controlTextColor = null
+        private readonly ?Closure $controlTextColor = null,
+        private readonly ?Closure $projectRuntimeControlContent = null,
+        private readonly ?Closure $materializeControlSprite = null
     ) {
         $this->richTextLabelContent = $richTextLabelContent ?? static fn (DOMElement $label): string => '';
         $this->editableLabelContent = $editableLabelContent ?? $this->richTextLabelContent;
@@ -105,10 +109,69 @@ final class AuthoredFormControlBlockConverter
                 'content' => (string) ($attrs['content'] ?? ''),
             ), static fn (string $value): bool => '' !== $value), array(), $label);
         }
+        if (! $preserveHost && isset($attrs['htmlFor']) && ! isset($attrs['style']) && ! isset($attrs['sourceAttributes']) && $this->labelsCoreControl($label)) {
+            // The control is a core block whose theme renderer publishes it
+            // native, so its label is core RichText too. It stays its own
+            // sibling box (author CSS sees the label and the control as two
+            // boxes, as in the source) and keeps the source box like a
+            // caption; the theme publishes it as the source `<label for>`,
+            // so the control keeps its accessible name.
+            $box = $this->labelIsInline($label) ? '' : ' ' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS;
+            return $this->createBlock->createBlock('core/paragraph', array_filter(array(
+                'className' => SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . $box),
+                'anchor' => (string) ($attrs['id'] ?? ''),
+                'content' => (string) ($attrs['content'] ?? ''),
+                'metadata' => array(RenderMetadataVocabulary::LABEL_FOR => (string) $attrs['htmlFor']),
+            ), static fn (string|array $value): bool => '' !== $value), array(), $label);
+        }
+        // Explicitly associated labels carrying static data predicates are
+        // native CSS subjects. Keep the existing projection for other labels.
+        $hasStaticData = false;
+        foreach ( array_keys($attrs['sourceAttributes'] ?? array()) as $name ) {
+            if ( str_starts_with($name, 'data-') ) {
+                $hasStaticData = true;
+                break;
+            }
+        }
+        $tagMarker = $this->session->authorSelectorProjectionState()->tagMarker('label');
+        if ( $hasStaticData && isset($attrs['htmlFor'], $attrs['className']) && '' !== $tagMarker ) {
+            $classes = preg_split('/[\t\n\f\r ]+/', $attrs['className'], -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            $attrs['className'] = implode(' ', array_diff($classes, array( $tagMarker )));
+            if ( '' === $attrs['className'] ) {
+                unset($attrs['className']);
+            }
+        }
         $markup = $generator->markup($attrs);
         $registry = $this->session->requireGeneratedBlockRegistry();
         $registry->register(AuthoredLabelBlockGenerator::class, $generator->definition($registry->namespace()));
         return BlockFactory::leaf($registry->blockName(AuthoredLabelBlockGenerator::LOCAL_NAME), $attrs, $markup);
+    }
+
+    /**
+     * Whether the label's `for` names a captured control that lowers to a
+     * core block: a textarea (core/preformatted), a select (core/list) or a
+     * text-entry input at its default state (core/search).
+     */
+    private function labelsCoreControl(DOMElement $label): bool
+    {
+        $document = $label->ownerDocument;
+        $for = SourceDom::attr($label, 'for');
+        if (null === $document || '' === $for) {
+            return false;
+        }
+        $target = (new \DOMXPath($document))->query('//*[@id = ' . SourceDom::xpathLiteral($for) . ']')?->item(0);
+        if (! $target instanceof DOMElement) {
+            return false;
+        }
+        $state = NativeControlState::attributes($target);
+        if (null === $state) {
+            return false;
+        }
+        if ('input' !== strtolower($target->tagName)) {
+            return in_array(strtolower($target->tagName), array('textarea', 'select'), true);
+        }
+        return in_array(FormControlClassifier::controlType($target), RenderMetadataVocabulary::NATIVE_TEXT_INPUT_TYPES, true)
+            && ! array_key_exists('initialValue', $state) && ! array_key_exists('initialChecked', $state) && empty($state['indeterminate']);
     }
 
     /** A label whose display the source never changes from the UA's inline. */
@@ -169,7 +232,7 @@ final class AuthoredFormControlBlockConverter
             'style' => SourceDom::attr($select, 'style'),
             'options' => $options,
             'selectedSummary' => $this->selectedOptionSummary($options),
-            'label' => $labelElement instanceof DOMElement ? $this->metadataBuilder->labelText($labelElement) : '',
+            'label' => $labelElement instanceof DOMElement ? $this->metadataBuilder->labelText($labelElement) : ($this->metadataBuilder->precedingLabel($select)['text'] ?? ''),
             'labelMarkup' => $labelElement instanceof DOMElement ? ($this->richTextLabelContent)($labelElement) : '',
             'labelClassName' => $labelElement instanceof DOMElement ? SourceDom::attr($labelElement, 'class') : '',
             'labelStyle' => $labelElement instanceof DOMElement ? SourceDom::attr($labelElement, 'style') : '',
@@ -324,7 +387,7 @@ final class AuthoredFormControlBlockConverter
             'readOnly' => $input->hasAttribute('readonly'),
             'checked' => $input->hasAttribute('checked'),
             'dataAttributes' => $preserveDataAttributes || null !== $state ? $this->dataAttributes($input) : array(),
-            'label' => $label instanceof DOMElement ? $this->metadataBuilder->labelText($label) : '',
+            'label' => $label instanceof DOMElement ? $this->metadataBuilder->labelText($label) : ($this->metadataBuilder->precedingLabel($input)['text'] ?? ''),
             'labelMarkup' => $label instanceof DOMElement ? ($this->richTextLabelContent)($label) : '',
             'labelId' => $label instanceof DOMElement ? SourceDom::attr($label, 'id') : '',
             'labelAfterControl' => $label instanceof DOMElement && $this->inputBeforeCaption($input, $label),
@@ -433,7 +496,7 @@ final class AuthoredFormControlBlockConverter
             'required' => $textarea->hasAttribute('required'),
             'disabled' => $textarea->hasAttribute('disabled'),
             'readOnly' => $textarea->hasAttribute('readonly'),
-            'label' => $label instanceof DOMElement ? $this->metadataBuilder->labelText($label) : '',
+            'label' => $label instanceof DOMElement ? $this->metadataBuilder->labelText($label) : ($this->metadataBuilder->precedingLabel($textarea)['text'] ?? ''),
             'labelMarkup' => $label instanceof DOMElement ? ($this->richTextLabelContent)($label) : '',
             'labelClassName' => $label instanceof DOMElement ? SourceDom::attr($label, 'class') : '',
             'labelStyle' => $label instanceof DOMElement ? SourceDom::attr($label, 'style') : '',
@@ -657,6 +720,11 @@ final class AuthoredFormControlBlockConverter
     private function cssDrawnControlGroup(DOMElement $element): array
     {
         if ('svg' === strtolower($element->tagName)) {
+            // Resolve sprite artwork at the image leaf, not at the control boundary.
+            if (0 < $element->getElementsByTagName('use')->length && null !== $this->materializeControlSprite) {
+                $image = ($this->materializeControlSprite)($element);
+                if (null !== $image) return $image;
+            }
             $svg = SourceDom::outerHtml($element);
             $src = 'data:image/svg+xml;base64,' . base64_encode($svg);
             return $this->createBlock->createBlock('core/image', array(
@@ -695,7 +763,7 @@ final class AuthoredFormControlBlockConverter
         if ( ! in_array($type, array( 'button', 'reset', 'submit' ), true) ) {
             $type = 'submit';
         }
-        $projected = $this->projectedControlContent($button);
+        $projected = $this->projectedControlContent($button, true);
         $parts = AuthoredButtonBlockGenerator::contentParts($projected);
         $safeAttributes = AuthoredButtonBlockGenerator::sourceSafeAttributes($button);
         $ariaLabel = SourceDom::attr($button, 'aria-label');
@@ -705,12 +773,15 @@ final class AuthoredFormControlBlockConverter
             ksort($safeAttributes);
             $ariaLabel = '' !== $semantics['ariaLabel'] ? $semantics['ariaLabel'] : $ariaLabel;
         }
+        $href = $safeAttributes['href'] ?? '';
+        unset($safeAttributes['href']);
         $sourceAttributes = array();
         foreach ($safeAttributes as $name => $value) {
             $sourceAttributes[] = array('name' => $name, 'value' => $value);
         }
         return array_filter(array(
             'tagName' => AuthoredButtonBlockGenerator::isRoleButton($button) ? strtolower($button->tagName) : '',
+            'href' => $href,
             'type' => $type,
             'id' => SourceDom::attr($button, 'id'),
             'name' => SourceDom::attr($button, 'name'),
@@ -729,9 +800,10 @@ final class AuthoredFormControlBlockConverter
      * The control's saved source markup: its descendants keep their source
      * classes plus their author-selector tag markers.
      */
-    private function projectedControlContent(DOMElement $control): DOMElement
+    private function projectedControlContent(DOMElement $control, bool $runtime = false): DOMElement
     {
-        $projected = ($this->projectSourceTags)($control);
+        $project = $runtime ? ($this->projectRuntimeControlContent ?? $this->projectSourceTags) : $this->projectSourceTags;
+        $projected = $project($control);
         // Keep serialization changes off the source DOM.
         if (!$projected instanceof DOMElement || $projected->isSameNode($control)) {
             $projected = $control->cloneNode(true);

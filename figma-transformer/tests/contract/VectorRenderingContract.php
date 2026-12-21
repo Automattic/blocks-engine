@@ -4,6 +4,24 @@ declare(strict_types=1);
 
 function blocks_engine_figma_transformer_run_vector_rendering_contract(Closure $assert, Closure $fileContent, Closure $findVisualNode, string $vectorCommandBlob, string $externalizedVectorPath, string $simpleRectNetworkBlob): void
 {
+    $vector = array(
+        'id' => 'a11y:literal-label', 'type' => 'VECTOR', 'width' => 32, 'height' => 16,
+        'figma_vector_paths' => array(array('data' => 'M0 0L32 0 32 16 0 16Z')),
+        'fills' => array(array('type' => 'SOLID', 'color' => array('r' => 0, 'g' => 0, 'b' => 0, 'a' => 1))),
+    );
+    $renderTag = static function (string $name) use ($vector, $fileContent): string {
+        $result = blocks_engine_figma_transformer_transform_scenegraph(array('name' => 'Label fixture', 'nodes' => array($vector + array('name' => $name))));
+        preg_match('/<svg\b[^>]*>/i', $fileContent($result, 'index.html'), $match);
+        return $match[0] ?? '';
+    };
+    $benignTag = $renderTag('Logo Ordinary');
+    $assert(str_contains($benignTag, 'aria-label="Logo Ordinary"'), 'inline-vector-label-fixture');
+    foreach (array('$0', '${0}', '\0', '$1', '${1}', '\1') as $literal) {
+        $name = 'Logo ' . $literal . ' "quoted"';
+        $expectedTag = str_replace('Logo Ordinary', htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $benignTag);
+        $assert($expectedTag === $renderTag($name), 'vector-label-replacement-text-is-literal-' . $literal);
+    }
+
     $oversizedVectorResult = blocks_engine_figma_transformer_transform_scenegraph(array(
         'name'  => 'Oversized Vector Bounds Fixture',
         'blobs' => array(array('bytes' => $vectorCommandBlob)),

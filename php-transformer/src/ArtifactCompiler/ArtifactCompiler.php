@@ -372,7 +372,7 @@ final class ArtifactCompiler
         // Both pruners read the same consumer evidence; build it once.
         // Staged transport compiles one route at a time; use the whole site's
         // evidence so a definition consumed on another route survives.
-        $consumerEvidence = array_merge($this->stylesheets->siteSelectorEvidence ?? $this->stylesheets->selectorEvidence($authoredFiles), array_values($pageMarkup));
+        $consumerEvidence = array_merge($this->stylesheets->selectorEvidence($authoredFiles), array_values($pageMarkup));
         $definitionPruner = new \Automattic\BlocksEngine\PhpTransformer\Css\UnusedDefinitionPruner(
             array_values(array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')))),
             $consumerEvidence
@@ -432,7 +432,7 @@ final class ArtifactCompiler
             );
         }
         $normalized['runtime_declarations'] = RuntimeDeclarations::normalizeList($normalized['runtime_declarations']);
-        $compiledSite = $this->reports->compiledSiteReport($normalized, $entryPath, $documents['documents'], $assets, $blockTypes, $serializedBlocks, $entryBlocks['shell_artifacts'], $compiledHtmlDocuments, $inlineShellCompilation['artifacts'], ArrayField::array($entryBlocks, 'document_root_markers'), ArrayField::array($entryBlocks, 'design_usage'));
+        $compiledSite = $this->reports->compiledSiteReport($normalized, $entryPath, $documents['documents'], $assets, $blockTypes, $serializedBlocks, $entryBlocks['shell_artifacts'], $compiledHtmlDocuments, $inlineShellCompilation['artifacts'], ArrayField::array($entryBlocks, 'document_root_markers'), ArrayField::array($entryBlocks, 'design_usage'), $authoredFiles);
         $compiledSite['source_css_bytes'] = $normalized['source_css_bytes'];
         $compiledSite['runtime_entity_records'] = $runtimeEntityRecords;
         // The theme's class namespace: the site plan publishes engine classes in it.

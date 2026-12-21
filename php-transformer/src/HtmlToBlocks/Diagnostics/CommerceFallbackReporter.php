@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CustomElementRuntimeDependency;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormControlMetadataBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFallbackFindingContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
@@ -32,6 +33,9 @@ use DOMElement;
  * `html_cart_view_fallback` findings so a
  * shop provider can materialize products or bind cart runtime. Evidence stays
  * generic (schema.org / structural triad) — never a shop-provider name.
+ *
+ * @phpstan-type RecognizedListing array{region: DOMElement, controls: list<array<string,mixed>>, card_facets: list<array<string,string>>}
+ * @phpstan-type ListingCandidate array{element: DOMElement, products: list<array<string,mixed>>, listing: RecognizedListing|null}
  */
 final class CommerceFallbackReporter
 {
@@ -104,6 +108,8 @@ final class CommerceFallbackReporter
      */
     private const MIN_IMAGE_ONLY_QUALIFIED_CARDS = 4;
 
+    private ?ListingControlsRecognizer $listingControlsRecognizer = null;
+
     public function __construct(
         private readonly CommerceStructureRecognizer $recognizer,
         private readonly Runtime $runtime,
@@ -149,7 +155,6 @@ final class CommerceFallbackReporter
         if ( ! ($hasPurchaseAffordance ?? $this->recognizer->hasPurchaseAffordance($body)) ) {
             return;
         }
-        $emitted = 0;
         $candidates = array();
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) {
@@ -172,42 +177,11 @@ final class CommerceFallbackReporter
                     }
                 }
             }
-            $listing = $this->listingControls($element, $products);
+            $listing = $this->recognizeListingControls($element, $products);
 
-            // A split product-detail layout (a cover beside one purchase panel)
-            // is not a collection: its media and panel are sibling tracks of
-            // one product, not independent cards. A provider repeats the card
-            // in place of the region's children, so claiming the layout would
-            // discard the cover and its track, and claiming the panel alone
-            // would nest the authored panel inside a second copy of itself.
-            if ( 1 === count($products) && array() === $listing && $this->isSplitDetailLayout($element) ) {
+            if ( null === $listing && ! $this->qualifiesWithoutListingControls($element, $products) ) {
                 continue;
             }
-
-            // A card only reaches here via schema.org evidence, a cart control,
-            // or the weaker image-corroborated catalog path (see
-            // `CommerceStructureRecognizer::productCardData()`). A grid needs
-            // repeated cards, but a lone card is commerce on its own evidence:
-            // schema.org Product/Offer structure or a cart control
-            // (`_catalog_image_only` is false for exactly those cards). A lone
-            // image-only card without listing controls keeps the thresholds below.
-            $stronglyQualified = array_filter($products, static fn (array $product): bool => true !== ($product['_catalog_image_only'] ?? false));
-            if ( array() === $listing && count($products) < 2 && array() === $stronglyQualified ) {
-                continue;
-            }
-
-            // When every qualifying card in this grid used only the weaker
-            // path, require more repetition before trusting it as commerce,
-            // since a small pricing/plan comparison is a far more common false
-            // positive at low repetition than a real product catalog is.
-            $imageOnlyQualified = array_filter($products, static fn (array $product): bool => true === ($product['_catalog_image_only'] ?? false));
-            if ( array() === $listing && count($imageOnlyQualified) === count($products) && count($products) < self::MIN_IMAGE_ONLY_QUALIFIED_CARDS ) {
-                continue;
-            }
-            foreach ( $products as &$product ) {
-                unset($product['_catalog_image_only']);
-            }
-            unset($product);
 
             $candidates[] = array('element' => $element, 'products' => $products, 'listing' => $listing);
         }
@@ -219,7 +193,7 @@ final class CommerceFallbackReporter
             $candidates = array_values(array_filter($candidates, static fn (array $candidate): bool => array() !== $candidate['products']));
         }
         $candidates = $this->assignListingsToShownViews($candidates);
-        $emptyRegions = array();
+        $independentCandidates = array();
         foreach ( $candidates as $candidate ) {
             $element = $candidate['element'];
             $products = $candidate['products'];
@@ -246,10 +220,22 @@ final class CommerceFallbackReporter
             if ( array() !== $products && array() === $unclaimed ) {
                 continue;
             }
+            $independentCandidates[] = $candidate;
+        }
+
+        $emptyRegions = array();
+        $emitted = 0;
+        foreach ( $this->assignControlPlacements($body, $independentCandidates) as $candidate ) {
             if ( $emitted >= self::MAX_CANDIDATES ) {
                 return;
             }
-            $listing = $candidate['listing'];
+            $element = $candidate['element'];
+            $products = $candidate['products'];
+            $listing = $this->bindListingControls($candidate['listing'], $products);
+            foreach ( $products as &$product ) {
+                unset($product['_catalog_image_only']);
+            }
+            unset($product);
             if ( array() === $products ) {
                 // Several empty-state wrappers can share the same controls.
                 // They describe one listing, not independent product loops.
@@ -291,15 +277,15 @@ final class CommerceFallbackReporter
      * shows one of them; the controls belong to the shown view, and a view the
      * source never displays keeps its cards without claiming the listing.
      *
-     * @param list<array{element: DOMElement, products: array<int, array<string, mixed>>, listing: array<string, mixed>}> $candidates
-     * @return list<array{element: DOMElement, products: array<int, array<string, mixed>>, listing: array<string, mixed>}>
+     * @param list<ListingCandidate> $candidates
+     * @return list<ListingCandidate>
      */
     private function assignListingsToShownViews(array $candidates): array
     {
         $byListing = array();
         foreach ( $candidates as $index => $candidate ) {
-            if ( is_string($candidate['listing']['selector'] ?? null) ) {
-                $byListing[ $candidate['listing']['selector'] ][] = $index;
+            if ( null !== $candidate['listing'] ) {
+                $byListing[spl_object_id($candidate['listing']['region'])][] = $index;
             }
         }
         foreach ( $byListing as $indexes ) {
@@ -311,10 +297,102 @@ final class CommerceFallbackReporter
                 continue;
             }
             foreach ( $hidden as $index ) {
-                $candidates[ $index ]['listing'] = array();
+                $candidates[ $index ]['listing'] = null;
             }
         }
         return $candidates;
+    }
+
+    /**
+     * A physical control can qualify against multiple grids. Prefer the grid
+     * in the closest shared section, then the first following grid (or the
+     * last preceding one). Resolve placements before creating any bindings
+     * or assigning facet attributes; distinct responsive copies stay distinct.
+     *
+     * @param list<ListingCandidate> $candidates
+     * @return list<ListingCandidate>
+     */
+    private function assignControlPlacements(DOMElement $body, array $candidates): array
+    {
+        $claims = array();
+        foreach ( $candidates as $index => $candidate ) {
+            foreach ( $candidate['listing']['controls'] ?? array() as $control ) {
+                $claims[spl_object_id($control['element'])][$index] = $control['element'];
+            }
+        }
+        $positions = array();
+        $excluded = array();
+        foreach ( $claims as $id => $placements ) {
+            if ( count($placements) < 2 ) {
+                continue;
+            }
+            if ( array() === $positions ) {
+                foreach ( $body->getElementsByTagName('*') as $position => $element ) {
+                    $positions[$element->getNodePath()] = $position;
+                }
+            }
+            $ranks = array();
+            foreach ( $placements as $index => $control ) {
+                $grid = $candidates[$index]['element'];
+                $distance = 0;
+                for ( $ancestor = $control; $ancestor instanceof DOMElement && $ancestor !== $grid && ! SourceDom::elementContains($ancestor, $grid); $ancestor = $ancestor->parentNode ) {
+                    ++$distance;
+                }
+                $position = $positions[$grid->getNodePath()];
+                $follows = $position > ($positions[$control->getNodePath()] ?? -1);
+                $ranks[$index] = array($distance, ! $follows, $follows ? $position : -$position);
+            }
+            asort($ranks);
+            $owner = array_key_first($ranks);
+            foreach ( array_keys($placements) as $index ) {
+                if ( $index !== $owner ) {
+                    $excluded[$index][$id] = true;
+                }
+            }
+        }
+        foreach ( $excluded as $index => $placements ) {
+            $candidate = $candidates[$index];
+            // Recompute the region and facet values from the retained set
+            // without introducing new claims on previously rejected controls.
+            $owned = array();
+            foreach ( $candidate['listing']['controls'] ?? array() as $control ) {
+                $id = spl_object_id($control['element']);
+                if ( ! isset($placements[$id]) ) {
+                    $owned[$id] = true;
+                }
+            }
+            $listing = array() === $owned ? null : $this->recognizeListingControls($candidate['element'], $candidate['products'], $owned);
+            if ( null === $listing && ! $this->qualifiesWithoutListingControls($candidate['element'], $candidate['products']) ) {
+                unset($candidates[$index]);
+                continue;
+            }
+            $candidates[$index]['listing'] = $listing;
+        }
+        return array_values($candidates);
+    }
+
+    /**
+     * A standalone collection needs strong card evidence (schema.org, a
+     * cart control or a product of the caller's declared catalog) or enough
+     * image-corroborated cards to distinguish it from a small pricing
+     * comparison. A split cover/purchase layout is not a loop.
+     *
+     * @param list<array<string,mixed>> $products
+     */
+    private function qualifiesWithoutListingControls(DOMElement $element, array $products): bool
+    {
+        if ( 1 === count($products) && $this->isSplitDetailLayout($element) ) {
+            return false;
+        }
+        if ( count($products) >= self::MIN_IMAGE_ONLY_QUALIFIED_CARDS ) {
+            return true;
+        }
+        foreach ( $products as $product ) {
+            if ( true !== ($product['_catalog_image_only'] ?? false) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -399,16 +477,11 @@ final class CommerceFallbackReporter
     }
 
     /**
-     * The controls that facet, bound, sort, or count this grid's products, and
-     * the region that holds them with the grid, each anchored on its own
-     * emitted block. Facet values land on the products they describe: a
-     * category facet as the product's `category`, any other facet as one of
-     * its `attributes`.
-     *
      * @param list<array<string,mixed>> $products
-     * @return array<string,mixed>
+     * @param array<int, true>|null $ownedPlacements
+     * @return RecognizedListing|null
      */
-    private function listingControls(DOMElement $grid, array &$products): array
+    private function recognizeListingControls(DOMElement $grid, array $products, ?array $ownedPlacements = null): ?array
     {
         $cards = array();
         foreach ( $grid->childNodes as $child ) {
@@ -417,29 +490,41 @@ final class CommerceFallbackReporter
             }
         }
         if ( count($cards) !== count($products) ) {
-            return array();
+            return null;
         }
         $prices = array_map(static function (array $product): ?float {
             $digits = SchemaProductEvidence::productPrice($product['price'] ?? '');
             return is_string($digits) && is_numeric($digits) ? (float) $digits : null;
         }, $products);
-        $recognized = (new ListingControlsRecognizer())->recognize($grid, $cards, $prices);
-        if ( null === $recognized ) {
-            return array();
-        }
-        if ( array() === $products ) {
+        $recognized = ($this->listingControlsRecognizer ??= new ListingControlsRecognizer())->recognize($grid, $cards, $prices, $ownedPlacements);
+        if ( null !== $recognized && array() === $products ) {
             if ( $recognized['region'] === $grid ) {
-                return array();
+                return null;
             }
             // The controls' common region is the collection boundary even
             // without landmarks. Search suggestions elsewhere are not items.
             foreach ( $recognized['region']->getElementsByTagName('*') as $descendant ) {
                 if ( ! ListingControlsRecognizer::inSearchContext($descendant) && null !== $this->recognizer->productCardData($descendant) ) {
-                    return array();
+                    return null;
                 }
             }
         }
+        return $recognized;
+    }
 
+    /**
+     * Bind only the attributed controls. Facet values land on the products
+     * they describe, as categories or attributes.
+     *
+     * @param RecognizedListing|null $recognized
+     * @param list<array<string,mixed>> $products
+     * @return array<string,mixed>
+     */
+    private function bindListingControls(?array $recognized, array &$products): array
+    {
+        if ( null === $recognized ) {
+            return array();
+        }
         $controls = array();
         foreach ( $recognized['controls'] as $control ) {
             $element = $control['element'];
@@ -499,16 +584,18 @@ final class CommerceFallbackReporter
      */
     public function itemTemplate(array $cardMarkups, array $products): array
     {
-        if ( count($cardMarkups) < 1 || count($cardMarkups) !== count($products) ) {
+        if ( count($cardMarkups) < 1 || count($cardMarkups) > 64 || count($cardMarkups) !== count($products) ) {
             return array();
         }
         $cards = array();
         foreach ( $cardMarkups as $index => $markup ) {
+            // Bound all grouping and alignment work before building a leaf tree.
+            if (substr_count($markup, '<!-- wp:') > 128) return array();
             // A card's own add-to-cart control is one slot even when it is a
             // wrapper block (buttons > button).
             $control = 'commerce_controls' === ($products[$index]['binding']['role'] ?? null) && is_string($products[$index]['binding']['search_block_markup'] ?? null) ? $products[$index]['binding']['search_block_markup'] : '';
             $leaves = $this->leafBlocks($markup, $control);
-            if ( array() === $leaves ) {
+            if (array() === $leaves || count($leaves) > 128) {
                 return array();
             }
             $cards[] = $leaves;
@@ -583,7 +670,10 @@ final class CommerceFallbackReporter
                 }
             }
             $role = $this->slotRole($values, $products);
-            $roleTaken = null !== $role && isset($roleCounts[$role]) && 1 < $roleCounts[$role];
+            // Only an exact name is unambiguous when repeated: a card that
+            // draws its title twice (over the media and in its caption) shows
+            // the product's name in each copy.
+            $roleTaken = null !== $role && 'name' !== $role && isset($roleCounts[$role]) && 1 < $roleCounts[$role];
             $role = $roleTaken ? null : $role;
             $varies = count(array_unique(array_column($values, 'markup'))) > 1 || count($values) < count($cards);
             // An opaque, single-block card can contain several product fields
@@ -712,7 +802,6 @@ final class CommerceFallbackReporter
      */
     private function priceGroupPaths(array $cards, array $products): array
     {
-        $compact = static fn (string $text): string => (string) preg_replace('/\s+/u', '', $text);
         $candidates = array();
         foreach ( $cards as $leaves ) {
             foreach ( array_keys($leaves) as $path ) {
@@ -732,7 +821,6 @@ final class CommerceFallbackReporter
             $path = (string) $path;
             $holdsPrice = true;
             foreach ( $cards as $index => $leaves ) {
-                $price = $compact(is_string($products[$index]['price'] ?? null) ? $products[$index]['price'] : '');
                 $text = '';
                 foreach ( $leaves as $leafPath => $leaf ) {
                     if ( (string) $leafPath === $path || str_starts_with((string) $leafPath, $path . '.') ) {
@@ -740,7 +828,7 @@ final class CommerceFallbackReporter
                     }
                 }
                 // Short, like the price slot: the amount and its qualifier.
-                if ( '' === $price || ! str_contains($compact($text), $price) || mb_strlen($compact($text)) > 3 * mb_strlen($price) + 8 ) {
+                if ( ! self::showsPrice($text, $products[$index]['price'] ?? null) ) {
                     $holdsPrice = false;
                     break;
                 }
@@ -882,29 +970,20 @@ final class CommerceFallbackReporter
      */
     private function matchedSiblings(array $own, array $theirs): ?array
     {
-        $a = array_keys($own);
-        $b = array_keys($theirs);
-        $lengths = array_fill(0, count($a) + 1, array_fill(0, count($b) + 1, 0));
-        for ( $i = count($a) - 1; $i >= 0; --$i ) {
-            for ( $j = count($b) - 1; $j >= 0; --$j ) {
-                $lengths[$i][$j] = $own[$a[$i]] === $theirs[$b[$j]] ? $lengths[$i + 1][$j + 1] + 1 : max($lengths[$i + 1][$j], $lengths[$i][$j + 1]);
-            }
-        }
-        if ( $lengths[0][0] !== count($a) ) {
-            return null;
-        }
+        // Only a complete subsequence is accepted. Its earliest matching
+        // position is always safe and leaves the most room for later pairs.
+        $indexes = array_keys($own);
         $pairs = array();
-        for ( $i = 0, $j = 0; $i < count($a) && $j < count($b); ) {
-            if ( $own[$a[$i]] === $theirs[$b[$j]] && $lengths[$i][$j] === $lengths[$i + 1][$j + 1] + 1 ) {
-                $pairs[$a[$i]] = $b[$j];
-                ++$i;
-                ++$j;
-            } else {
-                ++$j;
+        $next = 0;
+        foreach ($theirs as $index => $signature) {
+            if (!isset($indexes[$next])) break;
+            $key = $indexes[$next];
+            if ($own[$key] === $signature) {
+                $pairs[$key] = $index;
+                ++$next;
             }
         }
-
-        return $pairs;
+        return $next === count($indexes) ? $pairs : null;
     }
 
     /**
@@ -978,6 +1057,33 @@ final class CommerceFallbackReporter
      * @param array<int, array{markup:string, inner:string, text:string}> $values
      * @param list<array<string,mixed>> $products
      */
+    /**
+     * Whether a short leaf text shows the product's price.
+     *
+     * Leaf text has its whitespace collapsed, while a captured price keeps the
+     * source's no-break space ("€\u{a0}15,00"), so compare without whitespace.
+     * A leaf that is only a currency-marked amount also shows the price when
+     * the amounts agree in another locale format ("15,00 €" for "€15.00").
+     */
+    private static function showsPrice(string $text, mixed $price): bool
+    {
+        $compact = static fn (string $value): string => (string) preg_replace('/\s+/u', '', $value);
+        $shown = $compact($text);
+        $price = is_string($price) ? $compact($price) : '';
+        if ( '' === $price || '' === $shown ) {
+            return false;
+        }
+        if ( str_contains($shown, $price) ) {
+            return mb_strlen($shown) <= 3 * mb_strlen($price) + 8;
+        }
+        if ( ! preg_match('/^(?:\p{Sc}|[A-Z]{3})?\d[\d.,]*(?:\p{Sc}|[A-Z]{3})?$/u', $shown) || ! preg_match('/\p{Sc}|[A-Z]{3}/u', $shown) ) {
+            return false;
+        }
+        $amount = SchemaProductEvidence::productPrice($shown);
+
+        return '' !== $amount && $amount === SchemaProductEvidence::productPrice($price);
+    }
+
     private function slotRole(array $values, array $products): ?string
     {
         $tests = array(
@@ -985,7 +1091,7 @@ final class CommerceFallbackReporter
             'name'        => static fn (array $value, array $product): bool => is_string($product['name'] ?? null) && '' !== $product['name'] && $value['text'] === $product['name'],
             // A sale card shows both prices in one leaf, so the price leaf is
             // the short leaf that contains the regular price.
-            'price'       => static fn (array $value, array $product): bool => is_string($product['price'] ?? null) && '' !== trim($product['price']) && str_contains($value['text'], trim($product['price'])) && mb_strlen($value['text']) <= 3 * mb_strlen(trim($product['price'])) + 8,
+            'price'       => static fn (array $value, array $product): bool => self::showsPrice($value['text'], $product['price'] ?? null),
             'description' => static fn (array $value, array $product): bool => is_string($product['description'] ?? null) && '' !== $product['description'] && $value['text'] === trim($product['description']),
             'image'       => static fn (array $value, array $product): bool => is_string($product['image']['src'] ?? null) && '' !== basename((string) parse_url($product['image']['src'], PHP_URL_PATH)) && str_contains($value['inner'], basename((string) parse_url($product['image']['src'], PHP_URL_PATH))),
         );
@@ -1012,10 +1118,10 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml = ''): void
+    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false): void
     {
-        $this->appendPurchaseFormFallbacks($body, $fallbacks, $sourceHtml);
-        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $sourceHtml);
+        $this->appendPurchaseFormFallbacks($body, $fallbacks, $hasSingleProduct);
+        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut);
         $emitted = 0;
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) {
@@ -1059,9 +1165,9 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function appendPurchaseFormFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml): void
+    private function appendPurchaseFormFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct): void
     {
-        if ( ! SchemaProductEvidence::hasSingleProduct($sourceHtml) ) return;
+        if ( ! $hasSingleProduct ) return;
         $reported = array();
         foreach ( $fallbacks as $fallback ) {
             if ( 'commerce_add_to_cart' === ($fallback['form_intent'] ?? '') && ! empty($fallback['binding']) ) {
@@ -1070,8 +1176,21 @@ final class CommerceFallbackReporter
         }
         foreach ( $body->getElementsByTagName('form') as $form ) {
             $selector = SourceDom::elementSelector($form);
+            // On the page its Product declaration owns, a form holding the
+            // product's quantity and add-to-cart action is its purchase form
+            // even when that action is a script button with no form `action`,
+            // and so is a form whose sole action buys one of its priced choices.
             if ( isset($reported[$selector]) || SourceDom::hasNonAuthoredAncestor($form)
-                || 'commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form) ) continue;
+                || ('commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form)
+                    && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form)
+                    && ! FormRuntimeRequirementAnalyzer::holdsPricedChoicesAndSoleAction($form)) ) continue;
+            $binding = $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($form), $form);
+            // The provider replaces only the form's controls slot; the title
+            // and price the form also holds stay native blocks (#8055).
+            $slot = $this->purchaseControlSlot($form);
+            if ( null !== $slot ) {
+                $binding['_binding_control_slot_paths'] = array_map(static fn (DOMElement $element): string => $element->getNodePath(), $slot);
+            }
             $fallbacks[] = FallbackDiagnostic::build(array(
                 'type' => 'html',
                 'reason' => 'commerce_controls_require_runtime',
@@ -1082,10 +1201,80 @@ final class CommerceFallbackReporter
                 'tag' => 'form',
                 'selector' => $selector,
                 'form_intent' => 'commerce_add_to_cart',
-                'binding' => $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($form), $form),
+                'binding' => $binding,
                 'controls' => $this->metadataBuilder->controls($form),
             ), $this->provenance->fallback());
         }
+    }
+
+    /**
+     * The contiguous, document-ordered run of controls-only elements that
+     * holds every control of a purchase form, when the form also holds other
+     * content (a product title, a price). As in a composed form's controls
+     * slot, an element is controls-only when each of its element children
+     * holds a control and it has no text of its own. An empty box between
+     * controls (a styled spacer) joins the run. Null when the form holds only
+     * controls or interleaves content between them.
+     *
+     * @return list<DOMElement>|null
+     */
+    private function purchaseControlSlot(DOMElement $form): ?array
+    {
+        $controls = array_values(array_filter(
+            FormControlClassifier::controlElements($form),
+            static fn (DOMElement $control): bool => 'hidden' !== FormControlClassifier::controlType($control)
+        ));
+        foreach ( $form->getElementsByTagName('*') as $element ) {
+            if ( 'spinbutton' === SourceDom::role($element) ) $controls[] = $element;
+        }
+        if ( array() === $controls ) return null;
+        $holds = static function (DOMElement $element) use ($controls): bool {
+            foreach ( $controls as $control ) {
+                for ( $node = $control; $node instanceof DOMElement; $node = $node->parentNode ) {
+                    if ( $node->isSameNode($element) ) return true;
+                }
+            }
+            return false;
+        };
+        $isText = static fn (\DOMNode $node): bool => XML_TEXT_NODE === $node->nodeType && '' !== trim($node->textContent);
+        // Each unit is a controls-only element, or null for other content.
+        $units = array();
+        $walk = static function (DOMElement $parent) use (&$walk, &$units, $controls, $holds, $isText): void {
+            foreach ( $parent->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement ) {
+                    if ( $isText($child) ) $units[] = null;
+                    continue;
+                }
+                if ( ! $holds($child) ) {
+                    // Hidden inputs and empty boxes are not content; an empty
+                    // box joins the run when it lies between controls.
+                    $units[] = '' !== trim($child->textContent) || 'img' === strtolower($child->tagName) || $child->getElementsByTagName('img')->length > 0 ? null : array($child);
+                    continue;
+                }
+                $pure = in_array($child, $controls, true);
+                if ( ! $pure ) {
+                    $pure = true;
+                    foreach ( $child->childNodes as $grandchild ) {
+                        if ( $grandchild instanceof DOMElement ? ! $holds($grandchild) : $isText($grandchild) ) {
+                            $pure = false;
+                            break;
+                        }
+                    }
+                }
+                if ( $pure ) {
+                    $units[] = $child;
+                } else {
+                    $walk($child);
+                }
+            }
+        };
+        $walk($form);
+        $slot = array_filter($units, static fn ($unit): bool => $unit instanceof DOMElement);
+        if ( array() === $slot || count($slot) === count(array_filter($units, static fn ($unit): bool => ! is_array($unit))) ) return null;
+        $first = array_key_first($slot);
+        $run = array_slice($units, $first, (int) array_key_last($slot) - $first + 1);
+
+        return in_array(null, $run, true) ? null : array_map(static fn ($unit): DOMElement => is_array($unit) ? $unit[0] : $unit, $run);
     }
 
     /** A form owns its purchase controls; a control-less form (an empty option group) does not. */
@@ -1119,6 +1308,21 @@ final class CommerceFallbackReporter
         return null;
     }
 
+    /** Selector of a region's first quantity control (number input, `quantity`/`qty` field or spinbutton). */
+    private function firstQuantityControlSelector(DOMElement $region): string
+    {
+        foreach ( $region->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            if ( 'spinbutton' === SourceDom::role($element)
+                || ('input' === strtolower($element->tagName) && ('number' === strtolower($element->getAttribute('type'))
+                    || in_array(strtolower($element->getAttribute('name')), array( 'quantity', 'qty' ), true))) ) {
+                return SourceDom::elementSelector($element);
+            }
+        }
+
+        return SourceDom::elementSelector($region);
+    }
+
     /**
      * A formless purchase region needs a cart control, with optional option inputs.
      * Ownership is deliberately left to the compiler's single-schema-product
@@ -1126,13 +1330,14 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml): void
+    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct, bool $singleProductSoldOut = false): void
     {
         $regions = array();
         $optionRegions = array();
         $counterpartRegions = array();
         $counterpartQuantityRegions = array();
-        $hasSingleProduct = null;
+        $quantityRegions = array();
+        $soldOutRegions = array();
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( SourceDom::hasNonAuthoredAncestor($element) || ListingControlsRecognizer::inSearchContext($element) ) {
                 continue;
@@ -1144,6 +1349,13 @@ final class CommerceFallbackReporter
                 continue;
             }
             $control = $this->recognizer->cartControlElement($element);
+            if ( null === $control && $singleProductSoldOut && FormRuntimeRequirementAnalyzer::holdsQuantityAndSoldOutState($element) ) {
+                // The declared out-of-stock product's quantity and stated
+                // sold-out state stand in for its add-to-cart action. Keep the
+                // smallest region per quantity control (document order visits
+                // outer wrappers first), so each device copy has its own.
+                $soldOutRegions[$this->firstQuantityControlSelector($element)] = $element;
+            }
             if ( null === $control || $control->hasAttribute('form') || SourceDom::hasNonAuthoredAncestor($control) || $this->insideChromeOrForm($control) ) {
                 continue;
             }
@@ -1168,8 +1380,13 @@ final class CommerceFallbackReporter
                 // A price and checkout control alone can describe a paywall or
                 // upsell. Outside a grid, require the compiler's product evidence,
                 // or a capture-declared counterpart of a proven purchase control.
-                $hasSingleProduct ??= SchemaProductEvidence::hasSingleProduct($sourceHtml);
                 if ( null === $this->recognizer->productCardData($element) || ! $hasSingleProduct ) {
+                    // As for a script-driven purchase form, the declared
+                    // product's quantity and add-to-cart action are that
+                    // evidence when no region also holds its name and price.
+                    if ( $hasSingleProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                        $quantityRegions[SourceDom::elementSelector($control)] = $element;
+                    }
                     $token = $this->responsiveCounterpartToken($control);
                     if ( null !== $token ) {
                         $counterpartRegions[$token][SourceDom::elementSelector($control)] = $element;
@@ -1190,6 +1407,12 @@ final class CommerceFallbackReporter
             if ( $hasOptions ) {
                 $optionRegions[$selector] = $element;
             }
+        }
+        $regions += $quantityRegions;
+        // A sold-out panel is admitted only when no cart control on the page
+        // already anchors the purchase placement.
+        if ( array() === $regions ) {
+            $regions = $soldOutRegions;
         }
         // Another device document's copy of a proven purchase control is the
         // same purchase placement, so it needs its own runtime binding. Prefer
@@ -1242,7 +1465,16 @@ final class CommerceFallbackReporter
             // Share the form builders and their source-order enumeration. The
             // recognized cart control may be a non-native role=button element.
             $additionalControls = null !== $control ? array($control) : array();
-            $controls = $this->metadataBuilder->controls($element, $additionalControls);
+            $emitted = array();
+            $controls = $this->metadataBuilder->controls($element, $additionalControls, null, $emitted);
+            // Without a form owner no control submits, so its type attribute
+            // cannot say which one adds to the cart. Name the recognized cart
+            // action, so a consumer tells it apart from quantity steppers and
+            // secondary actions in the same region.
+            $purchaseAction = null === $control ? false : array_search($control, $emitted, true);
+            if ( is_int($purchaseAction) && isset($controls[$purchaseAction]) ) {
+                $controls[$purchaseAction]['purchase_action'] = true;
+            }
             $presentationGraph = (new FormPresentationGraphBuilder(
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),
@@ -1450,9 +1682,21 @@ final class CommerceFallbackReporter
         }));
     }
 
-    /** Hidden carts outside the page's main content are reusable site chrome. */
+    /**
+     * Cart drawers are reusable site chrome: a cart in a dialog anywhere, or a
+     * hidden cart outside the page's main content. A dialog overlays the page
+     * rather than being part of it, so it is a drawer even when no ancestor
+     * hides it in the captured markup (a theme hiding it through a class).
+     */
     private function cartViewPlacement(DOMElement $scope): string
     {
+        for ( $node = $scope; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'dialog' === strtolower($node->tagName)
+                || in_array(strtolower(SourceDom::attr($node, 'role')), array( 'dialog', 'alertdialog' ), true)
+                || 'true' === strtolower(SourceDom::attr($node, 'aria-modal')) ) {
+                return 'site_chrome';
+            }
+        }
         $hidden = SourceDom::hasAriaHiddenAncestor($scope);
         for ( $node = $scope; $node instanceof DOMElement; $node = $node->parentNode ) {
             if ( 'main' === strtolower($node->tagName) || 'main' === strtolower(SourceDom::attr($node, 'role')) ) {
@@ -1542,7 +1786,8 @@ final class CommerceFallbackReporter
                 // Internal marker consumed and stripped by the caller
                 // (`appendProductGridFallbacks()`) before this reaches a
                 // published finding; never part of the diagnostic contract.
-                $product['_catalog_image_only'] = ! $this->recognizer->isSchemaProductCard($child) && null === $this->recognizer->cartControlElement($child);
+                // A product of the caller's declared catalog is strong evidence.
+                $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $this->recognizer->cartControlElement($child);
                 $card = $this->blockForSourceSelector($blocks, SourceDom::elementSelector($child));
                 if ( is_int($card['_source_provenance_id'] ?? null) ) {
                     // Internal marker consumed by fallback-binding

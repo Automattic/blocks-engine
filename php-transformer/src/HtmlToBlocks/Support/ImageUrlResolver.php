@@ -10,6 +10,9 @@ use DOMElement;
 
 final class ImageUrlResolver
 {
+    /** Asset metadata key: the base64 `data:` URI of a raster an SVG `<image>` paints. */
+    public const SVG_RASTER_DATA_URI = 'svg_raster_data_uri';
+
     public function __construct(private readonly HtmlTransformerSession $session)
     {
     }
@@ -59,6 +62,96 @@ final class ImageUrlResolver
     }
 
     /**
+     * Pick the attachment for a width family whose used width will be replayed
+     * separately. A width descriptor proves resolution, not the crop's shape.
+     *
+     * @param list<array{viewport: float, width: float, height: float}> $boxes
+     * @return string Candidate URL, or '' when the source family must be kept.
+     */
+    public function observedWidthFamilySource(DOMElement $image, array $boxes): string
+    {
+        $src = trim(SourceDom::attr($image, 'src'));
+        $rendered = SourceDom::capturedImageRendition($image);
+        $srcRatio = $this->intrinsicAspectRatio($src);
+        $srcInFamily = false;
+        $largest = $matching = '';
+        $largestWidth = $matchingWidth = 0;
+        $commonRatio = null;
+        $allRatiosKnown = true;
+        $differentRatios = false;
+        $srcConflicts = false;
+        foreach ( SrcsetParser::parse(SourceDom::attr($image, 'srcset')) as $candidate ) {
+            $url = $candidate['url'];
+            if ( ! SourceDom::safeFallbackUrl($url, 'srcset', 'img') || '' === $this->safeUrl($url) ) continue;
+            if ( '' !== $rendered && ($rendered === $url || $this->resolvedAssetUrl($rendered) === $this->resolvedAssetUrl($url)) ) return $url;
+            $srcInFamily = $srcInFamily || $src === $url;
+            $width = (int) $candidate['descriptor'];
+            $ratio = $this->intrinsicAspectRatio($url);
+            $commonRatio ??= $ratio;
+            $allRatiosKnown = $allRatiosKnown && null !== $ratio;
+            $differentRatios = $differentRatios || (null !== $ratio && ! self::ratiosMatch($ratio, $commonRatio));
+            $srcConflicts = $srcConflicts || (null !== $srcRatio && null !== $ratio && ! self::ratiosMatch($srcRatio, $ratio));
+            if ( $width > $largestWidth ) {
+                $largest = $url;
+                $largestWidth = $width;
+            }
+            if ( null !== $ratio && $width > $matchingWidth && self::matchesRenderedShape($ratio, $boxes) ) {
+                $matching = $url;
+                $matchingWidth = $width;
+            }
+        }
+
+        if ( $srcInFamily && ! $srcConflicts && ! $differentRatios ) return $src;
+        // A uniform family has no aspect-ratio switch, even when CSS forces
+        // its content into a box that does not match its intrinsic ratio.
+        return $allRatiosKnown && ! $differentRatios ? $largest : $matching;
+    }
+
+    /** Width candidates for one captured file can differ by query to keep browser selection. */
+    public function hasSharedFileWidthFamily(DOMElement $image): bool
+    {
+        $srcset = SourceDom::attr($image, 'srcset');
+        if ( ! str_contains($srcset, '?') ) return false;
+
+        $src = trim(SourceDom::attr($image, 'src'));
+        if ( '' === $src || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//|[?#])~i', $src) ) return false;
+        $path = $this->assetMetadata($src)['path'] ?? null;
+        if ( ! is_string($path) || '' === $path ) return false;
+
+        $queries = array();
+        foreach ( SrcsetParser::parse($srcset) as $candidate ) {
+            $url = $candidate['url'];
+            if ( 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor'])
+                || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//|[?#])~i', $url)
+                || $path !== ($this->assetMetadata($url)['path'] ?? null) ) return false;
+            $queries[(string) parse_url($url, PHP_URL_QUERY)] = true;
+        }
+        return count($queries) > 1;
+    }
+
+    private function intrinsicAspectRatio(string $url): ?float
+    {
+        $size = $this->assetMetadata($url)['image_dimensions'] ?? null;
+        if ( ! is_array($size) || ! is_int($size['width'] ?? null) || ! is_int($size['height'] ?? null)
+            || $size['width'] <= 0 || $size['height'] <= 0 ) return null;
+        return $size['width'] / $size['height'];
+    }
+
+    private static function ratiosMatch(float $a, float $b): bool
+    {
+        return abs($a - $b) <= 0.01 * max($a, $b);
+    }
+
+    /** @param list<array{viewport: float, width: float, height: float}> $boxes */
+    private static function matchesRenderedShape(float $ratio, array $boxes): bool
+    {
+        foreach ( $boxes as $box ) {
+            if ( $box['height'] <= 0 || ! self::ratiosMatch($ratio, $box['width'] / $box['height']) ) return false;
+        }
+        return array() !== $boxes;
+    }
+
+    /**
      * Rewrite every source image's `src` to its resolved source URL.
      *
      * Uses a static node set: indexed iteration of a live DOMNodeList can
@@ -77,6 +170,33 @@ final class ImageUrlResolver
             if ( '' !== $source && ! str_starts_with(strtolower($source), 'data:') && SourceDom::safeFallbackUrl($source, 'src', 'img') ) {
                 foreach ( array( 'data-src', 'data-lazy-src', 'data-original', 'data-image-src', 'data-srcset', 'data-lazy-srcset' ) as $attribute ) {
                     $image->removeAttribute($attribute);
+                }
+            }
+        }
+    }
+
+    /**
+     * Embed each SVG raster the artifact supplied bytes for (#8023).
+     *
+     * An SVG lowered to a native image renders as its own image document,
+     * which never fetches an `<image href>`; a base64 raster is part of that
+     * document, so the artwork stays self-contained wherever it is uploaded.
+     */
+    public function embedSvgRasterImages(DOMElement $root): void
+    {
+        $query = './/*[translate(local-name(), "IMAGEF", "imagef")="image" or translate(local-name(), "IMAGEF", "imagef")="feimage"][ancestor::*[local-name()="svg"]]';
+        foreach ( (new \DOMXPath($root->ownerDocument))->query($query, $root) as $image ) {
+            if ( ! $image instanceof DOMElement ) {
+                continue;
+            }
+            foreach ( array( 'href', 'xlink:href' ) as $attribute ) {
+                $href = trim(SourceDom::attr($image, $attribute));
+                if ( '' === $href || str_starts_with($href, '#') || str_starts_with(strtolower($href), 'data:') ) {
+                    continue;
+                }
+                $dataUri = $this->assetMetadata($href)[self::SVG_RASTER_DATA_URI] ?? null;
+                if ( is_string($dataUri) && \Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset::embeddedSvgRaster($dataUri, 'image') ) {
+                    $image->setAttribute($attribute, $dataUri);
                 }
             }
         }

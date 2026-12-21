@@ -71,9 +71,11 @@ final class CustomImageHostLowering implements ElementConverter
         // Retain inline hosts and metadata-backed captured media boxes.
         // Ordinary block hosts keep the conservative clipping/crop policy;
         // interactive hosts must keep their original inline control topology.
+        // An enclosing button is not such a host: a button whose children
+        // reach block conversion carries them as native blocks, as it does a
+        // bare image.
         if (!$this->runtimeIslands->isSafeTransparentCustomElement($host)
             || ($this->hasBlockFigureDisplay($host) && !$host->hasAttribute('data-image-info'))
-            || SourceDom::ancestorElement($host, 'button') instanceof DOMElement
             || $this->runtimeIslands->isRuntimeDomTarget($host)
             || array() !== $this->sourceElementDescription->interactiveAttributes($host)
             || $this->hasHostSemanticMarker($host)) {
@@ -106,7 +108,7 @@ final class CustomImageHostLowering implements ElementConverter
             $this->session->authorSelectorProjectionState()->ensureTagMarker(strtolower($host->tagName));
             $figure = $this->imageLowering->convertImage($image, $host, $hasPicture ? $picture : null);
             if (null !== $figure && 'core/image' === $figure['blockName']) {
-                return $figure;
+                return $this->withFillRenditionViewBox($host, $image, $figure);
             }
         }
         $block = $this->imageLowering->convertImage($image, null, null, $link);
@@ -152,6 +154,60 @@ final class CustomImageHostLowering implements ElementConverter
             $block['_native_custom_wrapper_hook'] = true;
         }
         return $block;
+    }
+
+    /**
+     * Lowers `a > box… > host > img`, where the link has no identity of its
+     * own: the image carries the link (core/image's own href, as for a link
+     * straight around the host) and each presentation box between the link
+     * and the host stays a native container in source order. Returns null,
+     * keeping the retained link shell, when the host has no native image, its
+     * own box would still need a layout shell, or a box is not a plain div.
+     *
+     * @param list<DOMElement> $boxes Outermost first.
+     * @return array<string, mixed>|null
+     */
+    public function linkedNativeImageThroughBoxes(array $boxes, DOMElement $host, DOMElement $image, DOMElement $link): ?array
+    {
+        foreach ($boxes as $box) {
+            if ('div' !== strtolower($box->tagName)) {
+                return null;
+            }
+        }
+        // A linked host without captured image metadata or a picture keeps
+        // its own layout shell ({@see self::nativeImageIn()}); the link shell
+        // around the chain then stays the single retained wrapper.
+        $picture = $image->parentNode;
+        if (! $host->hasAttribute('data-image-info')
+            && ! ($picture instanceof DOMElement && 'picture' === strtolower($picture->tagName) && $picture !== $host)) {
+            return null;
+        }
+        $block = $this->nativeImageIn($host, $image, $link);
+        if (null === $block || ! str_starts_with((string) $block['blockName'], 'core/')) {
+            return null;
+        }
+        foreach (array_reverse($boxes) as $box) {
+            $block = $this->blocks->createBlock('core/group', $this->authorLayoutOwnership->cssOwnedGroupAttributes($box), array($block), $box);
+            $block['_native_custom_wrapper_hook'] = true;
+        }
+        return $block;
+    }
+
+    /**
+     * Keep a captured `fill` rendition at its source scale where the box
+     * changes aspect ({@see FillRenditionViewBox}).
+     *
+     * @param array<string, mixed> $block
+     * @return array<string, mixed>
+     */
+    private function withFillRenditionViewBox(DOMElement $host, DOMElement $image, array $block): array
+    {
+        $carrier = (new FillRenditionViewBox($this->session, $this->styleResolver))->carrierClass($host, $image);
+        if (null === $carrier) {
+            return $block;
+        }
+        $block['attrs']['className'] = SourceDom::mergeClassNames((string) ($block['attrs']['className'] ?? ''), $carrier);
+        return $this->blockFactory->rebuild($block, $block['attrs']);
     }
 
     /**

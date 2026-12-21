@@ -27,7 +27,8 @@ final class TableAttributesBuilder
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly NavigationToggleSuppressor $navigationToggleSuppressor,
-        private readonly HtmlTransformerSession $session
+        private readonly HtmlTransformerSession $session,
+        private readonly ?\Closure $ownedTextColorMarkup = null
     ) {
     }
 
@@ -231,9 +232,7 @@ final class TableAttributesBuilder
     }
 
     /**
-     * Whether the table's visible caption renders above it. `caption-side`
-     * inherits and defaults to `top`, so the nearest declared value from the
-     * caption outward decides.
+     * Whether the table's visible caption renders above it.
      */
     private function captionRendersAtTop(DOMElement $table): bool
     {
@@ -244,15 +243,7 @@ final class TableAttributesBuilder
         ) {
             return false;
         }
-        for ( $node = $caption; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $side = strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($node)['caption-side'] ?? '')));
-            $side = trim((string) preg_replace('/\s*!important$/', '', $side));
-            if ( '' === $side || 'inherit' === $side || 'unset' === $side ) {
-                continue;
-            }
-            return ! in_array($side, array( 'bottom', 'block-end' ), true);
-        }
-        return true;
+        return ! $this->styleResolver->captionRendersBelow($caption);
     }
 
     /** `width`, `height` and `bgcolor` are hints, not inline styles: keep the entire selector at zero specificity. */
@@ -453,7 +444,7 @@ final class TableAttributesBuilder
                 }
             }
             $entry = array(
-                'content' => SourceDom::innerHtml($cell),
+                'content' => $this->cellContent($cell),
                 'tag'     => strtolower($cell->tagName),
             );
             // core/table cells carry their own spans, so merged and ragged
@@ -470,6 +461,20 @@ final class TableAttributesBuilder
             $this->onSourceMarkupMutated();
         }
         return $cells;
+    }
+
+    /**
+     * A cell is RichText, and core/table has no cell colour support. As for an
+     * image caption, the colour an author rule paints on the cell or on its
+     * inline elements moves to an inline colour mark, so the cell's text
+     * colour has a native owner instead of a stylesheet rule that silently
+     * overrides the colour control of the block around the table.
+     */
+    private function cellContent(DOMElement $cell): string
+    {
+        return null === $this->ownedTextColorMarkup
+            ? SourceDom::innerHtml($cell)
+            : (string) ($this->ownedTextColorMarkup)($cell, false, true);
     }
 
     private function layoutGeometry(): LayoutGeometryState

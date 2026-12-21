@@ -801,7 +801,7 @@ final class BlockMarkupInputCompilation
                 $offset = false === $close ? $length : $close + 3;
                 continue;
             }
-            if ( ! preg_match('/\G<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?:\s+(?:[^\s"\'>\/=]+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+))?|\/(?!>)))*\s*(\/?)>/', $html, $match, 0, $lt) ) {
+            if ( ! preg_match('/\G<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?:\s+(?:[^\s"\'<>\/=]++(?:\s*=\s*(?:"[^"]*+"|\'[^\']*+\'|[^\s"\'<>]++))?|\/(?!>)))*\s*(\/?)>/', $html, $match, 0, $lt) ) {
                 $offset = $lt + 1;
                 continue;
             }

@@ -40,7 +40,7 @@ final class StaticHtmlEmissionSession
         $this->styleDeclarationBuilder = new StyleDeclarationBuilder($formatter, $this->paintStackResolver);
         $this->childLayerCompositionResolver = new ChildLayerCompositionResolver($this->assetRegistry, $formatter);
         $this->vectorEvidence = new StaticHtmlVectorEvidence($formatter, $this->paintStackResolver);
-        $this->vectorSvgRenderer = new VectorSvgRenderer($nodeInspector, $formatter, $this->vectorEvidence);
+        $this->vectorSvgRenderer = new VectorSvgRenderer($formatter, $this->vectorEvidence);
         $this->visualStyleResolver = new StaticHtmlVisualStyleResolver(
             $formatter,
             $this->vectorEvidence,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarationPromotion;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
@@ -62,6 +63,34 @@ foreach ($detectedPlan['runtime_declarations'] as $declaration) {
 }
 $assert(str_contains(json_encode($detectedOnly, JSON_THROW_ON_ERROR), 'product_currency_invalid'), 'Invalid currency produces a diagnostic.');
 WordPressSitePlan::assertValid($detectedPlan);
+// Weebly/Square Online: catalog slugs are the URL id, detected slugs the title. One source route is one product.
+$routeCases = array(
+    // page file => catalog row (slug, url), detected title slug
+    'product/draw-from-concealment/HXQ/index.html' => array('hxq', 'https://example.test/product/draw-from-concealment/hxq/', 'draw-from-concealment'),
+    'product/night-shoot/14/index.html' => array('14', 'https://example.test/Product/Night-Shoot/14/index.html', 'night-shoot'),
+);
+$routeFiles = array('index.html' => '<main><h1>Shop</h1><a href="/cart/">Cart</a></main>');
+$routeCatalog = array();
+foreach ($routeCases as $file => list($slug, $url, $titleSlug)) {
+    $name = ucwords(str_replace('-', ' ', $titleSlug));
+    $routeFiles[$file] = '<script type="application/ld+json">' . json_encode(array('@context' => 'https://schema.org', '@type' => 'Product', 'name' => $name, 'offers' => array('@type' => 'Offer', 'price' => '10.00', 'priceCurrency' => 'USD')), JSON_THROW_ON_ERROR) . '</script><main><h1>' . $name . '</h1><form action="/cart/" method="post"><label>Quantity<input type="number" name="quantity" value="1"></label><button type="submit" name="add-to-cart" value="1">Add to cart</button></form></main>';
+    $routeCatalog[] = array('slug' => $slug, 'name' => 'Catalog ' . $slug, 'regular_price' => '25.00', 'url' => $url);
+}
+$routePlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $routeFiles, 'provenance' => array('source_url' => 'https://example.test/'), 'runtime_declarations' => array(array('kind' => 'entity_collection', 'type' => 'products', 'source_path' => 'catalog.json', 'payload' => array('schema' => 'generic/products/v1', 'entities' => $routeCatalog)))))->toArray()['source_reports']['wordpress_site_plan'];
+$routeRows = array();
+foreach ($routePlan['runtime_declarations'] as $declaration) if ('products' === ($declaration['type'] ?? null)) $routeRows = array_column($declaration['payload']['entities'], null, 'slug');
+$assert(count($routeCases) === count($routeRows), 'Each source route yields one merged product: ' . implode(', ', array_keys($routeRows)));
+foreach ($routeCases as $file => list($slug, , $titleSlug)) {
+    $row = $routeRows[$titleSlug] ?? array();
+    $assert('Catalog ' . $slug === ($row['name'] ?? null) && '25.00' === ($row['regular_price'] ?? null), "Catalog commerce wins for {$titleSlug}.");
+    $assert($file === ($row['source_path'] ?? null) && 'blocks-engine/whole-page-candidate/v1' === ($row['whole_page_candidate'] ?? null), "{$titleSlug} keeps its detected slug and page evidence.");
+}
+// Two detected rows for one route (card named from the title, page named from the id) collapse too.
+$merge = (new ReflectionMethod(RuntimeDeclarationPromotion::class, 'mergeCatalogProducts'))->invoke(new RuntimeDeclarationPromotion(), array(), array(
+    array('slug' => 'hxq', 'name' => 'Page', 'source_route' => '/product/draw-from-concealment/hxq', 'bindings' => array(array('role' => 'page'))),
+    array('slug' => 'draw-from-concealment', 'name' => 'Card', 'url' => '/product/draw-from-concealment/HXQ/index.html', 'bindings' => array(array('role' => 'card'))),
+));
+$assert(1 === count($merge) && 'draw-from-concealment' === $merge[0]['slug'] && '/product/draw-from-concealment/hxq' === ($merge[0]['source_route'] ?? null) && 2 === count($merge[0]['bindings']), 'Detected rows sharing a source route collapse under the title slug.');
 // A catalog large enough to be stored as an entity manifest resolves its description links the same way.
 $heavyGrid = '';
 for ($item = 0; $item < 4; ++$item) $heavyGrid .= '<div class="card"><img src="data:image/png;base64,' . str_repeat(chr(65 + $item), 350000) . '" alt="Item ' . $item . '"><h3>Item ' . $item . '</h3><span class="price">$1' . $item . '.00</span></div>';

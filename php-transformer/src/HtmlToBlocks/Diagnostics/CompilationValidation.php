@@ -32,15 +32,16 @@ final class CompilationValidation
     private readonly SourceContentConservationReporter $sourceContentConservation;
 
     /**
-     * @param (Closure(DOMElement): bool)|null $isDisplayNoneAtEveryViewport Stylesheet
-     *        cascade evidence that an element never renders at any viewport.
+     * @param (Closure(DOMElement): bool)|null $isUnpaintedByStylesheet Stylesheet
+     *        cascade evidence that an element never paints its text: `display:none`
+     *        at every viewport, or a screen-reader-only clipped box.
      */
     public function __construct(
         private readonly Runtime $runtime,
         private readonly HtmlTransformerSession $session,
         CssFontAnalysisCache $cssFontAnalysis,
         NavigationToggleRecognizer $toggleRecognizer,
-        private readonly ?Closure $isDisplayNoneAtEveryViewport = null
+        private readonly ?Closure $isUnpaintedByStylesheet = null
     ) {
         $this->diagnosticsCollector = new DiagnosticsCollector();
         $this->semanticParity = new SemanticParityReporter(
@@ -111,7 +112,7 @@ final class CompilationValidation
             fn (DOMElement $element): bool => $this->session->navigationProjectionState()->isSuppressed($element)
                 || $this->session->authorSelectorProjectionState()->isSupersededControlPath((string) $element->getNodePath())
                 || $this->session->transformationEvidenceState()->isOmittedSkipLink((string) $element->getNodePath())
-                || ( null !== $this->isDisplayNoneAtEveryViewport && ($this->isDisplayNoneAtEveryViewport)($element) )
+                || ( null !== $this->isUnpaintedByStylesheet && ($this->isUnpaintedByStylesheet)($element) )
         );
         $timer->start('transform.diagnostics');
         $validationOutcome = HtmlValidationOutcome::fromValidationFacts(

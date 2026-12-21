@@ -14,6 +14,13 @@ use DOMElement;
 final class SourceBlockAttributeProjector
 {
     public const SYNTHETIC_PARAGRAPH_CLASS = 'blocks-engine-synthetic-paragraph';
+    /**
+     * A heading element core saves for a source control that was not a
+     * heading (a `<summary>` lowered to core/accordion-heading). Author type
+     * selectors for its tag never matched that control, so they are projected
+     * to exclude it (AuthorSelectorProjector::rewriteSourceTagTypes()).
+     */
+    public const SYNTHETIC_HEADING_CLASS = 'blocks-engine-synthetic-heading';
     /** A synthetic paragraph that is itself a lowered block-level source box, not a transparent carrier. */
     public const SOURCE_BOX_PARAGRAPH_CLASS = 'blocks-engine-source-box-paragraph';
     /** A synthetic link paragraph that keeps an inline box, so the editor can focus its RichText root. */
@@ -28,9 +35,21 @@ final class SourceBlockAttributeProjector
     public const HIDDEN_RICH_TEXT_MARKER_CLASS = 'blocks-engine-hidden-richtext-marker';
     public const SYNTHETIC_ANCHOR_UNDECORATED_CLASS = 'blocks-engine-synthetic-anchor-undecorated';
     public const SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS = 'blocks-engine-synthetic-anchor-block-display';
+    /** A synthetic paragraph whose RichText root element was an inline flex/grid item the parent blockified. */
+    public const SYNTHETIC_BLOCKIFIED_ITEM_CLASS = 'blocks-engine-synthetic-blockified-item';
     /** RichText content wrapped in a link propagated from an enclosing card anchor. */
     public const PROPAGATED_LINK_CLASS = 'blocks-engine-propagated-link';
     public const PROPAGATED_LINK_COLOR_CLASS = 'blocks-engine-propagated-link-color';
+    public const PROPAGATED_LINK_FONT_WEIGHT_CLASS = 'blocks-engine-propagated-link-font-weight';
+    /**
+     * The inherited text properties a link pushed into a RichText block must
+     * take from its host instead of from generic link rules, and the class that
+     * marks the host block for each.
+     */
+    public const PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES = array(
+        'color'       => self::PROPAGATED_LINK_COLOR_CLASS,
+        'font-weight' => self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
+    );
     /**
      * Boxes a block writes onto the inner element its source control becomes
      * (core/button pads its link: `spacing.__experimentalSkipSerialization`),
@@ -55,6 +74,8 @@ final class SourceBlockAttributeProjector
     /** An image unwrapped from a paragraph whose line box it sized in the source. */
     public const PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS = 'blocks-engine-paragraph-line-box-image';
     public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-fill';
+    /** A fill image whose author `position` is `!important`, which a plain editor in-flow rule cannot reset. */
+    public const IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-important-position-fill-image';
     /**
      * A figure lowered from the source's ratio frame around an image pinned
      * out of flow inside it: the figure, not the image, owns that ratio box.
@@ -70,6 +91,9 @@ final class SourceBlockAttributeProjector
     public const COVERED_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-covered-fill-image';
     /** A positioned sibling layer whose box covers an earlier fill image's whole box. */
     public const IMAGE_COVERING_LAYER_CLASS = 'blocks-engine-image-covering-layer';
+    public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
+    /** An out-of-flow image its author stacked behind the later in-flow content of its parent. */
+    public const BEHIND_CONTENT_IMAGE_FIGURE_CLASS = 'blocks-engine-behind-content-image';
     public const SYNTHETIC_FILL_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-fill';
     /** A core/video figure that took over the source video's authored aspect-ratio box. */
     public const SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-ratio';
@@ -81,11 +105,15 @@ final class SourceBlockAttributeProjector
     public const CSS_OWNED_INLINE_FLOW_CLASS = 'blocks-engine-css-owned-inline-flow';
     public const CSS_OWNED_LAYOUT_ITEM_CLASS = 'blocks-engine-css-owned-layout-item';
     public const LAYOUT_NEUTRAL_BUTTONS_CLASS = 'blocks-engine-layout-neutral-buttons';
+    public const BUTTONS_LINE_BOX_CLASS = 'blocks-engine-buttons-line-box';
     /** A group standing in for an inline wrapper around flow content; it generates no box. */
     public const INLINE_FLOW_WRAPPER_CLASS = 'blocks-engine-inline-flow-wrapper';
     public const LAYOUT_NEUTRAL_BUTTON_CLASS = 'blocks-engine-layout-child-button';
 
     private const SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX = 'blocks-engine-synthetic-header-anchor-';
+    private const EDITOR_CARRIER_BOX_CLASS_PREFIX = 'blocks-engine-editor-carrier-box-';
+    /** What places a flex or grid item in its container, rather than inside its own box. */
+    private const ITEM_PLACEMENT_PROPERTIES = array( 'order', 'align-self', 'justify-self', 'place-self', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-area', 'grid-row', 'grid-row-start', 'grid-row-end', 'grid-column', 'grid-column-start', 'grid-column-end' );
 
     /**
      * Markers that record a fact about the ORIGINAL source which the block's
@@ -106,15 +134,19 @@ final class SourceBlockAttributeProjector
             'blocks-engine-stretched-link-carrier',
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS,
+            self::SYNTHETIC_BLOCKIFIED_ITEM_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
+            self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/heading'   => array(
             'blocks-engine-stretched-link-carrier',
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
+            self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
+        'core/accordion-heading' => array(self::SYNTHETIC_HEADING_CLASS),
         'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS),
         'core/image'     => array(
             self::SYNTHETIC_IMAGE_FIGURE_CLASS,
@@ -123,10 +155,12 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS,
+            self::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS,
             self::RATIO_FRAME_IMAGE_FIGURE_CLASS,
             self::LAYER_FILL_IMAGE_FIGURE_CLASS,
             self::FILL_LAYER_IMAGE_FIGURE_CLASS,
             self::COVERED_FILL_IMAGE_FIGURE_CLASS,
+            self::BEHIND_CONTENT_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_IMAGE_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
         ),
@@ -165,6 +199,12 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withHostRenderedFormIdentity($name, $attrs, $sourceElement, $context);
         $attrs = $this->withSyntheticImageFigureClasses($name, $attrs, $sourceElement, $sourceTagName, $facts);
         $attrs = $this->withImageCoveringLayerClass($attrs, $sourceElement);
+        $attrs = $this->withBehindContentImageClass($name, $attrs, $sourceElement);
+        if ('core/group' === $name && 'div' === $sourceTagName
+            && null !== SourceDom::documentVariantRoot($sourceElement)
+            && $this->isImageBackdrop($sourceElement)) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::EDITOR_IMAGE_BACKDROP_CLASS);
+        }
         $attrs = $this->withInlineImageAlignment($name, $attrs, $innerBlocks, $sourceElement);
         $attrs = $this->withVideoSizeHints($name, $attrs, $sourceElement, $sourceTagName, $context);
         $attrs = $this->withInlineParagraphCarrierClasses($name, $attrs, $sourceElement, $sourceTagName, $facts, $context);
@@ -196,6 +236,7 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withoutDuplicatedButtonLabelColor($name, $attrs, $sourceElement, $logicalSourceElement);
 
         $attrs = $this->withGroupSourceSemantics($name, $attrs, $sourceElement, $context);
+        $attrs = $this->withContainerOwnedLinkColor($name, $attrs, $sourceElement, $context);
         $attrs = $this->withSocialAnchorIdentity($name, $attrs, $sourceElement, $sourceTagName, $context);
         $attrs = $this->withGlobalZeroBoxes($name, $attrs, $sourceElement, $context);
         // An inline source element's own lang/dir already rides in the
@@ -273,6 +314,13 @@ final class SourceBlockAttributeProjector
                 }
             } elseif ( $this->sourceImageFillsParent($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS);
+                // The canvas copy of an author `position:…!important` keeps
+                // its `!important`, so it beats the plain in-flow rule that
+                // makes a fill image selectable; the figure stays a layer
+                // under the foreground (#8701).
+                if ( array( 0, 0, 0 ) !== $this->styleResolver->authorImportantDeclarationSpecificity($sourceElement, array( 'position' )) ) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS);
+                }
                 $parent = $sourceElement->parentNode;
                 // A figure that is the layer itself has no host to put in
                 // flow and no positioned layer later in its own box.
@@ -427,6 +475,16 @@ final class SourceBlockAttributeProjector
             }
             if ( 'a' === $sourceTagName && $this->sourceAnchorResolvesToBlockDisplay($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS);
+                if ( ! in_array(self::SOURCE_BOX_PARAGRAPH_CLASS, SourceDom::tokens((string) ($attrs['className'] ?? '')), true)
+                    && $this->anchorStatesOnlyTextPresentation($sourceElement) ) {
+                    // The flex/grid parent makes the blockified link its
+                    // item. A link that paints and sizes no box of its own
+                    // lays out the same with the carrier as that item, and,
+                    // unlike display:contents, the carrier can take focus:
+                    // the editor's links are click-through, so a boxless
+                    // carrier left a click on the text to the group around it.
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::INLINE_ANCHOR_CARRIER_CLASS);
+                }
             }
             if ( 'a' === $sourceTagName ) {
                 $presentation = $this->styleResolver->structuralPresentationDeclarations($sourceElement);
@@ -443,6 +501,7 @@ final class SourceBlockAttributeProjector
                     // line without changing flex/grid or floating link layout.
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::INLINE_ANCHOR_CARRIER_CLASS);
                 }
+                $attrs = $this->withEditorCarrierBox($attrs, $sourceElement, $context->generatedStyles);
                 $attrs = $this->withSyntheticHeaderAnchorCarrier($attrs, $sourceElement, $context->generatedStyles);
             }
         }
@@ -540,7 +599,7 @@ final class SourceBlockAttributeProjector
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::CSS_OWNED_INLINE_FLOW_CLASS);
         }
         if ( 'core/group' === $name && 'grid' === (string) ($attrs['layout']['type'] ?? '') ) {
-            $gapCarrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName($sourceElement, array(), array( 'gap' ));
+            $gapCarrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName($sourceElement, array(), array( 'gap', 'row-gap', 'column-gap' ));
             if ( '' !== $gapCarrier ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $gapCarrier);
             }
@@ -604,6 +663,26 @@ final class SourceBlockAttributeProjector
                 $attrs['tagName'] = $semanticTag;
             }
         }
+        return $attrs;
+    }
+
+    /**
+     * A group whose links one rule paints through it owns that colour as its
+     * link colour control ({@see ContainerLinkColorOwnership}).
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withContainerOwnedLinkColor(string $name, array $attrs, DOMElement $sourceElement, SourceBlockAttributeProjectionContext $context): array
+    {
+        if ( 'core/group' !== $name || isset($attrs['style']['elements']['link']['color']['text']) ) {
+            return $attrs;
+        }
+        $color = ( new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections) )->claim($sourceElement);
+        if ( '' !== $color ) {
+            $attrs['style']['elements']['link']['color']['text'] = $color;
+        }
+
         return $attrs;
     }
 
@@ -742,6 +821,87 @@ final class SourceBlockAttributeProjector
     }
 
     /**
+     * An absolutely positioned image with a negative z-index (a decorative
+     * outline behind a page title) paints under its parent's in-flow content
+     * on the front end, even when the image comes after that content in source
+     * order. In the editor, a foreground block can cover the image's centre
+     * and intercept clicks meant to select or replace the image. Mark the
+     * image so the editor gives it its own place in flow; the front end keeps
+     * the authored layer. Fill images and full-bleed layers (a backdrop that
+     * covers its containing block) have their own editor handling.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withBehindContentImageClass(string $name, array $attrs, DOMElement $sourceElement): array
+    {
+        if ( 'core/image' !== $name ) {
+            return $attrs;
+        }
+        $tokens = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        if ( in_array(self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS, $tokens, true) || in_array(self::FILL_LAYER_IMAGE_FIGURE_CLASS, $tokens, true) ) {
+            return $attrs;
+        }
+        if ( ! in_array($this->declaredPosition($sourceElement), array( 'absolute', 'fixed' ), true)
+            || $this->styleResolver->positionedLayerCoversContainingBlock($sourceElement) ) {
+            return $attrs;
+        }
+        $zIndex = $this->declaredStructuralValue($sourceElement, 'z-index');
+        if ( 1 !== preg_match('/^-\d+$/', $zIndex) ) {
+            return $attrs;
+        }
+        for ( $sibling = $sourceElement->parentNode?->firstChild; null !== $sibling; $sibling = $sibling->nextSibling ) {
+            if ( $sibling instanceof DOMElement && $sibling !== $sourceElement
+                && ! in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true)
+                && 'none' !== $this->declaredStructuralValue($sibling, 'display') ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::BEHIND_CONTENT_IMAGE_FIGURE_CLASS);
+                break;
+            }
+        }
+        return $attrs;
+    }
+
+    private function declaredPosition(DOMElement $element): string
+    {
+        return $this->declaredStructuralValue($element, 'position');
+    }
+
+    private function declaredStructuralValue(DOMElement $element, string $property): string
+    {
+        foreach ( array( $this->styleResolver->structuralPresentationDeclarations($element), $this->styleResolver->authorStructuralDeclarations($element) ) as $declarations ) {
+            $value = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations[$property] ?? ''), $element));
+            if ( '' !== $value ) {
+                return $value;
+            }
+        }
+        return '';
+    }
+
+    private function isImageBackdrop(DOMElement $sourceElement): bool
+    {
+        if ('' !== trim($sourceElement->textContent)
+            || !$sourceElement->getElementsByTagName('img')->length) {
+            return false;
+        }
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($sourceElement);
+        $value = fn (string $property): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(
+            (string) ($declarations[$property] ?? ''),
+            $sourceElement
+        ));
+        $fillsViewport = 'fixed' === $value('position') && '100%' === $value('width') && '100%' === $value('height');
+        if (!$fillsViewport && !$this->styleResolver->positionedLayerCoversContainingBlock($sourceElement)) {
+            return false;
+        }
+        foreach ($sourceElement->getElementsByTagName('*') as $child) {
+            if (in_array(strtolower($child->tagName), array('a', 'button', 'iframe', 'input', 'select', 'textarea'), true)
+                || $child->hasAttribute('tabindex') || $child->hasAttribute('role')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Mark the covering layer itself, so only it moves into editor flow after
      * a covered image. Every other positioned sibling keeps its geometry.
      *
@@ -856,11 +1016,13 @@ final class SourceBlockAttributeProjector
         }
         if ( '' === trim((string) ($declarations['width'] ?? '')) && (
             $this->stretchesAcrossGridTrack($element, $declarations)
+            || $this->generatedStyleProjector->stretchesAcrossColumnFlex($element)
             || $this->hasAbsoluteHorizontalInsets($declarations)
         ) ) {
-            // A stretched grid item's track, or an absolutely positioned box
-            // pinned to both horizontal edges, has a source-owned width that
-            // must survive the shrink-to-fit reset.
+            // A stretched grid item's track, a flex column's stretched cross
+            // axis, or an absolutely positioned box pinned to both horizontal
+            // edges, has a source-owned width that must survive the
+            // shrink-to-fit reset.
             $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-width';
         }
         // A size the author states only under a condition (a phone-width
@@ -874,6 +1036,14 @@ final class SourceBlockAttributeProjector
             if ( array() !== $stated && ! in_array($modifier, $classes, true) ) {
                 $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-' . $property;
             }
+        }
+        // So is a flex column's or grid's stretch that holds only under a
+        // condition (`flex-col sm:flex-row`): its generated link rule fills it.
+        $conditionalWidth = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-width';
+        if ( '' === trim((string) ($declarations['width'] ?? ''))
+            && array() === array_intersect(array( self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-width', $conditionalWidth ), $classes)
+            && array() !== $this->generatedStyleProjector->columnFlexStretchByCondition($element) ) {
+            $classes[] = $conditionalWidth;
         }
         return implode(' ', $classes);
     }
@@ -923,8 +1093,22 @@ final class SourceBlockAttributeProjector
         $participation = in_array($name, array( 'core/button', 'core/buttons' ), true)
             ? LayoutParticipation::resolve($logicalControl, $this->styleResolver)
             : null;
-        if ( $participation instanceof LayoutParticipation && $participation->neutralizeButtonsWrapper() && 'core/buttons' === $name ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::LAYOUT_NEUTRAL_BUTTONS_CLASS);
+        $neutralButtonsWrapper = false;
+        if ( $participation instanceof LayoutParticipation && 'core/buttons' === $name ) {
+            if ( $participation->neutralizeButtonsWrapper() ) {
+                $neutralButtonsWrapper = true;
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::LAYOUT_NEUTRAL_BUTTONS_CLASS);
+            } elseif ( $sourceElement === $logicalControl && $participation->needsAlignedButtonLineBox() ) {
+                $alignment = $attrs['layout']['justifyContent'] ?? '';
+                if ( in_array($alignment, array( 'left', 'center', 'right' ), true) ) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::BUTTONS_LINE_BOX_CLASS . '-' . $alignment);
+                    // The link participates in this line. Its margins must not
+                    // also become external margins on the alignment carrier.
+                    unset($attrs['style']['spacing']['margin']);
+                    if ( array() === ($attrs['style']['spacing'] ?? null) ) unset($attrs['style']['spacing']);
+                    if ( array() === ($attrs['style'] ?? null) ) unset($attrs['style']);
+                }
+            }
         }
         if ( $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper() && 'core/button' === $name ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::LAYOUT_NEUTRAL_BUTTON_CLASS);
@@ -966,19 +1150,26 @@ final class SourceBlockAttributeProjector
         if ( $facts->hasAuthorControlProjection ) {
             $controlMarker = '' !== $logicalControlPath ? $context->selectorProjections->ensureControlMarker($logicalControlPath) : '';
             if ( '' !== $controlMarker ) {
-                $attrs['className'] = SourceDom::mergeClassNames(
-                    (string) ($attrs['className'] ?? ''),
-                    ...$context->selectorProjections->controlCarrierClasses($logicalControlPath)
-                );
+                $carrierClasses = $context->selectorProjections->controlCarrierClasses($logicalControlPath);
+                // A display:contents core/buttons is no box: subject arms reach
+                // the control through its core/button. The wrapper keeps the
+                // marker and role class (authored universal and type arms stay
+                // off it, and every role carrier still names one marker), but
+                // repeating the subject classes on it doubled them per control.
+                if ( $neutralButtonsWrapper ) {
+                    $carrierClasses = array_values(array_intersect($carrierClasses, array( $controlMarker, EngineMarker::roleClass($controlMarker) )));
+                }
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$carrierClasses);
                 if ( 'core/button' === $name ) {
                     $this->generatedStyleProjector->registerNativeButtonStyleRule($controlMarker, $attrs, $context->generatedStyles, $nativeButtonTextAlignment, $logicalControl);
                     $blockColor = is_array($attrs['style']['color'] ?? null) ? $attrs['style']['color'] : array();
-                    $this->generatedStyleProjector->registerNativeButtonDefaultBackgroundGuard(
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->generatedStyleProjector->registerNativeButtonChromeGuards(
                         $controlMarker,
                         $logicalControl,
                         $context->generatedStyles,
-                        '' !== trim((string) ($blockColor['background'] ?? ''))
-                    );
+                        '' !== trim((string) ($blockColor['background'] ?? '')),
+                        $attrs
+                    ));
                     // A collapsed surface can own dimensions even when the
                     // logical anchor is inline and unsized. Its geometry carrier
                     // lives on Core's display:contents wrapper, so size the painted
@@ -1077,17 +1268,22 @@ final class SourceBlockAttributeProjector
             $this->registerButtonWidth($attrs, $nativeButtonMarker, $logicalControl, $context, $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper());
         }
         if ( 'core/button' === $name
-            && 1 === preg_match('/(?:^|\s)(blocks-engine-native-button-alignment-(?:start|end|left|center|right))(?:\s|$)/', (string) ($attrs['className'] ?? ''), $alignmentMarker)
+            && (
+                1 === preg_match('/(?:^|\s)(blocks-engine-native-button-alignment-(?:start|end|left|center|right))(?:\s|$)/', (string) ($attrs['className'] ?? ''), $alignmentMarker)
+                // A user-agent painted <button> needs its chrome guard even
+                // when no other generated rule addresses it.
+                || ( '' === $context->selectorProjections->controlMarker($logicalControlPath)
+                    && 0 === preg_match('/(?:^|\s)blocks-engine-native-button-/', (string) ($attrs['className'] ?? ''))
+                    && $this->generatedStyleProjector->savesAnyUserAgentChrome($logicalControl, $attrs) )
+            )
         ) {
-            $guardMarker = $context->authorStyles->allocateMarker('native-button');
-            if ( $this->generatedStyleProjector->registerNativeButtonDefaultBackgroundGuard(
-                $guardMarker,
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->generatedStyleProjector->registerNativeButtonChromeGuards(
+                $context->authorStyles->allocateMarker('native-button'),
                 $logicalControl,
                 $context->generatedStyles,
-                '' !== trim((string) ($attrs['style']['color']['background'] ?? ''))
-            ) ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $guardMarker);
-            }
+                '' !== trim((string) ($attrs['style']['color']['background'] ?? '')),
+                $attrs
+            ));
         }
         return $attrs;
     }
@@ -1248,6 +1444,9 @@ final class SourceBlockAttributeProjector
                 'color' => array('text' => 'inherit'),
             );
         }
+        if ($this->carriesInlineFlowLinkRun($container)) {
+            $attrs['className'] .= ' ' . self::INLINE_ANCHOR_CARRIER_CLASS;
+        }
         $anchors = $container->getElementsByTagName('a');
         if (0 === $anchors->length) return $attrs;
         foreach ($anchors as $anchor) if (!$anchor instanceof DOMElement || !$this->sourceAnchorHasNoTextDecoration($anchor)) return $attrs;
@@ -1336,6 +1535,34 @@ final class SourceBlockAttributeProjector
         return '' === $ownDisplay && $this->isDirectChildOfAuthorOwnedLayout($anchor);
     }
 
+    /**
+     * Whether the author stylesheet, at any viewport, states only text
+     * presentation on $anchor: properties that style its glyphs and nothing
+     * that sizes, places or paints its box (margins, padding, borders,
+     * backgrounds, outlines, dimensions, flex or grid placement). A reset
+     * that zeroes margin, padding or border (`*{margin:0}`) leaves no box
+     * either, and box-sizing has nothing to size without them.
+     */
+    private function anchorStatesOnlyTextPresentation(DOMElement $anchor): bool
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, null) as $property => $values ) {
+            if ( in_array($property, array( 'box-sizing', 'color', 'cursor', 'hyphens', 'letter-spacing', 'line-height', 'overflow-wrap', 'white-space', 'word-break', 'word-spacing' ), true)
+                || 1 === preg_match('/^(?:font|text-(?:decoration|underline|transform|shadow|rendering)|transition)(?:-|$)/', $property) ) {
+                continue;
+            }
+            if ( 1 !== preg_match('/^(?:margin|padding|border)(?:-|$)/', $property) ) {
+                return false;
+            }
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::isNonZero(CssValueInspector::withoutImportant($value)) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     private function anchorPrecedesBlock(DOMElement $anchor): bool
     {
         // Navigation lowering owns the layout of brand links beside a list.
@@ -1361,6 +1588,41 @@ final class SourceBlockAttributeProjector
         return in_array($display, array('', 'block', 'flex', 'grid', 'flow-root', 'table'), true);
     }
 
+    /**
+     * Whether the carrier of $container's content holds direct links that
+     * lay out in plain inline flow at every viewport. Such links own no
+     * flex/grid slot, so the carrier keeps a focusable inline box instead of
+     * the boxless one layout-owning links need: an editor cannot focus a
+     * display:contents RichText root, and clicking it selects the parent.
+     */
+    private function carriesInlineFlowLinkRun(DOMElement $container): bool
+    {
+        $flow = array( 'display' => array( '', 'block', 'flow-root', 'list-item', 'inline', 'inline-block' ) );
+        $inline = array( 'display' => array( '', 'inline' ), 'float' => array( '', 'none' ), 'position' => array( '', 'static', 'relative' ) );
+        $hasLink = false;
+        foreach ( $container->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) continue;
+            $hasLink = $hasLink || 'a' === strtolower($child->tagName);
+            if ( ! $this->declaresOnlyAtAnyViewport($child, $inline) ) return false;
+        }
+
+        return $hasLink && $this->declaresOnlyAtAnyViewport($container, $flow);
+    }
+
+    /** @param array<string, array<int, string>> $allowed Values each property may take, '' standing for undeclared. */
+    private function declaresOnlyAtAnyViewport(DOMElement $element, array $allowed): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($allowed));
+        $declared['display'][] = (string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? '');
+        foreach ( $declared as $property => $values ) {
+            foreach ( $values as $value ) {
+                if ( ! in_array(CssValueInspector::comparable((string) $value), $allowed[ $property ] ?? array( '' ), true) ) return false;
+            }
+        }
+
+        return true;
+    }
+
     private function isDirectChildOfAuthorOwnedLayout(DOMElement $element): bool
     {
         $parent = $element->parentNode;
@@ -1373,6 +1635,83 @@ final class SourceBlockAttributeProjector
         return in_array($parentDisplay, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
     }
 
+    /**
+     * A boxless carrier around a link takes a block box in the editor canvas,
+     * so the editor can focus it (EngineSupportCss). Where that box would lay
+     * out differently from the link alone, restate on it what the link owned:
+     * - the link's own margins, which the front end applies in place of the
+     *   margins the layout gives the carrier: the box takes none on those
+     *   sides. A universal reset's zero margin loses to the carrier's
+     *   inherited copy on the front end, so only a non-zero margin counts.
+     * - in a flex or grid container, where the box becomes the item and its
+     *   margins no longer collapse with the link's, the link drops the copy
+     *   it inherited, and the box takes the link's item placement (a
+     *   `Read more` link's `order`) unless the source switches it under a
+     *   media query.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withEditorCarrierBox(array $attrs, DOMElement $anchor, GeneratedSupportStylesheetState $generatedStyles): array
+    {
+        $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        if ( in_array(self::SOURCE_BOX_PARAGRAPH_CLASS, $classes, true) || in_array(self::INLINE_ANCHOR_CARRIER_CLASS, $classes, true) ) {
+            return $attrs;
+        }
+        $sides = array(
+            'margin' => array( 'top', 'right', 'bottom', 'left' ),
+            'margin-block' => array( 'top', 'bottom' ),
+            'margin-inline' => array( 'right', 'left' ),
+            'margin-top' => array( 'top' ), 'margin-block-start' => array( 'top' ),
+            'margin-right' => array( 'right' ), 'margin-inline-end' => array( 'right' ),
+            'margin-bottom' => array( 'bottom' ), 'margin-block-end' => array( 'bottom' ),
+            'margin-left' => array( 'left' ), 'margin-inline-start' => array( 'left' ),
+        );
+        $owned = array();
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, array_keys($sides)) as $property => $values ) {
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::isNonZero(CssValueInspector::withoutImportant($value)) ) {
+                    $owned += array_fill_keys($sides[$property], true);
+                }
+            }
+        }
+        $box = array();
+        $link = array();
+        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) {
+            if ( isset($owned[$side]) ) {
+                $box['margin-' . $side] = '0';
+            } else {
+                $link['margin-' . $side] = '0';
+            }
+        }
+        if ( $this->isDirectChildOfAuthorOwnedLayout($anchor) ) {
+            foreach ( self::ITEM_PLACEMENT_PROPERTIES as $property ) {
+                $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($anchor, $property);
+                if ( $declared->isConditional() ) {
+                    $box = array_diff_key($box, array_flip(self::ITEM_PLACEMENT_PROPERTIES));
+                    break;
+                }
+                $value = CssValueInspector::withoutImportant($declared->base());
+                if ( '' !== $value ) {
+                    $box[$property] = $this->styleResolver->customProperties->resolve($value);
+                }
+            }
+        } else {
+            $link = array();
+        }
+        if ( array() === $box && array() === $link ) {
+            return $attrs;
+        }
+        $analyzer = $this->styleResolver->stylesheetRuleAnalyzer();
+        $css = $analyzer->cssDeclarationString($box) . '|' . $analyzer->cssDeclarationString($link);
+        $className = self::EDITOR_CARRIER_BOX_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
+        $selector = ':root .editor-styles-wrapper p.' . $className . '[contenteditable="true"]';
+        $generatedStyles->registerEditorCarrierBox($className, (array() === $box ? '' : $selector . '{' . $analyzer->cssDeclarationString($box) . '}')
+            . (array() === $link ? '' : $selector . '>a{' . $analyzer->cssDeclarationString($link) . '}'));
+        return $attrs;
+    }
+
     /** @param array<string, mixed> $attrs @return array<string, mixed> */
     private function withSyntheticHeaderAnchorCarrier(array $attrs, DOMElement $anchor, GeneratedSupportStylesheetState $generatedStyles): array
     {
@@ -1383,7 +1722,15 @@ final class SourceBlockAttributeProjector
         $declarations = array();
         if ( 'inherit' === strtolower(trim((string) ($direct['color'] ?? ''))) ) {
             $inheritedColor = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'color');
-            if ( '' !== $inheritedColor ) {
+            $ownedColor = '' === $inheritedColor ? '' : $this->nativeCarrierTextColor($attrs, $inheritedColor);
+            if ( '' !== $ownedColor ) {
+                // The paragraph stands in for the anchor's parent, so it owns
+                // the colour the anchor inherits as its native text colour and
+                // the anchor keeps inheriting: an editor's colour on the
+                // paragraph, or on a group around it, then reaches the text.
+                $attrs['style']['color']['text'] = $ownedColor;
+                $declarations['color'] = 'inherit';
+            } elseif ( '' !== $inheritedColor ) {
                 $declarations['color'] = $inheritedColor;
             }
         }
@@ -1412,6 +1759,29 @@ final class SourceBlockAttributeProjector
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
         $generatedStyles->registerSyntheticHeaderAnchor($className, 'p.' . $className . '>a{' . $css . '}');
         return $attrs;
+    }
+
+    /**
+     * The block colour value a synthetic anchor paragraph can own for the
+     * colour its anchor inherits; '' when the paragraph already has a colour
+     * or the value is no explicit colour (an unresolved variable or a
+     * CSS-wide keyword).
+     *
+     * @param array<string, mixed> $attrs
+     */
+    private function nativeCarrierTextColor(array $attrs, string $inheritedColor): string
+    {
+        if ( isset($attrs['textColor']) || '' !== trim((string) ($attrs['style']['color']['text'] ?? '')) ) {
+            return '';
+        }
+        $resolved = trim($this->styleResolver->customProperties->resolve($inheritedColor));
+        if ( '' === $resolved || CssValueInspector::isImportant($resolved)
+            || 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved)
+            || in_array(strtolower($resolved), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor', 'transparent' ), true) ) {
+            return '';
+        }
+
+        return trim((string) ($this->styleResolver->styleAttributeMapper()->map(array( 'color' => $resolved ))['style']['color']['text'] ?? ''));
     }
 
     /**

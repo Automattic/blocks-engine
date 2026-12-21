@@ -57,7 +57,7 @@ foreach ( array(
     $check(str_starts_with($triggerId, 'blocks-engine-dialog-trigger-'), $case . ': the trigger keeps the id the projected dialog binds to');
     $check(str_starts_with($dialogId, 'blocks-engine-dialog-') && str_contains($markup, 'id="' . $dialogId . '"'), $case . ': the trigger controls the projected dialog');
     $check(str_contains($markup, '"data-blocks-engine-triggers":"' . $triggerId . '"'), $case . ': the projected dialog names the trigger');
-    $check('cart-panel' === ($attributes['data-blocks-engine-capture-dialog-trigger'] ?? null) && 'cart' === ($attributes['data-hook'] ?? null) && '/cart/' === ($attributes['href'] ?? null), $case . ': the trigger keeps its capture binding, script hook and link');
+    $check('cart-panel' === ($attributes['data-blocks-engine-capture-dialog-trigger'] ?? null) && 'cart' === ($attributes['data-hook'] ?? null) && '/cart/' === ($button['attrs']['href'] ?? null), $case . ': the trigger keeps its capture binding, script hook and link');
     $check(str_contains(json_encode($button['attrs']['contentParts'] ?? array(), JSON_UNESCAPED_SLASHES) ?: '', '<text'), $case . ': the icon keeps its SVG artwork and count text');
     $check('Cart with 0 items' === ($button['attrs']['ariaLabel'] ?? null), $case . ': the trigger keeps its accessible name');
 }

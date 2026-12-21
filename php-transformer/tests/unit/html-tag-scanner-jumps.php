@@ -33,4 +33,8 @@ try {
     // Operation-local source bytes must not survive a failed prepare.
 }
 if (null !== (new ReflectionProperty(HtmlTagScanner::class, 'documents'))->getValue()) throw new RuntimeException('Scan cache survived failure.');
+// An incomplete name must not hide the next complete tag.
+$prefix = str_repeat('<unknown', 256);
+$recovered = HtmlTagScanner::scan($prefix . '<link href="real.css">', 'link');
+if (strlen($prefix) !== ($recovered[0]['offset'] ?? null)) throw new RuntimeException('An incomplete name swallowed the next tag.');
 echo "HTML tag scanner jumps: passed\n";

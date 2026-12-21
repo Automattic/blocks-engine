@@ -10,7 +10,10 @@ $assert = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
 };
 $css = '';
-for ($i = 0; $i < 80; ++$i) {
+// Eight rule pairs keep first, middle and last samples distinct; no route or
+// rule count threshold applies, so the doubling check needs only 4 -> 8 routes.
+$samples = array(0, 3, 7);
+for ($i = 0; $i < 8; ++$i) {
     foreach (array('listing', 'detail') as $variant) {
         foreach (array('body.', '.') as $prefix) $css .= $prefix . 'tweak-' . $variant . ' .foo{--sample-' . $variant . '-' . $i . ':' . $i . ';padding-bottom:' . ($i + 1) . 'px}';
     }
@@ -19,7 +22,7 @@ for ($i = 0; $i < 80; ++$i) {
 // produce dormant authored arms which genuinely need a route-set guard.
 foreach (array('native', 'navigation') as $subject) {
     $previousBytes = null;
-    foreach (array(20, 40) as $count) {
+    foreach (array(4, 8) as $count) {
         $files = array('site.css' => $css);
         for ($i = 0; $i < $count; ++$i) {
             $content = 'navigation' === $subject
@@ -41,8 +44,8 @@ foreach (array('native', 'navigation') as $subject) {
         $previousBytes = $bytes;
         $assert(!str_contains($compiled, ':root:is(.be-r-'), 'No enumerated route guards');
         $rules = array();
-        (new CssStylesheetTransformer())->visitStyleRules($compiled, static function (string $selector, string $body) use (&$rules): void {
-            if (preg_match('/--sample-(listing|detail)-(0|39|79):/', $body, $sample)) $rules[$sample[1] . '-' . $sample[2]][] = $selector;
+        (new CssStylesheetTransformer())->visitStyleRules($compiled, static function (string $selector, string $body) use (&$rules, $samples): void {
+            if (preg_match('/--sample-(listing|detail)-(' . implode('|', $samples) . '):/', $body, $sample)) $rules[$sample[1] . '-' . $sample[2]][] = $selector;
         });
         $writes = json_encode($plan['writes']);
         foreach ($plan['pages'] as $page) {
@@ -72,7 +75,7 @@ foreach (array('native', 'navigation') as $subject) {
                 if (str_starts_with($class, 'be-rs-')) $assert(str_contains($writes, $class), 'Materialized runtime root registry retains set membership');
             }
             foreach (array('listing', 'detail') as $variant) {
-                foreach (array(0, 39, 79) as $sample) {
+                foreach ($samples as $sample) {
                     foreach ($dom->getElementsByTagName('*') as $element) {
                         if (!str_contains($element->getAttribute('class'), 'foo')) continue;
                         $sourceMatches = CssSelectorMatcher::matches($element, CssSelectorMatcher::parse('body.tweak-' . $variant . ' .foo'))['matches'];

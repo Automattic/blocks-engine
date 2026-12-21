@@ -41,6 +41,32 @@ function blocks_engine_figma_transformer_run_link_contract(callable $assert, cal
     $assert(str_contains($urlLinkCss, 'a.figma-link{display:contents'), 'figma-link-display-contents-rule');
     $assert(1 === ($urlLinks['sources_found'] ?? null) && 1 === ($urlLinks['anchors_emitted'] ?? null) && 1 === ($urlLinks['url_links'] ?? null) && 0 === ($urlLinks['unresolved'] ?? null), 'url-hyperlink-link-coverage');
     
+    foreach ( array(
+        array("\x01F\tTp://example.test/page", '#'),
+        array('ftp&amp;#58;//example.test/page', '#'),
+        array('https://example.test/?a=1&b=2', 'https://example.test/?a=1&amp;b=2'),
+        array('https://example.test/?q=&copy;', 'https://example.test/?q=&amp;copy;'),
+        array('MAILTO:team@example.test', 'MAILTO:team@example.test'),
+        array('tel:+12025550100', 'tel:+12025550100'),
+        array('../help.html', '../help.html'),
+        array('#details', '#details'),
+    ) as $index => [$url, $expectedHref] ) {
+        $result = blocks_engine_figma_transformer_transform_scenegraph(array(
+            'name' => 'Hyperlink destination',
+            'nodes' => array(array(
+                'id' => 'url:1', 'type' => 'FRAME', 'width' => 800, 'height' => 100,
+                'children' => array(array(
+                    'id' => 'url:2', 'type' => 'TEXT', 'characters' => 'Details',
+                    'hyperlink' => array('type' => 'URL', 'url' => $url),
+                )),
+            )),
+        ));
+        $html = $fileContent($result, 'index.html');
+        $assert('#' === $expectedHref
+            ? ! str_contains($html, 'data-figma-link-type="url"')
+            : str_contains($html, 'href="' . $expectedHref . '" data-figma-link-type="url"'), 'hyperlink-destination-policy-' . $index);
+    }
+
     // Real anchor tags: a NODE/prototype link resolving to a planned frame emits the slug href.
     $navScenegraph = array(
         'name'  => 'Nav Link Fixture',

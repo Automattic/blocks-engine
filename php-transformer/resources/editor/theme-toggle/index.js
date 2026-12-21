@@ -5,8 +5,9 @@
     function buttonProps( attrs ) { return { type: 'button', className: attrs.className || undefined, 'aria-label': attrs.ariaLabel || 'Toggle theme' }; }
     function safeStyle( style ) { var clean = {}; Object.keys( style || {} ).forEach( function( name ) { var key = name.indexOf( '--' ) === 0 ? name : name.replace( /-([a-z])/g, function( _, letter ) { return letter.toUpperCase(); } ).replace( /^ms-/, 'ms' ); var value = style[ name ]; if ( /^(?:--[a-zA-Z0-9_-]+|[a-z][a-zA-Z0-9-]*)$/.test( name ) && /^(?:--[a-zA-Z0-9_-]+|[a-z][a-zA-Z0-9]*)$/.test( key ) && !/^on/i.test( name ) && !/(?:url\s*\(|expression\s*\(|javascript\s*:)/i.test( String( value ) ) && ( 'string' === typeof value || 'number' === typeof value ) ) clean[ key ] = value; } ); return clean; }
     function entryProps( entry ) { var props = {}; var safe = entry && entry.attributes || {}; Object.keys( safe ).forEach( function( name ) { if ( /^(?:role|id|title|tabIndex|dir|lang|hidden|disabled|aria-[a-z-]+|data-[a-z0-9_.:-]+)$/i.test( name ) && !/^on/i.test( name ) ) props[ name ] = safe[ name ]; } ); var clean = safeStyle( entry && entry.style ); if ( Object.keys( clean ).length ) props.style = clean; return props; }
-    function safeIcon( icon ) { return /^<svg(?:\s|>)/i.test( icon || '' ) && !/(?:<\/?(?:script|style|foreignobject|iframe|object|embed|link)\b|\son[a-z]+\s*=|javascript\s*:)/i.test( icon ) ? icon : ''; }
-    function icon( value, hidden ) { var svg = safeIcon( value ) ? createElement( RawHTML, null, safeIcon( value ) ) : null; return undefined === hidden ? svg : createElement( 'span', { 'data-wp-bind--hidden': hidden }, svg ); }
+    /* __SAFE_URL__ */
+    /* __PASSIVE_ICON__ */
+    function icon( value, hidden ) { var safe = safeIcon( value ); var svg = safe ? createElement( RawHTML, null, safe ) : null; return undefined === hidden ? svg : createElement( 'span', { 'data-wp-bind--hidden': hidden }, svg ); }
     function labelProps( attrs, value, onChange ) { var props = { tagName: 'span', className: attrs.labelClassName || undefined, value: value || '', allowedFormats: [] }; if ( attrs.labelMarker ) { props[ 'data-blocks-engine-richtext-marker' ] = attrs.labelMarker; } if ( onChange ) { props.onChange = onChange; } return props; }
     blocks.registerBlockType( '__BLOCK_NAME__', {
         attributes: __BLOCK_ATTRIBUTES__,

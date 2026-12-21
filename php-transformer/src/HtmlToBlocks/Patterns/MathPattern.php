@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\PassiveInlineHtml;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -10,7 +11,6 @@ use DOMElement;
 final class MathPattern implements PatternRecognizerInterface
 {
     public function __construct(
-        private readonly \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime $runtime,
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock
     ) {
     }
@@ -25,7 +25,7 @@ final class MathPattern implements PatternRecognizerInterface
         }
 
         $tagName = strtolower($element->tagName);
-        $content = 'math' === $tagName ? $markup->safeFallbackHtml($element) : $this->mathExpressionContent($element, SourceDom::innerHtml(...), $this->runtime->escapeHtml(...));
+        $content = 'math' === $tagName ? $markup->safeFallbackHtml($element) : PassiveInlineHtml::content($element);
         if ( '' === trim($content) ) {
             return null;
         }
@@ -73,20 +73,6 @@ final class MathPattern implements PatternRecognizerInterface
         // IDs are authored anchors; only complete class tokens signal math.
         $classes = preg_split('/\s+/', strtolower(trim(SourceDom::attr($element, 'class')))) ?: array();
         return array() !== array_intersect($classes, array( 'math', 'katex', 'katex-display', 'katex-html', 'mathjax', 'mjx-container', 'latex', 'tex', 'arithmatex' ));
-    }
-
-    /**
-     * @param callable(DOMElement): string $innerHtml
-     * @param callable(string): string $escapeHtml
-     */
-    private function mathExpressionContent(DOMElement $element, callable $innerHtml, callable $escapeHtml): string
-    {
-        $html = $innerHtml($element);
-        if ( '' !== trim($html) && ! preg_match('/<(?:script|style)\b/i', $html) ) {
-            return $html;
-        }
-
-        return $escapeHtml(trim($element->textContent ?? ''));
     }
 
     private function isTeXDelimitedText(string $text): bool

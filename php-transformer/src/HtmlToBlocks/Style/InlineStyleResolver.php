@@ -220,9 +220,9 @@ final class InlineStyleResolver
      * paint, for empty source containers kept as visual boundaries. '' when the
      * inline style paints no image.
      */
-    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false): string
+    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false, bool $preserveCascade = false): string
     {
-        return ($this->inlineGeometry)()->emptyElementBackgroundCarrierClassName($element, $nativeBackgroundColor);
+        return ($this->inlineGeometry)()->emptyElementBackgroundCarrierClassName($element, $nativeBackgroundColor, $preserveCascade);
     }
 
     /**
@@ -619,6 +619,12 @@ final class InlineStyleResolver
                 // reference from one of those was invisible here, so the inline
                 // definition an ancestor declared was judged unused and dropped,
                 // leaving the reader invalid at computed-value time.
+                $consumed += array_intersect_key(array_fill_keys($rule['customPropertyReferences'] ?? array(), true), $declared);
+            }
+            // Interaction-state readers (`:hover`, `:focus-within`, and the
+            // `:has(:hover)` family) match their resting selector here: the
+            // browser applies them live, so the definition must survive.
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($target, 'state-custom-property-readers') as $rule ) {
                 $consumed += array_intersect_key(array_fill_keys($rule['customPropertyReferences'] ?? array(), true), $declared);
             }
         };

@@ -1,7 +1,8 @@
 <?php
 /**
- * Pins tests/run.php: the job budget, per-script failure isolation, and that
- * the shared opcache file cache never serves a stale script.
+ * Pins tests/run.php: the job budget, per-script failure isolation, sharding,
+ * the durations manifest, and that the shared opcache file cache never serves
+ * a stale script.
  */
 
 declare(strict_types=1);
@@ -50,7 +51,8 @@ $run = static function (array $args, array $env = array()) use ($dir): array {
         array(0 => array('file', '/dev/null', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
         $pipes,
         null,
-        $env + getenv()
+        // The caller's opcache opt-in (CI sets it) must not leak into scratch runs.
+        $env + array_diff_key(getenv(), array('BLOCKS_ENGINE_TEST_OPCACHE' => true))
     );
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -91,6 +93,29 @@ try {
     [$code, $output] = $run(array());
     $check(1 === $code && str_contains($output, 'opcache file cache off'), "The opcache file cache is opt-in:\n{$output}");
 
+    // Shards split the selection, scaling tests included, and together run all of it.
+    $write('a-pass.php', 'echo "fine\n";', 10);
+    $write('f-scaling.php', 'echo "serial\n";', 10);
+    $ran = array();
+    foreach ( array(1, 2) as $index ) {
+        [$code, $output] = $run(array("--shard={$index}/2"));
+        $check(0 === $code && str_contains($output, "Shard {$index}/2: "), "Shard {$index}/2 must run:\n{$output}");
+        preg_match_all('/^ok +[0-9.]+s (\S+)$/m', $output, $matches);
+        $ran = array_merge($ran, $matches[1]);
+    }
+    sort($ran);
+    $check(array("{$dir}/a-pass.php", "{$dir}/e-pass.php", "{$dir}/f-scaling.php") === $ran, 'Shards must run every test exactly once: ' . implode(', ', $ran));
+    foreach ( array('0/2', '3/2', '1/0', 'one/two', '1') as $invalid ) {
+        [$code, $output] = $run(array("--shard={$invalid}"));
+        $check(2 === $code && str_contains($output, '--shard must be I/N'), "--shard={$invalid} must be rejected:\n{$output}");
+    }
+
+    // --write-durations records each test's timing in a sorted manifest.
+    [$code, $output] = $run(array("--write-durations={$dir}/durations.json"));
+    $manifest = json_decode((string) @file_get_contents("{$dir}/durations.json"), true);
+    $check(0 === $code && is_array($manifest), "--write-durations must write a manifest:\n{$output}");
+    $check(array() === $manifest, 'Tests outside the checkout stay out of the manifest: ' . json_encode($manifest));
+
     // With an affinity mask of 4 CPUs (Linux), the default budget is at most 4.
     if ( PHP_OS_FAMILY === 'Linux' && '' !== trim((string) shell_exec('command -v taskset 2>/dev/null')) && TestJobBudget::availableCpus() >= 4 ) {
         $write('a-pass.php', 'echo "fine\n";', 20);
@@ -98,7 +123,7 @@ try {
         $check(1 === preg_match('/, (\d+) jobs,/', $output, $match) && (int) $match[1] <= 4, "taskset -c 0-3 must cap the budget at 4:\n{$output}");
     }
 } finally {
-    array_map('unlink', glob("{$dir}/*.php") ?: array());
+    array_map('unlink', array_merge(glob("{$dir}/*.php") ?: array(), glob("{$dir}/*.json") ?: array()));
     rmdir($dir);
 }
 

@@ -15,7 +15,6 @@ final class VectorSvgRenderer
     private const VECTOR_CONTAINER_TYPES = array('GROUP', 'FRAME', 'COMPONENT', 'INSTANCE');
 
     public function __construct(
-        private readonly StaticHtmlNodeInspector $nodeInspector,
         private readonly StaticHtmlValueFormatter $formatter,
         private readonly StaticHtmlVectorEvidence $vectorEvidence,
     ) {
@@ -118,7 +117,7 @@ final class VectorSvgRenderer
      */
     private function composedVectorGroupSvg(array $node, string $type): ?string
     {
-        $children = array_values(array_filter($this->nodeList($node), 'is_array'));
+        $children = array_values(array_filter(StaticHtmlNodeInspector::nodeList($node), 'is_array'));
         if ( empty($children) || ! $this->isVectorOnlyContainer($node) ) {
             return null;
         }
@@ -164,7 +163,7 @@ final class VectorSvgRenderer
             return false;
         }
 
-        $children = array_values(array_filter($this->nodeList($node), 'is_array'));
+        $children = array_values(array_filter(StaticHtmlNodeInspector::nodeList($node), 'is_array'));
         if ( empty($children) ) {
             return false;
         }
@@ -200,7 +199,7 @@ final class VectorSvgRenderer
 
             $childType = strtoupper((string) ($child['type'] ?? ''));
             if ( in_array($childType, self::VECTOR_CONTAINER_TYPES, true) ) {
-                $body .= $this->composedVectorGroupBody(array_values(array_filter($this->nodeList($child), 'is_array')), $originX, $originY);
+                $body .= $this->composedVectorGroupBody(array_values(array_filter(StaticHtmlNodeInspector::nodeList($child), 'is_array')), $originX, $originY);
                 continue;
             }
 
@@ -282,7 +281,7 @@ final class VectorSvgRenderer
             }
         } elseif ( ! empty($rejectedPathSources) ) {
             $reason = $this->hasOversizedRejectedVectorPath($rejectedPathSources) ? 'oversized_path_data' : 'unsupported_path_data';
-        } elseif ( 'BOOLEAN_OPERATION' === $type && ! empty($this->nodeList($node)) ) {
+        } elseif ( 'BOOLEAN_OPERATION' === $type && ! empty(StaticHtmlNodeInspector::nodeList($node)) ) {
             $reason = 'unsupported_boolean_operation_children';
         } elseif ( isset($node['vectorData']) && is_array($node['vectorData']) && array_key_exists('vectorNetworkBlob', $node['vectorData']) ) {
             $reason = 'unsupported_vector_network_blob';
@@ -366,7 +365,7 @@ final class VectorSvgRenderer
      */
     private function shouldComposeBooleanOperationChildren(array $node): bool
     {
-        if ( empty($this->nodeList($node)) ) {
+        if ( empty(StaticHtmlNodeInspector::nodeList($node)) ) {
             return false;
         }
 
@@ -576,7 +575,7 @@ final class VectorSvgRenderer
         $originY = $this->compositionBoxCoordinate($figmaBox, $box, 'y');
 
         $collected = array();
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) ) {
                 $this->collectBooleanChildVectors($child, $originX, $originY, $collected);
             }
@@ -605,7 +604,7 @@ final class VectorSvgRenderer
             );
         }
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) ) {
                 $this->collectBooleanChildVectors($child, $originX, $originY, $collected);
             }
@@ -758,7 +757,7 @@ final class VectorSvgRenderer
             return array('<path d="' . $this->sanitizeAttribute($path) . '" ' . implode(' ', $paint) . '/>');
         }
         if ( in_array($type, array('VECTOR', 'BOOLEAN_OPERATION'), true) ) {
-            if ( 'BOOLEAN_OPERATION' === $type && ! empty($this->nodeList($node)) ) {
+            if ( 'BOOLEAN_OPERATION' === $type && ! empty(StaticHtmlNodeInspector::nodeList($node)) ) {
                 return array();
             }
             if ( 'fill="none"' === $paint[0] && ! $this->hasSvgStroke($paint) ) {
@@ -1391,15 +1390,6 @@ final class VectorSvgRenderer
         }
 
         return false;
-    }
-
-    /**
-     * @param array<string, mixed> $node
-     * @return array<int, mixed>
-     */
-    private function nodeList(array $node): array
-    {
-        return $this->nodeInspector->nodeList($node);
     }
 
     private function number(float $value): string

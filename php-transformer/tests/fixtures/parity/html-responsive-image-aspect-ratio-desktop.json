@@ -1,11 +1,11 @@
 {
   "schema": "blocks-engine/php-transformer/parity-fixture/v1",
   "name": "html-responsive-image-aspect-ratio-desktop",
-  "description": "An authored <img> with a RESPONSIVE crop (base `.hero-frame img{aspect-ratio:4/3;object-fit:cover}` plus a `@media (min-width:1024px){ .hero-frame img{aspect-ratio:5/6} }` desktop override) promotes the value that renders at the primary/desktop viewport. WordPress core/image carries a single aspectRatio, so the widest min-width breakpoint wins: the block gets 5/6 (portrait), not the 4/3 base (landscape), while scale stays cover. Three decoy overrides must all lose despite naming a WIDER min-width than the winner: a duplicate `@media (min-width:1024px)` declaring 3/4 that precedes the 5/6 rule (ties at one breakpoint go to the LAST rule, as the cascade decides them), a `@media not all and (min-width:1200px)` rule declaring 9/16 (negation inverts the feature test, so it applies BELOW 1200px), a `@media print and (min-width:1280px)` rule declaring 2/1 (a print crop is not the rendered screen crop), and a `@media (min-width:1300px) and (not (hover:hover))` rule declaring 7/8 (a negated feature the transformer cannot evaluate, and the one decoy the media-type check alone does not catch).",
+  "description": "An authored <img> with a RESPONSIVE crop (base `.hero-frame img{aspect-ratio:4/3;object-fit:cover}` plus `@media (min-width:1024px)` overrides and decoy `not all`, `print` and unevaluable-feature rules) keeps its media-conditioned aspect-ratio in the projected stylesheet. core/image saves aspectRatio as an inline style that outranks every media rule, so no single viewport's value is lowered to the attribute; the unconditioned object-fit is still lowered to scale:cover. The projected rules keep each source condition and cascade position, so the image is 4/3 below 1024px and 5/6 above, as in the source.",
   "source_reference": {
     "repo": "php-transformer",
     "path": "tests/fixtures/parity/html-responsive-image-aspect-ratio-desktop.json",
-    "notes": "Derived from the portfolio-new hero (projects/portfolio-new/design/home.html) where .hero-frame img is 4/3 at base and 5/6 at min-width:1024px; the desktop viewport renders 5/6."
+    "notes": "Derived from the portfolio-new hero (projects/portfolio-new/design/home.html) where .hero-frame img is 4/3 at base and 5/6 at min-width:1024px."
   },
   "legacy_comparison": {
     "skip": true,
@@ -16,23 +16,24 @@
     "content": "<html><head><style>.hero-figure{margin:0}.hero-frame{position:relative;overflow:hidden;background:#101012}.hero-frame img{width:100%;aspect-ratio:4 / 3;object-fit:cover;filter:contrast(1.06)}@media (min-width: 720px){.hero-frame img{filter:none}}@media (min-width: 1024px){.hero-frame img{aspect-ratio:3 / 4}}@media (min-width: 1024px){.hero-frame img{aspect-ratio:5 / 6}}@media not all and (min-width: 1200px){.hero-frame img{aspect-ratio:9 / 16}}@media print and (min-width: 1280px){.hero-frame img{aspect-ratio:2 / 1}}@media (min-width: 1300px) and (not (hover: hover)){.hero-frame img{aspect-ratio:7 / 8}}</style></head><body><figure class=\"hero-figure\"><div class=\"hero-frame\"><img src=\"https://example.com/creative-director.jpg\" alt=\"Creative director portrait\"></div><figcaption>Creative Director</figcaption></figure></body></html>"
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/image", "attrs": { "className": "hero-figure is-resized be-inline-geometry-2aa0736aabc9da41 be-inline-geometry-849d8678c1359595 blocks-engine-semantic-3751cb914dae-0", "url": "https://example.com/creative-director.jpg", "alt": "Creative director portrait", "width": "100%", "aspectRatio": "5/6", "scale": "cover", "caption": "Creative Director" } }
+    { "path": "blocks.0", "name": "core/image", "attrs": { "className": "hero-figure is-resized be-inline-geometry-2aa0736aabc9da41 be-inline-geometry-849d8678c1359595 blocks-engine-semantic-3751cb914dae-0", "url": "https://example.com/creative-director.jpg", "alt": "Creative director portrait", "width": "100%", "scale": "cover", "caption": "Creative Director" } }
   ],
   "expected_fallbacks": [],
   "expect": [
     { "path": "status", "assert": "equals", "value": "success" },
     { "path": "blocks", "assert": "count", "count": 1 },
-    { "path": "blocks.0.attrs.aspectRatio", "assert": "equals", "value": "5/6" },
     { "path": "blocks.0.attrs.scale", "assert": "equals", "value": "cover" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "\"aspectRatio\":\"5/6\"" },
+    { "path": "serialized_blocks", "assert": "not_contains", "value": "\"aspectRatio\":\"5/6\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "\"scale\":\"cover\"" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "style=\"aspect-ratio:5/6;object-fit:cover;width:100%;height:auto\"" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "style=\"object-fit:cover;width:100%;height:auto\"" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "\"aspectRatio\":\"4/3\"" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "\"aspectRatio\":\"3/4\"" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "\"aspectRatio\":\"9/16\"" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "\"aspectRatio\":\"2/1\"" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "\"aspectRatio\":\"7/8\"" },
     { "path": "serialized_blocks", "assert": "contains", "value": "wp-block-image is-resized hero-figure" },
+    { "path": "assets.1.content", "assert": "contains", "value": ".hero-frame img{width:100%;aspect-ratio:4 / 3;object-fit:cover;filter:contrast(1.06)}" },
+    { "path": "assets.1.content", "assert": "contains", "value": "@media (min-width: 1024px){.hero-frame img{aspect-ratio:5 / 6}" },
     { "path": "fallbacks", "assert": "count", "count": 0 },
     { "path": "coverage.0.fallback_count", "assert": "equals", "value": 0 }
   ]

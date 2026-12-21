@@ -34,6 +34,8 @@ final class SourceStyleResolutionState
 
     /** @var array<int, array<string, mixed>> */
     private array $conditionalRules = array();
+    /** @var array<int, array<string, mixed>>|null */
+    private ?array $functionalConditionalRules = null;
 
     /** @var array<int, array<string, mixed>> */
     private array $navigationStateRules = array();
@@ -49,6 +51,14 @@ final class SourceStyleResolutionState
 
     /** @var array<int, array<string, mixed>> */
     private array $cascadedValueRules = array();
+
+    /**
+     * Interaction-state rules that read custom properties, keyed by their
+     * resting selector (state pseudo-classes removed).
+     *
+     * @var array<int, array<string, mixed>>
+     */
+    private array $stateCustomPropertyReaderRules = array();
 
     /** @var array<string, string> */
     private array $customProperties = array();
@@ -137,6 +147,7 @@ final class SourceStyleResolutionState
         $this->classPromotions = $classPromotions;
         $this->staticRules = $analysis['static'];
         $this->conditionalRules = $analysis['conditional'];
+        $this->functionalConditionalRules = null;
         $this->navigationStateRules = $analysis['navigation_state'];
         $this->ruleCandidateIndexes = array();
         $this->stateStyleFamilies = array();
@@ -144,6 +155,7 @@ final class SourceStyleResolutionState
         $this->imageShapeRules = $analysis['image_shape'];
         $this->pseudoElementRules = $analysis['pseudo'];
         $this->cascadedValueRules = $analysis['cascaded_values'] ?? array();
+        $this->stateCustomPropertyReaderRules = $analysis['state_custom_property_readers'] ?? array();
         $this->cascadedDeclarations = array();
         $this->matchedRules = array();
         $this->cascadedCustomProperties = array();
@@ -162,6 +174,7 @@ final class SourceStyleResolutionState
         // Rule keys carry source order, so filtering preserves them.
         $this->staticRules = array_filter($this->staticRules, $isMatchable);
         $this->conditionalRules = array_filter($this->conditionalRules, $isMatchable);
+        $this->functionalConditionalRules = null;
         $this->pseudoElementRules = array_filter($this->pseudoElementRules, $isMatchable);
         $this->ruleCandidateIndexes = array();
         $this->matchedRules = array();
@@ -348,6 +361,7 @@ final class SourceStyleResolutionState
             'static-conditional' => array_merge($this->staticRules, $this->conditionalRules),
             'static-conditional-pseudo' => array_merge($this->staticRules, $this->conditionalRules, $this->pseudoElementRules),
             'cascaded-values' => $this->cascadedValueRules,
+            'state-custom-property-readers' => $this->stateCustomPropertyReaderRules,
             'image-shape' => $this->imageShapeRules,
             // Interaction-state rules indexed by their resting selector, each
             // carrying the property families it declares.
@@ -502,6 +516,23 @@ final class SourceStyleResolutionState
         return $this->conditionalRules;
     }
 
+    /**
+     * Conditional rules, in source order, whose functional `:is()`,
+     * `:where()`, `:not()` or `:has()` selector the candidate index cannot
+     * settle: unsupported selectors, and supported ones carrying `:is()`,
+     * `:where()` or `:has()`.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function functionalConditionalRules(): array
+    {
+        return $this->functionalConditionalRules ??= array_filter($this->conditionalRules, function (array $rule): bool {
+            $selector = (string) ($rule['selector'] ?? '');
+            if (1 !== preg_match('/:(?:is|where|not|has)\s*\(/i', $selector)) return false;
+            return ! (($this->parsedSelector($selector)['supported'] ?? false) && ! preg_match('/:(?:is|where|has)\s*\(/i', $selector));
+        });
+    }
+
     /** @return array<int, array<string, mixed>> */
     public function navigationStateRules(): array
     {
@@ -554,12 +585,6 @@ final class SourceStyleResolutionState
         }
 
         return isset($this->ariaControlledTargetIds[$key][$id]);
-    }
-
-    /** @return array<int, array<string, mixed>> */
-    public function imageShapeRules(): array
-    {
-        return $this->imageShapeRules;
     }
 
     /** @return array<int, array<string, mixed>> */

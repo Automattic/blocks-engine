@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\VisualParity;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DeviceDocumentGroups;
 
 /**
  * Render-free end-to-end static visual-parity runner.
@@ -159,7 +160,18 @@ final class StaticStyleParityRunner
                 }
                 $tag = is_array($shell) ? ($shell['tagName'] ?? null) : null;
                 $groupTags[] = $tag;
-                if (null === $tag) return $match[0];
+                if (null === $tag) {
+                    // A device document's gate rides in runtime metadata;
+                    // the render filter restates it on the group's element.
+                    $runtime = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? null;
+                    $gate = is_array($runtime) ? array_intersect_key($runtime, array_flip(DeviceDocumentGroups::GATE_ATTRIBUTES)) : array();
+                    if (array() === $gate) return $match[0];
+                    $rendered = '';
+                    foreach ($gate as $name => $value) $rendered .= ' ' . $name . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+                    $open = strrpos($match[0], '<');
+                    $nameEnd = $open + 1 + strspn($match[0], 'abcdefghijklmnopqrstuvwxyz', $open + 1);
+                    return substr($match[0], 0, $nameEnd) . $rendered . substr($match[0], $nameEnd);
+                }
                 $opening = '<' . $tag;
                 foreach ($shell['attributes'] ?? array() as $name => $value) {
                     $opening .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';

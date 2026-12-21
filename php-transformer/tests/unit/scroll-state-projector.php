@@ -226,6 +226,21 @@ $sharedResult = $project($files(
 $sharedMarkers = array_map(static fn (array $file): int => substr_count((string) ($file['content'] ?? ''), 'data-blocks-engine-scroll-state="true"'), array_slice($sharedResult['files'], 0, 3));
 $assert(array(1, 1, 0) === $sharedMarkers, 'a toggle captured on one route projects once onto every route with the identical target and not onto a route whose target differs: ' . json_encode($sharedMarkers));
 
+$largeChrome = $chrome(str_repeat('Label ', 45000));
+$targetToggle = $toggle(array('selector' => 'body > header', 'tag' => 'header'));
+$largeResult = $project($files(
+    array('https://example.test/' => $largeChrome, 'https://example.test/about' => $largeChrome),
+    array('https://example.test/' => array($targetToggle))
+));
+$assert(1 === $largeResult['projected_count'], 'oversized targets are projected locally but not shared by identity');
+
+$duplicateRoute = $files(array('https://example.test/' => $chrome('Home')), array('https://example.test/' => array_fill(0, 8, $targetToggle)));
+$reportIndex = array_key_last($duplicateRoute);
+$report = json_decode($duplicateRoute[$reportIndex]['content'], true);
+$report['pages'][] = $report['pages'][0];
+$duplicateRoute[$reportIndex]['content'] = json_encode($report);
+$assert(in_array('captured_scroll_state_limit_exceeded', $codes($project($duplicateRoute)), true), 'entries for the same route share one toggle budget');
+
 if (0 !== $failures) {
     fwrite(STDERR, "scroll-state-projector failed: {$failures} failure(s), {$passes} pass(es)\n");
     exit(1);

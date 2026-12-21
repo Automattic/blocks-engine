@@ -95,7 +95,7 @@ function replayViewportEntrances() {
             else
                 inline.removeProperty('transition');
         }
-        let running = false, complete = false;
+        let running = false, complete = false, waiting = false;
         // A lost lifecycle settles on the after pose: the before pose is a
         // hidden pending state, and nothing will ever play it to completion.
         const lose = (reason) => {
@@ -113,6 +113,16 @@ function replayViewportEntrances() {
             const signatures = effects.map(effect => signature({ name: effect.animationName, timing: effect.effect?.getTiming(), frames: effect.effect.getKeyframes() })).sort();
             if (JSON.stringify(signatures) !== JSON.stringify(state.cssAnimations.map(binding => signature(binding)).sort()) ||
                 effects.some(effect => effect.playState !== 'paused' || effect.currentTime !== 0)) {
+                // A stylesheet a script inserted (a device document's styles)
+                // may still be loading: it blocks neither scripts nor
+                // DOMContentLoaded, so its binding is judged once the page loads.
+                if (document.readyState !== 'complete') {
+                    if (!waiting) {
+                        waiting = true;
+                        addEventListener('load', () => { waiting = false; start(); }, { once: true });
+                    }
+                    return;
+                }
                 lose('authored paused CSS animation binding changed');
                 return;
             }

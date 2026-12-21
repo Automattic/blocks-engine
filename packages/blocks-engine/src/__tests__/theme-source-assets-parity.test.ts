@@ -77,10 +77,14 @@ function withTempDir<T>(fn: (dir: string) => T): T {
   }
 }
 
-function writeFixture(dir: string, relPath: string, contents = ''): void {
+function writeFixture(dir: string, relPath: string, contents?: string): void {
   const abs = join(dir, relPath);
   mkdirSync(join(abs, '..'), { recursive: true });
-  writeFileSync(abs, contents, 'utf8');
+  const signatures: Record<string, string> = {
+    png: '\x89PNG\r\n\x1a\n', jpg: '\xff\xd8\xff', webp: 'RIFF\0\0\0\0WEBP',
+    svg: '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>',
+  };
+  writeFileSync(abs, contents ?? Buffer.from(signatures[relPath.split('.').pop() ?? ''] ?? '', 'latin1'));
 }
 
 describe('source assets reference parity', () => {

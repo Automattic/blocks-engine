@@ -56,7 +56,7 @@ if ('Two stylesheet instances claim one document position.' !== $collisionMessag
 // Two device sets and an ordinary sheet. @namespace forces differing page
 // projections to remain slices rather than moving into route-scoped selectors.
 $deviceLink = static fn(string $file, string $keys): string => '<link rel="stylesheet" href="' . $file . '" media="not all" ' . CaptureEvidence::DEVICE_STYLE . '="' . $keys . '" ' . CaptureEvidence::SOURCE_MEDIA . '="all">';
-$head = $deviceLink('desktop.css', 'desktop wide') . $deviceLink('mobile.css', 'mobile') . $link('plain.css');
+$head = '<script ' . CaptureEvidence::DEVICE_SELECTION . '=""></script>' . $deviceLink('desktop.css', 'desktop wide') . $deviceLink('mobile.css', 'mobile') . $link('plain.css');
 $deviceResult = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
     'index.html' => '<html><head>' . $head . '</head><body><main><p>First page</p></main></body></html>',
     'second.html' => '<html><head>' . $head . '</head><body><main><button>Second page</button></main></body></html>',

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\PassiveIcon;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\ThemeRootState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -136,7 +137,7 @@ final class ThemeToggleConverter implements ElementConverter
                 'className' => implode(' ', array_values(array_unique(array_filter(SourceDom::tokens(SourceDom::attr($button, 'class') . ' ' . (string) ($presentation['className'] ?? '')))))),
                 'attributes' => $safeAttributes,
                 'style' => ArrayField::array($presentation, 'style'),
-                'icon' => $icon,
+                'icon' => PassiveIcon::sanitize($icon),
                 'selected' => 'true' === strtolower(SourceDom::attr($button, 'aria-pressed'))
                     || 'true' === strtolower(SourceDom::attr($button, 'aria-selected'))
                     || 'true' === strtolower(SourceDom::attr($button, 'data-selected'))
@@ -401,8 +402,8 @@ final class ThemeToggleConverter implements ElementConverter
         $attributes = array(
             'ariaLabel' => trim(SourceDom::attr($element, 'aria-label')),
             'className' => trim(SourceDom::attr($element, 'class')),
-            'lightIcon' => $isSun ? $icon : $sunIcon,
-            'darkIcon' => $isMoon ? $icon : $moonIcon,
+            'lightIcon' => $isSun ? PassiveIcon::sanitize($icon) : $sunIcon,
+            'darkIcon' => $isMoon ? PassiveIcon::sanitize($icon) : $moonIcon,
             'lightLabel' => $lightLabel,
             'darkLabel' => $darkLabel,
             'labelClassName' => trim(SourceDom::attr($label, 'class')),

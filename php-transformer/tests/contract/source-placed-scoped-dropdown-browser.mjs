@@ -1,9 +1,10 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 // Run source-placed-scoped-dropdown.php first. Public compiler output and its shipped runtime.
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const browser = await chromium.launch({ headless: true });
+const browser = await launchHeadlessChrome(chromium);
 try {
   for (const observed of [0, 1]) {
     const result = JSON.parse(readFileSync(`${tmpdir()}/source-placed-scoped-dropdown-${observed}.json`));

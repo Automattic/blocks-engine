@@ -81,4 +81,29 @@ if ($height($result['blocks']) > EditabilityPolicy::THRESHOLDS['max_nesting_dept
     || !str_contains($result['serialized_blocks'], '/layout-shell')) {
     throw new RuntimeException('Over-budget chains must still compress.');
 }
+// Compression is only worth a non-core shell when it brings the tree within
+// the budget. Rows that each hold content and a nested row are not a
+// foldable chain, so the tree stays over budget however its plain wrapper
+// pair is saved: that pair remains native editable Groups.
+$html = '<div class="card"><div class="card-body"><p>Leaf content</p></div></div>';
+for ($i = 21; $i >= 0; --$i) {
+    $html = '<div class="row-' . $i . '"><p>Row ' . $i . '</p>' . $html . '</div>';
+}
+$result = (new HtmlTransformer())->transform($html)->toArray();
+if (str_contains($result['serialized_blocks'], '/layout-shell')) {
+    throw new RuntimeException('A wrapper chain whose tree compression cannot bring within budget must stay native: ' . $result['serialized_blocks']);
+}
+$cursor = $result['blocks'][0];
+for ($i = 0; $i < 22; ++$i) {
+    $cursor = $cursor['innerBlocks'][1];
+}
+foreach (array('card', 'card-body') as $class) {
+    if ('core/group' !== ($cursor['blockName'] ?? '') || !in_array($class, explode(' ', $cursor['attrs']['className'] ?? ''), true) || 1 !== count($cursor['innerBlocks'] ?? array())) {
+        throw new RuntimeException('Each wrapper of the pair must stay its own native Group.');
+    }
+    $cursor = $cursor['innerBlocks'][0];
+}
+if ('core/paragraph' !== ($cursor['blockName'] ?? '')) {
+    throw new RuntimeException('The wrapper pair must terminate at editable content.');
+}
 echo "list-view-wrapper-depth: passed\n";

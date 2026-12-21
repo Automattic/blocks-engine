@@ -1,15 +1,8 @@
-export function scanForInjection(markup: string): string[] {
-  const violations: string[] = [];
-  if (/<\?/.test(markup)) {
-    violations.push('raw PHP tag in markup (not allowed)');
-  }
-  if (/<\s*script/i.test(markup)) {
-    violations.push('raw <script> tag in markup (not allowed)');
-  }
-  if (/[\s"'/]on[a-z]+\s*=/i.test(markup)) {
-    violations.push('inline event handler attribute (on*=) in markup (not allowed)');
-  }
-  return violations;
+import { htmlViolations } from './sanitize.js';
+
+export function scanForInjection(markup: string, allowBlockComments = false): string[] {
+  const violations = htmlViolations(markup.replace(/<\?/g, '&lt;?'), allowBlockComments);
+  return markup.includes('<?') ? ['raw PHP tag in markup (not allowed)', ...violations] : violations;
 }
 
 export function blockMarkupRoundtrips(

@@ -88,4 +88,18 @@ $assert('image/avif' === ($compiledFindings[0]['mime_type'] ?? null) && 'website
 $assert(array() === $findings((new HtmlTransformer())->transform($cluster('data:image/png;base64,' . base64_encode($png)))->toArray()), 'a decodable monochrome glyph records no finding');
 $assert(array() === $findings((new HtmlTransformer())->transform($cluster('data:image/gif;base64,' . base64_encode($gif)))->toArray()), 'a decodable non-monochrome glyph records no finding');
 
+// A dimension rejection is not a decoder failure, even if the bitmap
+// data would not be sufficient to decode the image.
+$widePng = substr_replace($png, pack('N', 257), 16, 4);
+$assert(array('color' => '', 'undecodable' => false) === MonochromeGlyphColor::inspect($widePng), 'dimension limits are applied before decoding');
+foreach (array('inline', 'artifact') as $entry) {
+    $result = 'inline' === $entry
+        ? (new HtmlTransformer())->transform($cluster('data:image/png;base64,' . base64_encode($widePng)))->toArray()
+        : (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+            'index.html' => $cluster('/icon.png'),
+            'icon.png' => array('content_base64' => base64_encode($widePng), 'mime_type' => 'image/png'),
+        )))->toArray();
+    $assert(array() === $findings($result), $entry . ': dimension rejection does not report a decoder failure');
+}
+
 echo "Monochrome glyph color tests passed\n";

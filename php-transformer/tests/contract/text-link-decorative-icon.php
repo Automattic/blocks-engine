@@ -73,6 +73,12 @@ foreach ($variants as $name => $links) {
             }
             return $selectorList . '{' . $body . '}';
         });
+        // A container whose links one rule paints through it owns that colour
+        // as its link colour control; core paints it from the block attribute.
+        if (0 < $xpath->query('ancestor::*[contains(concat(" ", normalize-space(@class), " "), " has-link-color ")]', $anchor)->length && in_array($declarations['color'] ?? '', array('', 'inherit'), true)) {
+            $assert(str_contains($markup, '"elements":{"link":{"color":{"text":"#064c3b"}}}'), $name . ': the link container owns the link colour');
+            $declarations['color'] = '#064c3b';
+        }
         foreach (array('color' => '#064c3b', 'font-size' => '11px', 'font-weight' => '700', 'text-decoration' => 'underline', 'text-decoration-color' => '#c9a227', 'text-underline-offset' => '5px') as $property => $value) {
             $actual = $declarations[$property] ?? '';
             $assert($actual === $value || str_contains(str_replace(' ', '', $actual), ',' . $value . ')'), $name . ': preserves ' . $property . ' (got ' . $actual . ')');

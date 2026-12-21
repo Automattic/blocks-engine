@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -112,8 +113,7 @@ final class StructuralRichTextContainerLowering
             return null;
         }
         // Some paragraph routes carry their RichText only in innerHTML.
-        $content = (string) ($child['attrs']['content']
-            ?? (preg_match('/^\s*<p\b[^>]*>(.*)<\/p>\s*$/is', (string) ($child['innerHTML'] ?? ''), $match) ? $match[1] : ''));
+        $content = (string) BlockFactory::paragraphContent($child);
         $normalizeText = static fn (string $text): string => trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
         if ( $this->richTextMaterializer->hasStructuralHtml($content)
             || $normalizeText(html_entity_decode(strip_tags($content), ENT_QUOTES | ENT_HTML5, 'UTF-8')) !== $normalizeText((string) $sourceElement->textContent)

@@ -1,7 +1,6 @@
 name: PHP Transformer
 
 on:
-  workflow_dispatch:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -21,8 +20,8 @@ on:
       - "fixtures/websites/**"
 
 jobs:
-  validate:
-    name: Composer validate and test (PHP ${{ matrix.php-version }})
+  lint:
+    name: Composer validate and lint (PHP ${{ matrix.php-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,12 +52,50 @@ jobs:
       - name: Verify library lint correctness and rejection contract
         run: composer lint && composer test:lint
 
-      - name: Run package tests
-        run: composer test
-
       - name: Run repository acceptance matrix contract
         working-directory: .
         run: php tests/contract/production-acceptance-matrix.php
+
+  test:
+    # Each shard runs one deterministic, duration-balanced quarter of
+    # tests/run.php (balanced by tests/durations.json); together the shards run
+    # every unit and contract test on every PHP version.
+    name: Package tests (PHP ${{ matrix.php-version }}, shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["8.3", "8.4", "8.5"]
+        shard: [1, 2, 3, 4]
+
+    defaults:
+      run:
+        working-directory: php-transformer
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # 2.37.2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+          tools: composer:v2
+          # Show deprecations so the newest PHP shard fails when a deprecated call returns (#8280).
+          ini-values: error_reporting=E_ALL, display_errors=On
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run package test shard
+        run: php tests/run.php --shard=${{ matrix.shard }}/4
+
+      # The rest of `composer test`, once per PHP version. The two extra
+      # test:scripts files are tests/contract scripts, so a shard already runs them.
+      - name: Run parity fixtures and packaging proofs
+        if: matrix.shard == 1
+        run: composer test:parity && composer test:packaging
 
   topology:
     name: Source topology baseline (shard ${{ matrix.shard }}/4)
@@ -168,17 +205,45 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-layer-editor-selection-browser.mjs
 
+      - name: Verify an image stacked behind its parent's content stays selectable in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/behind-content-image-editor-selection-browser.mjs
+
+      - name: Verify size-contained image backdrops stay selectable under foreground content
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/size-contained-image-backdrop-editor-browser.mjs
+
       - name: Verify authored :empty rules never hide the paragraph being edited
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/focused-empty-rich-text-editor-browser.mjs
 
-      - name: Verify an inline layout carrier takes focus while it is edited
+      - name: Verify a background image with an important authored position stays clickable in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/important-fill-image-editor-selection-browser.mjs
+
+      - name: Verify an inline layout carrier takes focus on the first click
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-editor-focus-browser.mjs
+
+      - name: Verify a click on a boxless link carrier's text edits its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/boxless-carrier-editor-click-browser.mjs
 
       - name: Verify an inline layout carrier shows the spacing its block controls set
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-box-controls-browser.mjs
+
+      - name: Verify a span lowered onto its paragraph keeps its own padding and border
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/addressable-inline-carrier-box-browser.mjs
+
+      - name: Verify a click on a text-only link carrier reaches its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/text-link-layout-carrier-click-browser.mjs
+
+      - name: Verify a click on a blockified text link carrier reaches its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-link-carrier-click-browser.mjs
 
       - name: Verify standalone line breaks keep source line spacing
         working-directory: php-transformer
@@ -187,6 +252,10 @@ jobs:
       - name: Verify block-anchor control bars stay stacked and sized
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/icon-anchor-bar-browser.mjs
+
+      - name: Verify an image caption keeps its inline icon and flex layout
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-caption-inline-svg-icon-browser.mjs
 
       - name: Verify form label required markers and flex gaps
         working-directory: php-transformer
@@ -207,6 +276,13 @@ jobs:
       - name: Verify standalone break run geometry
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/standalone-break-runs-browser.mjs
+
+      - name: Verify a core copy button copies its payload
+        working-directory: php-transformer
+        run: |
+          export COPY_BUTTON_CORE_ARTIFACT_DIR="$RUNNER_TEMP"
+          php tests/unit/copy-button-core.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/copy-button-core-browser.mjs
 
       - name: Verify unreferenced SVG definition carrier footprints
         working-directory: php-transformer
@@ -249,9 +325,27 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" composer test:stretched-button-box-sizing-browser
 
+      - name: Verify a custom-property max-width keeps the source content box
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/content-box-custom-property-size-browser.mjs
+
+      - name: Verify converted button links keep the source line breaking
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-link-overflow-wrap-browser.mjs
+
       - name: Verify native grid buttons fill their track
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/native-grid-button-stretch-browser.mjs
+
+      - name: Verify a universal child rule sizes flattened native buttons
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/universal-child-flattened-button-flex-browser.mjs
 
       - name: Verify sibling link lists preserve stacking and link styles
         working-directory: php-transformer
@@ -268,12 +362,21 @@ jobs:
       - name: Verify slideshow slides with inline images stack in one stage
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-inline-image-slides-browser.mjs
+      - name: Verify a multi-frame slideshow paints every frame of its view
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-multi-frame-slideshow-browser.mjs
       - name: Verify a lowered background image is not restyled as an author figure or img
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/background-image-selector-ownership-browser.mjs
+      - name: Verify a lowered background image paints beneath its host's generated overlay
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/background-image-generated-overlay-browser.mjs
       - name: Verify a height-limited image keeps its ratio after WordPress adds size attributes
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-height-clamp-intrinsic-width-browser.mjs
+      - name: Verify a full-width image keeps an inline viewport height over core's height:auto
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-inline-viewport-height-browser.mjs
       - name: Verify a linked image that fills its box keeps the source size
         working-directory: php-transformer
         env:
@@ -304,6 +407,24 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-authored-slide-track-browser.mjs
 
+      - name: Verify an authored slider keeps floated slides on one track row
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-floated-slide-track-browser.mjs
+
+      - name: Verify a looping slider's copies of its slides are not slides
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-loop-copy-slides-browser.mjs
+
+      - name: Verify an inline-block slider's image slides stay side by side
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-inline-block-image-slides-browser.mjs
+
       - name: Verify a backdrop slideshow stays behind its hero content and fills it
         working-directory: php-transformer
         env:
@@ -321,6 +442,12 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/linked-grid-item-image-strut-browser.mjs
+
+      - name: Verify a positioned logo keeps its container box
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/positioned-logo-container-image-browser.mjs
 
       - name: Verify hidden control labels stay inside a scrolling rail
         working-directory: php-transformer
@@ -363,11 +490,23 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/social-links-glyph-paint-browser.mjs
 
+      - name: Verify a screen-reader label does not size inline social icons
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/social-links-screen-only-glyph-browser.mjs
+
       - name: Verify a blockified rich-text layout item keeps its own line box
         working-directory: php-transformer
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-richtext-item-browser.mjs
+
+      - name: Verify a blockified inline item keeps its own line box in a paragraph carrier
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-inline-item-carrier-browser.mjs
 
       - name: Verify native disclosure paint and label wrapping
         working-directory: php-transformer

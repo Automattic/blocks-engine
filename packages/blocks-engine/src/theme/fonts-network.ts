@@ -1,3 +1,4 @@
+import { downloadedFilename, fontExtension } from './asset-types.js';
 import { quoteCssString } from './css-values.js';
 import { parseFontFaces, type ParsedFontFace } from './font-faces.js';
 import { DEFAULT_REMOTE_REQUEST, HostLimitError, RemoteAssetFetcher } from './remote-asset-fetcher.js';
@@ -123,31 +124,24 @@ async function downloadFontFace(face: ParsedFontFace, ctx: DownloadFontFaceCtx):
   if (ctx.failed.has(absolute)) return null;
 
   let bytes: Uint8Array;
+  let type: string;
   try {
     ({ bytes } = await ctx.fetcher.get(fontUrl, FONT_REQUEST));
-    if (bytes.byteLength === 0) throw new Error('empty response body');
+    const sniffed = fontExtension(bytes);
+    if (!sniffed) throw new Error('unsupported font response');
+    type = sniffed;
   } catch (err) {
     ctx.failed.add(absolute);
     ctx.warn(`skipped font ${describeFace(face, absolute)}: ${errorMessage(err)}`, err);
     return null;
   }
 
-  const filename = allocateFilename(fontFilename(face, fontUrl), absolute, ctx.usedFilenames);
+  const fallback = `${sanitizeFilenamePart(face.family) || 'font'}-${sanitizeFilenamePart(face.weight ?? '400') || '400'}${face.style === 'italic' ? '-italic' : ''}`;
+  const filename = allocateFilename(downloadedFilename(fontUrl, type, fallback), absolute, ctx.usedFilenames);
   const relPath = `${FONTS_DIR}/${filename}`;
   ctx.assets.push(await ctx.store({ relPath, bytes }));
   ctx.downloaded.set(absolute, relPath);
   return relPath;
-}
-
-function fontFilename(face: ParsedFontFace, url: URL): string {
-  const basename = sanitizedUrlBasename(url);
-  if (basename) return basename;
-
-  const family = sanitizeFilenamePart(face.family) || 'font';
-  const weight = sanitizeFilenamePart(face.weight ?? '400') || '400';
-  const italic = face.style === 'italic' ? '-italic' : '';
-  const ext = face.format === 'woff' ? 'woff' : 'woff2';
-  return `${family}-${weight}${italic}.${ext}`;
 }
 
 function fontFaceCss(face: ParsedFontFace, src: string): string {
@@ -166,18 +160,6 @@ function fontFaceCss(face: ParsedFontFace, src: string): string {
 
   lines.push('}');
   return lines.join('\n');
-}
-
-function sanitizedUrlBasename(url: URL): string | null {
-  const raw = url.pathname.split('/').pop() ?? '';
-  const decoded = safeDecodeURIComponent(raw);
-  const sanitized = decoded.replace(/[^A-Za-z0-9._-]+/g, '');
-  return hasExtension(sanitized) ? sanitized : null;
-}
-
-function hasExtension(filename: string): boolean {
-  const dot = filename.lastIndexOf('.');
-  return dot > 0 && dot < filename.length - 1 && /^[A-Za-z0-9]+$/.test(filename.slice(dot + 1));
 }
 
 function sanitizeFilenamePart(value: string): string {
@@ -208,14 +190,6 @@ function splitExtension(filename: string): { stem: string; ext: string } {
   const dot = filename.lastIndexOf('.');
   if (dot <= 0) return { stem: filename, ext: '' };
   return { stem: filename.slice(0, dot), ext: filename.slice(dot) };
-}
-
-function safeDecodeURIComponent(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
 }
 
 function describeFace(face: ParsedFontFace, url?: string): string {

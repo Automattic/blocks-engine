@@ -39,4 +39,18 @@ foreach (array(
     );
     foreach ($checks as $name => $ok) if (!$ok) throw new RuntimeException("$case: $name\n$stylesheet");
 }
+
+// A rule that is wholly one `:where()` parses as its argument. Projecting its
+// form-child edge onto core/search must measure spans on that same argument
+// (it used to fatal on a missing span), and the authored compounds stay
+// inside `:where()` so the projection adds no source specificity.
+$page = '<!doctype html><html><head><style>:where(body .search-form > input){color:red}</style></head><body>'
+    . '<form role="search" class="search-form" action="/"><input type="search" name="s" placeholder="Search"><button type="submit">Go</button></form>'
+    . '</body></html>';
+$result = (new HtmlTransformer())->transform($page)->toArray();
+$stylesheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+if (1 !== substr_count($result['serialized_blocks'], '<!-- wp:search ')) throw new RuntimeException("where-wrapped host child: core/search\n" . $result['serialized_blocks']);
+if (1 !== preg_match('/(?:^|[},\s])(:where\(body \.search-form\)\.wp-block-search\.blocks-engine-search-subject-[0-9a-f]+ :where\(\.wp-block-search__input\))[,{][^}]*\bcolor:red/', $stylesheet)) {
+    throw new RuntimeException("where-wrapped host child: zero-specificity projection\n$stylesheet");
+}
 echo "Search source inner presentation passed.\n";

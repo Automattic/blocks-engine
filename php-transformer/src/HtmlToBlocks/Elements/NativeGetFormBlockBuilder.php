@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ListingControlsRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -38,8 +39,13 @@ final class NativeGetFormBlockBuilder
     /** @param array<int, array<string, mixed>> $fallbacks @return array<string, mixed>|null */
     public function build(DOMElement $form, array &$fallbacks): ?array
     {
-        $selfContained = $this->isSelfContainedExternalSubmission($form);
-        if ( ! $selfContained && ! $this->isSafeNativeGetForm($form) ) {
+        $rawAction = SourceDom::attr($form, 'action');
+        $action = UrlSafety::sanitize($rawAction, formAction: true);
+        if ( '' === $action && '' !== trim($rawAction) ) {
+            return null;
+        }
+        $selfContained = $this->isSelfContainedExternalSubmission($form, $action);
+        if ( ! $selfContained && ! $this->isSafeNativeGetForm($form, $action) ) {
             return null;
         }
         $children = array();
@@ -56,7 +62,7 @@ final class NativeGetFormBlockBuilder
         $registry = $this->session->requireGeneratedBlockRegistry();
         $registry->register(AuthoredNativeFormBlockGenerator::class, $generator->definition($registry->namespace()));
         $attrs = array_filter(array_merge(($this->presentationAttributes)($form), array(
-            'action' => SourceDom::attr($form, 'action'),
+            'action' => $action,
             'method' => $selfContained ? strtolower(trim(SourceDom::attr($form, 'method'))) : 'get',
             'methodDeclared' => $form->hasAttribute('method'),
             'id' => SourceDom::attr($form, 'id'),
@@ -70,7 +76,7 @@ final class NativeGetFormBlockBuilder
         return array( '_source_anchor_selector' => SourceDom::elementSelector($form), 'blockName' => $registry->blockName(AuthoredNativeFormBlockGenerator::LOCAL_NAME), 'attrs' => $attrs, 'innerBlocks' => $children, 'innerHTML' => $markup['opening'] . $markup['closing'], 'innerContent' => array_merge(array($markup['opening']), array_fill(0, count($children), null), array($markup['closing'])) );
     }
 
-    private function isSafeNativeGetForm(DOMElement $form): bool
+    private function isSafeNativeGetForm(DOMElement $form, string $action): bool
     {
         if ('' !== trim(SourceDom::attr($form, 'data-blocks-engine-runtime-form-owner'))) {
             return false;
@@ -79,7 +85,6 @@ final class NativeGetFormBlockBuilder
         if ( '' !== $method && 'get' !== $method || 0 < $form->getElementsByTagName('script')->length ) {
             return false;
         }
-        $action = trim(SourceDom::attr($form, 'action'));
         // The browser's default GET is not enough evidence that a captured
         // form is a search/filter workflow. Keep unspecified forms available
         // for provider materialization, where their submission handler lives.
@@ -97,9 +102,6 @@ final class NativeGetFormBlockBuilder
                     || '' !== trim(SourceDom::attr($control, 'form'))
                 ) return false;
             }
-        }
-        if ( 1 === preg_match('/^\s*(?:javascript|data):/i', $action) ) {
-            return false;
         }
         foreach ( FormControlClassifier::controlElements($form) as $control ) {
             if ( ! in_array(strtolower($control->tagName), array( 'input', 'select', 'button' ), true)
@@ -131,7 +133,7 @@ final class NativeGetFormBlockBuilder
      * the whole workflow. Same-origin, relative, scripted, or user-editable
      * forms stay with a form provider, where their submission handler lives.
      */
-    private function isSelfContainedExternalSubmission(DOMElement $form): bool
+    private function isSelfContainedExternalSubmission(DOMElement $form, string $action): bool
     {
         if ( 'form' !== strtolower($form->tagName)
             || '' !== trim(SourceDom::attr($form, 'data-blocks-engine-runtime-form-owner'))
@@ -145,7 +147,7 @@ final class NativeGetFormBlockBuilder
         if ( ! in_array($method, array( 'get', 'post' ), true) || ( '' !== $enctype && 'application/x-www-form-urlencoded' !== $enctype ) ) {
             return false;
         }
-        $host = self::absoluteHttpHost(SourceDom::attr($form, 'action'));
+        $host = self::absoluteHttpHost($action);
         if ( null === $host || in_array($host, $this->session->declaredDocumentHosts(), true) ) {
             return false;
         }

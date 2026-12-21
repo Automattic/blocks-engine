@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -169,7 +170,12 @@ final class AccordionPattern implements PatternRecognizerInterface
             'title' => $titleHtml,
             'level' => $this->headingLevel($title),
             'style' => $headingTypography($control),
-            'className' => $toggle['className'],
+            // Core saves an `<hN>` for every heading. A title that was not
+            // one is marked, so author rules for that tag do not reach it.
+            'className' => SourceDom::mergeClassNames(
+                $toggle['className'],
+                1 === preg_match('/^h[1-6]$/i', $title->tagName) ? '' : SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS
+            ),
             'iconPosition' => $toggle['iconPosition'] ?? '',
             'metadata' => '' !== $toggle['iconSvg'] ? array('blocksEngineIcon' => $toggle['iconSvg']) : '',
         ), static fn ($value): bool => '' !== $value && array() !== $value);

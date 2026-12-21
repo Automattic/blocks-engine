@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\FormatBridge\FormatBridge;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
@@ -103,7 +104,7 @@ final class SourceDocuments
         $diagnostics[] = ArtifactDiagnostics::make('markdown_adapter_unavailable', 'warning', 'A Markdown adapter is unavailable; preserved source Markdown as a core/html fallback.');
 
         return array(
-            'serialized_blocks' => '<!-- wp:html -->' . "\n" . $markdown . "\n" . '<!-- /wp:html -->',
+            'serialized_blocks' => '<!-- wp:html -->' . "\n" . SourceDom::safeFallbackHtmlString($markdown, false) . "\n" . '<!-- /wp:html -->',
             'diagnostics'       => $diagnostics,
         );
     }

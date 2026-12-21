@@ -32,6 +32,13 @@ function poolWithRawResult(raw: RawConvertResult): WorkerPool {
 }
 
 describe('convertReport', () => {
+  it.each(['article', 'section', 'h1', 'a', 'li'])('bounds quality analysis for large incomplete %s markup', async (tag) => {
+    const input = `<${tag}>`.repeat(35000) + '<h5 data-figma-node-name="Body text">One sentence. Another sentence.</h5>';
+    const pool = poolWithRawResult({ html: '<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->', wpHtmlResidue: 0 });
+    const report = await convertReport(input, { url: '' }, { pool });
+    expect(report.blockMarkup).toContain('<p>Body</p>');
+    expect(report.diagnostics.map(({ code }) => code)).not.toContain('body_text_promoted_to_heading');
+  });
   it('reports clean conversion as success with no fallbacks', async () => {
     const report = await convertReport('<h2>Title</h2><p>Body</p>', { url: '' });
 

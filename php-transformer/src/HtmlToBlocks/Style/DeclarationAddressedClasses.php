@@ -62,8 +62,12 @@ final class DeclarationAddressedClasses
         $replacements = array();
         foreach ($records as $marker => $rules) {
             // Keep competing rule order, including A/B/A overrides. Sorting
-            // or treating these records as an unordered set changes CSS.
-            $signature = implode("\n", $rules);
+            // or treating these records as an unordered set changes CSS. An
+            // earlier copy of a rule restated verbatim later (same context,
+            // surface and declarations) never wins against that copy, so only
+            // the last copy is identity: a route stylesheet repeating a shared
+            // rule otherwise renames the same carrier on that route alone.
+            $signature = implode("\n", array_intersect_key($rules, array_flip(array_flip($rules))));
             preg_match('/^blocks-engine-(control|native-button|richtext|semantic)-/', $marker, $kind);
             $replacements[$marker] = 'blocks-engine-' . $kind[1] . '-' . substr(hash('sha256', $signature), 0, 12) . '-0';
         }

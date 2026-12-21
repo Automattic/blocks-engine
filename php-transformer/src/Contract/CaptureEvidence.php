@@ -337,10 +337,11 @@ final class CaptureEvidence
     /** Per-device class tokens retained on native block roots for overlay replay. */
     public const DEVICE_CLASS = 'data-blocks-engine-capture-device-class';
 
+    /** Marker on the capture's device-selection bootstrap `<script>` in `<head>`; without it, default-device stylesheets are activated. */
+    public const DEVICE_SELECTION = 'data-blocks-engine-capture-device-selection';
+
     // Published for downstream importers; Blocks Engine does not read these.
 
-    /** Marker on the capture's device-selection bootstrap `<script>` in `<head>`. */
-    public const DEVICE_SELECTION = 'data-blocks-engine-capture-device-selection';
     /** On `<html>`: set at runtime when no captured document applies to the device. */
     public const DOCUMENT_UNAVAILABLE = 'data-blocks-engine-capture-document-unavailable';
     /** On `<style>`/`<link>`: the device profile the stylesheet belongs to. */
@@ -360,7 +361,6 @@ final class CaptureEvidence
     /** Published constants that Blocks Engine does not yet read or that only downstream importers read. */
     public const PUBLISHED_FOR_DOWNSTREAM = array(
         'COMPONENT_DISCLOSURE_RUNTIME',
-        'DEVICE_SELECTION',
         'DOCUMENT_UNAVAILABLE',
         'MEMBER_LOGIN',
         'MEMBER_LOGIN_CLASS_PREFIX',

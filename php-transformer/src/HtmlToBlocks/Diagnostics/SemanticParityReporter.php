@@ -49,10 +49,11 @@ final class SemanticParityReporter
      */
     public function evaluate(DOMElement $body, array $blocks, array $sourceProvenance, string $html = '', string $staticCss = ''): SemanticParityEvaluation
     {
-        $sourceLandmarks = $this->sourceLandmarkReport($body);
+        $menuBudgetExceeded = !$this->withinSourceMenuBudget($body);
+        $sourceLandmarks = $this->sourceLandmarkReport($body, $menuBudgetExceeded);
         $blockLandmarks = $this->blockLandmarkReport($blocks, $sourceProvenance, $sourceLandmarks);
-        $sourceMenus = $this->sourceNavigationMenus($body);
-        $blockMenus = $this->blockNavigationMenus($blocks);
+        $sourceMenus = $menuBudgetExceeded ? array() : $this->sourceNavigationMenus($body);
+        $blockMenus = $menuBudgetExceeded ? array() : $this->blockNavigationMenus($blocks);
         // Pair the two sides ONCE, before the carrier fold, and hand the same
         // pairing to both the fold and the comparison. Pairing after the fold
         // would be circular: the fold needs its paired source menu to decide
@@ -66,6 +67,9 @@ final class SemanticParityReporter
         // so drop it the way the block side's `carried_sibling_items` is dropped.
         foreach ( $sourceMenus as $index => $_sourceMenu ) {
             unset($sourceMenus[$index]['excludes_outside_anchors']);
+        }
+        if ($menuBudgetExceeded) {
+            $findings[] = array('code' => 'semantic_parity_menu_inventory_truncated', 'severity' => 'info', 'message' => 'Navigation item comparison was skipped because the source inventory exceeded its budget.');
         }
         $findings = array_merge(
             $findings,
@@ -237,12 +241,20 @@ final class SemanticParityReporter
     /**
      * @return array{counts: array<string, int>, selectors: array<string, array<int, string>>}
      */
-    private function sourceLandmarkReport(DOMElement $body): array
+    private function withinSourceMenuBudget(DOMElement $body): bool
+    {
+        $xpath = new \DOMXPath($body->ownerDocument);
+        $landmarks = (int) $xpath->evaluate('count(.//*[self::nav or translate(@role,"NAVIGTO","navigto")="navigation"])', $body);
+        $links = $body->getElementsByTagName('a')->length;
+        return $landmarks <= 64 && $landmarks * $links <= 4096;
+    }
+
+    private function sourceLandmarkReport(DOMElement $body, bool $skipNavigationSignatures): array
     {
         $counts = array('header' => 0, 'nav' => 0, 'main' => 0, 'footer' => 0);
         $selectors = array('header' => array(), 'nav' => array(), 'main' => array(), 'footer' => array());
         $seenNavigation = array();
-        $this->collectSourceLandmarks($body, $counts, $selectors, $seenNavigation);
+        $this->collectSourceLandmarks($body, $counts, $selectors, $seenNavigation, $skipNavigationSignatures);
 
         return array('counts' => $counts, 'selectors' => $selectors);
     }
@@ -252,7 +264,7 @@ final class SemanticParityReporter
      * @param array<string, array<int, string>> $selectors
      * @param array<string, bool> $seenNavigation
      */
-    private function collectSourceLandmarks(DOMElement $element, array &$counts, array &$selectors, array &$seenNavigation): void
+    private function collectSourceLandmarks(DOMElement $element, array &$counts, array &$selectors, array &$seenNavigation, bool $skipNavigationSignatures): void
     {
         $landmark = $this->landmarkKindForElement($element);
         if ( 'nav' === $landmark && $this->isSourceChromeOnlyNavigation($element) ) {
@@ -260,7 +272,7 @@ final class SemanticParityReporter
         }
         if ( '' !== $landmark ) {
             if ( 'nav' === $landmark ) {
-                $signature = $this->sourceNavigationMenuSignature($this->sourceNavigationMenuItems($element));
+                $signature = $skipNavigationSignatures ? '' : $this->sourceNavigationMenuSignature($this->sourceNavigationMenuItems($element));
                 if ( '' !== $signature && isset($seenNavigation[$signature]) && $this->isMobileDuplicateSourceNavigation($element) ) {
                     return;
                 }
@@ -276,7 +288,7 @@ final class SemanticParityReporter
 
         foreach ( $element->childNodes as $child ) {
             if ( $child instanceof DOMElement ) {
-                $this->collectSourceLandmarks($child, $counts, $selectors, $seenNavigation);
+                $this->collectSourceLandmarks($child, $counts, $selectors, $seenNavigation, $skipNavigationSignatures);
             }
         }
     }
@@ -480,8 +492,8 @@ final class SemanticParityReporter
             $label = $this->sourceNavigationAnchorLabel($anchor);
             if ( '' !== $label ) {
                 $items[] = array(
-                    'label' => $label,
-                    'url' => SourceDom::safeNavigationUrl(SourceDom::attr($anchor, 'href')),
+                    'label' => \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\Utf8Text::prefix($label, 4096),
+                    'url' => \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\Utf8Text::prefix(SourceDom::safeNavigationUrl(SourceDom::attr($anchor, 'href')), 4096),
                 );
             }
         }

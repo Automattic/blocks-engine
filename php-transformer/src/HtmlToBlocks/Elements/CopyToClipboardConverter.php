@@ -6,14 +6,22 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CopyToClipboardBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMDocument;
 use DOMElement;
 use DOMText;
 use LogicException;
 
-/** Promotes a copy-to-clipboard control onto the companion block. */
+/**
+ * Keeps a copy-to-clipboard control's behavior. A control core/button can
+ * express (a text label) stays that core button, and its metadata names the
+ * payload the theme publishes as the copy contract; anything else (an icon, a
+ * nested payload or label structure) uses the companion block.
+ */
 final class CopyToClipboardConverter implements ElementConverter
 {
     /** @var list<string> */
@@ -26,14 +34,28 @@ final class CopyToClipboardConverter implements ElementConverter
         'kopiuj', 'kopiera', 'kopier', 'kopioi',
     );
 
+    /** Nouns that make a copy label name a link, whose payload is a URL. */
+    private const LINK_NOUNS = array(
+        'link', 'url', 'address',
+        'enlace', 'vinculo', 'hipervinculo',
+        'lien', 'adresse',
+        'collegamento',
+        'odnosnik', 'lank', 'lenke', 'linkki',
+    );
+
+    /** Controls and control captions, whose text is never a copy payload. */
+    private const CONTROL_TAGS = array( 'button' => true, 'select' => true, 'label' => true );
+
     /** A clipboard write in source script. */
     private const CLIPBOARD_WRITE = '/\\bclipboard\\s*(?:\\?\\.|\\.)\\s*write(?:Text)?\\s*\\(|\\bexecCommand\\s*\\(\\s*[\'"]copy[\'"]/';
 
     /** How far, in bytes, an attribute read may sit from a clipboard write and still feed it. */
     private const SCRIPT_BINDING_WINDOW = 240;
 
-    public function __construct(private readonly HtmlTransformerSession $session)
-    {
+    public function __construct(
+        private readonly HtmlTransformerSession $session,
+        private readonly ?PatternTreeConverter $tree = null
+    ) {
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */
@@ -71,7 +93,58 @@ final class CopyToClipboardConverter implements ElementConverter
             return ConversionOutcome::unhandled();
         }
 
-        return ConversionOutcome::handled($this->block($element, $copyText));
+        return ConversionOutcome::handled($this->coreButton($element, $copyText, $fallbacks) ?? $this->block($element, $copyText));
+    }
+
+    /**
+     * The control as the core/button the native button path lowers it to,
+     * carrying the copy payload in metadata, or null when core/button cannot
+     * hold its content.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return array<string, mixed>|null
+     */
+    private function coreButton(DOMElement $element, string $copyText, array &$fallbacks): ?array
+    {
+        // core/button's label is phrasing RichText: artwork would become alt
+        // text and a nested form-control payload would leave the control.
+        if ( null === $this->tree || '' === $this->visibleLabel($element) || $this->hasNonPhrasingContent($element) ) {
+            return null;
+        }
+        $candidateFallbacks = $fallbacks;
+        $block = $this->tree->patterns($element, $candidateFallbacks, array( ButtonPattern::class ));
+        if ( 'core/buttons' === ($block['blockName'] ?? null) && 1 === count($block['innerBlocks'] ?? array()) ) {
+            $button = &$block['innerBlocks'][0];
+        } elseif ( 'core/button' === ($block['blockName'] ?? null) ) {
+            $button = &$block;
+        } else {
+            return null;
+        }
+        if ( 'core/button' !== ($button['blockName'] ?? null) || array() !== ($button['innerBlocks'] ?? array()) ) {
+            return null;
+        }
+        // core/button has no accessible-name attribute; the authored name
+        // rides with the payload so the theme can publish it on the control.
+        $button['attrs']['metadata'][RenderMetadataVocabulary::COPY_TO_CLIPBOARD] = array_filter(array(
+            'text' => $copyText,
+            'announcement' => 'Copied',
+            'label' => trim(SourceDom::attr($element, 'aria-label')),
+        ), static fn (string $value, string $key): bool => 'text' === $key || '' !== $value, ARRAY_FILTER_USE_BOTH);
+        unset($button);
+        $fallbacks = $candidateFallbacks;
+
+        return $block;
+    }
+
+    private function hasNonPhrasingContent(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( ! in_array(strtolower($descendant->tagName), array( 'span', 'strong', 'b', 'em', 'i', 'u', 'small', 'mark', 'sub', 'sup', 'abbr', 'code', 'br' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, mixed> */
@@ -212,16 +285,9 @@ final class CopyToClipboardConverter implements ElementConverter
             }
         }
 
-        foreach ( $element->getElementsByTagName('*') as $payload ) {
-            $tag = strtolower($payload->tagName);
-            if ( ! in_array($tag, array( 'textarea', 'input' ), true) ) {
-                continue;
-            }
-            // A form-control payload is copied verbatim: code keeps its line breaks and indentation.
-            $text = 'input' === $tag ? SourceDom::attr($payload, 'value') : ($payload->textContent ?? '');
-            if ( '' !== trim($text) ) {
-                return $text;
-            }
+        $payload = $this->formControlPayload($element);
+        if ( '' !== $payload ) {
+            return $payload;
         }
 
         $handlerText = $this->handlerCopyText($element);
@@ -230,6 +296,13 @@ final class CopyToClipboardConverter implements ElementConverter
         }
 
         return $this->ancestorCopyText($element);
+    }
+
+    private function namesLink(string $name): bool
+    {
+        $words = preg_split('/[^a-z0-9]+/', $this->normalizeName($name), -1, PREG_SPLIT_NO_EMPTY);
+
+        return is_array($words) && array() !== array_intersect($words, self::LINK_NOUNS);
     }
 
     /** @return array{text: string, target: string} */
@@ -278,6 +351,7 @@ final class CopyToClipboardConverter implements ElementConverter
     private function ancestorCopyText(DOMElement $element): string
     {
         $label = $this->visibleLabel($element);
+        $namesLink = $this->namesLink($this->accessibleName($element));
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             $tag = strtolower($parent->tagName);
             if ( in_array($tag, array( 'body', 'html' ), true) ) {
@@ -286,15 +360,58 @@ final class CopyToClipboardConverter implements ElementConverter
             if ( $this->containsOtherCopyControl($parent, $element) ) {
                 break;
             }
-            $text = $this->visibleTextExcluding($parent, $element);
+            $payload = $this->formControlPayload($parent);
+            if ( '' !== $payload ) {
+                return $payload;
+            }
+            // Controls and their captions are not content. A scope whose only
+            // text is links is an action row; its link labels are not copied.
+            if ( '' === $this->visibleTextExcluding($parent, $element, self::CONTROL_TAGS + array( 'a' => true )) ) {
+                continue;
+            }
+            $text = $this->visibleTextExcluding($parent, $element, self::CONTROL_TAGS);
             if ( '' === $text || $text === $label || $this->isCopyIntentName($text) ) {
                 continue;
             }
 
-            return $text;
+            // "Copy link" copies a URL. Prose around the control, such as a
+            // share drawer's heading and network labels, is not that link.
+            return ! $namesLink || 1 === preg_match('~^https?://\S+$~i', $text) ? $text : '';
         }
 
         return '';
+    }
+
+    /**
+     * The first rendered textarea or input value under the root, copied
+     * verbatim so code keeps its line breaks and indentation. A `hidden`
+     * subtree is not rendered, so it supplies no payload.
+     */
+    private function formControlPayload(DOMElement $root): string
+    {
+        foreach ( $root->getElementsByTagName('*') as $payload ) {
+            $tag = strtolower($payload->tagName);
+            if ( ! in_array($tag, array( 'textarea', 'input' ), true) || $this->isInHiddenSubtree($payload, $root) ) {
+                continue;
+            }
+            $text = 'input' === $tag ? SourceDom::attr($payload, 'value') : ($payload->textContent ?? '');
+            if ( '' !== trim($text) ) {
+                return $text;
+            }
+        }
+
+        return '';
+    }
+
+    private function isInHiddenSubtree(DOMElement $node, DOMElement $root): bool
+    {
+        for ( $current = $node; $current instanceof DOMElement && ! $current->isSameNode($root); $current = $current->parentNode ) {
+            if ( $current->hasAttribute('hidden') ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function containsOtherCopyControl(DOMElement $root, DOMElement $current): bool
@@ -311,14 +428,18 @@ final class CopyToClipboardConverter implements ElementConverter
         return false;
     }
 
-    private function visibleTextExcluding(DOMElement $root, ?DOMElement $excluded = null): string
+    /** @param array<string, true> $skippedTags Tags whose text is not counted, beyond form-control payloads. */
+    private function visibleTextExcluding(DOMElement $root, ?DOMElement $excluded = null, array $skippedTags = array()): string
     {
         $text = '';
-        $walk = function (mixed $node) use (&$walk, &$text, $excluded): void {
+        $walk = function (mixed $node) use (&$walk, &$text, $excluded, $skippedTags): void {
             if ( $node instanceof DOMElement
                 && ( ( null !== $excluded && $node->isSameNode($excluded) )
+                    || $node->hasAttribute('hidden')
                     || 'true' === strtolower(SourceDom::attr($node, 'aria-hidden'))
-                    || in_array(strtolower($node->tagName), array( 'textarea', 'input' ), true) ) ) {
+                    || in_array(strtolower($node->tagName), array( 'textarea', 'input' ), true)
+                    || isset($skippedTags[ strtolower($node->tagName) ])
+                    || ( array() !== $skippedTags && 'button' === strtolower(SourceDom::attr($node, 'role')) ) ) ) {
                 return;
             }
             if ( $node instanceof DOMText ) {

@@ -37,9 +37,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
  *   (#3043, #6754). Block attributes never carry a derivation: WordPress's
  *   safecss strips relative colours and color-mix() from inline styles, so
  *   a block's near-shade text, or a near-shade background in its inline
- *   style, names a derived token whose value is the derivation
- *   (withBlockNearShades()). Other block-level near shades keep their exact
- *   literal; class rules in the stylesheet carry their derivation.
+ *   style (which would mask a class rule's derivation), names a derived
+ *   token whose value is the derivation (withBlockNearShades()). Borders
+ *   and backgrounds only a class paints stay with their class rules in the
+ *   stylesheet, which carry their derivation.
  *
  *   Grouping selects distinct palette entries: opaque colours within
  *   CIE76 ΔE*ab 2.3 (one just-noticeable difference) form a family, and
@@ -174,6 +175,7 @@ final class DesignSystem
      * @param list<string> $literalColors Painted opaque colours without a token (retained for report compatibility).
      * @param array<string,string> $buttonVariation Dominant look scoped to matching button blocks when an element would reach unowned values.
      * @param array<string,string> $nearShades Opaque hex of each near shade the palette omits => hex of its family's representative token (nearShadeColor()).
+     * @param list<array{slug:string,name:string,gradient:string}> $gradients Gradient presets for gradients several blocks repeat (withBlockGradients()).
      */
     /** @var list<array{slug:string,name:string,color:string,role:string,weight:int}> */
     public readonly array $colors;
@@ -195,6 +197,7 @@ final class DesignSystem
         public readonly array $literalColors = array(),
         public readonly array $buttonVariation = array(),
         public readonly array $nearShades = array(),
+        public readonly array $gradients = array(),
     ) {
         // Every preset in a category gets a display name a person can tell
         // apart from its siblings; slugs never change here.
@@ -287,8 +290,9 @@ final class DesignSystem
 
     /**
      * @param array<string,array<string,mixed>> $usageBySource Usage keyed by document source path.
+     * @param array<string,list<array{key:string,value:string,loaders:list<string>}>> $rootOwnership Each document's own body declarations (RootStyleOwnership::collect()).
      */
-    public static function fromUsage(array $usageBySource): ?self
+    public static function fromUsage(array $usageBySource, array $rootOwnership = array()): ?self
     {
         $usageBySource = array_filter($usageBySource, static fn(mixed $usage): bool => is_array($usage) && self::USAGE_SCHEMA === ($usage['schema'] ?? null));
         if (array() === $usageBySource) return null;
@@ -368,17 +372,21 @@ final class DesignSystem
         arsort($rootPx);
         $rootFontPx = array() === $rootPx ? 16.0 : (float) rtrim((string) array_key_first($rootPx), 'px');
 
-        $root = self::unanimousRoot($usageBySource);
+        $root = self::dominantRoot($usageBySource, $rootOwnership);
         if (isset($root['font_family']) && self::buttonsInheritRootFamily($usageBySource, $root['font_family'])) $root['button_family_inherited'] = true;
         // An explicit pixel size replaces the UA medium keyword, which also
         // changes bare monospace sizing. Require root author evidence on every
         // document before applying the rendered size site-wide.
         foreach ($usageBySource as $usage) {
             if (true !== ($usage['root']['font_size_authored'] ?? false)) {
-                unset($root['font_size']);
+                unset($root['font_size'], $root['raised']['font_size']);
                 break;
             }
         }
+        // The theme.json projection states the shared bare link colour from
+        // the author rules; the root only says whose own colour is raised.
+        unset($root['link_color']);
+        if (array() === ($root['raised'] ?? null)) unset($root['raised']);
         $nearShades = array();
         $colors = self::palette($prominence, $textByColor, $backgroundByColor, $ctaByColor, $textOnBackground, $root, $sourceRoles, $nearShades);
         foreach ($colors as &$color) $color['name'] = self::sourceName($sourceRoles, $color['color'], 'color') ?? $color['name'];
@@ -552,19 +560,29 @@ final class DesignSystem
         $owned = array('color' => true, 'background' => true, 'font_family' => true, 'font_size' => true, 'font_weight' => true);
         $carriers = self::buttonLinkCarriers($stylesheets);
         foreach ($markups as $markup) {
-            if (!preg_match_all('/<!-- (\/)?wp:(buttons?)(?: (\{.*?\}))? \/?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
-            // Class tokens of each open core/buttons, innermost last.
-            $groups = array();
+            if (!preg_match_all('/<!-- (\/)?wp:(buttons?|group)(?: (\{.*?\}))? (\/)?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
+            // Class tokens of each open core/buttons, innermost last, and
+            // whether each open core/group is a native control's label box.
+            $groups = $boxes = array();
             foreach ($blocks as $block) {
                 $json = $block[3] ?? '';
                 $attributes = '' === $json ? array() : json_decode($json, true);
                 if (!is_array($attributes)) $attributes = array();
+                if ('group' === $block[2]) {
+                    if ('/' === $block[1]) array_pop($boxes);
+                    elseif ('/' !== ($block[4] ?? '')) $boxes[] = true === ($attributes['metadata']['blocksEngineControlLabel'] ?? null);
+                    continue;
+                }
                 if ('buttons' === $block[2]) {
                     if ('/' === $block[1]) array_pop($groups);
                     else $groups[] = self::classTokens($attributes);
                     continue;
                 }
                 if ('/' === $block[1]) continue;
+                // A label box publishes as the source's own control, without
+                // the core/button inside it (RuntimeAttributesRuntime), so the
+                // element never reaches that control and its label cannot veto.
+                if (true === end($boxes)) continue;
                 $carrier = self::buttonLinkCarrierProperties($carriers, self::classTokens($attributes), array() === $groups ? array() : $groups[count($groups) - 1]);
                 $declares = static function (array ...$alternatives) use ($carrier): bool {
                     foreach ($alternatives as $properties) if (array() === array_diff($properties, $carrier)) return true;
@@ -583,10 +601,16 @@ final class DesignSystem
                 $carried['font_family'] = $carried['font_family'] || $declares(array('font-family'), array('font'));
                 $carried['font_size'] = $carried['font_size'] || $declares(array('font-size'), array('font'));
                 $carried['font_weight'] = $carried['font_weight'] || $declares(array('font-weight'), array('font'));
+                // A button that states no typeface renders the root typeface
+                // around it, so a root-matching family is safe in a dominant
+                // look. Where every button sits in root-family text the element
+                // yields that family to inheritance (ThemeJsonProjection), so it
+                // is safe whatever else the look shares.
+                $rootFamily = self::familyKey((string) ($this->root['font_family'] ?? '')) === self::familyKey($this->elements['button']['font_family'] ?? '');
+                $carried['font_family'] = $carried['font_family'] || ($rootFamily && ($dominant || true === ($this->root['button_family_inherited'] ?? false)));
                 if ($dominant) {
                     // Missing ownership vetoes only this field, not the rest of
                     // the dominant look. Matching inherited defaults are safe.
-                    $carried['font_family'] = $carried['font_family'] || self::familyKey((string) ($this->root['font_family'] ?? '')) === self::familyKey($this->elements['button']['font_family'] ?? '');
                     $carried['font_weight'] = $carried['font_weight'] || '400' === ($this->elements['button']['font_weight'] ?? null);
                     $carried['background'] = $carried['background'] || str_contains((string) ($attributes['className'] ?? ''), 'is-style-outline');
                     $carried['radius'] = isset($style['border']['radius']) || $declares(array('border-radius'), array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'));
@@ -605,7 +629,7 @@ final class DesignSystem
         }
         $elements = $this->elements;
         if (array() === $button) unset($elements['button']); else $elements['button'] = $button;
-        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
+        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     /** @return list<string> */
@@ -631,7 +655,12 @@ final class DesignSystem
                 }
                 if (array() === $properties) continue;
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
-                    if (!preg_match('/^((?:\.[A-Za-z_][\w-]*)+)\s*>\s*(\.wp-block-button\s*>\s*)?a\.wp-block-button__link$/', trim($selector), $match)) continue;
+                    // The link is an `<a>`, or the `<button>` a core/button saves
+                    // for a source button. Attribute and class guards only
+                    // yield to the block's own value, as a native button's
+                    // user-agent chrome revert does (`:not([style*="radius"])`);
+                    // state guards leave the element look in place.
+                    if (!preg_match('/^((?:\.[A-Za-z_][\w-]*)+)\s*>\s*(\.wp-block-button\s*>\s*)?a?\.wp-block-button__link(?::not\([.\[][^():]*\))*$/', trim($selector), $match)) continue;
                     $carriers[] = array('classes' => array_values(array_unique(explode('.', substr($match[1], 1)))), 'group' => '' !== ($match[2] ?? ''), 'properties' => array_keys($properties));
                 }
             }
@@ -665,7 +694,8 @@ final class DesignSystem
             foreach ($matches[1] as $json) {
                 $attributes = json_decode($json, true);
                 $typography = is_array($attributes) && is_array($attributes['style']['typography'] ?? null) ? $attributes['style']['typography'] : array();
-                $size = is_string($typography['fontSize'] ?? null) ? trim($typography['fontSize']) : '';
+                // An `!important` size names the same size as one without it.
+                $size = is_string($typography['fontSize'] ?? null) ? PresetValues::withoutImportant($typography['fontSize']) : '';
                 // Only absolute lengths: a relative size renders differently
                 // under each parent, so it has no single exact token.
                 if (1 === preg_match('/^\d*\.?\d+(?:px|rem)$/i', $size) && null === $this->fontSizeSlug($size)) {
@@ -722,7 +752,7 @@ final class DesignSystem
             $used[$slug] = true;
             $fontFamilies[] = array('slug' => $slug, 'name' => $name, 'fontFamily' => $stack, 'key' => (string) $key, 'role' => 'family', 'weight' => 0);
         }
-        return new self($this->colors, $fontSizes, $fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
+        return new self($this->colors, $fontSizes, $fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     /**
@@ -791,7 +821,47 @@ final class DesignSystem
             $colors[] = array('slug' => $slug, 'name' => self::colorName($hex), 'color' => $hex, 'role' => self::BLOCK_COLOR_ROLE, 'weight' => 0);
         }
         ksort($nearShades, SORT_STRING);
-        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $nearShades);
+        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $nearShades, $this->gradients);
+    }
+
+    /**
+     * The system with a gradient preset for each literal gradient that
+     * several blocks carry (`style.color.gradient`). A gradient an author
+     * class paints on many elements reaches each block as the same literal;
+     * as a preset the theme declares it once, blocks reference it
+     * (`var:preset|gradient|<slug>`), and a Global Styles edit restyles
+     * them all. A gradient one block carries is that block's own value and
+     * stays literal; one that reads a custom property is not one value.
+     *
+     * @param list<string> $markups
+     */
+    public function withBlockGradients(array $markups): self
+    {
+        $counts = array();
+        foreach ($markups as $markup) {
+            if (!preg_match_all('/<!-- wp:[a-z0-9\/-]+ (\{.*?\}) \/?-->/s', $markup, $matches)) continue;
+            foreach ($matches[1] as $json) {
+                $value = json_decode($json, true)['style']['color']['gradient'] ?? null;
+                if (!is_string($value) || '' === trim($value) || str_contains($value, 'var') || null !== $this->gradientSlug($value)) continue;
+                $counts[$value] = ($counts[$value] ?? 0) + 1;
+            }
+        }
+        $counts = array_filter($counts, static fn(int $count): bool => $count > 1);
+        if (array() === $counts) return $this;
+        uksort($counts, static fn(string $a, string $b): int => ($counts[$b] <=> $counts[$a]) ?: strcmp($a, $b));
+        $gradients = $this->gradients;
+        foreach (array_keys($counts) as $value) {
+            $number = count($gradients) + 1;
+            $gradients[] = array('slug' => 'gradient-' . $number, 'name' => 'Gradient ' . $number, 'gradient' => $value);
+        }
+        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $gradients);
+    }
+
+    /** Slug of the gradient preset (withBlockGradients()) whose value is exactly this literal, or null. */
+    public function gradientSlug(string $value): ?string
+    {
+        foreach ($this->gradients as $gradient) if ($gradient['gradient'] === $value) return $gradient['slug'];
+        return null;
     }
 
     /**
@@ -805,15 +875,14 @@ final class DesignSystem
      * gains no independent colour. Without it the block's text stays painted
      * by imported CSS that neither the block's colour support nor Global
      * Styles reaches, and an inline background (an off-white panel beside a
-     * white base) stays a literal no stylesheet derivation reaches. A
-     * background shade a stylesheet rule paints, and border shades, keep
-     * their stylesheet derivation. Bound through blockNearShadeSlug().
+     * white base, or a class-painted card whose block repeats its colour)
+     * stays a literal that masks any stylesheet derivation. Border shades
+     * keep their stylesheet derivation. Bound through blockNearShadeSlug().
      *
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
-     * @param list<string> $stylesheets
      */
-    public function withBlockNearShades(array $markups, array $usageBySource, array $stylesheets = array()): self
+    public function withBlockNearShades(array $markups, array $usageBySource): self
     {
         $values = array();
         foreach ($usageBySource as $usage) {
@@ -823,20 +892,16 @@ final class DesignSystem
                 }
             }
         }
-        $ruleBackgrounds = null;
         foreach ($markups as $markup) {
             if (!preg_match_all('/<!-- wp:[a-z0-9\/-]+ (\{.*?\}) \/?-->/s', $markup, $matches)) continue;
             foreach ($matches[1] as $json) {
                 $attributes = json_decode($json, true);
-                $text = is_array($attributes) ? ($attributes['style']['color']['text'] ?? null) : null;
-                if (is_string($text)) $values[] = $text;
-                // A stylesheet rule that paints the shade carries its own
-                // derivation; only a background no rule paints (an inline
-                // style) needs a token.
-                $background = is_array($attributes) ? ($attributes['style']['color']['background'] ?? null) : null;
-                if (!is_string($background) || null === $this->nearShadeHex($background)) continue;
-                $ruleBackgrounds ??= self::stylesheetBackgrounds($stylesheets);
-                if (!isset($ruleBackgrounds[(string) CssColor::hex($background)])) $values[] = $background;
+                // A block colour attribute renders as an inline declaration,
+                // which masks any class rule's derivation of the same shade.
+                foreach (array('text', 'background') as $key) {
+                    $value = is_array($attributes) ? ($attributes['style']['color'][$key] ?? null) : null;
+                    if (is_string($value)) $values[] = $value;
+                }
             }
         }
         $colors = $this->colors;
@@ -852,31 +917,7 @@ final class DesignSystem
         if (array() === $added) return $this;
         ksort($added, SORT_STRING);
         array_push($colors, ...array_values($added));
-        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
-    }
-
-    /**
-     * Opaque hex colours a stylesheet rule paints as `background` or
-     * `background-color`.
-     *
-     * @param list<string> $stylesheets
-     * @return array<string,true>
-     */
-    private static function stylesheetBackgrounds(array $stylesheets): array
-    {
-        $colors = array();
-        foreach ($stylesheets as $css) {
-            foreach ((new CssRuleTree($css))->rules() as $rule) {
-                if ($rule['boundary'] === $rule['end']) continue;
-                foreach (CssRuleAnalyzer::declarations(substr($css, $rule['boundary'] + 1, $rule['end'] - $rule['boundary'] - 1), array('background', 'background-color')) as $declaration) {
-                    foreach (CssValueSplitter::splitTopLevelWhitespace($declaration['value']) as $value) {
-                        $hex = CssColor::opaque($value) ? CssColor::hex($value) : null;
-                        if (null !== $hex) $colors[$hex] = true;
-                    }
-                }
-            }
-        }
-        return $colors;
+        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     /**
@@ -947,7 +988,7 @@ final class DesignSystem
             if (array() === $values) unset($elements[$element]); else $elements[$element] = $values;
         }
         if ($elements === $this->elements) return $this;
-        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
+        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     public function buttonVariationSlug(): ?string
@@ -1008,7 +1049,7 @@ final class DesignSystem
     /** @return array<string,mixed> */
     public function report(): array
     {
-        return array(
+        $report = array(
             'schema' => self::SCHEMA,
             'document_count' => $this->documentCount,
             'tolerances' => array('color_delta_e76' => self::COLOR_TOLERANCE, 'color_consolidation_delta_e76' => self::COLOR_CONSOLIDATION_DISTANCE, 'font_size_px' => self::FONT_SIZE_TOLERANCE_PX, 'spacing_px' => self::SPACING_TOLERANCE_PX),
@@ -1020,6 +1061,10 @@ final class DesignSystem
             'spacing' => array_map(static fn(array $step): array => array('slug' => $step['slug'], 'size' => $step['size'], 'weight' => $step['weight']), $this->spacing),
             'layout' => array_map(static fn(array $width): string => $width['value'], $this->layout),
         );
+        // Present only when a gradient preset exists, so reports of sites
+        // without one keep their shape.
+        if (array() !== $this->gradients) $report['gradients'] = array_map(static fn(array $gradient): array => array('slug' => $gradient['slug'], 'gradient' => $gradient['gradient']), $this->gradients);
+        return $report;
     }
 
     /**
@@ -1967,37 +2012,71 @@ final class DesignSystem
     }
 
     /**
-     * Root values (canvas background and body text typography) that every
-     * document renders identically and no document varies conditionally.
+     * Root values (canvas background and body text typography) for Global
+     * Styles: the value more than half the documents render, when no
+     * document varies it conditionally. Every other document must author
+     * its own value on `body`, in stylesheets only such documents load, and
+     * render exactly that value (RootStyleOwnership). Those declarations are
+     * raised above the Global Styles body rule, so the documents keep
+     * rendering their own design; `raised` lists them per value. A document
+     * rendering the user-agent or an inherited value would be repainted, so
+     * it keeps the value out of Global Styles. The background also needs an
+     * authored canvas on every document rendering the default. The bare
+     * link colour (`link_color`) follows the same rule for `elements.link`.
      *
      * @param array<string,array<string,mixed>> $usageBySource
-     * @return array<string,string>
+     * @param array<string,list<array{key:string,value:string,loaders:list<string>}>> $rootOwnership
+     * @return array<string,mixed>
      */
-    private static function unanimousRoot(array $usageBySource): array
+    private static function dominantRoot(array $usageBySource, array $rootOwnership): array
     {
-        $values = array('background' => array(), 'color' => array(), 'font_family' => array(), 'font_size' => array(), 'line_height' => array());
-        $authoredBackground = true;
+        $families = array('background' => 'background', 'color' => 'color', 'font_family' => 'font-family', 'font_size' => 'font-size', 'line_height' => 'line-height', 'link_color' => 'link-color');
+        $documents = array();
         $conditional = array();
-        foreach ($usageBySource as $usage) {
+        $linkColors = RootStyleOwnership::linkColors($rootOwnership);
+        foreach ($usageBySource as $source => $usage) {
             $root = ArrayField::array($usage, 'root');
             // The body's cascaded size is not the html rem base or a text
             // run's class-owned size. Only shared root values can be defaults.
             $root['font_size'] = ($root['font_size_px'] ?? 0) > 0 ? CssLength::format((float) $root['font_size_px']) : '';
-            foreach ($values as $key => $_) $values[$key][(string) ($root[$key] ?? '')] = true;
-            $authoredBackground = $authoredBackground && true === ($root['background_authored'] ?? false);
+            // The colour a bare `a` rule gives every unclassed link; the
+            // theme.json projection states the shared one as `elements.link`.
+            $root['link_color'] = $linkColors[(string) $source] ?? '';
+            $documents[(string) $source] = $root;
             foreach ($root['conditional'] ?? array() as $family) $conditional[(string) $family] = true;
         }
-        $root = array();
-        if ($authoredBackground && 1 === count($values['background']) && !isset($conditional['background'])) $root['background'] = (string) array_key_first($values['background']);
-        $color = (string) array_key_first($values['color']);
-        if (1 === count($values['color']) && '' !== $color && '#000000' !== $color && !isset($conditional['color'])) $root['color'] = $color;
-        $family = (string) array_key_first($values['font_family']);
-        if (1 === count($values['font_family']) && '' !== $family && !isset($conditional['font-family'])) $root['font_family'] = $family;
-        foreach (array('font_size' => 'font-size', 'line_height' => 'line-height') as $field => $property) {
-            $value = (string) array_key_first($values[$field]);
-            if (1 === count($values[$field]) && '' !== $value && !isset($conditional[$property])) $root[$field] = $value;
+        $result = array('raised' => array());
+        foreach ($families as $key => $family) {
+            if (isset($conditional[$family])) continue;
+            $counts = array();
+            foreach ($documents as $root) {
+                $value = (string) ($root[$key] ?? '');
+                $counts[$value] = ($counts[$value] ?? 0) + 1;
+            }
+            arsort($counts);
+            $value = (string) array_key_first($counts);
+            if ('' === $value || 2 * $counts[$value] <= count($documents) || ('color' === $key && '#000000' === $value)) continue;
+            $dissenting = array();
+            foreach ($documents as $source => $root) {
+                if ($value !== (string) ($root[$key] ?? '')) $dissenting[$source] = true;
+                elseif ('background' === $key && true !== ($root['background_authored'] ?? false)) continue 2;
+            }
+            foreach (array_keys($dissenting) as $source) {
+                $rendered = (string) ($documents[$source][$key] ?? '');
+                if ('font_family' === $key) $rendered = RootStyleOwnership::family($rendered);
+                elseif ('line_height' === $key) $rendered = strtolower(trim($rendered));
+                $owned = false;
+                foreach ($rootOwnership[$source] ?? array() as $declaration) {
+                    if ($key !== $declaration['key'] || array() !== array_diff($declaration['loaders'], array_keys($dissenting))) continue;
+                    if ('' === $rendered || $rendered !== $declaration['value']) continue 3;
+                    $owned = true;
+                }
+                if (!$owned) continue 2;
+            }
+            $result[$key] = $value;
+            if (array() !== $dissenting) $result['raised'][$key] = array_map('strval', array_keys($dissenting));
         }
-        return $root;
+        return $result;
     }
 
     /**

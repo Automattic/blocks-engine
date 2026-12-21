@@ -43,9 +43,11 @@ $entities = static function (array $plan, array $declaration): array {
 
 // 1. A product collection over one inline payload: each product fits a
 // record, but the grid's products together exceed one declaration. Products
-// take the same record-manifest fallback forms already had.
+// take the same record-manifest fallback forms already had. Each product's
+// image is carried about five times in the inline payload, so 4 x limit/18
+// bytes crosses the payload limit (4 x limit/21 still fits inline).
 $grid = '';
-for ($item = 0; $item < 4; ++$item) $grid .= $card('Item ' . $item, (10 + $item) . '.00', 'data:image/png;base64,' . str_repeat(chr(65 + $item), 350000));
+for ($item = 0; $item < 4; ++$item) $grid .= $card('Item ' . $item, (10 + $item) . '.00', 'data:image/png;base64,' . str_repeat(chr(65 + $item), intdiv(RuntimeDeclarations::MAX_PAYLOAD_BYTES, 18)));
 $files = array('index.html' => '<a href="/cart/">Cart</a><main><h1>Shop</h1><div class="grid">' . $grid . '</div></main>');
 $catalog = $compile($files);
 $catalogPlan = $catalog['source_reports']['wordpress_site_plan'] ?? null;
@@ -279,24 +281,26 @@ $resolvedPage = $resolvedListing['pages'][0]['resolved_block_markup'];
 $assert(is_string($resolvedBinding['search_block_markup'] ?? null) && !str_contains($resolvedBinding['search_block_markup'], WordPressSitePlan::TOKEN_PREFIX) && BindingAnchors::positionMatches($resolvedBinding['position'] ?? null, new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($resolvedPage), $resolvedBinding['search_block_markup']), 'Resolution anchors the factored binding on the resolved page: ' . json_encode($resolvedBinding['position'] ?? null));
 
 // A canonical inline collection fits, even when destination URLs push its resolved projection over the limit.
-// Include the strut-figure marker in the byte budget: 43 cards leave the
-// canonical payload below the limit while resolved destination URLs exceed it.
+// Include the strut-figure marker in the byte budget: 16 cards with long
+// names (each card's name is repeated across the grid's bindings) leave the
+// canonical payload near but below the limit (~4.9 MB) while resolved
+// destination URLs under a 400-character theme path exceed it (~5.8 MB).
 $grid = ''; $files = array();
-for ($item = 0; $item < 43; ++$item) {
+for ($item = 0; $item < 16; ++$item) {
     $images = '';
     for ($image = 0; $image < 6; ++$image) {
         $path = 'img/p' . $item . '-' . $image . '.png';
         $files[$path] = array('path' => $path, 'content_base64' => $png, 'mime_type' => 'image/png');
         if ($image > 0) $images .= '<img src="' . $path . '">';
     }
-    $grid .= str_replace('<h3>', $images . '<h3>', $card('Product ' . $item, '10.00', 'img/p' . $item . '-0.png'));
+    $grid .= str_replace('<h3>', $images . '<h3>', $card('Product ' . str_repeat('x', 6600) . $item, '10.00', 'img/p' . $item . '-0.png'));
 }
 $files['index.html'] = '<a href="/cart/">Cart</a><div class="grid">' . $grid . '</div>';
 $plan = $compile($files)['source_reports']['wordpress_site_plan'];
 $assert('generic/products/v1' === ($declaration($plan, 'products')['payload']['schema'] ?? null), 'The near-limit products are declared inline.');
 $canonicalBytes = strlen(RuntimeDeclarations::canonicalJson($plan['runtime_declarations']));
 $assert($canonicalBytes < RuntimeDeclarations::MAX_TOTAL_DECLARATION_BYTES, 'Canonical declarations fit the byte limit.');
-$resolved = (new WordPressSitePlanResolver())->resolve($plan, array('theme_uri' => 'https://example.wordpress.com/wp-content/themes/' . str_repeat('a', 60)));
+$resolved = (new WordPressSitePlanResolver())->resolve($plan, array('theme_uri' => 'https://example.wordpress.com/wp-content/themes/' . str_repeat('a', 400)));
 $resolvedBytes = strlen(RuntimeDeclarations::canonicalJson($resolved['runtime_declarations']));
 $assert($resolvedBytes > $canonicalBytes && $resolvedBytes > RuntimeDeclarations::MAX_TOTAL_DECLARATION_BYTES, 'Resolution can grow declarations beyond the canonical byte limit.');
 

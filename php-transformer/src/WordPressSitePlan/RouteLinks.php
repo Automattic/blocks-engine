@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 
 /**
@@ -55,8 +56,9 @@ final class RouteLinks
         $ids = array();
         if (preg_match_all('/\bid\s*=\s*\\\\?["\']([^"\'\\\\]+)|"anchor"\s*:\s*"([^"\\\\]+)"/i', $content, $matches)) $ids = array_flip(array_filter(array_merge($matches[1], $matches[2])));
         $qualify = static fn(array $match): string => isset($ids[$match[2]]) ? $match[0] : $match[1] . $route . '#' . $match[2] . $match[3];
-        // HTML attributes, escaped attributes inside JSON block comments, and JSON url attributes.
-        return preg_replace_callback('/(\b(?:href|data-[a-z0-9_-]*url)\s*=\s*\\\\?["\']|"url"\s*:\s*")#([A-Za-z][\w:.-]*)(\\\\?["\'])/i', $qualify, $content) ?? $content;
+        // HTML attributes, escaped attributes inside JSON block comments, and JSON url
+        // and href attributes, which a block saves back as its link.
+        return preg_replace_callback('/(\b(?:href|data-[a-z0-9_-]*url)\s*=\s*\\\\?["\']|"(?:url|href)"\s*:\s*")#([A-Za-z][\w:.-]*)(\\\\?["\'])/i', $qualify, $content) ?? $content;
     }
 
     /** @internal Exposed for ShellCandidateDiscovery, which canonicalizes shell-candidate links through the same route table as page content. */
@@ -78,9 +80,6 @@ final class RouteLinks
             }
             $offset = $match[0][1] + strlen($match[0][0]);
         }
-        // Authored controls keep source attributes as name/value pairs, and
-        // save() renders the link from that pair, so it resolves with the markup.
-        $content = preg_replace_callback('/("name"\s*:\s*"(?:href|action)"\s*,\s*"value"\s*:\s*")([^"]+)(")/i', $replace, $content) ?? $content;
         // Route tokens and relative links retain their existing mapping. Only
         // absolute item destinations need URL serialization before shell/menu
         // identity is computed; emission uses these same attributes.
@@ -200,19 +199,6 @@ final class RouteLinks
             $changed = false;
             $walk = function (array $value) use (&$walk, &$changed, $linkKeys, $origin): array {
                 foreach ($value as $key => $item) {
-                    // A `sourceAttributes` name/value pair saves as that
-                    // attribute. Elsewhere `name`/`value` are a control's own
-                    // fields: a hidden input named "action" keeps its value.
-                    if ('sourceAttributes' === $key && is_array($item)) {
-                        foreach ($item as $index => $pair) {
-                            if (!is_array($pair) || !is_string($pair['name'] ?? null) || !is_string($pair['value'] ?? null) || !in_array(strtolower($pair['name']), array('href', 'action'), true)) continue;
-                            $resolved = $this->unresolvedNavigationReference($pair['value'], $origin);
-                            if (null === $resolved) continue;
-                            $value[$key][$index]['value'] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                            $changed = true;
-                        }
-                        continue;
-                    }
                     if (is_array($item)) { $value[$key] = $walk($item); continue; }
                     if (!is_string($key) || !is_string($item) || !in_array(strtolower($key), $linkKeys, true)) continue;
                     $resolved = $this->unresolvedNavigationReference($item, $origin);
@@ -262,7 +248,7 @@ final class RouteLinks
     public function withoutShellSelfReferences(string $markup, array $page, array $routes): string
     {
         $source = (string) ($page['source_path'] ?? '');
-        $name = basename($source);
+        $name = ArtifactPath::filename($source);
         $url = $this->sourceDocumentReference(str_starts_with(strtolower($name), 'index.') ? '' : $name, $source, $routes);
         if (null === $url || '' === $url) return $markup;
         if (str_starts_with(strtolower($name), 'index.') && !str_ends_with($url, '/')) $url .= '/';
@@ -287,8 +273,8 @@ final class RouteLinks
         if ('' !== $entryRoot && !str_starts_with($origin, $entryRoot . '/')) return null;
         $basePath = (string) ($source['path'] ?? '/');
         // The source URL names the entrypoint; an index entry is served as its directory.
-        if (!str_ends_with($basePath, '/')) $basePath = str_starts_with(strtolower(basename($entry)), 'index.') && strtolower(basename($basePath)) !== strtolower(basename($entry)) ? $basePath . '/' : dirname($basePath) . '/';
-        $documentDirectory = dirname('' === $entryRoot ? $origin : substr($origin, strlen($entryRoot) + 1));
+        if (!str_ends_with($basePath, '/')) $basePath = str_starts_with(strtolower(ArtifactPath::filename($entry)), 'index.') && strtolower(ArtifactPath::filename($basePath)) !== strtolower(ArtifactPath::filename($entry)) ? $basePath . '/' : ArtifactPath::directory($basePath) . '/';
+        $documentDirectory = ArtifactPath::directory('' === $entryRoot ? $origin : substr($origin, strlen($entryRoot) + 1));
         $segments = array();
         foreach (explode('/', $basePath . ('.' === $documentDirectory ? '' : $documentDirectory . '/') . $path) as $index => $segment) {
             if ('..' === $segment) { array_pop($segments); continue; }
@@ -463,5 +449,5 @@ final class RouteLinks
         return $scheme . '://' . strtolower((string) $parts['host']) . ':' . (string) ($parts['port'] ?? ('https' === $scheme ? 443 : 80));
     }
 
-    public static function resolveSource(string $origin, string $value): ?string { $segments = array_filter(explode('/', dirname($origin)), static fn(string $segment): bool => '' !== $segment && '.' !== $segment); foreach (explode('/', $value) as $segment) { if ('' === $segment || '.' === $segment) continue; if ('..' === $segment) { if (array() === $segments) return null; array_pop($segments); continue; } $segments[] = $segment; } return implode('/', $segments); }
+    public static function resolveSource(string $origin, string $value): ?string { $segments = array_filter(explode('/', ArtifactPath::directory($origin)), static fn(string $segment): bool => '' !== $segment && '.' !== $segment); foreach (explode('/', $value) as $segment) { if ('' === $segment || '.' === $segment) continue; if ('..' === $segment) { if (array() === $segments) return null; array_pop($segments); continue; } $segments[] = $segment; } return implode('/', $segments); }
 }

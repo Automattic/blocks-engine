@@ -59,13 +59,22 @@ final class ProductImages
         return str_starts_with((string) ($asset['mime_type'] ?? ''), 'image/');
     }
 
-    /** @param list<array<string,mixed>> $assets @param list<array<string,mixed>> $declarations @param Closure(array<string,mixed>):void $recordFinding @param array<int,array<string,mixed>> $entityRecords */
-    public static function diagnose(array $assets, array $declarations, Closure $recordFinding, string $siteRoot = '', array $entityRecords = array()): void
+    /** @param list<array<string,mixed>> $assets @param list<array<string,mixed>> $declarations @param Closure(array<string,mixed>):void $recordFinding @param array<int,array<string,mixed>> $entityRecords @param list<array<string,mixed>> $compiledAssets */
+    public static function diagnose(array $assets, array $declarations, Closure $recordFinding, string $siteRoot = '', array $entityRecords = array(), array $compiledAssets = array()): void
     {
         $bySource = array_column($assets, null, 'source_path');
+        $compiledByPath = array_column($compiledAssets, null, 'path');
         foreach (self::candidates($declarations, $siteRoot, $entityRecords) as $value => $paths) {
             $found = array_values(array_filter($paths, static fn(string $path): bool => isset($bySource[$path])));
             $reason = !WordPressSitePlan::safePath($paths[0]) ? 'unsafe_path' : (array() === $found ? 'missing_image' : (!self::isImage($bySource[$found[0]]) ? 'non_image' : null));
+            // A known non-image may have been filtered out of materializable assets.
+            if ('missing_image' === $reason) {
+                foreach ($paths as $path) {
+                    if (!isset($compiledByPath[$path])) continue;
+                    if (!self::isImage($compiledByPath[$path])) $reason = 'non_image';
+                    break;
+                }
+            }
             if (null !== $reason) $recordFinding(array('code' => 'wordpress_site_plan_product_image_unavailable', 'unit' => 'asset', 'source_path' => (string) $value, 'reason_code' => $reason, 'message' => 'A declared product image is not a safe, materializable artifact image.'));
         }
     }

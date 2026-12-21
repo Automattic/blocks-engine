@@ -25,7 +25,7 @@ async function withTempDir<T>(prefix: string, fn: (dir: string) => Promise<T> | 
 function writeSiteImage(dir: string, relPath: string): void {
   const parts = relPath.split('/');
   mkdirSync(join(dir, ...parts.slice(0, -1)), { recursive: true });
-  writeFileSync(join(dir, ...parts), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  writeFileSync(join(dir, ...parts), Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'));
 }
 
 function writeSitePage(dir: string, imgSrc: string): void {

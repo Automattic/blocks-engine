@@ -37,9 +37,14 @@ final class MediaCondition
         $right = trim($right);
         if ('' === $left || 'all' === strtolower($left)) return $right;
         if ('' === $right || 'all' === strtolower($right)) return $left;
+        if (strlen($left) + strlen($right) > 16384) return null;
+        $leftQueries = CssValueSplitter::splitTopLevel($left, array(','));
+        $rightQueries = CssValueSplitter::splitTopLevel($right, array(','));
+        // Keeping separate wrappers is lossless when flattening is too costly.
+        if (count($leftQueries) * count($rightQueries) > 64) return null;
         $result = array();
-        foreach (CssValueSplitter::splitTopLevel($left, array(',')) as $a) {
-            foreach (CssValueSplitter::splitTopLevel($right, array(',')) as $b) {
+        foreach ($leftQueries as $a) {
+            foreach ($rightQueries as $b) {
                 if ($a === $b) {
                     $result[] = $a;
                     continue;

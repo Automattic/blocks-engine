@@ -77,6 +77,24 @@ $loneCard = '<div class="card">'
     . '<a class="card__link" href="/products/widget"><img src="/media/widget.png" alt="Widget"><div class="card-body"><h3>Widget</h3><div class="price">$65.00</div></div></a>'
     . '</div>';
 
+// A Spanish storefront card (#ponte): the price is a styled span whose text is
+// "€&nbsp;15,00", beside a non-price count that must stay a literal.
+$localeCard = static fn (string $price): string => '<div class="relative flex h-full flex-col bg-white"><div role="button" class="flex flex-1 flex-col"><div class="relative border-b-1"><img alt="" width="512" height="512" class="aspect-square w-full object-contain" src="/media/aretes.webp"></div>'
+    . '<div class="flex flex-1 flex-col px-[11px] pt-3"><h3 class="line-clamp-2 text-sm leading-5">Aretes colgantes de mariposa dorados</h3><span class="text-xs text-gray-400">15 opiniones</span>'
+    . '<div class="mt-auto flex flex-col justify-end pt-2"><span class="text-lg font-bold leading-[27px] text-pickled-bluewood">' . $price . '</span></div></div></div>'
+    . '<div class="px-[11px] pb-[11px]"><div class="w-full"><button class="add-to-cart-button flex w-full items-center justify-center rounded-full text-[12px] uppercase" data-testid="add-to-cart-button"><span>Añadir</span></button></div></div></div>';
+$localeShop = static fn (string $price): string => '<!doctype html><html lang="es"><head><title>Tienda</title></head><body><header><a href="/cart/">Su pedido</a></header><main><h2>Productos y promociones</h2><div class="grid grid-cols-1 gap-3">' . $localeCard($price) . '</div></main></body></html>';
+$verifyLocalePrice = static function (string $shown): Closure {
+    return static function (array $result, array $plan, callable $assert) use ($shown): void {
+        $grid = (current(array_filter($plan['runtime_declarations'] ?? array(), static fn (array $declaration): bool => 'product_grids' === ($declaration['type'] ?? null))) ?: array())['payload']['entities'][0] ?? array();
+        $slots = $grid['item_template']['slots'] ?? array();
+        $prices = array_values(array_filter($slots, static fn (array $slot): bool => 'price' === $slot['role']));
+        $assert(1 === count($prices), 'The locale-formatted price leaf is the price slot: ' . json_encode($slots));
+        $assert($shown === ($grid['items'][0]['slots'][$prices[0]['id']]['text'] ?? null), 'The price slot holds the shown price, not another number: ' . json_encode($grid['items'] ?? array(), JSON_UNESCAPED_UNICODE));
+        $assert(! str_contains(json_encode(array_column($grid['items'][0]['slots'] ?? array(), 'text'), JSON_UNESCAPED_UNICODE), 'opiniones'), 'Non-price numeric text stays a template literal: ' . json_encode($grid['items'] ?? array(), JSON_UNESCAPED_UNICODE));
+    };
+};
+
 $catalogCard = static fn (string $slug, string $name, string $price, string $class = 'card'): string => '<article class="' . $class . '"><a class="card-image" href="/products/' . $slug . '/"><img src="/media/' . $slug . '.png" alt="' . $name . '" width="200" height="200"></a>'
     . '<div class="card-heading"><h3><a href="/products/' . $slug . '/">' . $name . '</a></h3><span>' . $price . '</span></div><p class="card-category">Lighting</p></article>';
 $catalogPage = static fn (string $title, string $body): string => '<!doctype html><html><head><title>' . $title . '</title></head><body><header><a href="/cart/">Cart</a></header><main>' . $body . '</main></body></html>';
@@ -328,6 +346,16 @@ $cases = [
             $controlFindings = array_column($transformer->transform($files['article.html'], array())->fallbacks, 'diagnostic_code');
             $assert(! in_array('html_product_grid_fallback', $controlFindings, true), 'A lone image-only card yields no grid finding: ' . json_encode($controlFindings));
         },
+    ],
+    'locale price with a leading symbol and no-break space' => [
+        ['index.html' => $localeShop('€&nbsp;15,00')],
+        [],
+        $verifyLocalePrice('€ 15,00'),
+    ],
+    'locale price with a trailing symbol and no-break space' => [
+        ['index.html' => $localeShop('15,00&nbsp;€')],
+        [],
+        $verifyLocalePrice('15,00 €'),
     ],
     'price-on-request card among priced siblings' => [
         $catalogFiles,

@@ -7,7 +7,9 @@ const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_P
 const probe = page => page.evaluate(() => Object.fromEntries(['stack', 'painted'].map(name => {
   const box = document.querySelector(`.${name}`);
   const rect = box.getBoundingClientRect();
-  return [name, [...box.querySelectorAll('h3,p,a')].filter(child => child.textContent.trim() && getComputedStyle(child).display !== 'contents').map(child => {
+  // A link's synthetic carrier paragraph is not a source child: the link it
+  // holds is measured, whether or not the carrier has a box of its own.
+  return [name, [...box.querySelectorAll('h3,p,a')].filter(child => child.textContent.trim() && getComputedStyle(child).display !== 'contents' && !child.matches('p.blocks-engine-synthetic-paragraph:has(> a)')).map(child => {
     const style = getComputedStyle(child);
     const childRect = child.getBoundingClientRect();
     return { margins: [style.marginTop, style.marginRight, style.marginBottom, style.marginLeft], x: childRect.x - rect.x, y: childRect.y - rect.y };

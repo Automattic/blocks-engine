@@ -64,8 +64,10 @@ final class AssetConsumers
     }
 
     /** @param list<array<string,mixed>> $consumers @param array<string,true>|null $unreferenced @param array<string,true> $fontEmbeddingSvgs */
-    public static function destination(array $consumers, array $asset = array(), ?array $unreferenced = null, array $fontEmbeddingSvgs = array()): string
+    public static function destination(array $consumers, array $asset, ?array $unreferenced = null, array $fontEmbeddingSvgs = array()): string
     {
+        // A withheld asset has no payload, so there is nothing to materialize.
+        if (!CompiledAssets::hasPayload($asset)) return 'none';
         if (isset($fontEmbeddingSvgs[$asset['source_path'] ?? ''])) return 'theme';
         foreach ($consumers as $consumer) if ('block' === $consumer['kind']) return 'media_library';
         if (null !== $unreferenced && isset($unreferenced[$asset['token'] ?? ''])) return 'none';

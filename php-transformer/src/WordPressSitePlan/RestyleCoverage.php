@@ -86,10 +86,15 @@ final class RestyleCoverage
             $effective = '';
             foreach (CssRuleAnalyzer::declarationList($body) as $declaration) {
                 $value = $derivations[$key][$declaration['name']] ?? $declaration['value'];
-                for ($depth = 0; $depth < count($variables); $depth++) {
-                    $resolved = preg_replace_callback('/var\((--[\w-]+)\)/', static fn (array $match): string => $variables[$match[1]] ?? $match[0], $value);
-                    if ($resolved === $value) break;
-                    $value = $resolved;
+                if (str_contains($value, 'var(')) {
+                    $value = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssVariableExpander::expand(
+                        $value,
+                        static fn (string $name): ?string => $variables[$name] ?? null,
+                        // A property not defined at the root may be set by the
+                        // element's own cascade. Its fallback is not evidence
+                        // that the element paints a literal color.
+                        keep: static fn (string $name): bool => !isset($variables[$name])
+                    ) ?? $value;
                 }
                 $effective .= $declaration['name'] . ':' . $value . ';';
             }

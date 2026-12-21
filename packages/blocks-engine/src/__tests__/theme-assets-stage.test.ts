@@ -58,7 +58,7 @@ describe('theme assets stage', () => {
   });
 
   it('self-hosts fixture Google fonts when opted in', async () => {
-    const fontBytes = new Uint8Array([5, 6, 7, 8]);
+    const fontBytes = new TextEncoder().encode('wOF2');
     const googleCss = `
       @font-face {
         font-family: 'Inter';

@@ -227,6 +227,10 @@ final class CssStylesheetWalk
      */
     private function normalizeSelectorComments(string $selector): string
     {
+        // Without a comment opener every byte is copied as is.
+        if ( ! str_contains($selector, '/*') ) {
+            return $selector;
+        }
         $output = '';
         $state = CssSyntaxScanner::state();
         for ( $offset = 0, $length = strlen($selector); $offset < $length; ) {

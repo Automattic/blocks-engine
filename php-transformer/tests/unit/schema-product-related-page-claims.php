@@ -26,13 +26,16 @@ foreach (array('url', 'offers.url', 'mainEntityOfPage', '@id') as $index => $fie
 $listingProducts = array($product('Desk Lamp'), $product('Floor Lamp'));
 foreach ($listingProducts as &$item) $item['mainEntityOfPage'] = 'https://shop.example/produtos/lamp-a/';
 unset($item);
+$ownKit = $product('Lamp A Kit');
+$ownKit['mainEntityOfPage'] = $own['@id'];
 $idOnly = $product('Reading Lamp');
 $idOnly['@id'] = 'https://shop.example/produtos/unrelated-segment/#product';
 $cases = array(
     'own only' => array(array($own), array('lamp-a'), true),
     'own plus related' => array(array_merge(array($own), $related), array('lamp-a'), true),
     'route-less ambiguity' => array(array($product('Lamp A'), $product('Lamp B')), array('lamp-a', 'lamp-b'), false),
-    'self-routed ambiguity' => array(array($own, $own), array('lamp-a'), false),
+    'duplicate own declaration' => array(array($own, $own), array('lamp-a'), true),
+    'self-routed ambiguity' => array(array($own, $ownKit), array('lamp-a', 'lamp-a-kit'), false),
     'listing without self claim' => array($related, array('lamp-b', 'lamp-c', 'lamp-d', 'lamp-e'), false),
     'listing with shared mainEntityOfPage' => array($listingProducts, array('desk-lamp', 'floor-lamp'), false),
     'fragment id keeps name slug' => array(array($idOnly), array('reading-lamp'), true),

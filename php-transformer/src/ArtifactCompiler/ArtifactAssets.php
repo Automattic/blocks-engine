@@ -8,9 +8,11 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MonochromeGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
@@ -35,6 +37,14 @@ final class ArtifactAssets
 
     /** Counts actual image inspections, not memo lookups. */
     private int $glyphColorInspectionCount = 0;
+
+    /** Rasters larger than this keep their reference instead of embedding in an SVG image. */
+    private const SVG_RASTER_EMBED_MAX_BYTES = 524288;
+
+    /** @var array<string, array{width: int, height: int}|null> */
+    private array $imageDimensionsByHash = array();
+
+    private const IMAGE_DIMENSIONS_MAX_BYTES = 8 * 1024 * 1024;
 
     public ?PayloadReader $glyphPayloadReader = null;
 
@@ -384,7 +394,7 @@ final class ArtifactAssets
     }
 
     /** @param array<string, mixed> $file */
-    private function embeddedFileBytes(array $file): string
+    private function embeddedFileBytes(array $file, int $referenceLimit = 65536): string
     {
         if ( is_string($file['content_base64'] ?? null) && '' !== $file['content_base64'] ) {
             $decoded = base64_decode($file['content_base64'], true);
@@ -403,7 +413,7 @@ final class ArtifactAssets
             return '';
         }
         $declaredBytes = (int) ($reference['bytes'] ?? 0);
-        if ( $declaredBytes < 1 || $declaredBytes > 65536 ) {
+        if ( $declaredBytes < 1 || $declaredBytes > $referenceLimit ) {
             return '';
         }
 
@@ -433,6 +443,8 @@ final class ArtifactAssets
         $capturedGlyphPaths = $this->capturedGlyphAssetPaths($html, $sourcePath, $files);
         $candidates = $this->fileIndex->isIndexed() ? $this->fileIndex->imageFiles() : $files;
         $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
+        $svgRasterPaths = $this->svgImageRasterPaths($html, $sourcePath, $files);
+        $widthFamilyPaths = $this->widthFamilyAssetPaths($html, $sourcePath, $files);
         foreach ( $candidates as $file ) {
             if ( ArtifactFileIndex::isMaterializedHtmlDocument($file) ) {
                 continue;
@@ -463,6 +475,19 @@ final class ArtifactAssets
             if ( isset($boxFillOriginals[$path]) ) {
                 $asset['box_fill_original'] = $boxFillOriginals[$path];
             }
+            if ( isset($svgRasterPaths[$path]) ) {
+                $dataUri = $this->svgRasterDataUri($file, $mimeType);
+                if ( '' !== $dataUri ) {
+                    $asset[ImageUrlResolver::SVG_RASTER_DATA_URI] = $dataUri;
+                }
+            }
+
+            if ( isset($widthFamilyPaths[$path]) ) {
+                $dimensions = $this->imageDimensions($file);
+                if ( null !== $dimensions ) {
+                    $asset['image_dimensions'] = $dimensions;
+                }
+            }
 
             foreach ( $this->assetLookupKeysForSource($path, $sourcePath) as $key ) {
                 $metadata[$key] = $asset;
@@ -470,6 +495,99 @@ final class ArtifactAssets
         }
 
         return $metadata;
+    }
+
+    /**
+     * Only width-descriptor images need intrinsic size evidence for choosing
+     * an attachment. Index their references, not every raster in the site.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private function widthFamilyAssetPaths(string $html, string $sourcePath, array $files): array
+    {
+        if ( false === stripos($html, 'srcset') ) return array();
+        $paths = array();
+        foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
+            $attributes = HtmlTagScanner::attributes($image['tag']);
+            $candidates = SrcsetParser::parse($attributes['srcset'] ?? '');
+            if ( array() === $candidates ) continue;
+            foreach ( $candidates as $candidate ) {
+                if ( 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor']) ) continue 2;
+            }
+            foreach ( array_merge(array($attributes['src'] ?? ''), array_column($candidates, 'url')) as $url ) {
+                $asset = $this->fileIndex->findAssetByHtmlReference($url, $sourcePath, $files);
+                if ( is_string($asset['path'] ?? null) ) $paths[$asset['path']] = true;
+            }
+        }
+        return $paths;
+    }
+
+    /**
+     * @param array<string, mixed> $file
+     * @return array{width: int, height: int}|null
+     */
+    private function imageDimensions(array $file): ?array
+    {
+        $hash = (string) ($file['raw_sha256'] ?? $file['payload_reference']['sha256'] ?? '');
+        if ( '' !== $hash && array_key_exists($hash, $this->imageDimensionsByHash) ) {
+            return $this->imageDimensionsByHash[$hash];
+        }
+        $bytes = $this->embeddedFileBytes($file, self::IMAGE_DIMENSIONS_MAX_BYTES);
+        if ( '' === $bytes ) return null;
+        $size = @getimagesizefromstring($bytes);
+        $dimensions = false !== $size && $size[0] > 0 && $size[1] > 0
+            ? array('width' => $size[0], 'height' => $size[1]) : null;
+        if ( '' !== $hash ) $this->imageDimensionsByHash[$hash] = $dimensions;
+        return $dimensions;
+    }
+
+    /**
+     * Artifact paths of the rasters an SVG `<image>` or `<feImage>` on the page
+     * paints. An SVG lowered to a standalone image document cannot fetch them,
+     * so their bytes travel with the metadata to be embedded (#8023).
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private function svgImageRasterPaths(string $html, string $sourcePath, array $files): array
+    {
+        if ( 1 !== preg_match('/<(?:image|feImage)\b/i', $html) ) {
+            return array();
+        }
+
+        $paths = array();
+        foreach ( array( 'image', 'feImage' ) as $tagName ) {
+            foreach ( HtmlTagScanner::scan($html, $tagName) as $image ) {
+                $attributes = HtmlTagScanner::attributes($image['tag']);
+                $asset = $this->fileIndex->findAssetByHtmlReference((string) ($attributes['href'] ?? $attributes['xlink:href'] ?? ''), $sourcePath, $files);
+                $path = is_array($asset) ? (string) ($asset['path'] ?? '') : '';
+                if ( '' !== $path ) {
+                    $paths[$path] = true;
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * A bounded base64 `data:` URI for a raster an SVG embeds, or ''.
+     *
+     * @param array<string, mixed> $file
+     */
+    private function svgRasterDataUri(array $file, string $mimeType): string
+    {
+        $type = strtolower(trim(explode(';', $mimeType, 2)[0]));
+        if ( ! in_array($type, array( 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif' ), true) ) {
+            return '';
+        }
+        $bytes = $this->embeddedFileBytes($file);
+        if ( '' === $bytes || strlen($bytes) > self::SVG_RASTER_EMBED_MAX_BYTES ) {
+            return '';
+        }
+
+        return 'data:' . $type . ';base64,' . base64_encode($bytes);
     }
 
     /**
@@ -674,20 +792,21 @@ final class ArtifactAssets
                 'provenance'       => $file['provenance'],
             );
             if (isset($file['inline_references'])) $asset['inline_references'] = $file['inline_references'];
-            if ( ! empty($file['content_base64']) ) {
+            $unsafeSvg = $this->isUnsafeSvgAsset($file);
+            if ( ! $unsafeSvg && ! empty($file['content_base64']) ) {
                 $asset['content_base64'] = $file['content_base64'];
             }
             if ( is_string($file['raw_sha256'] ?? null) ) {
                 $asset['raw_sha256'] = $file['raw_sha256'];
             }
-            if ( is_array($file['payload_reference'] ?? null) ) {
+            if ( ! $unsafeSvg && is_array($file['payload_reference'] ?? null) ) {
                 $asset['payload_reference'] = $file['payload_reference'];
                 $asset['raw_sha256'] = $file['raw_sha256'] ?? $file['payload_reference']['sha256'];
             }
             if ( is_string($file['transport_sha256'] ?? null) ) {
                 $asset['transport_sha256'] = $file['transport_sha256'];
             }
-            if ( empty($file['binary']) && ! $this->isUnsafeSvgAsset($file) ) {
+            if ( empty($file['binary']) && ! $unsafeSvg ) {
                 $asset['content'] = $file['content'];
             }
             if ( ! empty($file['intent']) ) {
@@ -899,7 +1018,7 @@ final class ArtifactAssets
     {
         $diagnostics = array();
         foreach ( $files as $file ) {
-            if ( 'image/svg+xml' !== ($file['mime_type'] ?? '') || empty($file['content']) || SourceDom::isSafeSvgContent((string) $file['content']) ) {
+            if ( ! $this->isUnsafeSvgAsset($file) ) {
                 continue;
             }
 
@@ -914,12 +1033,7 @@ final class ArtifactAssets
      */
     public function isSafeImageAsset(array $asset): bool
     {
-        if (isset($asset['payload_reference'])) return true;
-        if ( 'image/svg+xml' !== ($asset['mime_type'] ?? '') ) {
-            return true;
-        }
-
-        return ! empty($asset['content']) && SourceDom::isSafeSvgContent((string) $asset['content']);
+        return ! $this->isUnsafeSvgAsset($asset);
     }
 
     /**
@@ -927,7 +1041,12 @@ final class ArtifactAssets
      */
     private function isUnsafeSvgAsset(array $file): bool
     {
-        return 'image/svg+xml' === ($file['mime_type'] ?? '') && ! SourceDom::isSafeSvgContent((string) ($file['content'] ?? ''));
+        if ( 'image/svg+xml' !== ($file['mime_type'] ?? '') ) {
+            return false;
+        }
+        $bytes = isset($file['content_base64']) ? base64_decode($file['content_base64'], true) : ($file['content'] ?? '');
+        $document = is_string($bytes) && ! isset($file['payload_reference']) ? SvgSanitizer::parse($bytes) : null;
+        return null === $document || ! SvgSanitizer::accepts($document);
     }
 
     /**

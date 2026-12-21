@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
 
 /**
  * Producer for the WordPress companion-plugin payload.
@@ -339,45 +340,56 @@ final class CompanionPluginPayload
         }
 
         $directory = is_scalar($blockType['directory'] ?? null) ? (string) $blockType['directory'] : '';
-        $contents = $this->blockFileContents($files, $directory);
-
-        $blockJsonPath = is_scalar($blockType['block_json_path'] ?? null) ? (string) $blockType['block_json_path'] : '';
-        $blockJsonRel = $this->relativePath($blockJsonPath, $directory);
-
-        $renderPath = $this->firstReferencedFilePath($blockType, 'render');
-        $renderRel = $this->relativePath($renderPath, $directory);
-        $viewJsPath = $this->firstReferencedFilePath($blockType, 'view_script');
-        $viewJsRel = $this->relativePath($viewJsPath, $directory);
-
-        // Paths handled by dedicated keys are excluded from the generic assets
-        // map so scaffold() does not write them twice.
-        $handled = array_filter(array($blockJsonRel, $renderRel, $viewJsRel), static fn (string $p): bool => '' !== $p);
+        $fields = array('editorScript', 'script', 'viewScript', 'viewScriptModule', 'editorStyle', 'style', 'viewStyle');
+        $rootPaths = array();
+        if ('' === $directory) {
+            foreach ($fields as $field) {
+                foreach ((array) ($blockJson[$field] ?? array()) as $ref) {
+                    $path = self::metadataFilePath($ref);
+                    if (null !== $path) $rootPaths[] = $path;
+                }
+            }
+        }
+        $contents = $this->blockFileContents($files, $directory, $rootPaths);
+        unset($blockJson['render'], $contents['block.json']);
+        // File-backed variations are loaded as PHP by WordPress.
+        if (is_string($blockJson['variations'] ?? null)) unset($blockJson['variations']);
+        foreach ($fields as $field) {
+            if (!isset($blockJson[$field])) continue;
+            $value = $blockJson[$field];
+            $allowed = static function (mixed $ref) use ($contents, $field): bool {
+                if (!is_string($ref)) return false;
+                $path = self::metadataFilePath($ref);
+                if (null === $path) return true;
+                return isset($contents[$path]) && (bool) preg_match(str_ends_with(strtolower($field), 'style') ? '/\.css$/i' : '/\.m?js$/i', $path);
+            };
+            if (is_array($value)) $blockJson[$field] = array_values(array_filter($value, $allowed));
+            elseif (!$allowed($value)) unset($blockJson[$field]);
+        }
+        $viewJsRel = $this->relativePath($this->firstReferencedFilePath($blockType, 'view_script'), $directory);
 
         $block = array(
             'name'       => $name,
             'block_json' => $blockJson,
         );
 
-        if ( '' !== $renderRel && array_key_exists($renderRel, $contents) ) {
-            $block['render'] = $contents[$renderRel];
-        }
-        if ( '' !== $viewJsRel && array_key_exists($viewJsRel, $contents) ) {
+        if ('view.js' === $viewJsRel && isset($contents[$viewJsRel])) {
             $block['view_js'] = $contents[$viewJsRel];
+            unset($contents[$viewJsRel]);
         }
-
-        $assets = array();
-        foreach ( $contents as $relative => $content ) {
-            if ( in_array($relative, $handled, true) ) {
-                continue;
-            }
-            $assets[$relative] = $content;
-        }
-        if ( array() !== $assets ) {
-            ksort($assets);
-            $block['assets'] = $assets;
+        if (array() !== $contents) {
+            ksort($contents);
+            $block['assets'] = $contents;
         }
 
         return $block;
+    }
+
+    private static function metadataFilePath(mixed $ref): ?string
+    {
+        if (!is_string($ref) || !str_starts_with($ref, 'file:')) return null;
+        $path = substr($ref, 5);
+        return str_starts_with($path, './') ? substr($path, 2) : $path;
     }
 
     /**
@@ -385,9 +397,10 @@ final class CompanionPluginPayload
      *
      * @param array<int, array<string, mixed>> $files     Normalized artifact files.
      * @param string                           $directory Block source directory.
+     * @param list<string>                      $rootPaths Explicit root block references.
      * @return array<string, string>
      */
-    private function blockFileContents(array $files, string $directory): array
+    private function blockFileContents(array $files, string $directory, array $rootPaths): array
     {
         $prefix = '' === $directory ? '' : rtrim($directory, '/') . '/';
         $contents = array();
@@ -400,10 +413,10 @@ final class CompanionPluginPayload
                 continue;
             }
             $relative = $this->relativePath($path, $directory);
-            if ( '' === $relative ) {
-                continue;
-            }
-            $contents[$relative] = $this->fileContent($file);
+            $mime = $file['mime_type'] ?? null;
+            if (!CarriedAsset::allows($relative, $mime) || ('' === $directory && !in_array($relative, $rootPaths, true))) continue;
+            $content = $this->fileContent($file);
+            if (!CarriedAsset::isSvg($relative, $mime) || CarriedAsset::passiveSvg($content)) $contents[$relative] = $content;
         }
 
         return $contents;

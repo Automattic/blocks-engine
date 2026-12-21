@@ -24,12 +24,23 @@ final class CssVariableExpander
      */
     public static function expand(string $value, callable $resolve, int $depth = 0, ?callable $keep = null, array $active = array()): ?string
     {
+        $steps = 4096;
+        $memo = array();
+        return self::expandValue($value, $resolve, $depth, $keep, $active, $steps, $memo);
+    }
+
+    /** @param callable(string): ?string $resolve @param (callable(string): bool)|null $keep */
+    private static function expandValue(string $value, callable $resolve, int $depth, ?callable $keep, array $active, int &$steps, array &$memo): ?string
+    {
         if ( $depth > self::MAX_EXPANSION_DEPTH || strlen($value) > self::MAX_EXPANDED_BYTES ) {
             return null;
         }
         $result = '';
         $offset = 0;
         while ( false !== ($start = strpos($value, 'var(', $offset)) ) {
+            if ( --$steps < 0 ) {
+                return null;
+            }
             $close = CssSyntaxScanner::matchingClose($value, $start + 3);
             if ( null === $close ) {
                 return null;
@@ -48,10 +59,15 @@ final class CssVariableExpander
             if ( isset($active[$name]) ) {
                 return null;
             }
-            $resolved = $resolve($name);
-            $replacement = null !== $resolved
-                ? self::expand($resolved, $resolve, $depth + 1, $keep, $active + array($name => true))
-                : (null === $comma ? null : self::expand(trim(substr($arguments, $comma + 1)), $resolve, $depth + 1, $keep, $active));
+            // Memoize by depth as well: a hit must not bypass the path limit.
+            if ( array_key_exists($name, $memo[$depth] ?? array()) ) {
+                $replacement = $memo[$depth][$name];
+            } else {
+                $resolved = $resolve($name);
+                $replacement = null !== $resolved
+                    ? ($memo[$depth][$name] = self::expandValue($resolved, $resolve, $depth + 1, $keep, $active + array($name => true), $steps, $memo))
+                    : (null === $comma ? null : self::expandValue(trim(substr($arguments, $comma + 1)), $resolve, $depth + 1, $keep, $active, $steps, $memo));
+            }
             if ( null === $replacement ) {
                 return null;
             }

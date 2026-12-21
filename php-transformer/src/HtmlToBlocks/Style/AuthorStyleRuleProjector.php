@@ -43,6 +43,14 @@ final class AuthorStyleRuleProjector
 
     /** @var WeakMap<AuthorStyleAnalysis, array<string, list<array{declarations: array<string, string>, conditions: list<string>, at_rules: list<string>, selector: string, source_selector: string, specificity: list<int>, order: int}>>> */
     private WeakMap $boxModelFacts;
+    /** @var WeakMap<AuthorStyleAnalysis, array<string, array<string, array<string, string>>>> */
+    private WeakMap $resolvedBoxModels;
+    /** @var WeakMap<AuthorStyleAnalysis, array{orders: array, overrides: array}> */
+    private WeakMap $boxModelOverrideIndex;
+    /** @var WeakMap<AuthorStyleAnalysis, int> */
+    private WeakMap $boxModelOverrideWork;
+
+    private const MAX_BOX_MODEL_OVERRIDE_CHECKS = 250000;
 
     public function __construct(
         private readonly StyleResolver $styleResolver,
@@ -50,6 +58,9 @@ final class AuthorStyleRuleProjector
     ) {
         $this->universalBorderBoxResets = new WeakMap();
         $this->boxModelFacts = new WeakMap();
+        $this->resolvedBoxModels = new WeakMap();
+        $this->boxModelOverrideIndex = new WeakMap();
+        $this->boxModelOverrideWork = new WeakMap();
     }
 
     public function project(
@@ -163,6 +174,7 @@ final class AuthorStyleRuleProjector
                     return $body;
                 }
                 $box = $this->cascadedBoxModel($authorStyles, $element, $conditions);
+                if ( null === $box ) return $body;
                 $resolved = CssValueInspector::declared($box, 'box-sizing');
                 if ( ! in_array($resolved, array( '', 'content-box', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
                     return $body;
@@ -176,7 +188,9 @@ final class AuthorStyleRuleProjector
         if ( ! $affected ) {
             return $body;
         }
-        $overrides = $this->contentBoxOverrides($authorStyles, $subjects, $conditions, $order);
+        $competingRules = $this->contentBoxOverrides($authorStyles, $subjects, $conditions, $order);
+        if ( null === $competingRules ) return $body;
+        $overrides = $competingRules;
         return $body . ( str_ends_with(rtrim($body), ';') ? '' : ';' ) . 'box-sizing:content-box';
     }
 
@@ -194,34 +208,31 @@ final class AuthorStyleRuleProjector
      * @param list<array{element: DOMElement, selector: string, specificity: list<int>}> $subjects
      * @param list<string> $conditions
      * @param ?int $ruleOrder Filled with this rule's authored cascade position, when known.
-     * @return list<array{selector: string, conditions: list<string>, value: string, order: int}>
+     * @return list<array{selector: string, conditions: list<string>, value: string, order: int}>|null
      */
-    private function contentBoxOverrides(AuthorStyleAnalysis $authorStyles, array $subjects, array $conditions, ?int &$ruleOrder = null): array
+    private function contentBoxOverrides(AuthorStyleAnalysis $authorStyles, array $subjects, array $conditions, ?int &$ruleOrder = null): ?array
     {
         $held = self::restatableConditions($conditions);
-        $facts = $this->boxModelFacts($authorStyles);
+        $index = $this->boxModelOverrideIndex[$authorStyles] ??= $this->indexBoxModelOverrides($authorStyles);
+        $domain = serialize($held);
         $found = array();
         foreach ( $subjects as $subject ) {
-            $elementFacts = $facts[ (string) $subject['element']->getNodePath() ] ?? array();
-            // This rule's own position in the authored cascade. A selector
-            // repeated across rules takes its earliest position, which lets
-            // every later competitor keep winning.
-            $order = null;
+            $path = $authorStyles->sourcePath($subject['element']);
             $selector = self::comparableSelector($subject['selector']);
-            foreach ( $elementFacts as $fact ) {
-                if ( $fact['selector'] === $selector && $fact['conditions'] === $held ) {
-                    $order = null === $order ? $fact['order'] : min($order, $fact['order']);
-                }
-            }
+            $order = $index['orders'][$path][$domain][$selector] ?? null;
             if ( null !== $order ) {
                 $ruleOrder = null === $ruleOrder ? $order : min($ruleOrder, $order);
             }
             $restatement = array( 'important' => false, 'inline' => false, 'specificity' => $subject['specificity'], 'order' => $order ?? -1 );
-            foreach ( $elementFacts as $fact ) {
-                $value = (string) ( $fact['declarations']['box-sizing'] ?? '' );
-                if ( '' === $value
-                    || array() === array_diff($fact['conditions'], $held)
-                    || 'content-box' === CssValueInspector::comparable($value)
+            $candidates = $index['overrides'][$path] ?? array();
+            $work = ($this->boxModelOverrideWork[$authorStyles] ?? 0) + count($candidates);
+            $this->boxModelOverrideWork[$authorStyles] = $work;
+            // If we cannot check the competing cascade, keep the source rule
+            // rather than emit a restatement that could override an author rule.
+            if ( $work > self::MAX_BOX_MODEL_OVERRIDE_CHECKS && array() !== $candidates ) return null;
+            foreach ( $candidates as $fact ) {
+                $value = $fact['declarations']['box-sizing'];
+                if ( array() === array_diff($fact['conditions'], $held)
                     || ! CssCascade::wins(array( 'important' => CssValueInspector::isImportant($value), 'inline' => false, 'specificity' => $fact['specificity'], 'order' => $fact['order'] ), $restatement)
                 ) {
                     continue;
@@ -233,6 +244,24 @@ final class AuthorStyleRuleProjector
         uasort($found, static fn (array $left, array $right): int => $left['order'] <=> $right['order']);
 
         return array_values($found);
+    }
+
+    private function indexBoxModelOverrides(AuthorStyleAnalysis $authorStyles): array
+    {
+        $orders = $overrides = array();
+        foreach ($this->boxModelFacts($authorStyles) as $path => $facts) {
+            foreach ($facts as $fact) {
+                $domain = serialize($fact['conditions']);
+                $selector = $fact['selector'];
+                $order = $fact['order'];
+                $orders[$path][$domain][$selector] = min($orders[$path][$domain][$selector] ?? $order, $order);
+                $value = $fact['declarations']['box-sizing'] ?? '';
+                if ($value !== '' && $fact['conditions'] !== array() && 'content-box' !== CssValueInspector::comparable($value)) {
+                    $overrides[$path][] = $fact;
+                }
+            }
+        }
+        return array('orders' => $orders, 'overrides' => $overrides);
     }
 
     private static function comparableSelector(string $selector): string
@@ -249,13 +278,20 @@ final class AuthorStyleRuleProjector
      * collections do not classify.
      *
      * @param list<string> $conditions
-     * @return array<string, string>
+     * @return array<string, string>|null Null when the per-analysis domain limit is reached.
      */
-    private function cascadedBoxModel(AuthorStyleAnalysis $authorStyles, DOMElement $element, array $conditions): array
+    private function cascadedBoxModel(AuthorStyleAnalysis $authorStyles, DOMElement $element, array $conditions): ?array
     {
         $held = self::restatableConditions($conditions);
+        $domain = serialize($held);
+        $this->resolvedBoxModels[$authorStyles] ??= array();
+        if ( !isset($this->resolvedBoxModels[$authorStyles][$domain]) && count($this->resolvedBoxModels[$authorStyles]) >= 64 ) return null;
+        $path = $authorStyles->sourcePath($element);
+        if ( isset($this->resolvedBoxModels[$authorStyles][$domain][$path]) ) {
+            return $this->resolvedBoxModels[$authorStyles][$domain][$path];
+        }
         $facts = array();
-        foreach ( $this->boxModelFacts($authorStyles)[ (string) $element->getNodePath() ] ?? array() as $fact ) {
+        foreach ( $this->boxModelFacts($authorStyles)[$path] ?? array() as $fact ) {
             if ( array() !== array_diff($fact['conditions'], $held) ) {
                 continue;
             }
@@ -278,7 +314,7 @@ final class AuthorStyleRuleProjector
             }
             $resolved[ $property ] = (string) $fact['value'];
         }
-        return $resolved;
+        return $this->resolvedBoxModels[$authorStyles][$domain][$path] = $resolved;
     }
 
     /**
@@ -319,7 +355,7 @@ final class AuthorStyleRuleProjector
                     'order' => (int) ($rule['order'] ?? 0),
                 );
                 foreach ( $this->semanticPreparer->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
-                    $index[ (string) $element->getNodePath() ][] = $fact;
+                    $index[$authorStyles->sourcePath($element)][] = $fact;
                 }
             }
         }
@@ -359,6 +395,12 @@ final class AuthorStyleRuleProjector
         foreach ( self::BOX_SIZE_PROPERTIES as $property ) {
             if ( ! isset($declarations[ $property ]) ) {
                 continue;
+            }
+            // A custom property (`max-width:var(--container)`) usually holds a
+            // length. If it holds a keyword instead, box-sizing does not change
+            // the box, so restating the source content-box model is still safe.
+            if ( str_contains(strtolower($declarations[ $property ]), 'var(') ) {
+                return true;
             }
             $definite = str_ends_with($property, 'width')
                 ? CssValueInspector::hasDefiniteWidth('width:' . $declarations[ $property ])
@@ -609,8 +651,95 @@ final class AuthorStyleRuleProjector
         if ( $this->isDefiniteBlockSize($height) || $this->isDefiniteBlockSize($minHeight) ) {
             return false;
         }
+        if ( $this->isStretchedBesideGridSibling($element, $declarations, $height) ) {
+            return false;
+        }
 
         return ! $this->receivesDefiniteBlockSize($element, 0, $height, $minHeight);
+    }
+
+    /**
+     * Whether a grid parent stretches `$element` to a row that an in-flow
+     * sibling can make taller than the element's own content.
+     *
+     * A stretched grid item's block size is definite once its row is sized
+     * (CSS Grid 11.1), so its own `fr` rows share the leftover height: a
+     * text column beside a tall image puts its `1fr` row's content at the
+     * column's bottom. A content-sized track would stack that content under
+     * the rows above it instead. With no in-flow sibling the row is exactly
+     * the item's content height and the `fr` row receives nothing either way.
+     *
+     * @param array<string, string> $declarations Merged declarations for `$element`, including the projected rule.
+     */
+    private function isStretchedBesideGridSibling(DOMElement $element, array $declarations, string $height): bool
+    {
+        if ( ! $this->isAutoOrUnsetBlockSize($height) ) {
+            return false;
+        }
+        $alignSelf = strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($declarations['align-self'] ?? '')),
+            $element
+        ));
+        if ( ! in_array($alignSelf, array( '', 'auto', 'normal', 'stretch' ), true) ) {
+            return false;
+        }
+        $display = fn (DOMElement $node): string => strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($node)['display'] ?? '')),
+            $node
+        ));
+        $item = $element;
+        $parent = $element->parentNode;
+        for ( $depth = 0; $parent instanceof DOMElement && 'contents' === $display($parent); ++$depth ) {
+            if ( self::MAX_STRETCH_ANCESTOR_DEPTH <= $depth ) {
+                return false;
+            }
+            $item = $parent;
+            $parent = $parent->parentNode;
+        }
+        if ( ! $parent instanceof DOMElement || ! in_array($display($parent), array( 'grid', 'inline-grid' ), true) ) {
+            return false;
+        }
+        $alignItems = strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($parent)['align-items'] ?? '')),
+            $parent
+        ));
+        if ( '' === $alignSelf || in_array($alignSelf, array( 'auto', 'normal' ), true) ) {
+            if ( ! in_array($alignItems, array( '', 'normal', 'stretch' ), true) ) {
+                return false;
+            }
+        }
+
+        return $this->hasInFlowGridItemSibling($parent, $item, $display);
+    }
+
+    /** @param callable(DOMElement): string $display */
+    private function hasInFlowGridItemSibling(DOMElement $parent, DOMElement $item, callable $display, int $depth = 0): bool
+    {
+        foreach ( $parent->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement || $child === $item || $child->isSameNode($item) ) {
+                continue;
+            }
+            if ( in_array(strtolower($child->tagName), array( 'base', 'link', 'meta', 'noscript', 'script', 'style', 'template', 'title' ), true) ) {
+                continue;
+            }
+            $childDisplay = $display($child);
+            if ( 'none' === $childDisplay ) {
+                continue;
+            }
+            if ( 'contents' === $childDisplay ) {
+                if ( self::MAX_STRETCH_ANCESTOR_DEPTH > $depth && $this->hasInFlowGridItemSibling($child, $item, $display, $depth + 1) ) {
+                    return true;
+                }
+                continue;
+            }
+            $position = strtolower(CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($child)['position'] ?? '')));
+            if ( in_array($position, array( 'absolute', 'fixed' ), true) ) {
+                continue;
+            }
+            return true;
+        }
+
+        return false;
     }
 
     /** @param array<string, string> $declarations */
@@ -700,7 +829,7 @@ final class AuthorStyleRuleProjector
      * common "100% all the way up, one definite size far above" wrapper stack
      * (e.g. a repeater/slideshow item) that {@see isIntrinsicallySizedGridContainer}
      * would otherwise treat as unsized at every level, collapsing every
-     * `1fr` row track it owns to `min-content` and losing the whole subtree's
+     * `1fr` row track it owns to a content-sized track and losing the whole subtree's
      * box even where the eventual size is genuinely resolvable.
      */
     private function receivesDefiniteBlockSize(DOMElement $element, int $depth = 0, ?string $height = null, ?string $minHeight = null): bool
@@ -798,9 +927,8 @@ final class AuthorStyleRuleProjector
      * Equal-height cards size the row from content, then stretch each item to
      * that used size. `height:100%` on the item or its descendants resolves
      * against that area even when a section ancestor's own height is auto.
-     * Collapsing it to `height:auto` drops the shared baseline. This is not a
-     * definite size for fractional grid tracks, which still need a definite
-     * container.
+     * Collapsing it to `height:auto` drops the shared baseline. Fractional
+     * grid tracks use their own proof, {@see isStretchedBesideGridSibling}.
      */
     private function percentageHeightFillsStretchedItem(DOMElement $element, ?callable $read = null): bool
     {
@@ -1124,7 +1252,7 @@ final class AuthorStyleRuleProjector
     /**
      * Unequal factors (`1fr 8fr 1fr`) are proportional geometry: an auto-height
      * grid sizes one `fr` from its content, so a track no item fills alone
-     * still takes its share. `min-content` would collapse it to zero.
+     * still takes its share. A content-sized track would collapse it to zero.
      */
     private function gridTemplateRowsHaveUnequalFlexFactors(string $rows): bool
     {
@@ -1172,11 +1300,21 @@ final class AuthorStyleRuleProjector
         ));
     }
 
+    /**
+     * On an auto-height grid a `1fr` row (`minmax(auto, 1fr)`) resolves to its
+     * content's max-content size while keeping the automatic minimum, so an
+     * item spanning it and a fixed-minimum sibling row only adds height once
+     * it outgrows both rows. `minmax(auto, max-content)` keeps that sizing
+     * without absorbing leftover height from a stretched parent. A
+     * `min-content` track would instead receive the spanning item's whole
+     * height on its own, because it is the only spanned track with an
+     * intrinsic minimum.
+     */
     private function collapseFractionalGridRowTrack(string $track): string
     {
         $track = trim($track);
         if ( $this->isNonZeroFlexibleTrack($track) ) {
-            return 'min-content';
+            return 'minmax(auto,max-content)';
         }
         if ( 1 !== preg_match('/^repeat\(\s*(.+)\)$/i', $track, $matches) ) {
             return $track;
@@ -1227,6 +1365,8 @@ final class AuthorStyleRuleProjector
         if ( null === $selectors ) {
             return $body;
         }
+        $domains = self::conditionDomains($conditions);
+        if ( array() === $domains ) return $body;
         $matchedSurface = false;
         foreach ( $selectors as $selector ) {
             $parsed = $sourceStyles->parsedSelector($selector);
@@ -1242,7 +1382,7 @@ final class AuthorStyleRuleProjector
             $conditionalSize = false;
             foreach ( $matches as $element ) {
                 $autoSized = true;
-                foreach ( self::conditionDomains($conditions) as $domain ) {
+                foreach ( $domains as $domain ) {
                     if ( ! $this->isAutoSizedStructuralPercentageHeight($element, $authorStyles, $domain, $conditionalSize) ) {
                         $autoSized = false;
                         break;
@@ -1279,6 +1419,10 @@ final class AuthorStyleRuleProjector
         if ( $this->receivesDefiniteBlockSize($element) || $this->percentageHeightFillsStretchedItem($element, $read) ) {
             return false;
         }
+        if ( $this->fillsStretchedItemUnderAuthorDomain($element, $authorStyles, $conditions) ) {
+            $conditionalSize = true;
+            return false;
+        }
         $ancestor = $element->parentNode;
         while ( $ancestor instanceof DOMElement && $ancestor !== $authorStyles->sourceBody() ) {
             if ( $this->isPositionedUnderConditions($ancestor, $conditions) ) {
@@ -1297,6 +1441,46 @@ final class AuthorStyleRuleProjector
             }
             $ancestor = $ancestor->parentNode;
         }
+        return false;
+    }
+
+    /**
+     * An unconditional fill can still resolve against a stretched grid or
+     * row-flex item whose container is laid out only under a condition, such
+     * as a two-column `@media` or `@container` grid. The percentage resolves
+     * there in the source, so it must not be rewritten globally. Read the
+     * stretch chain under each condition stack the author declared on it.
+     *
+     * @param list<string> $conditions
+     */
+    private function fillsStretchedItemUnderAuthorDomain(DOMElement $element, AuthorStyleAnalysis $authorStyles, array $conditions): bool
+    {
+        foreach ( self::restatableConditions($conditions) as $condition ) {
+            if ( '@mediaall' !== $condition ) {
+                return false;
+            }
+        }
+        $domains = array();
+        for ( $node = $element; $node instanceof DOMElement && $node !== $authorStyles->sourceBody(); $node = $node->parentNode ) {
+            foreach ( array( 'display', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'height', 'min-height', 'flex-grow', 'flex' ) as $property ) {
+                foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($node, $property)->conditionStacks() as $stack ) {
+                    $domains[serialize($stack)] = array_merge($conditions, $stack);
+                }
+            }
+            if ( $node !== $element && in_array(strtolower($node->tagName), array( 'footer', 'header', 'section' ), true) ) {
+                break;
+            }
+        }
+        if ( count($domains) > 64 ) {
+            return false;
+        }
+        foreach ( $domains as $domain ) {
+            $read = fn (DOMElement $node, string $property): string => $this->presentationValueUnderConditions($node, $property, $domain);
+            if ( $this->percentageHeightFillsStretchedItem($element, $read) ) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -1350,12 +1534,19 @@ final class AuthorStyleRuleProjector
         $held = self::restatableConditions($conditions);
         $value = $this->styleResolver->conditionalStyle()->declaredPresentation($element, $property)->resolvedValueWhere(
             static function (array $stack) use ($held): bool {
-                foreach ( self::conditionDomains($stack) as $domain ) {
-                    if ( array() === array_diff($domain, $held) ) {
-                        return true;
+                // An intersection implies the stack if it implies at least
+                // one alternative at every level. No product is needed here.
+                foreach ( $stack as $condition ) {
+                    $implied = false;
+                    foreach ( self::conditionAlternatives($condition) as $alternative ) {
+                        if ( array() === array_diff(self::restatableConditions(array($alternative)), $held) ) {
+                            $implied = true;
+                            break;
+                        }
                     }
+                    if ( ! $implied ) return false;
                 }
-                return false;
+                return true;
             }
         );
         $inline = SourceDeclarations::inline($element);
@@ -1400,13 +1591,8 @@ final class AuthorStyleRuleProjector
     {
         $domains = array( array() );
         foreach ( $conditions as $condition ) {
-            $alternatives = array( $condition );
-            if ( 1 === preg_match('/^@media\s*(.*)$/is', trim($condition), $match) ) {
-                $alternatives = array_map(
-                    static fn (string $query): string => '@media ' . trim($query),
-                    CssValueSplitter::splitTopLevel($match[1], array( ',' ))
-                );
-            }
+            $alternatives = self::conditionAlternatives($condition);
+            if ( count($domains) * count($alternatives) > 64 ) return array();
             $expanded = array();
             foreach ( $domains as $domain ) {
                 foreach ( $alternatives as $alternative ) {
@@ -1416,6 +1602,14 @@ final class AuthorStyleRuleProjector
             $domains = $expanded;
         }
         return $domains;
+    }
+
+    /** @return list<string> */
+    private static function conditionAlternatives(string $condition): array
+    {
+        return 1 === preg_match('/^@media\s*(.*)$/is', trim($condition), $match)
+            ? array_map(static fn (string $query): string => '@media ' . trim($query), CssValueSplitter::splitTopLevel($match[1], array(',')))
+            : array($condition);
     }
 
     private function isPageShellOrSectionSurface(DOMElement $element, AuthorStyleAnalysis $authorStyles): bool

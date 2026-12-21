@@ -43,6 +43,22 @@ $assert(1 === substr_count($group, '<!-- wp:group') && str_contains($group, '"bl
     && !str_contains($group, 'data-unlisted') && str_contains($legacyGroup, '"data-interact-key":"card"'),
     'The surviving Group carries only existing, named source hooks.');
 
+// A boxless custom-element interaction host folds onto its only child: the
+// hook carries onto that root instead of adding a Group level (#6126).
+$hosted = static fn (string $key, string $inner): string => '<interact-element data-interact-key="' . $key . '" '
+    . CaptureEvidence::INTERACTION_HOST . '="data-interact-key"><div id="comp-' . $key . '" class="card">' . $inner . '</div></interact-element>';
+$folded = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html><head><style>interact-element{display:contents}.grid{display:grid}'
+        . '[data-interact-key="a"] :is(.card):is(#comp-a){color:red}</style></head><body><main><div class="grid">'
+        . $hosted('a', '<h2>Title</h2><p>Copy</p>') . $hosted('b', '<p>Other copy here</p>')
+        . $hosted('c', '<h3>Third</h3><ul><li>Item</li></ul>') . '</div></main></body></html>'),
+))->toArray()['serialized_blocks'];
+$assert(4 === substr_count($folded, '<!-- wp:group')
+    && 1 === preg_match('/<!-- wp:group \{"anchor":"comp-a"[^>]*"blocksEngineRuntimeAttributes":\{"data-interact-key":"a"\}/', $folded)
+    && str_contains($folded, 'style="color:red"'),
+    'A boxless interaction host folds onto its child, which carries the hook and the rules addressed through it.');
+
 $inline = $blocks('<p>Hello <span ' . CaptureEvidence::VIEWPORT_ENTRANCE . '="{&quot;customProperties&quot;:[&quot;--Reveal&quot;]}"'
     . ' style="--Reveal:2px;--reveal:4px;--unused:3px">Title</span></p>');
 $legacyInline = $blocks('<p>Hello <span ' . CaptureEvidence::VIEWPORT_ENTRANCE . '="{}" style="--motion-reveal:2px">Title</span></p>');

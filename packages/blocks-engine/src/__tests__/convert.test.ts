@@ -123,6 +123,17 @@ describe('main entry convert', () => {
     expect(injectedPool.stop).not.toHaveBeenCalled();
   });
 
+  it.each(['<p><iframe srcdoc="&lt;p&gt;embedded&lt;/p&gt;"></iframe>Keep</p>', '<iframe srcdoc="&lt;p&gt;embedded&lt;/p&gt;"></iframe><p>Keep</p>'])(
+    'sanitizes source before native conversion and rejects unsafe native output: %s', async (source) => {
+      const { convert } = await import('../index.js');
+      const pool = mockPoolFor('<!-- wp:paragraph --><p onclick="run()">Keep</p><!-- /wp:paragraph -->');
+      const output = await convert(source, {}, { pool });
+      expect(pool.rawConvert).not.toHaveBeenCalledWith([source]);
+      expect(output).not.toMatch(/onclick|srcdoc/);
+      expect(output).toContain('Keep');
+    },
+  );
+
   it('does not require @wordpress/blocks into the current process', async () => {
     clearWordPressBlocksRequireCache();
     const pool = mockPoolFor();
@@ -138,6 +149,17 @@ describe('main entry convert', () => {
 });
 
 describe('/wp convert', () => {
+  it.each(['notice x} --> sample', 'callout a&b "sample" <>'])(
+    'round-trips callout classes through one group delimiter: %s',
+    (className) => {
+      const sourceClass = className.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const markup = wpConvert(`<div class="${sourceClass}"><p>Note</p></div>`, { url: 'https://x.test/' });
+      const attrs = /^<!-- wp:group (\{.*\}) -->/m.exec(markup)?.[1];
+      expect(attrs).not.toMatch(/[<>&]|--/);
+      expect(JSON.parse(attrs!).className).toBe(className);
+      expect(markup.match(/<!-- wp:group /g)).toHaveLength(1);
+    },
+  );
   it('composes the original source when rawConvert leaves html residue, then canonicalizes', () => {
     const composeFixture = fixture('compose.sample-callout-div') as Fixture & { expected: string };
     expect(wpConvert(composeFixture.input, { url: 'https://x.test/' })).toBe(

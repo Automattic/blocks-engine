@@ -101,40 +101,62 @@ final class InertElements implements ElementConverter
         return true;
     }
 
+    /** @var \SplObjectStorage<DOMDocument,array{array<string|int,array{int,int}>,\SplObjectStorage<DOMElement,array{int,int}>}>|null */
+    private ?\SplObjectStorage $fragmentConsumers = null;
+
+    /** @var \SplObjectStorage<DOMElement,bool>|null */
+    private ?\SplObjectStorage $storeConsumers = null;
+
     private function hiddenSvgStoreHasNonSvgConsumer(DOMElement $store): bool
     {
-        $ids = array();
-        foreach ( $store->getElementsByTagName('*') as $definition ) {
-            if ( $definition instanceof DOMElement && '' !== trim(SourceDom::attr($definition, 'id')) ) {
-                $ids[] = trim(SourceDom::attr($definition, 'id'));
+        $memo = $this->storeConsumers ??= new \SplObjectStorage();
+        if (isset($memo[$store])) return $memo[$store];
+        $document = $store->ownerDocument;
+        if (!$document instanceof DOMDocument) return false;
+        $cache = $this->fragmentConsumers ??= new \SplObjectStorage();
+        if (!isset($cache[$document])) $cache[$document] = $this->fragmentConsumerIndex($document);
+        [$index, $svgRanges] = $cache[$document];
+        if (!isset($svgRanges[$store])) return $memo[$store] = false;
+        [$first, $last] = $svgRanges[$store];
+        foreach ($store->getElementsByTagName('*') as $definition) {
+            $id = trim(SourceDom::attr($definition, 'id'));
+            if ('' !== $id && isset($index[$id]) && ($index[$id][0] < $first || $index[$id][1] > $last)) {
+                return $memo[$store] = true;
             }
         }
-        if ( array() === $ids || ! $store->ownerDocument instanceof DOMDocument ) {
-            return false;
-        }
+        return $memo[$store] = false;
+    }
 
-        foreach ( $store->ownerDocument->getElementsByTagName('*') as $candidate ) {
-            if ( ! $candidate instanceof DOMElement || SourceDom::elementContains($store, $candidate) ) {
-                continue;
-            }
-            foreach ( $candidate->attributes as $attribute ) {
-                foreach ( $ids as $id ) {
-                    if ( preg_match('/(?:^|[\\s,(])(?:url\\(\\s*["\']?#' . preg_quote($id, '/') . '["\']?\\s*\\)|#' . preg_quote($id, '/') . '(?:$|[\\s,)]))/', $attribute->value)
-                        && 'svg' !== strtolower($candidate->tagName)
-                        && null === SourceDom::ancestorElement($candidate, 'svg') ) {
-                        return true;
-                    }
+    /** @return array{array<string|int,array{int,int}>,\SplObjectStorage<DOMElement,array{int,int}>} */
+    private function fragmentConsumerIndex(DOMDocument $document): array
+    {
+        // A subtree is one contiguous interval in document order. Only the
+        // first and last occurrence of each reference matter for containment.
+        $index = array();
+        $svgRanges = new \SplObjectStorage();
+        $position = 0;
+        $url = 'url\(\s*["\']?#([^\s"\'()]+)["\']?\s*\)';
+        $walk = static function (DOMElement $node, bool $svg) use (&$walk, &$index, &$position, $svgRanges, $url): void {
+            $tag = strtolower($node->tagName);
+            $svg = $svg || 'svg' === $tag;
+            $start = ++$position;
+            $record = static function (string $value, string $pattern) use (&$index, $start): void {
+                if (!preg_match_all($pattern, $value, $matches, PREG_SET_ORDER)) return;
+                foreach ($matches as $match) {
+                    $id = '' !== $match[1] ? $match[1] : $match[2];
+                    $index[$id] = array($index[$id][0] ?? $start, $start);
                 }
+            };
+            if (!$svg) foreach ($node->attributes as $attribute) {
+                $record($attribute->value, '/(?:^|[\s,(])(?:' . $url . '|#([^\s,)]+)(?=$|[\s,)]))/');
             }
-            if ( 'style' === strtolower($candidate->tagName) ) {
-                foreach ( $ids as $id ) {
-                    if ( preg_match('/url\\(\\s*["\']?#' . preg_quote($id, '/') . '["\']?\\s*\\)/', $candidate->textContent ?? '') ) {
-                        return true;
-                    }
-                }
-            }
+            if ('style' === $tag) $record($node->textContent ?? '', '/' . $url . '/');
+            for ($child = $node->firstElementChild; null !== $child; $child = $child->nextElementSibling) $walk($child, $svg);
+            if ('svg' === $tag) $svgRanges[$node] = array($start, $position);
+        };
+        foreach ($document->childNodes as $root) {
+            if ($root instanceof DOMElement) $walk($root, false);
         }
-
-        return false;
+        return array($index, $svgRanges);
     }
 }

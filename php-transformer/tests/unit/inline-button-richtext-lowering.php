@@ -147,6 +147,29 @@ $paintedMarkup = (string) ($paintedInline['serialized_blocks'] ?? '');
 $assert(str_contains($paintedMarkup, '<mark') && str_contains($paintedMarkup, 'background:#b9276b'), 'inline-shorthand-preserved');
 $assert(! str_contains($paintedMarkup, 'background-color:transparent'), 'inline-shorthand-not-overridden');
 
+// A button the source hides at rest (an `sr-only` rule gated on
+// `:not(:focus):not(:active)`, the usual focus-revealed control) paints
+// nothing and takes no space beside its text. The lowered mark has no
+// behavior and cannot reveal itself on focus, so it stays a visually hidden
+// carrier: no painted box, no line of its own, and no invisible tab stop.
+$hiddenPage = (string) file_get_contents(dirname(__DIR__) . '/fixtures/focus-revealed-inline-button.html');
+$hiddenResult = $transform($hiddenPage);
+$hiddenMarkup = (string) ($hiddenResult['serialized_blocks'] ?? '');
+$assert('passed' === $editabilityStatus($hiddenResult), 'focus-revealed-button-editable', $hiddenMarkup);
+$assert(str_contains($hiddenMarkup, 'NEWS • WEATHER • SPORTS'), 'focus-revealed-button-text-kept', $hiddenMarkup);
+$assert(! str_contains($hiddenMarkup, '<button') && ! str_contains($hiddenMarkup, 'wp:html'), 'focus-revealed-button-lowered-inline', $hiddenMarkup);
+preg_match_all('/<mark\b[^>]*>/', $hiddenMarkup, $hiddenMarks);
+$hiddenCarrier = array_values(array_filter($hiddenMarks[0], static fn (string $mark): bool => ! str_contains($mark, 'ticker-text')));
+$assert(1 === count($hiddenCarrier), 'focus-revealed-button-one-carrier', $hiddenMarkup);
+$carrier = (string) ($hiddenCarrier[0] ?? '');
+$assert(str_contains($carrier, 'position:absolute') && str_contains($carrier, 'clip:rect(0,0,0,0)') && str_contains($carrier, 'overflow:hidden'), 'focus-revealed-button-carrier-is-visually-hidden', $carrier);
+$assert(! str_contains($carrier, 'display:flex') && ! str_contains($carrier, 'width:24px') && ! str_contains($carrier, 'background-color:#fff'), 'focus-revealed-button-carrier-paints-no-box', $carrier);
+$assert(! str_contains($carrier, 'tabindex'), 'focus-revealed-button-carrier-is-no-invisible-tab-stop', $carrier);
+// The same button painted at rest keeps its painted, reachable mark.
+$shownMarkup = (string) ($transform(str_replace(' sr-only"', '"', $hiddenPage))['serialized_blocks'] ?? '');
+$assert(str_contains($shownMarkup, 'role="button"') && str_contains($shownMarkup, 'tabindex="0"') && str_contains($shownMarkup, 'width:24px'), 'painted-inline-button-keeps-its-mark', $shownMarkup);
+$assert(! str_contains($shownMarkup, 'clip:rect(0,0,0,0)'), 'painted-inline-button-is-not-hidden', $shownMarkup);
+
 // Inline wrappers must use the same lowering as paragraph rich text, including
 // when a button contains an icon and a formatted label.
 foreach ( array(
@@ -157,13 +180,16 @@ foreach ( array(
     'adjacent-text' => '<div><span>Hi <button type="button">Label</button></span></div>',
     'multiple' => '<div><span><button type="button">A</button><button type="button">B</button></span></div>',
     'share-bar' => '<div><span class="share"><button type="button" title="Share"><span><svg viewBox="0 0 10 10"><path d="M0 0h10v10z"></path></svg></span><em>Network</em></button></span></div>',
+    // RichText cannot carry a button holding flow content (an icon div), so
+    // the inline wrapper becomes a box and the button lowers natively.
+    'block-content-button' => '<div class="popover relative"><span class="inline-flex"><button type="button" class="header-pill-button"><div class="r-icon flex" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg></div> Compartir</button></span></div>',
 ) as $label => $html ) {
     $wrapped = $transform($html);
     $markup = (string) ($wrapped['serialized_blocks'] ?? '');
     $assert(! str_contains($markup, 'wp:html'), $label . '-no-html-fallback');
     $assert('passed' === $editabilityStatus($wrapped), $label . '-editable');
-    if (in_array($label, array('direct', 'paragraph'), true)) {
-        $assert(str_contains($markup, 'wp:buttons') && str_contains($markup, 'wp:button '), $label . '-native-buttons');
+    if (in_array($label, array('direct', 'paragraph', 'block-content-button'), true)) {
+        $assert(str_contains($markup, 'wp:buttons') && str_contains($markup, 'wp:button '), $label . '-native-buttons', $markup);
     } else {
         $assert(str_contains($markup, 'role="button"') && str_contains($markup, 'tabindex="0"'), $label . '-inline-lowered');
         $assert(! str_contains($markup, '<button'), $label . '-no-literal-button');
@@ -172,6 +198,10 @@ foreach ( array(
         $assert(str_contains($markup, 'share'), $label . '-wrapper-class');
         $assert(str_contains($markup, '<em>Network</em>'), $label . '-formatted-label');
         $assert(str_contains($markup, '<img ') && str_contains($markup, 'materialized-svg/'), $label . '-svg-icon');
+    } elseif ('block-content-button' === $label) {
+        $assert(1 === preg_match('/<!-- wp:button [^>]*-->.*Compartir.*<!-- \/wp:button -->/s', $markup), $label . '-label-in-button', $markup);
+        $assert(str_contains($markup, 'inline-flex') && str_contains($markup, 'r-icon'), $label . '-wrapper-and-icon-classes', $markup);
+        $assert(str_contains($markup, '<img ') && str_contains($markup, 'materialized-svg/'), $label . '-svg-icon', $markup);
     } elseif ('multiple' === $label) {
         $assert(str_contains($markup, '>A</mark>') && str_contains($markup, '>B</mark>'), $label . '-labels');
     } else {

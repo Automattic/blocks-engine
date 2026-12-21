@@ -39,7 +39,7 @@ $failures = array();
 $section = file_get_contents(__DIR__ . '/../fixtures/breakdance-header-search.html');
 $transformed = (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer())->transform($section)->toArray();
 $sectionMarkup = $transformed['serialized_blocks'];
-if (1 !== substr_count($sectionMarkup, 'class="wp-block-button search-form__button search-form__button--full-screen"')) $failures[] = 'Sibling navigation must not consume the search control';
+if (1 !== preg_match_all('/class="wp-block-button search-form__button search-form__button--full-screen[ "]/', $sectionMarkup)) $failures[] = 'Sibling navigation must not consume the search control';
 
 // Replay captured panels on the same source section, as a site import does.
 require_once __DIR__ . '/../fixtures/captured-components.php';

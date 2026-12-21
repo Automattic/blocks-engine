@@ -51,4 +51,37 @@ foreach (array('issue fixture' => $fixture, 'alternate accordion container' => s
     $assert(2 === substr_count($markup, '<button type="button" class="wp-block-accordion-heading__toggle">'), 'core save button has no extra attributes');
     $assert(!str_contains($markup, '<!-- wp:html'), 'no raw HTML fallback');
 }
+// #7770: use the complete reduced page, then vary only the summary's layout
+// and marker declarations to distinguish a list-item box from a visible marker.
+$flexFixture = (string) file_get_contents(dirname(__DIR__) . '/fixtures/details-accordion-flex-summary.html');
+foreach (array(
+    'issue flex summary' => array('list-style:none;display:flex', 'flex'),
+    'grid summary' => array('display:grid', 'grid'),
+    'list item with shorthand suppression' => array('display:list-item;list-style:none', 'block'),
+    'default display with a winning type longhand' => array('list-style:inside disc;list-style-type:none!important', 'block'),
+) as $name => [$declarations, $display]) {
+    $html = str_replace('list-style:none;display:flex', $declarations, $flexFixture);
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+    $markup = (string) $result['serialized_blocks'];
+    $css = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $result['assets'] ?? array()));
+    $assert = static function (bool $condition, string $message) use ($name): void {
+        if (!$condition) throw new RuntimeException($name . ': ' . $message);
+    };
+    $assert(str_contains($markup, '<!-- wp:accordion '), 'editable core accordion');
+    $assert(3 === substr_count($markup, '<button type="button" class="wp-block-accordion-heading__toggle">'), 'all three rows keep the core save button');
+    $assert(3 === substr_count($markup, '"blocksEngineIcon"'), 'each heading retains its source SVG');
+    $assert(1 === preg_match('/blocks-engine-accordion-toggle-[a-f0-9]+/', $markup, $match), 'heading carries a toggle presentation marker');
+    $heading = '.wp-block-accordion-heading.' . $match[0];
+    $toggle = $heading . '>.wp-block-accordion-heading__toggle';
+    $assert(str_contains($css, $heading . '{margin:0}'), 'synthesized heading adds no margins');
+    $assert(1 === preg_match('/' . preg_quote($toggle, '/') . '\{([^}]+)\}/', $css, $rule), 'toggle presentation emitted');
+    foreach (array('display:' . $display, 'align-items:center', 'justify-content:space-between', 'min-height:66px', 'padding:22px 0', 'box-sizing:border-box') as $declaration) {
+        $assert(str_contains($rule[1], $declaration), 'toggle ' . $declaration);
+    }
+    $assert(str_contains($rule[1], 'gap:20px'), 'toggle preserves the authored gap');
+    $assert(!str_contains($rule[1], 'list-style'), 'summary list styles do not belong on the button');
+    $assert(!str_contains($css, $toggle . '>.wp-block-accordion-heading__toggle-title{display:list-item'), 'title is not turned into a list item');
+    $assert(!str_contains($css, 'disclosure-closed') && !str_contains($css, 'disclosure-open'), 'no native markers are synthesized');
+    $assert(!str_contains($css, $toggle . '>.wp-block-accordion-heading__toggle-icon{display:none}'), 'carried source icon is not hidden');
+}
 echo "Details accordion source geometry contract passed\n";

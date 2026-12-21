@@ -57,7 +57,7 @@ final class SourceGeometryFlexGapResolver
         }
 
         $previous = null;
-        foreach ( $this->nodeList($parentNode) as $sibling ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $sibling ) {
             if ( ! is_array($sibling) || ! $this->participatesInFlow($sibling, $parentNode) ) {
                 continue;
             }
@@ -105,14 +105,4 @@ final class SourceGeometryFlexGapResolver
     }
 
     /** @return array<int, mixed> */
-    private function nodeList(array $container): array
-    {
-        if ( is_array($container['nodes'] ?? null) ) {
-            return array_values($container['nodes']);
-        }
-        if ( is_array($container['children'] ?? null) ) {
-            return array_values($container['children']);
-        }
-        return array();
-    }
 }

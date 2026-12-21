@@ -45,6 +45,13 @@ $cases = array(
         'pattern' => '#<a\b[^>]*href="/"[^>]*>Paws Whiskers <mark\b[^>]*\bdot\b[^>]*></mark></a>#',
         'paint' => array('width:.55em', 'background:currentColor'),
     ),
+    // #8058: a semantic carrier painted only by its own class rule.
+    'link, class-painted dot alone' => array(
+        'css' => '.brand-dot{display:inline-block;width:.18em;height:.18em;background:#e5401c}',
+        'html' => '<a href="/"><span class="brand-dot"></span></a>',
+        'pattern' => '#<a\b[^>]*href="/"[^>]*><mark\b[^>]*\bbrand-dot\b[^>]*></mark></a>#',
+        'paint' => array(),
+    ),
     'paragraph, em sizes' => array(
         'css' => $flexTitle . $emDot,
         'html' => '<div class="brand"><p class="title">Paws <span class="dot"></span> Whiskers</p></div>',

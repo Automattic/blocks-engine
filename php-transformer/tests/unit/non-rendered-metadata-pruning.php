@@ -81,10 +81,9 @@ $title = $transform('<div><title>Leaked Page Title</title><p>Real content</p></d
 $assert(false === str_contains($content($title['blocks'] ?? array()), 'Leaked Page Title'), 'title-text-is-removed-not-surfaced-as-body-copy');
 $assert(in_array('core/paragraph', $names($title['blocks'] ?? array()), true), 'title-sibling-paragraph-still-converts');
 
-// A `<link rel="stylesheet">` carries real behavior — it is not metadata noise
-// — so it is not pruned.
+// Stylesheet references may inform conversion but are not emitted in saved HTML.
 $stylesheet = $transform('<p><link rel="stylesheet" href="/theme.css">Styled</p>');
-$assert(str_contains($content($stylesheet['blocks'] ?? array()), '<link'), 'stylesheet-link-is-not-pruned');
+$assert(! str_contains($stylesheet['serialized_blocks'], '<link') && str_contains($stylesheet['serialized_blocks'], 'Styled'), 'stylesheet-link-is-not-emitted');
 
 // A `<link>` inside `<svg><defs>` is a recognized, safety-checked external
 // stylesheet reference elsewhere in this class; it is not pruned either.

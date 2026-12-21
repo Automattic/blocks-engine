@@ -82,4 +82,16 @@ foreach ($table as [$class, $html, $components]) {
     $assert(1 === count(CapturedInteractionReport::mergeDiagnostics($warnings, $warnings)), 'pipeline merges reader warnings once');
     $assert($unresolved === (new $class())->project($files), 'cached report remains immutable across projections');
 }
+foreach (array(
+    'page count' => array_fill(0, \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactNormalizer::DEFAULT_MAX_FILES + 1, array()),
+    'component count' => array(array('components' => array_fill(0, 65, array('kind' => 'unsupported')))),
+    'expanded bytes' => array(array('components' => array_fill(0, 32, array('ref' => 'shared')))),
+) as $limit => $pages) {
+    $report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'pages' => $pages);
+    if ('expanded bytes' === $limit) $report['sharedComponents'] = array('shared' => array('label' => str_repeat('x', 550000)));
+    $files = array(array('path' => 'interaction-states.json', 'content' => json_encode($report)));
+    $result = (new CapturedCollectionProjector())->project($files);
+    $assert(0 === $result['projected_count'] && 'captured_interaction_report_limit_exceeded' === ($result['diagnostics'][0]['code'] ?? ''), $limit . ': reader declines oversized inventories');
+    $assert($files === $result['files'], $limit . ': leaves the source untouched');
+}
 echo "Captured interaction report parity passed\n";

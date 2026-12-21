@@ -1458,6 +1458,19 @@ $assertTrue(is_array($collectMediaText($inFlowMediaResult['blocks'] ?? array()))
 // Authored flex geometry must survive lowering, including the visual pane.
 // Vary each independent contract so no single incidental declaration gates
 // the reproduction, and retain a representable Media & Text control.
+$geometryCases = array();
+$mediaTextCoreCss = '.wp-block-media-text{display:grid;grid-template-columns:50% 1fr;align-items:center}'
+    . '.wp-block-media-text.has-media-on-the-right{grid-template-columns:1fr 50%}'
+    . '.wp-block-media-text__media{grid-column:1;grid-row:1;margin:0}'
+    . '.wp-block-media-text__content{grid-column:2;grid-row:1;padding:0 8%;word-break:break-word}'
+    . '.has-media-on-the-right>.wp-block-media-text__media{grid-column:2}'
+    . '.has-media-on-the-right>.wp-block-media-text__content{grid-column:1}'
+    . '.wp-block-media-text__media img{height:auto;max-width:unset;width:100%;vertical-align:middle}'
+    . '.wp-block-image{margin:0 0 1em}.wp-block-image img{box-sizing:border-box;height:auto;max-width:100%;vertical-align:bottom}'
+    . '.is-layout-flex{display:flex;flex-wrap:wrap;align-items:center}.is-layout-flex>*{margin:0}'
+    . '@media(max-width:600px){.wp-block-media-text.is-stacked-on-mobile{grid-template-columns:100%!important}'
+    . '.wp-block-media-text.is-stacked-on-mobile>.wp-block-media-text__media{grid-column:1;grid-row:1}'
+    . '.wp-block-media-text.is-stacked-on-mobile>.wp-block-media-text__content{grid-column:1;grid-row:2}}';
 foreach ( array(
     'authored row' => array( 'gap:80px', 'flex:1 1 0%;max-width:480px', 'flex:1.2 1 0%', '', false ),
     'gap alone' => array( 'gap:80px', 'flex:1', 'flex:1', '', false ),
@@ -1497,44 +1510,44 @@ foreach ( array(
     }
     // Match source and compiled boxes in the browser, with the core frontend
     // rules relevant to these blocks (including Media & Text's grid/padding).
-    $chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
-    if ( '' !== $chrome ) {
-        $coreCss = '.wp-block-media-text{display:grid;grid-template-columns:50% 1fr;align-items:center}'
-            . '.wp-block-media-text.has-media-on-the-right{grid-template-columns:1fr 50%}'
-            . '.wp-block-media-text__media{grid-column:1;grid-row:1;margin:0}'
-            . '.wp-block-media-text__content{grid-column:2;grid-row:1;padding:0 8%;word-break:break-word}'
-            . '.has-media-on-the-right>.wp-block-media-text__media{grid-column:2}'
-            . '.has-media-on-the-right>.wp-block-media-text__content{grid-column:1}'
-            . '.wp-block-media-text__media img{height:auto;max-width:unset;width:100%;vertical-align:middle}'
-            . '.wp-block-image{margin:0 0 1em}.wp-block-image img{box-sizing:border-box;height:auto;max-width:100%;vertical-align:bottom}'
-            . '.is-layout-flex{display:flex;flex-wrap:wrap;align-items:center}.is-layout-flex>*{margin:0}'
-            . '@media(max-width:600px){.wp-block-media-text.is-stacked-on-mobile{grid-template-columns:100%!important}'
-            . '.wp-block-media-text.is-stacked-on-mobile>.wp-block-media-text__media{grid-column:1;grid-row:1}'
-            . '.wp-block-media-text.is-stacked-on-mobile>.wp-block-media-text__content{grid-column:1;grid-row:2}}';
-        $probe = '<script>addEventListener("load",()=>{parent.document.body.dataset.boxes=JSON.stringify(["h2","img"].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))});</script>';
-        $file = tempnam(sys_get_temp_dir(), 'flex-geometry-') . '.html';
-        try {
-            foreach ( '' === $breakpoint ? array(1440) : array(1440, 390) as $width ) {
-                $boxes = array();
-                foreach ( array($source, '<style>' . $coreCss . '</style><style>' . $css . '</style>' . $compiled['serialized_blocks']) as $page ) {
-                    // Supply neutral intrinsic media, not a broken file URL.
-                    $page = str_replace('shot.png', 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221600%22 height=%221000%22/%3E', $page);
-                    $frame = '<!doctype html><html><body>' . $page . $probe . '</body></html>';
-                    file_put_contents($file, '<!doctype html><body><iframe style="border:0;width:' . $width . 'px;height:900px" srcdoc="' . htmlspecialchars($frame, ENT_QUOTES) . '"></iframe></body>');
-                    $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --virtual-time-budget=1000 --window-size=' . $width . ',900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
-                    preg_match('/data-boxes="([^"]+)"/', (string) $output, $match);
-                    $boxes[] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
-                }
-                $assertTrue(is_array($boxes[0]) && is_array($boxes[1]), $label . ': browser measured source and compiled output.');
-                foreach ( $boxes[0] ?? array() as $index => $box ) {
-                    foreach ( $box as $axis => $value ) {
-                        $assertTrue(isset($boxes[1][$index][$axis]) && abs($value - $boxes[1][$index][$axis]) <= 1, $label . ': h2/img boxes match within 1px at ' . $width . ': ' . json_encode($boxes));
-                    }
-                }
+    // Every case and width is measured by the one Chromium launch below.
+    foreach ( '' === $breakpoint ? array(1440) : array(1440, 390) as $width ) {
+        $geometryCases[] = array('label' => $label, 'width' => $width, 'pages' => array($source, '<style>' . $mediaTextCoreCss . '</style><style>' . $css . '</style>' . $compiled['serialized_blocks']));
+    }
+}
+$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+if ( '' !== $chrome && array() !== $geometryCases ) {
+    $probe = '<script>addEventListener("load",()=>{parent.document.body.dataset["boxes"+frameElement.dataset.key]=JSON.stringify(["h2","img"].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))});</script>';
+    $frames = '';
+    foreach ( $geometryCases as $index => $case ) {
+        foreach ( $case['pages'] as $side => $page ) {
+            // Supply neutral intrinsic media, not a broken file URL.
+            $page = str_replace('shot.png', 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221600%22 height=%221000%22/%3E', $page);
+            $frame = '<!doctype html><html><body>' . $page . $probe . '</body></html>';
+            $frames .= '<iframe data-key="' . (2 * $index + $side) . '" style="display:block;border:0;width:' . $case['width'] . 'px;height:900px" srcdoc="' . htmlspecialchars($frame, ENT_QUOTES) . '"></iframe>';
+        }
+    }
+    $file = tempnam(sys_get_temp_dir(), 'flex-geometry-') . '.html';
+    try {
+        file_put_contents($file, '<!doctype html><body>' . $frames . '</body>');
+        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+    } finally {
+        unlink($file);
+        unlink(substr($file, 0, -5));
+    }
+    foreach ( $geometryCases as $index => $case ) {
+        $boxes = array();
+        foreach ( array(0, 1) as $side ) {
+            preg_match('/data-boxes' . (2 * $index + $side) . '="([^"]+)"/', $output, $match);
+            $boxes[] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
+        }
+        $label = $case['label'];
+        $width = $case['width'];
+        $assertTrue(is_array($boxes[0]) && is_array($boxes[1]), $label . ': browser measured source and compiled output.');
+        foreach ( $boxes[0] ?? array() as $boxIndex => $box ) {
+            foreach ( $box as $axis => $value ) {
+                $assertTrue(isset($boxes[1][$boxIndex][$axis]) && abs($value - $boxes[1][$boxIndex][$axis]) <= 1, $label . ': h2/img boxes match within 1px at ' . $width . ': ' . json_encode($boxes));
             }
-        } finally {
-            unlink($file);
-            unlink(substr($file, 0, -5));
         }
     }
 }

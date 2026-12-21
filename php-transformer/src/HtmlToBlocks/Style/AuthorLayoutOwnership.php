@@ -130,6 +130,12 @@ final class AuthorLayoutOwnership
         return $attrs;
     }
 
+    /** Whether $markup carries a native flex group whose child flow the author's CSS owns. */
+    public static function emitsCssOwnedFlex(string $markup): bool
+    {
+        return 1 === preg_match('/class="(?=[^"]*\bis-layout-flex\b)(?=[^"]*\b' . self::CSS_OWNED_FLOW_CLASS . '\b)[^"]*"/', $markup);
+    }
+
     /**
      * Pass unsafe CSS-owned height exclusions to IntrinsicVisualMediaHeight::apply().
      * createBlock() strips this flag before serializing block markup.
@@ -192,6 +198,12 @@ final class AuthorLayoutOwnership
         return false;
     }
 
+    /** {@see StyleResolver::emitsCoreGridLayout()} */
+    public function emitsCoreGridLayout(DOMElement $element): bool
+    {
+        return $this->styleResolver->emitsCoreGridLayout($element);
+    }
+
     public function isDirectChildOfAuthorOwnedLayout(DOMElement $element): bool
     {
         return $element->parentNode instanceof DOMElement && $this->isAuthorOwnedLayout($element->parentNode);
@@ -250,7 +262,7 @@ final class AuthorLayoutOwnership
             return true;
         }
 
-        $typographyProperties = array( 'font', 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight', 'letter-spacing', 'line-height', 'text-align', 'text-decoration', 'text-indent', 'text-shadow', 'text-transform', 'word-spacing' );
+        $typographyProperties = array( 'font', 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight', 'letter-spacing', 'line-height', 'text-align', 'text-decoration', 'text-indent', 'text-shadow', 'text-transform', 'text-wrap', 'text-wrap-mode', 'white-space', 'white-space-collapse', 'word-spacing' );
         // A universal reset (`*{margin:0;padding:0;border:0 solid;box-sizing:border-box}`)
         // reaches this phrasing element too, but adds no box to it. Without
         // ignoring it, the typography-only flex/grid item falls back to a
@@ -469,7 +481,17 @@ final class AuthorLayoutOwnership
      * formatting. Preserve it as a native group carrier before RichText drops
      * the source class and geometry.
      */
+    /** @var \SplObjectStorage<DOMElement,bool>|null */
+    private ?\SplObjectStorage $positioningGeometry = null;
+
     public function ownsPositioningGeometry(DOMElement $element): bool
+    {
+        $cache = $this->positioningGeometry ??= new \SplObjectStorage();
+        if (isset($cache[$element])) return $cache[$element];
+        return $cache[$element] = $this->computePositioningGeometry($element);
+    }
+
+    private function computePositioningGeometry(DOMElement $element): bool
     {
         if ( ! $this->sourceElementClassifier->isInlineContentElement(strtolower($element->tagName)) || $this->isRichTextInlineContext($element) ) {
             return false;

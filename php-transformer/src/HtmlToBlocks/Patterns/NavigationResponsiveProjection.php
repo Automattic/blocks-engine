@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScoping;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedSupportStylesheetState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -43,6 +44,13 @@ final class NavigationResponsiveProjection
 
     /** Marks responsive navigation whose items are direct anchor children. */
     public const ANCHOR_ITEMS_NAVIGATION_CLASS = 'blocks-engine-anchor-items-navigation';
+
+    /**
+     * Marks responsive navigation whose root is a wrapper around the source
+     * list (a collapse panel the toggle targets): Core's inner container is
+     * that list's own box, so it keeps the list's authored display.
+     */
+    public const LIST_WRAPPER_NAVIGATION_CLASS = 'blocks-engine-list-wrapper-navigation';
 
     /** The navigation that took over an absorbed menu dialog. */
     private const MENU_FOLD_NAVIGATION_CLASS = 'blocks-engine-menu-fold-navigation';
@@ -559,7 +567,11 @@ final class NavigationResponsiveProjection
      * (a tablet header) whole items drop to a second line and the bar grows,
      * while the source kept one line and let each item's label wrap inside
      * it. Carry a row that never wraps at any viewport as core's native
-     * `flexWrap` layout.
+     * `flexWrap` layout, by the same rule as a source row group
+     * (InlineGeometry::withRowNoWrap()). Every lowering that emits a
+     * horizontal core/navigation asks this: the list navigation, the brand
+     * carrier and a menu row beside its controls (#7880). A layout already
+     * chosen (vertical, stacked or flow) is left alone.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -574,16 +586,15 @@ final class NavigationResponsiveProjection
         // wrapping list must not impose its own (default) nowrap (#3814).
         $row      = $list ?? $element;
         $declared = $navigationContext->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($row, array( 'display', 'flex-direction', 'flex-wrap', 'flex-flow' ));
-        $values   = static fn (string $property): array => array_map(
-            static fn (string $value): string => strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', trim($value)))),
-            $declared[$property] ?? array()
-        );
-        if ( array() === array_intersect($values('display'), array( 'flex', 'inline-flex' )) ) {
+        $display  = array_map(static fn (string $value): string => trim(CssValueInspector::comparable($value)), $declared['display'] ?? array());
+        if ( array() === array_intersect($display, array( 'flex', 'inline-flex' )) ) {
             return $attrs;
         }
-        foreach ( array( ...$values('flex-direction'), ...$values('flex-wrap'), ...$values('flex-flow') ) as $value ) {
-            if ( 1 === preg_match('/\b(?:column|column-reverse|wrap|wrap-reverse)\b/', $value) ) {
-                return $attrs;
+        foreach ( array( 'flex-direction', 'flex-wrap', 'flex-flow' ) as $property ) {
+            foreach ( $declared[$property] ?? array() as $value ) {
+                if ( CssValueInspector::mayWrapOrStackFlexRow((string) $value) ) {
+                    return $attrs;
+                }
             }
         }
         $attrs['layout'] = array( 'type' => 'flex', 'flexWrap' => 'nowrap' );
@@ -707,6 +718,79 @@ final class NavigationResponsiveProjection
         return $attrs;
     }
 
+    /**
+     * Preserve the source's inline formatting context instead of approximating
+     * a collapsible space with a fixed gap. The browser sizes and wraps the
+     * space using the list's own typography, including at breakpoints.
+     *
+     * @param array<string, mixed> $attrs
+     * @param list<array<string, mixed>> $links
+     * @param list<DOMElement> $items
+     */
+    public function projectInlineListFlow(array &$attrs, array &$links, DOMElement $list, array $items, NavigationPatternContext $context): bool
+    {
+        if ( 'default' !== ($attrs['layout']['type'] ?? 'default')
+            || ! in_array($context->cascadeDisplay($list, true), array( 'block', 'flow-root' ), true)
+            || count($links) !== count($items) || count($items) < 2 ) {
+            return false;
+        }
+
+        $styles = $context->styleResolver();
+        $typography = $styles->typography();
+        if ( 'center' !== strtolower($typography->authoredInheritedPropertyWinner($list, 'text-align')) ) {
+            return false;
+        }
+        // Only collapse a text run when the list itself would do so.
+        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($list)) as $conditions ) {
+            $whitespace = $typography->conditionedInheritedPropertyOrigin($list, 'white-space', $conditions)['value'];
+            $collapse = $typography->conditionedInheritedPropertyOrigin($list, 'white-space-collapse', $conditions)['value'];
+            if ( ! in_array(strtolower($whitespace), array( '', 'normal', 'nowrap' ), true)
+                || ! in_array(strtolower($collapse), array( '', 'collapse' ), true) ) {
+                return false;
+            }
+        }
+        $conditional = $styles->conditionalStyle();
+        foreach ( $conditional->authorDeclaredValuesAtAnyViewport($list, array( 'display' ))['display'] ?? array() as $display ) {
+            if ( ! in_array(CssValueInspector::withoutImportant($display), array( 'block', 'flow-root', 'none' ), true) ) {
+                return false;
+            }
+        }
+        $boundaries = array();
+        foreach ( $items as $index => $item ) {
+            if ( ! $item->parentNode?->isSameNode($list) || 'li' !== strtolower($item->tagName)
+                || ! in_array($links[$index]['blockName'] ?? '', array( 'core/navigation-link', 'core/navigation-submenu' ), true)
+                || ! in_array($conditional->resolvedConditionalDisplay($item), array( 'inline-block', 'none' ), true)
+                || $context->isFloated($item) || $context->isOutOfFlow($item) ) {
+                return false;
+            }
+            foreach ( $conditional->authorDeclaredValuesAtAnyViewport($item, array( 'display' ))['display'] ?? array() as $display ) {
+                if ( ! in_array(CssValueInspector::withoutImportant($display), array( 'inline-block', 'none' ), true) ) {
+                    return false;
+                }
+            }
+            if ( ! isset($items[$index + 1]) ) {
+                break;
+            }
+            for ( $node = $item->nextSibling; null !== $node && ! $node->isSameNode($items[$index + 1]); $node = $node->nextSibling ) {
+                if ( XML_TEXT_NODE === $node->nodeType && 1 === preg_match('/^[\x09\x0a\x0c\x0d\x20]+$/D', $node->textContent ?? '') ) {
+                    $boundaries[] = $index;
+                    break;
+                }
+            }
+        }
+        if ( array() === $boundaries ) {
+            return false;
+        }
+
+        foreach ( $boundaries as $index ) {
+            $links[$index]['attrs'] = $this->withClassName($links[$index]['attrs'] ?? array(), 'blocks-engine-navigation-space-after');
+        }
+        $attrs = $this->withClassName($attrs, 'blocks-engine-navigation-inline-flow');
+        $context->session()->authorSelectorProjectionState()->markInlineFlowNavigationList($list->getNodePath() ?? '');
+        $context->inheritedListPackingAlignment($list, $attrs, true);
+        return true;
+    }
+
     private function listPackingJustification(string $style): string
     {
         $declarations = SourceDeclarations::parse($style);
@@ -799,10 +883,14 @@ final class NavigationResponsiveProjection
      * menus retain their companion CSS rather than receiving a false uniform
      * native style.
      *
+     * core/navigation-link has no colour support, so a link's resolved
+     * resting colour lives in its marker class by now; `$styles` reads it
+     * back from there ({@see self::navigationOwnedLinkColor()}).
+     *
      * @param array<int, array<string, mixed>> $links
      * @return array<string, mixed>
      */
-    public function commonNavigationLinkTextAttributes(array $links): array
+    public function commonNavigationLinkTextAttributes(array $links, ?GeneratedSupportStylesheetState $styles = null): array
     {
         $first = $links[0]['attrs'] ?? array();
         if ( ! is_array($first) ) {
@@ -818,6 +906,9 @@ final class NavigationResponsiveProjection
         }
 
         $customTextColor = $this->strictMajorityNavigationLinkString($links, static fn (array $linkAttrs): mixed => $linkAttrs['style']['color']['text'] ?? null);
+        if ( null === $customTextColor && ! isset($attrs['textColor']) && null !== $styles ) {
+            $customTextColor = $this->navigationOwnedLinkColor($links, $styles);
+        }
         if ( null !== $customTextColor ) {
             $attrs['customTextColor'] = $customTextColor;
         }
@@ -830,6 +921,44 @@ final class NavigationResponsiveProjection
         }
 
         return $attrs;
+    }
+
+    /**
+     * The resting colour a menu's links share, read from their colour marker
+     * classes, for the navigation to own natively. Every item must be a plain
+     * link that rests at its own colour: core paints a navigation's submenus,
+     * and the links that only inherit, from its text colour, so owning one
+     * there would recolour them. A route-current item painted only by its
+     * state colour stays out of it, as it does for the menu's default
+     * ({@see self::defaultNavigationTextColorClass()}).
+     *
+     * @param array<int, array<string, mixed>> $links
+     */
+    private function navigationOwnedLinkColor(array $links, GeneratedSupportStylesheetState $styles): ?string
+    {
+        foreach ( $this->restingColorVoters($links) as $link ) {
+            if ( 'core/navigation-link' !== ($link['blockName'] ?? null) || null === $this->restingNavigationLinkColorClass(ArrayField::array($link, 'attrs')) ) {
+                return null;
+            }
+        }
+        $className = $this->defaultNavigationTextColorClass($links);
+        $color = '' === $className ? '' : trim($styles->navigationLinkColor($className));
+
+        return '' === $color || 'inherit' === strtolower($color) ? null : $color;
+    }
+
+    /** @param array<string, mixed> $linkAttrs */
+    private function restingNavigationLinkColorClass(array $linkAttrs): ?string
+    {
+        foreach ( SourceDom::tokens((string) ($linkAttrs['className'] ?? '')) as $className ) {
+            if ( str_starts_with($className, NavigationItemExtractor::LINK_COLOR_CLASS_PREFIX)
+                && ! str_starts_with($className, NavigationItemExtractor::LINK_COLOR_STATE_CLASS_PREFIX)
+            ) {
+                return $className;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -871,8 +1000,9 @@ final class NavigationResponsiveProjection
     }
 
     /**
-     * Scope the items' link-colour rules to this navigation: the overlay menu's
-     * resting colour, and the current item's colour.
+     * Scope the items' link-colour rules to this navigation: the resting colour
+     * of an overlay menu or of a menu that owns it as its text colour, and the
+     * current item's colour.
      *
      * @param array<string, mixed> $navigationAttrs
      * @param array<int, array<string, mixed>> $links
@@ -881,7 +1011,7 @@ final class NavigationResponsiveProjection
     public function withNavigationLinkColorClasses(array $navigationAttrs, array $links): array
     {
         $classes = array(
-            'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? $this->defaultNavigationTextColorClass($links) : '',
+            'mobile' === ($navigationAttrs['overlayMenu'] ?? '') || isset($navigationAttrs['customTextColor']) ? $this->defaultNavigationTextColorClass($links) : '',
             $this->currentNavigationTextColorClass($links),
         );
         foreach ( array_filter($classes) as $className ) {
@@ -894,28 +1024,31 @@ final class NavigationResponsiveProjection
     /** @param array<int, array<string, mixed>> $links */
     private function defaultNavigationTextColorClass(array $links): string
     {
-        $restingColorClass = static function (array $attrs): ?string {
-            foreach ( SourceDom::tokens((string) ($attrs['className'] ?? '')) as $className ) {
-                if ( str_starts_with($className, NavigationItemExtractor::LINK_COLOR_CLASS_PREFIX)
-                    && ! str_starts_with($className, NavigationItemExtractor::LINK_COLOR_STATE_CLASS_PREFIX)
-                ) {
-                    return $className;
-                }
-            }
+        return $this->strictMajorityNavigationLinkString(
+            $this->restingColorVoters($links),
+            fn (array $attrs): ?string => $this->restingNavigationLinkColorClass($attrs)
+        ) ?? '';
+    }
 
-            return null;
-        };
-        // A route-current item that carries only its state colour says nothing
-        // about the resting colour, and exists on some routes only. Leaving it
-        // out of the vote keeps the shared menu's default route-independent.
-        $links = array_values(array_filter($links, static function (array $link) use ($restingColorClass): bool {
+    /**
+     * A route-current item that carries only its state colour, or no resting
+     * colour at all, says nothing about the resting colour, and exists on some
+     * routes only. Leaving it out of the vote keeps the shared menu's default
+     * route-independent.
+     *
+     * @param array<int, array<string, mixed>> $links
+     * @return list<array<string, mixed>>
+     */
+    private function restingColorVoters(array $links): array
+    {
+        return array_values(array_filter($links, function (array $link): bool {
             $attrs = ArrayField::array($link, 'attrs');
+            $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
 
-            return null !== $restingColorClass($attrs)
-                || ! str_contains((string) ($attrs['className'] ?? ''), NavigationItemExtractor::CURRENT_COLOR_CLASS_PREFIX);
+            return null !== $this->restingNavigationLinkColorClass($attrs)
+                || (! in_array('blocks-engine-current-navigation-item', $classes, true)
+                    && array() === array_filter($classes, static fn (string $className): bool => str_starts_with($className, NavigationItemExtractor::CURRENT_COLOR_CLASS_PREFIX)));
         }));
-
-        return $this->strictMajorityNavigationLinkString($links, $restingColorClass) ?? '';
     }
 
     /** @param array<int, array<string, mixed>> $links */

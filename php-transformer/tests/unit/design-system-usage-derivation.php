@@ -301,6 +301,12 @@ foreach ($designFixtures as $fixture => [$unusedFamily]) {
         // The page colours follow `prefers-color-scheme`, so no fixed root
         // colour may replace them.
         $assert(!isset($theme['styles']['color']) && !isset($theme['styles']['elements']['link']['color']) && 'var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null), "$fixture: root colours that follow the dark theme stay with the source; the family is a preset reference");
+    } elseif ('tailwind-v3' === $fixture) {
+        // Preflight's bare `a{color:inherit}` is what every unclassed link
+        // renders, so it is the link element colour, and the theme
+        // stylesheet yields it to Global Styles.
+        $assert('var:preset|color|base' === ($theme['styles']['color']['background'] ?? null) && 'var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null), "$fixture: root background and family are preset references");
+        $assert('inherit' === ($theme['styles']['elements']['link']['color']['text'] ?? null), "$fixture: the preflight link colour is the link element colour (" . json_encode($theme['styles']['elements']['link'] ?? null) . ')');
     } else {
         $assert('var:preset|color|base' === ($theme['styles']['color']['background'] ?? null) && 'var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null), "$fixture: root background and family are preset references");
         $assert(is_string($theme['styles']['elements']['link']['color']['text'] ?? null) && str_starts_with($theme['styles']['elements']['link']['color']['text'], 'var:preset|color|'), "$fixture: link element colour is a preset reference");
@@ -383,6 +389,21 @@ $lightning['files']['style.css'] = ':root{' . implode('', array_map(static fn(st
     . '@supports (color:lab(0% 0 0)){:root{' . implode('', array_map(static fn(string $hex, string $token): string => "$token:{$labOf[$hex]};", array_keys($tokens), $tokens)) . '}}'
     . strtr($lightning['files']['style.css'], array_map(static fn(string $token): string => "var($token)", $tokens));
 $assert('#e63946' === CssColor::hex('lch(52.8521% 75.4618 28.3423)') && '#e63946' === CssColor::hex('lab(52.8521 53.13% 28.66%)') && '#e6394680' === CssColor::hex('lab(52.8521% 66.4167 35.8209 / 0.5)'), 'CIE lch(), percentage lab() channels and lab() alpha parse to sRGB');
+// A colour mixed with `transparent` (Tailwind v4's `bg-white/10`) is that
+// colour at the mixed alpha in any interpolation space; other mixes stay
+// unparsed. A block or class painting such a tint binds the palette tint.
+$assert('#ffffff1a' === CssColor::hex('color-mix(in oklab, #fff 10%, transparent)') && '#0f172b99' === CssColor::hex('color-mix(in srgb, transparent, #0f172b 60%)') && '#ffffff80' === CssColor::hex('color-mix(in oklch longer hue, #fff, transparent)') && '#ffffff4d' === CssColor::hex('color-mix(in srgb, #fff 30%, transparent 30%)') && null === CssColor::parse('color-mix(in srgb, red 50%, blue)') && null === CssColor::parse('color-mix(in srgb, #fff 10%, transparent, red)'), 'color-mix() with transparent parses as the colour at the mixed alpha');
+[$glassPlan, $glassTheme] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><style>:root{--white:#fff}body{margin:0;background:#fff;color:#111;font-family:sans-serif}.band{background:#0f766e;color:#fff;padding:40px}.glass{background-color:color-mix(in srgb,#fff 10%,transparent);padding:24px}@supports (color:color-mix(in lab,red,red)){.glass{background-color:color-mix(in oklab,var(--white) 10%,transparent)}}</style></head><body><main><p>Body copy in the main text colour. Body copy in the main text colour.</p><section class="band"><h2>On teal</h2><div class="glass"><p>Tinted panel.</p></div><a class="glass" href="#more" style="color:#fff">Read more</a></section></main></body></html>')));
+$glassPalette = array_column($glassTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
+$glassMarkup = implode('', array_column($glassPlan['pages'] ?? array(), 'canonical_block_markup'));
+preg_match_all('/<!-- wp:(group|button) (\{[^\n]*?\}) -->/', $glassMarkup, $glassBlocks, PREG_SET_ORDER);
+$glassBackgrounds = array();
+foreach ($glassBlocks as [, $name, $json]) {
+    $attributes = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    if ('group' === $name && 'glass' !== ($attributes['className'] ?? null)) continue;
+    $glassBackgrounds[] = $name . ':' . ($attributes['backgroundColor'] ?? json_encode($attributes['style']['color']['background'] ?? null));
+}
+$assert('color-mix(in srgb, var(--wp--preset--color--base) 10%, transparent)' === ($glassPalette['base-alpha-10'] ?? null) && array('group:base-alpha-10', 'button:base-alpha-10') === $glassBackgrounds && !str_contains($glassMarkup, 'color-mix('), 'a color-mix() tint of a palette colour binds its palette tint on the group and the button (' . json_encode(array('backgrounds' => $glassBackgrounds, 'palette' => $glassPalette)) . ')');
 $hexPalette = array_column($plans['plain-css'][1]['settings']['color']['palette'] ?? array(), 'color', 'slug');
 $labPalette = array_column($compile($lightning)[1]['settings']['color']['palette'] ?? array(), 'color', 'slug');
 ksort($hexPalette);
@@ -505,6 +526,17 @@ $sourcePadded = $bgRows(array('padding-top' => array('0px'), 'padding-right' => 
 $assert(str_contains((new PresetBinding($bindSystem, array(), $classUsage($sourcePadded)))->bind($bgParagraph), '"backgroundColor":"' . $slug . '"'), 'a class-driven background binds when the source sets every padding side');
 $bgGroup = '<!-- wp:group {"className":"bg-rose"} --><div class="wp-block-group bg-rose"></div><!-- /wp:group -->';
 $assert(str_contains((new PresetBinding($bindSystem, array(), $classUsage($bgRows(array()))))->bind($bgGroup), '"backgroundColor":"' . $slug . '"'), 'a class-driven background binds on a block core does not pad');
+// A `*{padding:0}` reset does not set the class's padding: core's
+// `:root :where(p.has-background)` outranks it, so the avatar would widen.
+// A rule naming the class does set it.
+$avatarPage = static fn(string $avatarCss): string => '<!doctype html><html><head><style>*{margin:0;padding:0}body{color:#222;background:#fff}.who{display:flex;align-items:center;gap:12px}.av{width:36px;height:36px;border-radius:50%;background:#e9dfcf;display:flex;align-items:center;justify-content:center}' . $avatarCss . '</style></head><body><main>'
+    . str_repeat('<div class="card"><p>Quote</p><div class="who"><span class="av">A</span>Guest</div></div>', 3) . '</main></body></html>';
+$avatarParagraph = static function (string $avatarCss) use ($compile, $avatarPage): string {
+    [$plan] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $avatarPage($avatarCss))));
+    return preg_match('/<!-- wp:paragraph \{"className":"av [^>]*-->/', implode('', array_column($plan['pages'], 'canonical_block_markup')), $match) ? $match[0] : '';
+};
+$assert(!str_contains($avatarParagraph(''), '"backgroundColor"'), 'a universal padding reset does not let a class-driven background add core padding: ' . $avatarParagraph(''));
+$assert(str_contains($avatarParagraph('.av{padding:0}'), '"backgroundColor"'), 'a class rule that sets the padding still lets the background bind');
 foreach (array(
     'an !important rule reaches the block' => '.text-rose{color:#e11d48!important}',
     'a hover rule restyles it' => '.text-rose:hover{color:#111}',
@@ -550,6 +582,10 @@ $assert('.a{color:#00ff00;border-color:var(--wp--preset--color--contrast,#111111
 $assert('.a{font-size:var(--wp--preset--font-size--large,1.5rem)}' === $sheet('.a{font-size:1.5rem}'), 'a font size equal to a preset length binds');
 $assert('.a{font-size:24.4px}' === $sheet('.a{font-size:24.4px}'), 'a font size within tolerance but not equal stays, so no layout moves');
 $assert(':root{--brand:var(--wp--preset--color--' . $slug . ',#e11d48)}' === $sheet(':root{--brand:#e11d48}'), 'a custom property that is a token colour binds, so every utility reading it follows');
+foreach (array(17, 1200) as $depth) {
+    $gradient = '.a{background:' . str_repeat('linear-gradient(#111111,', $depth) . '#e11d48' . str_repeat(')', $depth) . '}';
+    $assert($gradient === $sheet($gradient), 'gradient binding preserves declarations beyond its depth or byte budget');
+}
 $sourceRead = $sheet(':root{--wp--preset--color--accent-2:#e11d48}.a{color:var(--wp--preset--color--accent-2)}');
 $assert(str_contains($sourceRead, '--be--source--preset--color--accent-2:var(--wp--preset--color--' . $slug . ',#e11d48)'), 'a source preset definition matching a token follows it under a source-owned name');
 $assert(str_contains($sourceRead, '.a{color:var(--wp--preset--color--' . $slug . ',var(--be--source--preset--color--accent-2))}'), 'a resolved source preset read binds to the generated token with a source-owned fallback');
@@ -912,7 +948,17 @@ $assert(1.0 === ($displayMetrics['restyle_coverage'] ?? null), 'system-stack-dis
 // attributes replace the colour their class rendered ($sourceByClass), and
 // theme.json root and element styles replace the value every document
 // rendered ($sourceStyles, keyed by path).
-$colorBindings = static function (array $plan, array $theme, array $sourceByClass = array(), array $sourceStyles = array()): array {
+// What a near-shade derivation (`rgb(from var(--wp--preset--color--base)
+// calc(r - 5) …)`) paints at the given palette, as hex; null for any other value.
+$derivationPaint = static function (string $value, array $palette): ?string {
+    if (1 !== preg_match('/^rgb\(from var\(--wp--preset--color--([a-z0-9-]+)\)((?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3})\)$/', $value, $match)) return null;
+    $base = CssColor::parse($palette[$match[1]] ?? '');
+    preg_match_all('/([rgb])|calc\(([rgb]) ([+-]) (\d+)\)/', $match[2], $parts, PREG_SET_ORDER);
+    $rgb = array();
+    foreach ($parts as $i => $part) $rgb[] = (int) round($base[$i] ?? 0) + ('' === ($part[3] ?? '') ? 0 : ('+' === $part[3] ? 1 : -1) * (int) $part[4]);
+    return vsprintf('#%02x%02x%02x', $rgb);
+};
+$colorBindings = static function (array $plan, array $theme, array $sourceByClass = array(), array $sourceStyles = array()) use ($derivationPaint): array {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $bindings = array();
     $resolve = static function (string $value): ?string {
@@ -955,7 +1001,9 @@ $colorBindings = static function (array $plan, array $theme, array $sourceByClas
                 if (!is_string($attributes[$key] ?? null)) continue;
                 $source = null;
                 foreach ($classes as $class) $source ??= $sourceByClass[$class][$property] ?? null;
-                $bindings[] = array('where' => "$name.$key " . implode(' ', $classes), 'preset' => $palette[$attributes[$key]] ?? null, 'source' => null === $source ? null : CssColor::hex($source));
+                // A derived near-shade token paints its derivation.
+                $preset = $palette[$attributes[$key]] ?? null;
+                $bindings[] = array('where' => "$name.$key " . implode(' ', $classes), 'preset' => null === $preset ? null : $derivationPaint($preset, $palette) ?? $preset, 'source' => null === $source ? null : CssColor::hex($source));
             }
         }
     }
@@ -968,23 +1016,18 @@ $colorBindings = static function (array $plan, array $theme, array $sourceByClas
 };
 // Each near-shade derivation in the stylesheets, evaluated at the default
 // palette: `rgb(from var(--wp--preset--color--base) calc(r - 5) …)` => hex.
-$nearShadePaint = static function (array $plan, array $theme): array {
+$nearShadePaint = static function (array $plan, array $theme) use ($derivationPaint): array {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $css = implode('', array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
-    preg_match_all('/rgb\(from var\(--wp--preset--color--([a-z0-9-]+)\)((?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3})\)/', $css, $matches, PREG_SET_ORDER);
+    preg_match_all('/rgb\(from var\(--wp--preset--color--[a-z0-9-]+\)(?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3}\)/', $css, $matches);
     $paint = array();
-    foreach ($matches as [$derivation, $slug, $channels]) {
-        $base = CssColor::parse($palette[$slug] ?? '');
-        preg_match_all('/([rgb])|calc\(([rgb]) ([+-]) (\d+)\)/', $channels, $parts, PREG_SET_ORDER);
-        $rgb = array();
-        foreach ($parts as $i => $part) $rgb[] = (int) round($base[$i] ?? 0) + ('' === ($part[3] ?? '') ? 0 : ('+' === $part[3] ? 1 : -1) * (int) $part[4]);
-        $paint[$derivation] = vsprintf('#%02x%02x%02x', $rgb);
-    }
+    foreach ($matches[0] as $derivation) $paint[$derivation] = $derivationPaint($derivation, $palette);
     return $paint;
 };
 $repainted = static fn(array $bindings): array => array_values(array_filter($bindings, static fn(array $binding): bool => null === $binding['preset'] || $binding['preset'] !== $binding['source']));
 
-// (a) Distinct white binds; near-white surfaces keep exact local paint.
+// (a) Distinct white binds; each near-white surface block, which carries its
+// colour inline (masking the class rule), names the derived near-shade token.
 [$surfacePlan, $surfaceTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/painted-surface-shades.php');
 $surfacePalette = array_column($surfaceTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
 $surfaceMarkup = implode('', array_column($surfacePlan['pages'] ?? array(), 'canonical_block_markup'));
@@ -999,7 +1042,7 @@ $boundTo = static function (string $class, string $markup): array {
 };
 $surfaceSlugs = $boundTo('bg-surface', $surfaceMarkup);
 $cardSlugs = $boundTo('bg-white', $surfaceMarkup);
-$assert(array(null, null, null) === $surfaceSlugs && !in_array('#f6f8fa', $surfacePalette, true) && array('#ffffff') === array_map(static fn(?string $slug): ?string => $surfacePalette[(string) $slug] ?? null, $cardSlugs), 'painted-surface-shades: white binds exactly while near-white sections stay local (' . json_encode(array('surfaces' => $surfaceSlugs, 'card' => $cardSlugs, 'palette' => $surfacePalette)) . ')');
+$assert(array('base-shade-pgpipk', 'base-shade-pgpipk', 'base-shade-pgpipk') === $surfaceSlugs && !in_array('#f6f8fa', $surfacePalette, true) && array('#ffffff') === array_map(static fn(?string $slug): ?string => $surfacePalette[(string) $slug] ?? null, $cardSlugs), 'painted-surface-shades: white binds exactly and near-white sections name the derived shade token (' . json_encode(array('surfaces' => $surfaceSlugs, 'card' => $cardSlugs, 'palette' => $surfacePalette)) . ')');
 // (b) No block or stylesheet colour differs from its source value.
 $surfaceBindings = $colorBindings($surfacePlan, $surfaceTheme, array('bg-surface' => array('background' => '#f6f8fa'), 'bg-white' => array('background' => '#ffffff')), array('color.text' => '#000000', 'color.background' => '#ffffff', 'elements.heading.color.text' => '#000000', 'elements.link.color.text' => '#000000'));
 $assert(array() !== $surfaceBindings && array() === $repainted($surfaceBindings), 'painted-surface-shades: every block and stylesheet colour binding reads a token equal to its source colour (' . json_encode($repainted($surfaceBindings)) . ')');
@@ -1012,7 +1055,7 @@ $assert(str_contains($surfaceCss, '@supports (color:rgb(from red r g b)){.bg-sur
 $assert(array('#f6f8fa' => '#ffffff') === ($surfacePlan['theme']['design_system']['near_shades'] ?? null), 'painted-surface-shades: the report names the near shade and its representative');
 $surfaceSystem = $surfacePlan['theme']['design_system'] ?? array();
 $surfaceMetrics = $surfaceSystem['metrics'] ?? array();
-$assert(array('#f6f8fa') === ($surfaceSystem['literal_colors'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds'] ?? null) && 1 === ($surfaceMetrics['restyle_backgrounds_preset'] ?? null) && 3 === ($surfaceMetrics['literal_value_count'] ?? null), 'painted-surface-shades: only distinct white follows the palette; three near-white backgrounds stay local (' . json_encode($surfaceMetrics) . ')');
+$assert(array('#f6f8fa') === ($surfaceSystem['literal_colors'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds_preset'] ?? null) && 0 === ($surfaceMetrics['literal_value_count'] ?? null), 'painted-surface-shades: every background follows the palette; no block keeps a near-white literal (' . json_encode($surfaceMetrics) . ')');
 
 // (c) The navigation-anchor-subject fixture: the local `#fafafa` header and every
 // other bound colour keep their source value, so the header paints 1:1.

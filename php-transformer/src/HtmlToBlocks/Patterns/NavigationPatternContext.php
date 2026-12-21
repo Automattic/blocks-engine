@@ -3,11 +3,13 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ProjectedNavigationConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -16,11 +18,14 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EngineSupportCss;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LandmarkNavigationIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+use Closure;
 use DOMElement;
 
 /** Navigation-only evidence and policy, backed by real collaborators. */
@@ -28,6 +33,7 @@ final class NavigationPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
 
+    /** @param (Closure(DOMElement): bool)|null $isHiddenPresentationScaffolding */
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly HtmlTransformerSession $session,
@@ -42,8 +48,14 @@ final class NavigationPatternContext
         private readonly NavigationUnderlineColorResolver $underlineColorResolver = new NavigationUnderlineColorResolver(),
         // A probe recognizes a menu only to classify its source element; the
         // conversion that emits the menu publishes its subjects.
-        private readonly bool $publishesSubjects = true
+        private readonly bool $publishesSubjects = true,
+        private readonly ?Closure $isHiddenPresentationScaffolding = null
     ) {
+    }
+
+    public function isHiddenPresentationScaffolding(DOMElement $element): bool
+    {
+        return null !== $this->isHiddenPresentationScaffolding && ($this->isHiddenPresentationScaffolding)($element);
     }
 
     public function styleResolver(): StyleResolver { return $this->styleResolver; }
@@ -138,6 +150,93 @@ final class NavigationPatternContext
         return trim($identity . ' ' . $boxMarker);
     }
 
+    /**
+     * Restate a row's breakpoint gaps where they beat its projected blockGap.
+     *
+     * A source row's resting gap becomes the navigation's
+     * `style.spacing.blockGap`, which core renders as one-class container CSS
+     * (`.wp-container-core-navigation-is-layout-<hash>{gap:…}`) printed after
+     * the theme's stylesheets. The author's `@media(…){.menu{gap:…}}` still
+     * reaches the block through its class, but with the same single class it
+     * loses to that later container rule, so the resting gap stays on phones
+     * (Automattic/blocks-engine#7859). Each screen-media gap that wins in the
+     * source is restated under its conditions on the block's instance, with
+     * the two classes that outrank the container rule.
+     *
+     * Only a declaration the source cascade lets win somewhere its conditions
+     * hold is restated: a stronger resting rule keeps the block's blockGap.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withBreakpointNavigationGap(array $attrs, DOMElement $row, ?DOMElement $instanceSource = null): array
+    {
+        if (!$this->sourceTargetProjection instanceof SourceTargetProjectionState
+            || '' === trim((string) ($attrs['style']['spacing']['blockGap'] ?? ''))
+        ) {
+            return $attrs;
+        }
+        $properties = array('gap', 'row-gap', 'column-gap');
+        $variants = array();
+        foreach ($this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($row, 'conditional') as $rule) {
+            $conditions = array_values(array_map('strval', $rule['conditions'] ?? array()));
+            $declared = array_intersect_key(array_change_key_case($rule['declarations'] ?? array()), array_flip($properties));
+            if (array() === $conditions || array() === $declared) continue;
+            foreach ($conditions as $condition) {
+                if (!preg_match('/^@media\s*(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
+            }
+            $winning = $this->breakpointWinners($row, $conditions, array_map('strval', $declared));
+            if (array() !== $winning) {
+                $variants[] = array($conditions, $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($winning));
+            }
+        }
+        if (array() === $variants) {
+            return $attrs;
+        }
+
+        preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($attrs['className'] ?? ''), $existing);
+        $scope = $existing[1] ?? $this->navigationInstance($row, serialize($variants), $instanceSource);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $scope);
+        foreach ($variants as [$conditions, $declarations]) {
+            $this->sourceTargetProjection->record(SourceDom::elementSelector($row), '.wp-block-navigation.' . $scope, $declarations, $conditions);
+        }
+
+        return $attrs;
+    }
+
+    /**
+     * The declarations of one conditional rule that the source cascade lets
+     * win at a viewport width where the rule's conditions hold.
+     *
+     * @param list<string> $conditions
+     * @param array<string, string> $declared
+     * @return array<string, string>
+     */
+    private function breakpointWinners(DOMElement $row, array $conditions, array $declared): array
+    {
+        $cascade = $this->styleResolver->cascade;
+        $widths = array(StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH, 320.0, 2560.0);
+        foreach ($this->styleResolver->authorViewport->widthBreakpoints() as $breakpoint) {
+            array_push($widths, $breakpoint - 0.5, $breakpoint, $breakpoint + 0.5);
+        }
+        foreach ($widths as $width) {
+            if ($width <= 0 || !$cascade->conditionsApplyAtViewport($conditions, $width)) continue;
+            $resolved = $this->styleResolver->authorViewport->atViewport($row, array_keys($declared), $width);
+            $winning = array();
+            foreach ($declared as $property => $value) {
+                $value = CssValueInspector::withoutImportant($value);
+                if (CssValueInspector::comparable($value) === CssValueInspector::comparable((string) ($resolved[$property] ?? ''))) {
+                    $winning[$property] = $value;
+                }
+            }
+            if (array() !== $winning) {
+                return $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($winning);
+            }
+        }
+
+        return array();
+    }
+
     /** Marker for the native root that renders a source list's own box. */
     private function navigationListBoxMarker(?DOMElement $list): string
     {
@@ -149,7 +248,10 @@ final class NavigationPatternContext
 
         // Named like the menu's items: by the list and the rules that match
         // it, so the shared header's list carries one marker on every route.
-        return $this->session->authorSelectorProjectionState()->installNavigationListBoxSubject($list->getNodePath() ?? '', $columns ? 'block' : $this->tableRowDisplay($list) ?? 'flex', $this->navigationSubjectMarker($list, 'list-box'));
+        $projections = $this->session->authorSelectorProjectionState();
+        $path = $list->getNodePath() ?? '';
+        $display = $columns || $projections->isInlineFlowNavigationList($path) ? 'block' : $this->tableRowDisplay($list) ?? 'flex';
+        return $projections->installNavigationListBoxSubject($path, $display, $this->navigationSubjectMarker($list, 'list-box'));
     }
 
     /**
@@ -925,22 +1027,12 @@ final class NavigationPatternContext
                 $this->installLiftedLabelSubjects($liftedLabels, CssIdent::compoundClassSelector(SourceDom::tokens($block['attrs']['className'] ?? '')));
                 continue;
             }
-            // The instance names the resting menu: per-item link colours follow
-            // the served route, and current-item presentation is lifted above.
-            $resting = array_filter($targets, static fn(string $marker): bool => 1 !== preg_match('/^blocks-engine-navigation-(?:current-color|link-color(?:-states)?)-/', $marker), ARRAY_FILTER_USE_KEY);
             // An ancestor may record this same emitted block again. Its first
             // correspondence owns the instance and all subsequent projections.
             preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($block['attrs']['className'] ?? ''), $existing);
-            // Instance identity describes resting subjects, not how many of
-            // their structural addresses collapsed on this captured route.
-            foreach ($resting as $marker => $addresses) {
-                $resting[$marker] = array(' .wp-block-navigation-item' . (str_starts_with($marker, 'blocks-engine-navigation-box-') ? ' .' : '.') . $marker);
-            }
-            // Subjects form a set: swapping the current item can change their
-            // discovery order without changing the menu that shared chrome keeps.
-            ksort($resting);
-            $scope = $existing[1] ?? $this->session->authorStyleAnalysis()->allocateStableMarker('navigation-instance', $this->navigationSourceIdentity($source) . json_encode($resting));
+            $scope = $existing[1] ?? $this->navigationInstance($source, self::restingSubjectIdentity($targets));
             $block['attrs']['className'] = SourceDom::mergeClassNames($block['attrs']['className'] ?? '', $scope);
+            $this->session->authorSelectorProjectionState()->installNavigationItemContainer($source->getNodePath() ?? '', '.wp-block-navigation.' . $scope . ' .wp-block-navigation__container');
             // Shared entities retain every reference's subject markers. Editor
             // label typography must bind inside the same instance as frontend CSS.
             $this->session->generatedSupportStylesheetState()->scopeNavigationEditorTypography($scope, array_keys($targets));
@@ -1061,6 +1153,15 @@ final class NavigationPatternContext
         }
     }
 
+    private function navigationInstance(DOMElement $source, string $presentation, ?DOMElement $instanceSource = null): string
+    {
+        return $this->session->authorStyleAnalysis()->allocateStableMarker(
+            'navigation-instance',
+            LandmarkNavigationIdentity::forSource($instanceSource ?? $source, $this->session->authorSelectorProjectionState())
+                ?? $this->navigationSourceIdentity($source) . $presentation
+        );
+    }
+
     /**
      * Chrome can be compiled alone or inside a route, without a landmark.
      * Name its menu by source-owned identity, never sibling offsets. Stop at
@@ -1075,13 +1176,29 @@ final class NavigationPatternContext
             $tag = strtolower($node->tagName);
             if (in_array($tag, array('html', 'body'), true)) break;
             $classes = SourceDom::tokens($node->getAttribute('class'));
-            $classes = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-') && !$projections->isCurrentNavigationClass($class, $node) && !$projections->selectsCurrentNavigationState('.' . $class, $node)));
+            // Rule-match classes depend on the route's own capture evidence,
+            // not on the menu ({@see LandmarkNavigationIdentity::forSource()}).
+            $classes = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-') && !str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX) && !$projections->isCurrentNavigationClass($class, $node) && !$projections->selectsCurrentNavigationState('.' . $class, $node)));
             sort($classes);
             $role = SourceDom::role($node);
             $identity[] = array($tag, $node->getAttribute('id'), $classes, $role);
             if (in_array($tag, array('header', 'footer'), true) || in_array($role, array('banner', 'contentinfo'), true)) break;
         }
         return (string) json_encode($identity);
+    }
+
+    /** @param array<string, list<string>> $targets */
+    private static function restingSubjectIdentity(array $targets): string
+    {
+        // Outside shared chrome, keep the resting cascade in the scope's
+        // identity, without captured current-item colours or address order.
+        $resting = array();
+        foreach (array_keys($targets) as $marker) {
+            if (preg_match('/^blocks-engine-navigation-(?:current-color|link-color(?:-states)?)-/', $marker)) continue;
+            $resting[$marker] = array(' .wp-block-navigation-item' . (str_starts_with($marker, 'blocks-engine-navigation-box-') ? ' .' : '.') . $marker);
+        }
+        ksort($resting);
+        return (string) json_encode($resting);
     }
 
     /** @var array<string, array{content: string, reset: string, state_mask: int}> Current-item presentation by item marker. */
@@ -1225,8 +1342,35 @@ final class NavigationPatternContext
             // against the source ancestor (including retained navigation boxes).
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target, 'height:100%');
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target . '>.wp-block-navigation-item__label', 'display:block;height:100%');
+        } elseif ($this->anchorLaysOutSeveralChildren($anchor)) {
+            // The source anchor's children (`<span>Email</span><small>…</small>`)
+            // were its own grid or flex items. Core folds them into one label
+            // span, which would become the anchor's only item: the columns and
+            // their gap collapse into one inline run. Let the label vanish from
+            // layout so the children stay the anchor's items (#8231).
+            $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target . '>.wp-block-navigation-item__label', 'display:contents');
         }
         return $marker;
+    }
+
+    /** A grid or flex anchor whose in-flow children are several text-bearing items. */
+    private function anchorLaysOutSeveralChildren(DOMElement $anchor): bool
+    {
+        if ('a' !== strtolower($anchor->tagName)) return false;
+        $display = (string) ($this->styleResolver->authorViewport->reference($anchor, array('display'))['display'] ?? '');
+        if (!in_array(strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $display))), array('grid', 'inline-grid', 'flex', 'inline-flex'), true)) return false;
+        $items = 0;
+        foreach ($anchor->childNodes as $child) {
+            if ($child instanceof DOMElement) {
+                $style = $this->styleResolver->authorViewport->reference($child, array('display', 'position'));
+                if ('none' === ($style['display'] ?? '') || in_array($style['position'] ?? 'static', array('absolute', 'fixed'), true)) continue;
+                if ('' === trim($child->textContent)) continue;
+            } elseif (!$child instanceof \DOMText || '' === trim($child->textContent)) {
+                continue;
+            }
+            ++$items;
+        }
+        return 2 <= $items;
     }
 
     /** Carry an out-of-flow label's sizing independently of anchor subject splitting. */
@@ -1554,6 +1698,23 @@ final class NavigationPatternContext
             && ('svg' === strtolower($element->tagName) || 0 < $element->getElementsByTagName('svg')->length);
     }
 
+    /**
+     * A rule that a later rule restates verbatim (same selector, declarations
+     * and conditions) never wins: the later copy has its specificity and
+     * comes after it. A page stylesheet can repeat a rule the other routes
+     * declare once, so only the last copy is cascade identity; otherwise the
+     * same menu item takes a different marker on that route alone.
+     *
+     * @param list<array{0: string, 1: array<string, string>, 2: array<mixed>}> $rules
+     * @return list<array{0: string, 1: array<string, string>, 2: array<mixed>}>
+     */
+    private static function withoutRestatedRules(array $rules): array
+    {
+        $last = array();
+        foreach ($rules as $index => $rule) $last[(string) json_encode(array(trim($rule[0]), $rule[1], $rule[2]))] = $index;
+        return array_values(array_intersect_key($rules, array_flip($last)));
+    }
+
     /** Equivalent menu occurrences share identity, while different source cascades do not. */
     private function navigationSubjectMarker(DOMElement $element, string $kind): string
     {
@@ -1568,6 +1729,7 @@ final class NavigationPatternContext
                 }
             }
         }
+        $rules = self::withoutRestatedRules($rules);
         $projections = $this->session->authorSelectorProjectionState();
         $classes = SourceDom::tokens($element->getAttribute('class'));
         $classes = array_values(array_filter(array_diff($classes, SourceClassIdentity::routeState($element)), static fn(string $class): bool => !$projections->isCurrentNavigationClass($class, $element) && !$projections->selectsCurrentNavigationState('.' . $class, $element)));
@@ -1994,11 +2156,12 @@ final class NavigationPatternContext
      * several. The recorded presentation is delivered as CSS instead.
      *
      * @param array<int, string> $authorClasses Classes already present on the block.
+     * @param bool $navigationOwnsColor The block carries its links' colour as its own text colour.
      */
-    public function recordInheritedPresentation(DOMElement $element, array $authorClasses, bool $recoverItemPresentation = true): void
+    public function recordInheritedPresentation(DOMElement $element, array $authorClasses, bool $recoverItemPresentation = true, bool $navigationOwnsColor = false): void
     {
         if ($recoverItemPresentation) {
-            $this->recordInheritedNavigationPresentation($element, $authorClasses);
+            $this->recordInheritedNavigationPresentation($element, $authorClasses, $navigationOwnsColor);
         }
     }
 
@@ -2007,7 +2170,7 @@ final class NavigationPatternContext
      *
      * @param array<string,mixed> $attrs
      */
-    public function inheritedListPackingAlignment(DOMElement $list, array &$attrs): string
+    public function inheritedListPackingAlignment(DOMElement $list, array &$attrs, bool $inlineFlow = false): string
     {
         $alignment = strtolower($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align'));
         $justify = static fn (string $value): string => match ( strtolower($value) ) {
@@ -2024,28 +2187,79 @@ final class NavigationPatternContext
         // Once any stack changes the packing, every stack that states one is
         // replayed, farthest declaration first, so where stacks overlap the
         // nearer box wins as it does in the source.
-        $base = $justify($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
+        $packingValue = $inlineFlow
+            ? static fn (string $value): string => match ( strtolower($value) ) {
+                'left', 'right', 'start', 'end', 'center', 'justify' => strtolower($value),
+                default => 'start',
+            }
+            : $justify;
+        $base = $packingValue($inlineFlow
+            ? $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', array())['value']
+            : $this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
         $packings = array();
         $changes = false;
         foreach ( $this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($list) as $stack ) {
             $origin = $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
             if ( '' === $origin['value'] ) continue;
-            $packing = $justify($origin['value']);
+            $packing = $packingValue($origin['value']);
             $changes = $changes || $packing !== $base;
             $packings[] = array($stack, $packing, $origin['depth']);
         }
-        if ( ! $changes ) return $alignment;
+        if ( ! $changes && ! $inlineFlow ) return $alignment;
         // usort is stable, so stacks at one distance keep their source order.
         usort($packings, static fn (array $left, array $right): int => $right[2] <=> $left[2]);
 
-        $marker = 'blocks-engine-navigation-packing-' . substr(hash('sha256', SourceDom::elementSelector($list)), 0, 12);
+        $source = SourceDom::elementSelector($list);
+        $marker = 'blocks-engine-navigation-packing-' . substr(hash('sha256', $source), 0, 12);
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
         $target = '.wp-block-navigation.' . $marker . '>.wp-block-navigation__container';
+        $property = 'justify-content';
+        if ( $inlineFlow ) {
+            // The generated list has display:contents; text alignment still
+            // inherits through it, but the host establishes the line boxes.
+            $property = 'text-align';
+            $target = '.wp-block-navigation.' . $marker;
+            $this->sourceTargetProjection?->record($source, $target, 'text-align:' . $base);
+            $this->projectInlineListTypography($list, $source, $target);
+            $this->sourceTargetProjection?->record(
+                $source,
+                '.wp-block-navigation:where(.' . $marker . ')>:where(.wp-block-navigation__container)>.wp-block-navigation-item',
+                'display:inline-block'
+            );
+        }
         foreach ( $packings as [$stack, $packing] ) {
-            $this->sourceTargetProjection?->record(SourceDom::elementSelector($list), $target, 'justify-content:' . $packing . '!important', $stack);
+            $this->sourceTargetProjection?->record($source, $target, $property . ':' . $packing . '!important', $stack);
         }
 
         return $alignment;
+    }
+
+    /** The spaces live outside the items and take the source list's font. */
+    private function projectInlineListTypography(DOMElement $list, string $source, string $target): void
+    {
+        $typography = $this->styleResolver->typography();
+        $properties = array('font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'white-space', 'word-spacing');
+        $stacks = $this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($list);
+        foreach ( $properties as $property ) {
+            $value = $typography->conditionedInheritedPropertyOrigin($list, $property, array())['value'];
+            if ( '' !== $value ) {
+                $this->sourceTargetProjection?->record($source, $target, $property . ':' . $this->navigationProjectionValue($value));
+            }
+            $variants = array();
+            foreach ( $stacks as $stack ) {
+                $origin = $typography->conditionedInheritedPropertyOrigin($list, $property, $stack);
+                if ( '' !== $origin['value'] ) {
+                    $variants[] = array($stack, $origin['value'], $origin['depth']);
+                }
+            }
+            if ( ! array_filter($variants, static fn (array $entry): bool => $value !== $entry[1]) ) {
+                continue;
+            }
+            usort($variants, static fn (array $left, array $right): int => $right[2] <=> $left[2]);
+            foreach ( $variants as [$stack, $variant] ) {
+                $this->sourceTargetProjection?->record($source, $target, $property . ':' . $this->navigationProjectionValue($variant), $stack);
+            }
+        }
     }
 
     /** Core's vertical layout must still follow authored breakpoint changes. */
@@ -2184,9 +2398,13 @@ final class NavigationPatternContext
      * compares block markup across documents, so a value that varies per page
      * would split one shared template part into one part per page.
      *
+     * A navigation that owns its links' colour paints them through its text
+     * colour, so restating that colour on every anchor would only keep an
+     * editor's colour from reaching them.
+     *
      * @param array<int, string> $authorClasses
      */
-    private function recordInheritedNavigationPresentation(DOMElement $navigation, array $authorClasses): void
+    private function recordInheritedNavigationPresentation(DOMElement $navigation, array $authorClasses, bool $navigationOwnsColor = false): void
     {
         if ( array() === $authorClasses || ! $this->sourceTargetProjection instanceof SourceTargetProjectionState ) {
             return;
@@ -2208,7 +2426,7 @@ final class NavigationPatternContext
         // `font` first: builders commonly state menu type as the shorthand, and
         // a longhand found further out should not silently outrank it.
         foreach ( array( 'font', 'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-transform' ) as $property ) {
-            if ($this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
+            if (('color' === $property && $navigationOwnsColor) || $this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
             $value = $this->sharedNavigationItemPresentationValue($anchors, $navigation, $property, $resolvedDeclarations);
             // The source component resolves this formula against its own width.
             // Replaying it on Core's replacement anchor changes that reference
@@ -2300,7 +2518,7 @@ final class NavigationPatternContext
             if (array() !== array_diff($pending['classes'], $classes)) continue;
             if ('' === $scope) {
                 preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($block['attrs']['className'] ?? ''), $existing);
-                $scope = $existing[1] ?? $this->session->authorStyleAnalysis()->allocateStableMarker('navigation-instance', $this->navigationSourceIdentity($source) . $pending['declarations']);
+                $scope = $existing[1] ?? $this->navigationInstance($source, $pending['declarations']);
                 $block['attrs']['className'] = SourceDom::mergeClassNames($block['attrs']['className'] ?? '', $scope);
             }
             $this->recordInheritedNavigationPresentationRules($pending, '.wp-block-navigation.' . $scope . ' .wp-block-navigation-item__content');
@@ -2333,7 +2551,7 @@ final class NavigationPatternContext
                 foreach (SourceDeclarations::parse($node->getAttribute('style')) as $name => $value) {
                     if (in_array($name, $properties, true) && !in_array(strtolower(trim($value)), array('inherit', 'unset', 'revert', 'revert-layer'), true)) return true;
                 }
-                foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
+                foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($node) as $rule) {
                     $owned = array_filter(array_intersect_key($rule['declarations'], array_flip($properties)), static fn(string $value): bool => !in_array(strtolower(CssValueInspector::withoutImportant($value)), array('inherit', 'unset', 'revert', 'revert-layer'), true));
                     if (array() === $owned) continue;
                     foreach ($rule['selectors'] as $selector) {
@@ -2438,6 +2656,21 @@ final class NavigationPatternContext
         }
         if ( array() === $resets ) {
             return;
+        }
+
+        // A menu panel adopted as a captured dialog swaps its resting classes
+        // when it opens (`hidden` at rest). Key the reset on the classes it
+        // keeps in both states, or the list stops shedding the panel's frame
+        // exactly when the menu shows.
+        $restingState = CapturedDialogBlockContract::restingState(json_decode(SourceDom::attr($navigation, 'data-blocks-engine-resting-state'), true));
+        if ( array() !== $restingState ) {
+            $closed = SourceDom::tokens((string) ($restingState['closed']['class'] ?? ''));
+            $opened = SourceDom::tokens((string) ($restingState['opened']['class'] ?? ''));
+            $swapped = array_merge(array_diff($closed, $opened), array_diff($opened, $closed));
+            $classes = array_values(array_diff($classes, $swapped));
+            if ( array() === $classes ) {
+                return;
+            }
         }
 
         // Descendant, not child: core nests the container inside its responsive

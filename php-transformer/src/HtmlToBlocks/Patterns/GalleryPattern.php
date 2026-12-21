@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 use const XML_TEXT_NODE;
@@ -150,7 +151,7 @@ final class GalleryPattern implements PatternRecognizerInterface
                 'url'     => (string) ( $image['attrs']['url'] ?? '' ),
                 'alt'     => (string) ( $image['attrs']['alt'] ?? '' ),
                 'id'      => $image['attrs']['id'] ?? null,
-                'caption' => $classifier->slideshowImageCaption($stageImage) ?: ( $image['attrs']['caption'] ?? null ),
+                'caption' => HtmlSerialization::text($classifier->slideshowImageCaption($stageImage)) ?: ( $image['attrs']['caption'] ?? null ),
             ), static fn ($value): bool => null !== $value && '' !== $value);
             if ( '' === (string) ( $attrs['url'] ?? '' ) ) {
                 return null;

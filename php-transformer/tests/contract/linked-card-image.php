@@ -16,7 +16,7 @@ $out = (new HtmlTransformer())->transform($source)->toArray();
 $css = implode("\n", array_column($out['assets'], 'content'));
 $core = '.wp-block-image a{display:inline-block}.wp-block-image img{vertical-align:bottom;max-width:100%;height:auto}';
 $native = '<!doctype html><style>' . $css . $core . '</style>' . $out['serialized_blocks'];
-$chrome = getenv('CHROME_BIN') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium || command -v chromium-browser'));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $document = '<!doctype html><iframe style="width:1440px;height:900px" id="source" srcdoc="' . htmlspecialchars($source, ENT_QUOTES) . '"></iframe>'
         . '<iframe style="width:1440px;height:900px" id="native" srcdoc="' . htmlspecialchars($native, ENT_QUOTES) . '"></iframe>' . <<<'JS'
@@ -45,7 +45,7 @@ JS;
     $file .= '.html';
     try {
         file_put_contents($file, $document);
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --allow-file-access-from-files --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         if (!preg_match('/<pre id="measurements">(.*?)<\/pre>/s', (string) $output, $match)) throw new RuntimeException('Browser did not report measurements.');
         $boxes = json_decode(html_entity_decode($match[1]), true, 512, JSON_THROW_ON_ERROR);
         if (2 !== count($boxes['source']) || 2 !== count($boxes['native'])) throw new RuntimeException('Both cards must remain native.');

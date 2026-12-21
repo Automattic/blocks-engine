@@ -60,7 +60,7 @@ final class ButtonLinkDispatchContext
      */
     public function htmlPreservationBlock(DOMElement $element): array
     {
-        $html = $this->patternContext?->markupContext()?->safeFallbackHtml($element) ?? SourceDom::outerHtml($element);
+        $html = $this->patternContext?->markupContext()?->safeFallbackHtml($element) ?? SourceDom::safeFallbackHtml($element);
         if ( ! $this->createBlock instanceof SourceBlockCreator ) {
             return array( 'blockName' => 'core/html', 'attrs' => array( 'content' => $html ) );
         }

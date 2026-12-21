@@ -180,8 +180,8 @@ $arbitraryResponsive = $compiler->compileFragment(
 );
 $arbitraryResponsiveAttrs = is_array($arbitraryResponsive->blocks[0]['attrs'] ?? null) ? $arbitraryResponsive->blocks[0]['attrs'] : array();
 $assert(
-    '5/6' === ($arbitraryResponsiveAttrs['aspectRatio'] ?? null) && 'cover' === ($arbitraryResponsiveAttrs['scale'] ?? null),
-    'arbitrary class names retain responsive CSS recognition through the fragment path'
+    ! isset($arbitraryResponsiveAttrs['aspectRatio']) && ! isset($arbitraryResponsiveAttrs['scale']),
+    'a media-conditioned crop stays in CSS rather than an inline style that would outrank its other viewports'
 );
 $arbitraryResponsiveReverse = $compiler->compileFragment(
     $arbitraryFragment,
@@ -191,8 +191,8 @@ $arbitraryResponsiveReverse = $compiler->compileFragment(
 );
 $arbitraryResponsiveReverseAttrs = is_array($arbitraryResponsiveReverse->blocks[0]['attrs'] ?? null) ? $arbitraryResponsiveReverse->blocks[0]['attrs'] : array();
 $assert(
-    '5/6' === ($arbitraryResponsiveReverseAttrs['aspectRatio'] ?? null) && 'cover' === ($arbitraryResponsiveReverseAttrs['scale'] ?? null),
-    'higher-specificity arbitrary selectors win responsive crop recognition even when authored first'
+    ! isset($arbitraryResponsiveReverseAttrs['aspectRatio']) && ! isset($arbitraryResponsiveReverseAttrs['scale']),
+    'a crop only a media rule declares is not saved as an inline style for every viewport'
 );
 $conditionalBeforeStatic = $compiler->compileFragment(
     $arbitraryFragment,
@@ -202,8 +202,8 @@ $conditionalBeforeStatic = $compiler->compileFragment(
 );
 $conditionalBeforeStaticAttrs = is_array($conditionalBeforeStatic->blocks[0]['attrs'] ?? null) ? $conditionalBeforeStatic->blocks[0]['attrs'] : array();
 $assert(
-    '1/1' === ($conditionalBeforeStaticAttrs['aspectRatio'] ?? null) && 'contain' === ($conditionalBeforeStaticAttrs['scale'] ?? null),
-    'a later static rule wins an earlier applicable responsive rule at equal specificity'
+    ! isset($conditionalBeforeStaticAttrs['aspectRatio']) && ! isset($conditionalBeforeStaticAttrs['scale']),
+    'a crop property any media rule declares stays in CSS, which keeps the source cascade order'
 );
 $duplicateDeclarations = $compiler->compileFragment(
     $arbitraryFragment,
@@ -366,16 +366,16 @@ $assert(
     'an !important object-fit still promotes, with importance stripped from the scale keyword'
 );
 
-// Breakpoints authored in em/rem resolve against the root font size, so
-// `min-width:64em` is the same 1024px desktop override as `min-width:1024px` and
-// must win over the base rule the same way. (Range syntax stays unsupported.)
+// core/image saves aspectRatio and scale as inline styles, which outrank every
+// media rule. A property a media rule also sets stays in the projected CSS;
+// its unconditioned sibling is still lowered.
 $emBreakpoint = $cropAttributes(
     '.hero-figure{margin:0}.hero-frame img{aspect-ratio:4 / 3;object-fit:cover}'
         . '@media (min-width: 64em){.hero-frame img{aspect-ratio:5 / 6}}'
 );
 $assert(
-    '5/6' === ($emBreakpoint['aspectRatio'] ?? null),
-    'an em-authored min-width breakpoint resolves at 16px per em and wins the desktop slot'
+    ! isset($emBreakpoint['aspectRatio']) && 'cover' === ($emBreakpoint['scale'] ?? null),
+    'a media-conditioned aspect-ratio stays in CSS while the unconditioned object-fit is still lowered'
 );
 
 // An inline declaration outranks every matched stylesheet rule at normal
@@ -396,8 +396,8 @@ $assert(
     'an inline aspect-ratio outranks a desktop @media override at normal importance'
 );
 
-// The inline win is about cascade importance, not about ignoring media rules: an
-// !important override still beats a normal inline declaration.
+// An !important media override beats the normal inline declaration only inside
+// its query, so neither value may become the saved inline style.
 $importantMedia = $compiler->compileFragment(
     $inlineFragment,
     'design/home.html',
@@ -406,8 +406,8 @@ $importantMedia = $compiler->compileFragment(
 );
 $importantMediaAttrs = is_array($importantMedia->blocks[0]['attrs'] ?? null) ? $importantMedia->blocks[0]['attrs'] : array();
 $assert(
-    '5/6' === ($importantMediaAttrs['aspectRatio'] ?? null),
-    'an !important desktop override still outranks a normal inline aspect-ratio'
+    ! isset($importantMediaAttrs['aspectRatio']),
+    'an !important media override of an inline aspect-ratio is not lowered over the inline value'
 );
 
 $inlineScaleOnly = $compiler->compileFragment(

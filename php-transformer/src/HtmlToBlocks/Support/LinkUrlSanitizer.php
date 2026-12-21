@@ -3,21 +3,16 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
+
 final class LinkUrlSanitizer
 {
-    /** WordPress core's wp_allowed_protocols() list. */
-    private const ALLOWED_PROTOCOLS = array(
-        'http', 'https', 'ftp', 'ftps', 'mailto', 'news', 'irc', 'irc6', 'ircs',
-        'gopher', 'nntp', 'feed', 'telnet', 'mms', 'rtsp', 'sms', 'svn', 'tel',
-        'fax', 'xmpp', 'webcal', 'urn',
-    );
 
     public static function sanitize(string $url): string
     {
-        $trimmed = preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u', '', $url);
-        $url = is_string($trimmed) ? $trimmed : trim($url);
+        $url = UrlSafety::sanitize(preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u', '', $url) ?? '', wordpressProtocols: true);
 
-        if ( '' === $url || 1 !== preg_match('//u', $url) || 1 === preg_match('/[\x00-\x20\x7f-\x9f\p{Z}\x{FEFF}]/u', $url) ) {
+        if ( '' === $url || 1 === preg_match('/[\x00-\x20\x7f-\x9f\p{Z}\x{FEFF}]/u', $url) ) {
             return '';
         }
 
@@ -27,10 +22,6 @@ final class LinkUrlSanitizer
 
         if ( self::isBareWebHost($url) ) {
             return 'https://' . $url;
-        }
-
-        if ( 1 === preg_match('/^([a-z][a-z0-9+.-]*):/i', $url, $matches) && ! in_array(strtolower($matches[1]), self::ALLOWED_PROTOCOLS, true) ) {
-            return '';
         }
 
         return $url;

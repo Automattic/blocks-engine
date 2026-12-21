@@ -4,15 +4,12 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
-use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use DOMElement;
 
 /** Presentation of a gallery already joined to a product's images. */
@@ -53,11 +50,11 @@ final class ProductGalleryPresentation
         foreach ($gallery->getElementsByTagName('*') as $child) {
             if (self::isThumbnailRail($child)) $rails[] = $child;
         }
-        $rules = self::styleRules($stylesheets);
+        $rules = AuthorStyleRules::declaring($stylesheets, array('display', 'aspect-ratio', 'width', 'height'));
         $cascade = new SourceCascade(new SourceStyleResolutionState());
         foreach ($gallery->getElementsByTagName('img') as $main) {
             if (self::isThumbnail($main, $gallery)) continue;
-            $style = self::declarations($cascade, $main, array('aspect-ratio', 'width', 'height'), $rules, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+            $style = AuthorStyleRules::resolve($cascade, $main, array('aspect-ratio', 'width', 'height'), $rules, StyleResolver::DESKTOP_REFERENCE_WIDTH);
             $ratio = CssValueInspector::declared($style, 'aspect-ratio');
             if (preg_match('~^(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)$~D', $ratio, $parts) && (float) $parts[1] > 0 && (float) $parts[2] > 0) {
                 $facts['main_aspect_ratio'] = $parts[1] . '/' . $parts[2];
@@ -71,31 +68,6 @@ final class ProductGalleryPresentation
         $query = self::thumbnailHideQuery($gallery, $rails, $rules, $cascade);
         if ('' !== $query) $facts['thumbnail_hide_query'] = $query;
         return $facts;
-    }
-
-    private static function styleRules(array $stylesheets): array
-    {
-        $rules = array();
-        $transformer = new CssStylesheetTransformer();
-        foreach ($stylesheets as $sheet) {
-            if (!StylesheetActivation::active($sheet)) continue;
-            $media = trim((string) ($sheet['media'] ?? ''));
-            $transformer->visitStyleRules($sheet['cascade_content'] ?? $sheet['content'], static function (string $selectorList, string $body, array $conditions) use ($media, &$rules): void {
-                $declarations = array_intersect_key(SourceDeclarations::parse($body), array_flip(array('display', 'aspect-ratio', 'width', 'height')));
-                if (!$declarations) return;
-                if ('' !== $media && 'all' !== $media) $conditions[] = '@media ' . $media;
-                $rules[] = array('selectors' => CssStylesheetTransformer::splitSelectorList($selectorList) ?? array(), 'declarations' => $declarations, 'conditions' => $conditions);
-            });
-        }
-        return $rules;
-    }
-
-    private static function declarations(SourceCascade $cascade, DOMElement $element, array $properties, array $rules, float $width): array
-    {
-        return $cascade->declarationsAtViewport($element, $properties, $rules, static function (string $selector) use ($element): bool {
-            $match = CssSelectorMatcher::matches($element, CssSelectorMatcher::parse($selector));
-            return ($match['supported'] ?? false) && ($match['matches'] ?? false);
-        }, $width);
     }
 
     /** Emit a single narrow-width hide condition only when the rail stays visible above it. */
@@ -120,7 +92,7 @@ final class ProductGalleryPresentation
             foreach ($rails as $rail) {
                 $hidden = false;
                 for ($node = $rail; $node instanceof DOMElement && $node !== $gallery; $node = $node->parentNode) {
-                    if ('none' !== CssValueInspector::declared(self::declarations($cascade, $node, array('display'), $rules, $width), 'display')) continue;
+                    if ('none' !== CssValueInspector::declared(AuthorStyleRules::resolve($cascade, $node, array('display'), $rules, $width), 'display')) continue;
                     $hidden = true;
                     break;
                 }

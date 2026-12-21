@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
@@ -35,23 +37,30 @@ final class PostBlocks
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
-    public static function date(string $slice): string
+    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false, ?string $format = null): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
-        $labelled = self::labelledDate($slice);
+        $labelled = self::labelledDate($slice, $listingCard, $format);
         if (null !== $labelled) return $labelled;
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
-        if (true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
+        if ($linkToPost || true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
-        $format = PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
+        if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
+        $format ??= PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
         if (null !== $format) {
             $attrs['format'] = $format;
         }
-        $className = self::preservedClassName($slice, array('wp-block-paragraph'));
-        if (null !== $className) {
-            $attrs['className'] = $className;
+        // A linked card date, or any unlinked date held in painted inline
+        // wrappers, renders inside its saved paragraph and wrappers.
+        $linked = !empty($attrs['isLink']);
+        $carrier = $listingCard || !$linked ? ListingReadMoreProjection::dateCarrier($slice, $linked) : array();
+        if (array() !== $carrier) {
+            $attrs['metadata'] = $carrier;
+        } else {
+            $className = self::preservedClassName($slice, array('wp-block-paragraph'));
+            if (null !== $className) $attrs['className'] = $className;
         }
         self::keepBlockVisibility($attrs, $blockAttrs);
         $encoded = array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs);
@@ -77,7 +86,7 @@ final class PostBlocks
      * Keep inline ancestors balanced on either side of the dynamic date. The
      * outer paragraph becomes a row, so post-date is never nested in RichText.
      */
-    private static function labelledDate(string $slice): ?string
+    private static function labelledDate(string $slice, bool $listingCard, ?string $format): ?string
     {
         if (!preg_match('/<time\b[^>]*datetime=/i', $slice)) return null;
         $document = self::document($slice);
@@ -94,7 +103,7 @@ final class PostBlocks
             if ($element->hasAttribute('class')) $dateClasses[] = $element->getAttribute('class');
         }
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
-        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->');
+        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard, format: $format);
         return self::splitAround($slice, $document, $target, $date);
     }
 
@@ -174,18 +183,18 @@ final class PostBlocks
             unset($attrs['url']);
             $attrs['metadata']['bindings']['url'] = array('source' => 'core/post-data', 'args' => array('field' => 'link'));
             $slice = (string) preg_replace('/(<a\b[^>]*?)\s+href="[^"]*"/', '$1', $slice, 1);
-            return (string) preg_replace('/^<!-- wp:button(?: \{.*?\})? -->/s', '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->', $slice, 1);
+            return (string) preg_replace_callback('/^<!-- wp:button(?: \{.*?\})? -->/s', static fn (): string => '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->', $slice, 1);
         }
-        if ('paragraph' !== $name || 1 !== preg_match('/^\s*<p\b[^>]*>\s*<a\b[^>]*>(.*?)<\/a>\s*<\/p>\s*$/s', (string) preg_replace('/^<!-- wp:paragraph(?: \{.*?\})? -->|<!-- \/wp:paragraph -->$/s', '', $slice), $match)) return null;
-        $readMore = array('content' => trim($match[1]));
-        foreach (array('className', 'style') as $key) if (isset($attrs[$key])) $readMore[$key] = $attrs[$key];
-        return '<!-- wp:read-more ' . BlockAttributes::encode($readMore) . ' /-->';
+        if ('paragraph' !== $name || 1 !== preg_match('/^\s*(<p\b[^>]*>\s*<a\b[^>]*>)(.*?)<\/a>\s*<\/p>\s*$/s', (string) preg_replace('/^<!-- wp:paragraph(?: \{.*?\})? -->|<!-- \/wp:paragraph -->$/s', '', $slice), $match)) return null;
+        $nodes = HtmlMarkupParser::htmlMarkupNodes($match[1]);
+        if ('p' !== ($nodes[0]['name'] ?? null) || 'a' !== ($nodes[1]['name'] ?? null)) return null;
+        return ListingReadMoreProjection::block(trim($match[2]), $nodes[0]['attributes'], $nodes[1]['attributes'], $attrs);
     }
 
-    public static function featuredImage(string $slice): string
+    public static function featuredImage(string $slice, bool $isLink = true): string
     {
         $source = self::sourceAttributes($slice);
-        $attrs = array('isLink' => true);
+        $attrs = array('isLink' => $isLink);
         foreach (array('width', 'height', 'scale', 'aspectRatio', 'style') as $key) {
             if (isset($source[$key]) && (is_string($source[$key]) || is_array($source[$key]))) $attrs[$key] = $source[$key];
         }
@@ -199,8 +208,9 @@ final class PostBlocks
      * @param array{taxonomy:string,slug:string,order_by:string}|null $relatedTerm
      *        The current post's term a related listing is scoped to, from
      *        ListingQueryLoops::relatedTermScopes().
+     * @param 'asc'|'desc' $order The date order the source listed its posts in.
      */
-    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null): string
+    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc'): string
     {
         $attrs = array(
             'queryId' => 1,
@@ -209,7 +219,7 @@ final class PostBlocks
                 'pages' => 0,
                 'offset' => 0,
                 'postType' => 'post',
-                'order' => 'desc',
+                'order' => $order,
                 'orderBy' => 'date',
                 'author' => '',
                 'search' => '',
@@ -318,6 +328,39 @@ final class PostBlocks
     private static function keepBlockVisibility(array &$attrs, array $source): void
     {
         if (isset($source['metadata']['blockVisibility'])) $attrs['metadata']['blockVisibility'] = $source['metadata']['blockVisibility'];
+    }
+
+    /**
+     * core/post-date renders its own <time>, so a colour painted on the
+     * source's date element would survive only through author classes and
+     * leave the owner without a colour control. Carry it as the block's
+     * native text colour: the source block's preset, else the inline colour
+     * of the sole <time> that holds the whole date.
+     *
+     * @param array<string,mixed> $attrs
+     * @param array<string,mixed> $source
+     */
+    private static function keepDateTextColor(array &$attrs, array $source, string $slice): void
+    {
+        if (is_string($source['textColor'] ?? null) && '' !== $source['textColor']) {
+            $attrs['textColor'] = $source['textColor'];
+            return;
+        }
+        if ('' !== trim((string) ($attrs['style']['color']['text'] ?? ''))) return;
+        if (!preg_match('/\bstyle\s*=/i', $slice)) return;
+        $document = self::document($slice);
+        $text = static fn(string $value): string => trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        $whole = $text(html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ('' === $whole) return;
+        $found = null;
+        $times = $document->getElementsByTagName('time');
+        $time = 1 === $times->length ? $times->item(0) : null;
+        if (!$time instanceof \DOMElement || $text($time->textContent) !== $whole) return;
+        foreach (CssRuleAnalyzer::declarations($time->getAttribute('style'), array('color')) as ['value' => $color]) $found = $color;
+        // WordPress keeps only hex and var() colours through safecss_filter_attr():
+        // a literal oklch() or rgb() renders `has-text-color` with no colour.
+        $hex = null === $found ? null : CssColor::hex(trim($found));
+        if (null !== $hex) $attrs['style']['color']['text'] = $hex;
     }
 
     private static function headingLevel(string $slice): int

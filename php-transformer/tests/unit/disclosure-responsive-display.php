@@ -34,8 +34,10 @@ $supportCss = static function (array $result): string {
     return $css;
 };
 
-$scaffold = '<style>details.data-blocks-engine-capture-disclosure>summary{list-style:none;cursor:pointer;display:inline-block}'
-    . '@media (width>=48rem){.md\:hidden{display:none}}</style>';
+// The hide rule has to win the source cascade to be carried: like Tailwind, the
+// utility layer outranks the base layer the scaffolding display sits in.
+$scaffold = '<style>@layer base,utilities;@layer base{details.data-blocks-engine-capture-disclosure>summary{list-style:none;cursor:pointer;display:inline-block}}'
+    . '@layer utilities{@media (width>=48rem){.md\:hidden{display:none}}}</style>';
 
 $hidden = $transform(
     $scaffold

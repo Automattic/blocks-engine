@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
@@ -38,6 +39,9 @@ final class ArtifactStylesheets
     /** @var array<string, true> Source resources imported into an authored layer. */
     private array $layeredNavigationImports = array();
 
+    /** @var array<string, true> */
+    private array $limitedImports = array();
+
     private WordPressCompatCss $wordpressCompat;
 
     /** Observational only: counts source stylesheet discovery passes. */
@@ -46,13 +50,13 @@ final class ArtifactStylesheets
     /** Number of distinct source paths projected by the latest compose. */
     private int $authorStylesheetProjectionCount = 0;
 
-    /** @var list<string>|null Whole-site evidence supplied to a partition worker. */
-    public ?array $siteSelectorEvidence = null;
-
     /** @var array|null The subject and stylesheet evidence the pruner indexes. */
     private ?array $siteSelectorPrunerEvidence = null;
 
     private ?UnreachableSelectorPruner $siteSelectorPruner = null;
+
+    /** @var null|\Closure(): UnreachableSelectorPruner */
+    private ?\Closure $preparedSelectorPruner = null;
 
     public function __construct(
         private readonly ArtifactFileIndex $fileIndex,
@@ -65,6 +69,8 @@ final class ArtifactStylesheets
     {
         $this->stylesheetOccurrenceCache = array();
         $this->layeredNavigationImports = array();
+        $this->limitedImports = array();
+        $this->resetSiteSelectorPruner();
         $this->wordpressCompat = new WordPressCompatCss();
     }
 
@@ -279,7 +285,19 @@ final class ArtifactStylesheets
                 . substr(hash('sha256', json_encode($ownership) . "\0" . $asset['content']), 0, 16) . '.css';
             $assets[] = $asset;
         }
+        array_push($diagnostics, ...$this->takeImportDiagnostics());
         return $assets;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function takeImportDiagnostics(): array
+    {
+        $diagnostics = array();
+        foreach (array_keys($this->limitedImports) as $path) {
+            $diagnostics[] = ArtifactDiagnostics::make('stylesheet_import_limit', 'warning', 'Stopped expanding stylesheet imports after reaching a work limit.', array('source_path' => $path));
+        }
+        $this->limitedImports = array();
+        return $diagnostics;
     }
 
     /**
@@ -339,12 +357,20 @@ final class ArtifactStylesheets
 
     private function compatibilityStylesheetContent(string $css, string $path, array $files, array $ancestors = array(), bool $importedLayer = false, ?array &$imports = null, string $inheritedMedia = '', array $nestedMedia = array()): string
     {
+        $budget = array('imports' => 1024, 'bytes' => 8 * 1024 * 1024, 'limited' => false);
+        $byPath = array_column($files, null, 'path');
+        $expanded = $this->expandStylesheetImports($css, $path, $byPath, $budget, $ancestors, $importedLayer, $imports, $inheritedMedia, $nestedMedia);
+        if ($budget['limited']) $this->limitedImports[$path] = true;
+        return $expanded;
+    }
+
+    private function expandStylesheetImports(string $css, string $path, array $byPath, array &$budget, array $ancestors, bool $importedLayer, ?array &$imports, string $inheritedMedia, array $nestedMedia): string
+    {
         if (isset($ancestors[$path])) return '';
         $ancestors[$path] = true;
         if ($importedLayer) $this->layeredNavigationImports[$path] = true;
         $split = (new CssStylesheetTransformer())->splitLeadingAtRulePreamble($css);
         $preamble = array();
-        $byPath = array_column($files, null, 'path');
         foreach ($split['statements'] as $statement) {
             $clean = rtrim(trim(preg_replace('#^(?:\s|/\*.*?\*/)*#s', '', $statement) ?? $statement), ';');
             if (!preg_match('/^' . \Automattic\BlocksEngine\PhpTransformer\Css\CssImport::PREFIX . '(?:url\(\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s)]+))\s*\)|"([^"]+)"|\'([^\']+)\')(.*)$/is', $clean, $match)) {
@@ -353,9 +379,17 @@ final class ArtifactStylesheets
             }
             $reference = $match[1] ?: ($match[2] ?: ($match[3] ?: ($match[4] ?: $match[5])));
             // Root-relative imports name the captured site root, like root-relative <link> hrefs.
-            $importPath = isset($byPath[$reference]) ? $reference : ArtifactPath::linkedFilePath($reference, $path, $files);
+            if ($budget['limited']) continue;
+            $importPath = isset($byPath[$reference]) ? $reference : ArtifactPath::resolveLinkedPath($reference, $path, $byPath);
             $file = $byPath[$importPath] ?? null;
             if (!is_array($file) || 'css' !== ($file['kind'] ?? '') || !is_string($file['content'] ?? null)) continue;
+            // Charge every occurrence, even a cycle that still emits wrappers.
+            $cyclic = isset($ancestors[$importPath]);
+            $budget['bytes'] -= strlen($statement) + 32 + ($cyclic ? 0 : strlen($file['content']));
+            if (--$budget['imports'] < 0 || $budget['bytes'] < 0 || (!$cyclic && count($ancestors) >= 24)) {
+                $budget['limited'] = true;
+                continue;
+            }
             $conditions = CssValueSplitter::splitTopLevelWhitespace(trim($match[6]));
             $layer = '';
             $supports = '';
@@ -368,16 +402,22 @@ final class ArtifactStylesheets
                 array_shift($conditions);
             }
             $media = implode(' ', $conditions);
-            $projectionMedia = MediaCondition::combine($inheritedMedia, $media);
+            $projectionMedia = null === $imports ? '' : MediaCondition::combine($inheritedMedia, $media);
             $projectionNestedMedia = $nestedMedia;
             if (null === $projectionMedia) {
                 $projectionNestedMedia[] = $inheritedMedia;
                 $projectionMedia = $media;
             }
-            if (null !== $imports && !isset($ancestors[$importPath])) {
+            if (null !== $imports && !$cyclic) {
+                $budget['bytes'] -= strlen($projectionMedia);
+                foreach ($projectionNestedMedia as $query) $budget['bytes'] -= strlen($query) + 10;
+                if ($budget['bytes'] < 0) {
+                    $budget['limited'] = true;
+                    continue;
+                }
                 $imports[] = array('path' => $importPath, 'source_path' => $importPath, 'content' => MediaCondition::wrap($file['content'], $projectionNestedMedia), 'source_hash' => (string) ($file['provenance']['hash'] ?? hash('sha256', $file['content'])), 'media' => $projectionMedia, 'cascade_content' => '');
             }
-            $content = $this->compatibilityStylesheetContent($file['content'], $importPath, $files, $ancestors, $importedLayer || '' !== $layer, $imports, $projectionMedia, $projectionNestedMedia);
+            $content = $this->expandStylesheetImports($file['content'], $importPath, $byPath, $budget, $ancestors, $importedLayer || '' !== $layer, $imports, $projectionMedia, $projectionNestedMedia);
             if (array() !== $conditions) $content = '@media ' . $media . '{' . $content . '}';
             if ('' !== $supports) $content = $supports . '{' . $content . '}';
             if ('' !== $layer) $content = $layer . '{' . $content . '}';
@@ -698,6 +738,14 @@ final class ArtifactStylesheets
         return $candidate;
     }
 
+    /** @param null|\Closure(): UnreachableSelectorPruner $prepared */
+    public function resetSiteSelectorPruner(?\Closure $prepared = null): void
+    {
+        $this->preparedSelectorPruner = $prepared;
+        $this->siteSelectorPruner = null;
+        $this->siteSelectorPrunerEvidence = null;
+    }
+
     /**
      * One pruner per site evidence. Building it tokenizes every site file, so
      * documents share it rather than rebuilding it for each stylesheet.
@@ -706,7 +754,22 @@ final class ArtifactStylesheets
      */
     public function siteSelectorPruner(array $files): UnreachableSelectorPruner
     {
-        $evidence = $this->siteSelectorEvidence ?? $this->selectorEvidence($files);
+        if (null !== $this->preparedSelectorPruner) {
+            return $this->siteSelectorPruner ??= ($this->preparedSelectorPruner)();
+        }
+        $evidence = $this->selectorEvidence($files);
+        $stylesheets = self::selectorStylesheets($files);
+        $cacheEvidence = array($evidence, $stylesheets);
+        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
+            $this->siteSelectorPrunerEvidence = $cacheEvidence;
+            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
+        }
+        return $this->siteSelectorPruner;
+    }
+
+    /** @param array<int,array<string,mixed>> $files @return list<string> */
+    public static function selectorStylesheets(array $files): array
+    {
         $stylesheets = array();
         foreach ($files as $file) {
             $content = $file['content'] ?? null;
@@ -720,12 +783,7 @@ final class ArtifactStylesheets
                 foreach ($document->getElementsByTagName('style') as $style) $stylesheets[] = $style->textContent;
             }
         }
-        $cacheEvidence = array($evidence, $stylesheets);
-        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
-            $this->siteSelectorPrunerEvidence = $cacheEvidence;
-            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
-        }
-        return $this->siteSelectorPruner;
+        return $stylesheets;
     }
 
     /**
@@ -799,6 +857,21 @@ final class ArtifactStylesheets
             // the source declared) would otherwise keep each unused token alive.
             // BEM-style names such as `card--active` stay intact.
             if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
+            // A box tree's rule-match table lists every author rule, matched
+            // or not: its selector text is the sheets' own inventory. Only
+            // selectors that matched a captured element are subject evidence.
+            if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text) && is_array($tree = json_decode($text, true)) && null !== ($rules = BoxTree::ruleMatches($tree))) {
+                $matched = array();
+                foreach ($rules as $rule) {
+                    foreach ($rule['selectors'] as $index => $selector) {
+                        foreach ($rule['matches'] as $ids) {
+                            if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
+                        }
+                    }
+                }
+                $tree['rule_matches'] = $matched;
+                $text = (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            }
             // A complete document supplies subject evidence, not its style
             // inventory. Otherwise an inline framework sheet keeps every one
             // of its own unused selectors alive. Fragments remain conservative:

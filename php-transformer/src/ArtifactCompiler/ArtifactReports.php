@@ -495,10 +495,13 @@ final class ArtifactReports
      * @param array<int, array<string, mixed>> $documents
      * @param array<int, array<string, mixed>> $assets
      * @param array<int, array<string, mixed>> $blockTypes
+     * @param array<int, array<string, mixed>> $authoredFiles Site files before stylesheet projection, whose
+     *                                                       author rules page titles read.
      * @return array<string, mixed>
      */
-    public function compiledSiteReport(array $artifact, string $entryPath, array $documents, array &$assets, array $blockTypes, string $serializedBlocks, array $entryShellArtifacts = array(), array $compiledHtmlDocuments = array(), array $inlineShellArtifacts = array(), array $entryDocumentRootMarkers = array(), array $entryDesignUsage = array()): array
+    public function compiledSiteReport(array $artifact, string $entryPath, array $documents, array &$assets, array $blockTypes, string $serializedBlocks, array $entryShellArtifacts = array(), array $compiledHtmlDocuments = array(), array $inlineShellArtifacts = array(), array $entryDocumentRootMarkers = array(), array $entryDesignUsage = array(), array $authoredFiles = array()): array
     {
+        $authoredStylesheets = fn (string $html, string $path): array => array() === $authoredFiles ? array() : $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $path, $authoredFiles), $authoredFiles);
         $pages = array();
         $assetPayloadsByPath = array();
         foreach ( $assets as $asset ) {
@@ -517,7 +520,7 @@ final class ArtifactReports
                 $titleCounts[$key] = ($titleCounts[$key] ?? 0) + 1;
             }
         }
-        $sharedTitle = $this->titles->sharedDocumentTitleSegment($artifact['files']);
+        $sharedTitle = $this->titles->sharedDocumentTitleSegment($artifact['files'], $entryPath);
         $siteNameSegments = $sharedTitle['segments'];
         $siteNameEdge = $sharedTitle['edge'];
         $entryNavigationLabel = $this->titles->entryNavigationLabel($artifact['files'], $siteNameSegments);
@@ -526,7 +529,7 @@ final class ArtifactReports
         foreach ( $artifact['files'] as $file ) {
             if ( $entryPath === ($file['path'] ?? '') ) {
                 $entryHtml = (string) ($file['content'] ?? '');
-                $entryTitle = $this->titles->titleFromHtml($entryHtml, $entryPath, $entryPath, '', $siteNameSegments, $siteNameEdge, $entryNavigationLabel, '', $titleCounts, $artifact['files'], $file['metadata']['declared_content']['title'] ?? null);
+                $entryTitle = $this->titles->titleFromHtml($entryHtml, $entryPath, $entryPath, '', $siteNameSegments, $siteNameEdge, $entryNavigationLabel, '', $titleCounts, $artifact['files'], $file['metadata']['declared_content']['title'] ?? null, $authoredStylesheets($entryHtml, $entryPath));
                 $entryTitles = HtmlTagScanner::scan($entryHtml, 'title');
                 if ( isset($entryTitles[0]) ) {
                     $entryDocumentTitle = $entryTitles[0]['content'];
@@ -540,7 +543,7 @@ final class ArtifactReports
             }
 
             $path = (string) ($file['path'] ?? '');
-            $title = $this->titles->titleFromHtml((string) ($file['content'] ?? ''), $path, $entryPath, $entryTitle, $siteNameSegments, $siteNameEdge, $entryNavigationLabel, $entryDocumentTitle, $titleCounts, $artifact['files'], $file['metadata']['declared_content']['title'] ?? null);
+            $title = $this->titles->titleFromHtml((string) ($file['content'] ?? ''), $path, $entryPath, $entryTitle, $siteNameSegments, $siteNameEdge, $entryNavigationLabel, $entryDocumentTitle, $titleCounts, $artifact['files'], $file['metadata']['declared_content']['title'] ?? null, $authoredStylesheets((string) ($file['content'] ?? ''), $path));
             $slug = ArtifactPath::slug($path, $entryPath);
             $content = (string) ($file['content'] ?? '');
             $compiledBlocks = $path === $entryPath
@@ -737,6 +740,9 @@ final class ArtifactReports
         foreach (HtmlTagScanner::scan($html, 'script') as $script) {
             $open = $script['tag']; $src = HtmlTagScanner::attribute($open, 'src');
             $selector = 'script:nth-of-type(' . (++$scriptIndex) . ')';
+            // Template content is inert: a captured document never clones it, so
+            // its scripts are not references the plan loads or must prove.
+            if ($script['inert']) continue;
             // A static-site interpreter of the inert motion markers is replaced by
             // the view scripts of the blocks those markers lower to.
             if ($this->hasHtmlAttribute($open, 'data-blocks-engine-marker-runtime')) continue;

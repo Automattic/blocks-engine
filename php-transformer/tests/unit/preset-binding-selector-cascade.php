@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DesignSystem;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetBinding;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetCascade;
 
 $systemFor = static function (string $color): DesignSystem {
     $system = DesignSystem::fromUsage(array('index.html' => array(
@@ -35,6 +36,8 @@ $guarded = array('unchanged' => true, 'importantRefusals' => 1);
 // not just a class shared by a different element.
 $linkSystem = $systemFor('#116dff');
 $button = '<!-- wp:button {"className":"blocks-engine-subject","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
+$projectedSpanReader = '.note :is(span:not(:where(.wp-block-navigation-item__label,.blocks-engine-subject:not(.blocks-engine-subject-tag-span))),:where(.blocks-engine-subject-tag-span))[style*=color]{color:var(--note-color,currentColor)!important}';
+$spanSubjectButton = '<!-- wp:button {"className":"blocks-engine-subject blocks-engine-subject-tag-span","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject blocks-engine-subject-tag-span"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
 $bindings = array();
 foreach (array(
     'contextual heading rule outranks' => array($heading, $importantSystem, '.booking h3{color:#fff!important}', $outranks),
@@ -47,6 +50,13 @@ foreach (array(
     'whole compound subject needs guard' => array($group('blocks-engine-role-richtext blocks-engine-subject blocks-engine-subject-class-1'), $compoundSystem, $compound, $guarded),
     'span style reader does not guard link' => array($button, $linkSystem, 'span.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
     'anchor style reader guards link' => array($button, $linkSystem, 'a.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('color:#116dff'))),
+    // A reader of another `*-color` property does not read the text colour.
+    'border colour style reader does not guard link' => array($button, $linkSystem, 'a.blocks-engine-subject:not([style*="border-color"]):not([style*="border-top-color"]){border-color:revert!important}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
+    // A projected span style reader names its subject through :is() and
+    // :not(:where(...)) alternatives; classes it excludes or offers as an
+    // alternative are not ones every subject carries.
+    'projected span style reader does not guard link' => array($button, $linkSystem, $projectedSpanReader, array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
+    'projected span style reader guards its subject' => array($spanSubjectButton, $linkSystem, $projectedSpanReader, array('contains' => array('color:#116dff'))),
     'span important rule does not guard link' => array($button, $linkSystem, 'span{color:red!important}', array('omits' => array('color:#116dff'))),
     'anchor important rule guards link' => array($button, $linkSystem, 'a{color:red!important}', array('contains' => array('color:#116dff'))),
 ) as $name => [$markup, $system, $css, $expected]) {
@@ -71,6 +81,61 @@ foreach (array(
         $assert($expected['totalRefusals'] === array_sum($binding->refusals(array($markup))), 'Unexpected total refusal count.');
     }
 }
+
+// #8402: candidate selection must cover both the original and bound tag,
+// while an undecidable reader still uses the original conservative checks.
+$reader = '[style*="color:red"]';
+foreach (array(
+    'new preset class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), true, 'style_selector'),
+    'unknown start tag cannot match new class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), false, null),
+    'id represented by anchor class' => array('#anchor' . $reader, '<p>', 'blocks-engine-editor-anchor-anchor', array(), true, 'style_selector'),
+    'alternative with no required token' => array(':is(.other,[data-copy])' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
+    'second required-token alternative' => array(':is(.other,.lead)' . $reader, '<p>', 'lead', array(), true, 'style_selector'),
+    'structural fallback keeps original type guard' => array('span.lead:first-child' . $reader, '<p>', 'lead', array(), true, null),
+    'structural fallback keeps original exclusions' => array('.lead:first-child:not(.excluded)' . $reader, '<p>', 'lead', array('excluded'), true, null),
+    'unsupported exact attribute falls back' => array('p.lead[data-mode="wide"]' . $reader, '<p>', 'not-lead', array(), true, 'style_selector'),
+    'ancestor style reader remains universal' => array('.other' . $reader . ' span', '<p>', 'lead', array(), true, 'style_selector'),
+    'memo distinguishes a present attribute' => array('.lead[data-copy]' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
+    'state refusal takes precedence' => array('.lead:hover' . $reader, '<p>', 'lead', array(), true, 'state_variant'),
+) as $name => [$selector, $tag, $classes, $added, $known, $expectedReason]) {
+    $cascade = new PresetCascade(array());
+    $cascade->indexRule($selector, 'color:red');
+    $cascade->safe('color', $cascade->tagTokens('<p>', $classes, $known), $added);
+    // Run twice so the same case also checks a warm memo.
+    for ($i = 0; $i < 2; $i++) {
+        $reason = 'initial';
+        $safe = $cascade->safe('color', $cascade->tagTokens($tag, $classes, $known), $added, reason: $reason);
+        if ($expectedReason !== $reason || (null === $expectedReason) !== $safe) {
+            throw new RuntimeException($name . ': Unexpected style-text decision: ' . var_export(array($safe, $reason), true));
+        }
+    }
+}
+$cascade = new PresetCascade(array());
+$cascade->indexRule('.lead[style*="color"]', 'color:red');
+$tokens = $cascade->tagTokens('<p>', 'lead', true);
+if (!$cascade->safe('color', $tokens, array(), staysInline: true) || $cascade->safe('color', $tokens, array(), staysInline: true, addsDeclaration: true)) {
+    throw new RuntimeException('An inline preset may keep a presence test true, but may not add the tested declaration.');
+}
+$cascade->indexRule('.lead[style*="color"]' . $reader, 'color:red');
+if ($cascade->safe('color', $tokens, array(), staysInline: true) || !$cascade->safe('color', $tokens, array(), preservesStyleText: true)) {
+    throw new RuntimeException('A value test still blocks inline binding unless the style text is preserved.');
+}
+
+// Unrelated readers must not reach the matcher, and a stream of distinct
+// start tags must not make the run-local match memo grow with the site.
+$cascade = new PresetCascade(array());
+$cascade->indexRule('.lead' . $reader, 'color:red');
+for ($i = 0; $i < 64; $i++) $cascade->indexRule('.unrelated-' . $i . $reader, 'color:red');
+$memo = new ReflectionProperty(PresetCascade::class, 'styleReaderMemo');
+$cascade->safe('color', $cascade->tagTokens('<p>', 'absent', true), array());
+if (array() !== $memo->getValue($cascade)) throw new RuntimeException('Unrelated style readers reached the matcher.');
+for ($i = 0; $i < 4096; $i++) {
+    if ($cascade->safe('color', $cascade->tagTokens('<p data-copy="' . $i . '">', 'lead', true), array())) {
+        throw new RuntimeException('Memo eviction must not change the binding decision.');
+    }
+}
+$memoSize = count($memo->getValue($cascade));
+if (0 === $memoSize || $memoSize > 2048) throw new RuntimeException('Expected a populated but bounded style reader memo.');
 
 // #7227: a projected hover rule names its own control's wrapper; it must
 // not count as a hover colour for other button links.
@@ -99,6 +164,36 @@ foreach (array(
     $hasTextColorClass = $native ? 1 === preg_match('/class="[^"]*\bhas-text-color\b/', $link) : str_contains($link, 'has-text-color');
     if ($native !== isset($attrs['textColor']) || $native !== $hasTextColorClass) {
         throw new RuntimeException($text . ': ' . $expectation . ' Markup: ' . $markup);
+    }
+}
+
+// #7771: accordion headings bind exact typography presets through the same
+// cascade-safe primitive as wrapper blocks; a family the heading element
+// default already provides is dropped rather than pinned.
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 'index.html', 'content' => (string) file_get_contents(dirname(__DIR__) . '/fixtures/accordion-summary-preset-binding.html')),
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$theme = array();
+foreach ($plan['writes'] as $write) if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
+$sizeSlug = array_search('16px', array_column($theme['settings']['typography']['fontSizes'] ?? array(), 'size', 'slug'), true);
+$familySlug = array_search('Arial,sans-serif', array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug'), true);
+if (!is_string($sizeSlug) || !is_string($familySlug) || 'var:preset|font-family|' . $familySlug !== ($theme['styles']['elements']['heading']['typography']['fontFamily'] ?? null)) {
+    throw new RuntimeException('accordion headings: the reduced page needs a 16px size preset and an Arial heading default: ' . json_encode($theme));
+}
+$markup = implode('', array_column($plan['pages'], 'canonical_block_markup'));
+preg_match_all('/<!-- wp:accordion-heading (\{.*?\}) --><h3 ([^>]*)>/', $markup, $matches, PREG_SET_ORDER);
+if (3 !== count($matches)) throw new RuntimeException('accordion headings: every summary becomes an accordion heading: ' . $markup);
+foreach ($matches as [, $json, $tag]) {
+    $attrs = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    $typography = $attrs['style']['typography'] ?? array();
+    if ($sizeSlug !== ($attrs['fontSize'] ?? null) || isset($typography['fontSize']) || !str_contains($tag, 'has-' . $sizeSlug . '-font-size') || str_contains($tag, 'font-size:')) {
+        throw new RuntimeException('accordion headings: the 16px literal binds to the ' . $sizeSlug . ' size preset: ' . $json . ' ' . $tag);
+    }
+    if (isset($typography['fontFamily']) || isset($attrs['fontFamily']) || str_contains($tag, 'font-family')) {
+        throw new RuntimeException('accordion headings: the family the heading element provides is not pinned: ' . $json . ' ' . $tag);
+    }
+    if ('600' !== ($typography['fontWeight'] ?? null) || !str_contains($tag, 'font-weight:600')) {
+        throw new RuntimeException('accordion headings: the weight without a preset stays authored: ' . $json . ' ' . $tag);
     }
 }
 

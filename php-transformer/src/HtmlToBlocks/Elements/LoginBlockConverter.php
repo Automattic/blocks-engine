@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormContr
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 use DOMText;
 
@@ -160,7 +161,7 @@ final class LoginBlockConverter
     /** @return array<string, mixed> */
     private function buttons(string $text, ?string $url = null): array
     {
-        $button = $this->createBlock->createBlock('core/button', array_filter(array( 'text' => $text, 'url' => $url ), static fn ($value): bool => null !== $value));
+        $button = $this->createBlock->createBlock('core/button', array_filter(array( 'text' => HtmlSerialization::text($text), 'url' => $url ), static fn ($value): bool => null !== $value));
         return $this->createBlock->createBlock('core/buttons', array(), array( $button ));
     }
 

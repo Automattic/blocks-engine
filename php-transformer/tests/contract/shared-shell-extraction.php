@@ -75,16 +75,41 @@ $cases += array(
         },
     ),
 
-    'ambiguous near-match headers' => array(
+    // Two routes with different headers always tie 1:1. The entry route's
+    // header becomes the site header; the other route keeps its own.
+    'near-match headers on two routes' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<header class="site-header"><nav><a href="index.html">Home</a></nav></header><main>Home</main>',
             'about.html' => '<header class="site-header"><nav><a href="index.html">Home</a></nav><a href="#contact">Contact us</a></header><main>About</main>',
         )),
-        static function (TransformerResult $result, Closure $assert) use ($pages): void {
+        static function (TransformerResult $result, Closure $assert) use ($rawPages): void {
             $nearMatch = $result->toArray()['source_reports']['wordpress_site_plan'];
-            $nearPages = $pages($nearMatch);
-            $nearDiagnostic = current(array_filter($nearMatch['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_shell_retained_ambiguous' === ($diagnostic['code'] ?? null) && 'header' === ($diagnostic['area'] ?? null)));
-            $assert(str_contains($nearPages['index.html']['canonical_block_markup'] ?? '', 'Home') && str_contains($nearPages['about.html']['canonical_block_markup'] ?? '', 'Contact us') && 1 === substr_count($nearPages['index.html']['canonical_block_markup'] ?? '', '"tagName":"header"') && 1 === substr_count($nearPages['about.html']['canonical_block_markup'] ?? '', '"tagName":"header"') && !array_filter($nearMatch['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)) && 'retained' === ($nearDiagnostic['provenance']['decision'] ?? null) && 'non_equivalent' === ($nearDiagnostic['provenance']['reason'] ?? null) && array('about.html', 'index.html') === array_keys($nearDiagnostic['provenance']['sources'] ?? array()), 'Ambiguous multipage headers remain exactly once per page with generic retained-extraction provenance.');
+            $nearPages = $rawPages($nearMatch);
+            $headers = array_column(array_filter($nearMatch['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)), null, 'slug');
+            $assert(array('index.html') === array_keys($headers['header']['provenance']['sources'] ?? array()) && !str_contains($headers['header']['canonical_block_markup'], 'Contact us'), 'The entry route establishes the shared header.', array_keys($headers));
+            $assert(!str_contains($nearPages['index.html']['canonical_block_markup'], '"tagName":"header"') && 1 === substr_count($nearPages['about.html']['canonical_block_markup'], '"tagName":"header"') && str_contains($nearPages['about.html']['canonical_block_markup'], 'Contact us'), 'The other route keeps its own header exactly once.');
+            $assert(!str_contains(ThemeTemplates::rendered($nearMatch)['page-about'] ?? '', '"slug":"header"'), 'The other route does not also render the shared header.');
+        },
+    ),
+
+    // #8059: a landing page masthead and a compact article masthead.
+    'distinct shells on two routes' => array(
+        array('files' => array(
+            'website/index.html' => '<!DOCTYPE html><html><head><title>Brand</title><link rel="stylesheet" href="/styles.css"></head><body><header class="masthead"><a href="/" class="brand">BRAND</a><nav><a href="/#one">One</a><a href="/#two">Two</a></nav></header><main><h1>Home</h1><p>Welcome home.</p><a href="/story/">Read the story</a></main><footer class="footer"><a href="/" class="brand">BRAND</a><nav><a href="/#one">One</a></nav><small>© 2026 Brand</small></footer></body></html>',
+            'website/story/index.html' => '<!DOCTYPE html><html><head><title>Story · Brand</title><link rel="stylesheet" href="/styles.css"></head><body><header class="masthead"><a href="/" class="brand">BRAND</a><a href="/#explore">Explore</a></header><main><h1>Story</h1><p>A story.</p></main><footer class="footer"><a href="/">Brand</a><a href="mailto:a@example.com">Write to us</a></footer></body></html>',
+            'website/styles.css' => '.masthead{display:flex;justify-content:space-between;border-bottom:1px solid #ccc}.footer{display:flex;background:#111;color:#fff}',
+        )),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $templates = ThemeTemplates::rendered($plan);
+            foreach (array('header', 'footer') as $area) {
+                $parts = array_column(array_filter($plan['template_parts'], static fn(array $part): bool => $area === $part['area']), null, 'slug');
+                $sources = array_map(static fn(array $part): array => array_keys($part['provenance']['sources'] ?? array()), $parts);
+                $variant = (string) array_key_last($parts);
+                $assert(2 === count($parts) && array('website/index.html') === ($sources[$area] ?? null) && array('website/story/index.html') === $sources[$variant], "The entry {$area} is the site {$area} and the story route has its own variant.", $sources);
+                $assert(str_contains($templates['page'], '"slug":"' . $area . '"') && str_contains($templates['page-story'] ?? '', '"slug":"' . $variant . '"') && !str_contains($templates['page-story'] ?? '', '"slug":"' . $area . '"'), "Generic templates bind the site {$area}; the story template binds its variant.");
+            }
+            foreach ($plan['pages'] as $page) $assert(!preg_match('/"tagName":"(?:header|footer)"/', $page['canonical_block_markup']), "{$page['source_path']} keeps no header or footer landmark in content.");
         },
     ),
 );
@@ -132,11 +157,11 @@ $cases += array(
     ),
 
     'entry chrome and content fragment links' => array(
-        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<header><a href="#top">Brand</a><a href="#site-nav">Skip to navigation</a><nav id="site-nav"><ul><li><a href="#menu">Menu</a></li><li><a href="#visit">Visit</a></li></ul></nav></header><main><section id="menu"><a href="#visit">Find us</a></section><section id="visit">Visit</section></main><footer>Footer</footer>')),
+        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<style>.logo{display:inline-flex;align-items:center;padding:8px;border-radius:16px}</style><header><a class="logo" href="#top" aria-label="Brand home"><svg role="img" aria-label="Brand logo" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg></a><a href="#site-nav">Skip to navigation</a><nav id="site-nav"><ul><li><a href="#menu">Menu</a></li><li><a href="#visit">Visit</a></li></ul></nav></header><main><section id="menu"><a href="#visit">Find us</a></section><section id="visit">Visit</section></main><footer>Footer</footer>')),
         static function (TransformerResult $result, Closure $assert): void {
             $fragmentSingle = $result->toArray()['source_reports']['wordpress_site_plan'];
             $fragmentChrome = implode("\n", array_merge(array_column($fragmentSingle['template_parts'], 'canonical_block_markup'), array_map(static fn(array $menu): string => (string) ($menu['block_markup'] ?? ''), array_filter($fragmentSingle['menus'], static fn(array $menu): bool => str_contains((string) $menu['source_path'], '#')))));
-            $assert(str_contains($fragmentChrome, 'href="/#top"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"url":"/#menu"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"url":"/#visit"') && str_contains($fragmentChrome, 'href="#site-nav"') && 1 === preg_match_all('/href="#|"url":"#/', $fragmentChrome), 'Entry chrome qualifies same-page fragment links to the route that owns the target section, keeping targets inside the chrome itself.');
+            $assert(str_contains($fragmentChrome, 'href="/#top"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"href":"/#top"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"url":"/#menu"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"url":"/#visit"') && str_contains($fragmentChrome, 'href="#site-nav"') && 1 === preg_match_all('/href="#|"(?:url|href)":"#/', $fragmentChrome), 'Entry chrome qualifies same-page fragment links, including a block\'s href attribute, to the route that owns the target section, keeping targets inside the chrome itself: ' . $fragmentChrome);
             $pageMenus = implode('', array_map(static fn(array $menu): string => (string) ($menu['block_markup'] ?? ''), array_filter($fragmentSingle['menus'], static fn(array $menu): bool => 'index.html' === $menu['source_path'])));
             $assert(str_contains($pageMenus, '"url":"#visit"'), 'Fragment links inside page content stay same-page links.');
         },
@@ -427,6 +452,40 @@ $cases += array(
             $variantPages = $rawPages($variantFooterPlan);
             $assert(1 === substr_count($variantTemplates['page'] ?? '', '"slug":"footer"') && str_contains($variantTemplates['page'] ?? '', 'hidden lg:block') && !isset($variantTemplates['page-about']) && 1 === substr_count($variantTemplates['page-contact'] ?? '', '"slug":"footer"') && str_contains($variantTemplates['page-contact'] ?? '', 'lg:hidden') && !str_contains($variantTemplates['page-contact'] ?? '', 'hidden lg:block') && !str_contains($variantPages['about.html']['canonical_block_markup'], '"slug":"footer"') && !str_contains($variantPages['contact.html']['canonical_block_markup'], '"slug":"footer"') && 1 === count(array_filter($variantFooterPlan['template_parts'], static fn(array $part): bool => 'footer' === ($part['slug'] ?? null))), 'The generic page template takes the first wrapper; the route with a distinct visibility wrapper gets its own template; the footer remains one shared editable part.');
             WordPressSitePlan::assertValid($variantFooterPlan);
+        },
+    ),
+);
+
+// Layers ahead of the wrapper that holds the header (a scrim, a search
+// overlay) repeat in every frame, so they join the header part in source
+// order; each template keeps only its wrappers and the references. An inert
+// holder opening the frame paints nothing and stays page-owned.
+
+$cases += array(
+    'site-wide leading layers move with header' => array(
+        $homeAndAbout,
+        static function (TransformerResult $result, Closure $assert): void {
+            $leadingResult = $result->toArray();
+            foreach ($leadingResult['source_reports']['compiled_site']['pages'] as &$leadingPage) {
+                $title = ucfirst(pathinfo($leadingPage['source_path'], PATHINFO_FILENAME));
+                $leadingPage['block_markup'] = '<!-- wp:group {"className":"page-inner"} --><div class="wp-block-group page-inner">'
+                    . '<!-- wp:group {"className":"embed-holder"} --><div class="wp-block-group embed-holder"></div><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"scrim blocks-engine-empty-visual-group"} --><div class="wp-block-group scrim blocks-engine-empty-visual-group"></div><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"search-layer"} --><div class="wp-block-group search-layer"><!-- wp:paragraph --><p>Search this site</p><!-- /wp:paragraph --></div><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"app"} --><div class="wp-block-group app">'
+                    . '<!-- wp:group {"className":"site-header","tagName":"header"} --><header class="wp-block-group site-header"><!-- wp:paragraph --><p>Shared masthead</p><!-- /wp:paragraph --></header><!-- /wp:group -->'
+                    . '<!-- wp:group {"tagName":"main"} --><main class="wp-block-group"><!-- wp:heading --><h2 class="wp-block-heading">' . $title . '</h2><!-- /wp:heading --></main><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"site-footer","tagName":"footer"} --><footer class="wp-block-group site-footer"><!-- wp:paragraph --><p>Shared colophon</p><!-- /wp:paragraph --></footer><!-- /wp:group -->'
+                    . '</div><!-- /wp:group --></div><!-- /wp:group -->';
+            }
+            unset($leadingPage);
+            $leadingPlan = (new WordPressSitePlan())->fromResult($leadingResult);
+            $leadingHeader = array_values(array_filter($leadingPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)))[0]['canonical_block_markup'] ?? '';
+            $leadingTemplates = array_column($leadingPlan['templates'], 'canonical_block_markup', 'slug');
+            $assert(str_contains($leadingHeader, '"className":"scrim') && !str_contains($leadingHeader, 'embed-holder') && strpos($leadingHeader, '"className":"scrim') < strpos($leadingHeader, 'Search this site') && strpos($leadingHeader, 'Search this site') < strpos($leadingHeader, 'Shared masthead'), 'Leading frame chrome joins the header part in source order: ' . $leadingHeader);
+            $assert(array() !== $leadingTemplates, 'The frame is hoisted into templates.');
+            foreach ($leadingTemplates as $slug => $markup) $assert(!str_contains($markup, 'Search this site') && !str_contains($markup, '"className":"scrim') && str_contains($markup, '"className":"app"') && str_contains($markup, 'embed-holder') && 1 === substr_count($markup, '"slug":"header"'), "The {$slug} template keeps its wrappers and one header reference instead of repeating leading chrome: {$markup}");
+            WordPressSitePlan::assertValid($leadingPlan);
         },
     ),
 );
@@ -1641,17 +1700,41 @@ $cases += array(
     ),
 );
 
-// Chrome that only the entry page renders (the other routes are bare legal
-// pages) still becomes header and footer template parts for the front page.
-
 $cases += array(
-    'entry-only chrome on otherwise bare routes' => array(
+    'entry shell on fallback templates but not on the captured bare route' => array(
+        require dirname(__DIR__) . '/fixtures/entry-only-shell.php',
+        static function (TransformerResult $result, Closure $assert) use ($rawPages, $writes): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $parts = array_column($plan['template_parts'], null, 'slug');
+            $fallbacks = array('index', 'search', 'archive', '404', 'single', 'front-page', 'page');
+            foreach (array('header', 'footer') as $area) {
+                $placement = $parts[$area]['placement'] ?? array();
+                $assert('shared_shell' === ($placement['kind'] ?? null), "The entry {$area} is a shared shell part.");
+                $assert(array() === array_diff($fallbacks, $placement['template_slugs'] ?? array()), "The plan binds the {$area} to all fallback lifecycles and the front page.", $placement);
+                $assert(array('page-about') === ($placement['excluded_template_slugs'] ?? array()), "Only the bare About route is excluded from the {$area}.");
+            }
+
+            $themeWrites = $writes($plan);
+            foreach (array_merge($fallbacks, array('authored-page')) as $slug) {
+                $markup = $themeWrites["templates/{$slug}.html"]['payload']['data'] ?? null;
+                // The theme can omit query/post templates and reuse page.html for the front page.
+                if (null === $markup && in_array($slug, array('search', 'archive', 'single', 'front-page'), true)) continue;
+                $assert(is_string($markup) && 1 === substr_count($markup, 'wp:template-part {"slug":"header"') && 1 === substr_count($markup, 'wp:template-part {"slug":"footer"'), "{$slug}.html references both shell parts once.");
+            }
+            $about = $themeWrites['templates/page-about.html']['payload']['data'] ?? '';
+            $assert(str_contains($about, 'wp:post-content') && !str_contains($about, 'wp:template-part'), 'The captured About route has a shell-less override.');
+            $aboutContent = $rawPages($plan)['about.html']['canonical_block_markup'] ?? '';
+            $assert(str_contains($aboutContent, 'Bare about page without any site chrome.') && !str_contains($aboutContent, 'wp:template-part'), 'The captured About content also stays shell-less.');
+            WordPressSitePlan::assertValid($plan);
+        },
+    ),
+    'entry-only chrome inside an occurrence-owned wrapper' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<!doctype html><html><body><div id="root"><div class="app"><header id="entry-head" class="entry-head" style="border-top:2px solid #111"><nav><a href="#top">Brand</a><a href="#story">Story</a><a href="notes/index.html">Notes</a></nav></header><main><h1>Entry home</h1><p>Entry body copy.</p></main><footer id="entry-foot" class="entry-foot" style="border-top:1px solid #333"><p>Entry footer copy.</p></footer></div></div></body></html>',
             'notes/index.html' => '<!doctype html><html><body><div id="root"><section><h2>Notes</h2><p>Bare notes page.</p></section></div></body></html>',
             'legal/index.html' => '<!doctype html><html><body><div id="root"><section><h2>Legal</h2><p>Bare legal page.</p></section></div></body></html>',
         )),
-        static function (TransformerResult $result, Closure $assert) use ($pages, $writes): void {
+        static function (TransformerResult $result, Closure $assert) use ($pages): void {
             $entryOnlyResult = $result->toArray();
             $entryOnlyPlan = $entryOnlyResult['source_reports']['wordpress_site_plan'];
             $entryOnlyPages = $pages($entryOnlyPlan);

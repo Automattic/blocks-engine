@@ -5,7 +5,9 @@ declare(strict_types=1);
 // initial value is `nowrap`). core/navigation wraps by default, so a narrow
 // viewport drops whole items to a second line. The row is carried as core's
 // native `layout.flexWrap:nowrap`, and the engine's responsive container rule
-// follows core's wrap setting instead of forcing `wrap` (#2987).
+// follows core's wrap setting instead of forcing `wrap` (#2987). Every
+// lowering that emits a horizontal core/navigation follows the same rule
+// (#7880).
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -47,6 +49,44 @@ $listWraps = $navigation('.links{display:flex}.menu{display:flex;flex-wrap:var(-
 $assert(!isset($listWraps['attrs']['layout']['flexWrap']), 'a wrapping list inside a flex nav keeps core\'s wrap', json_encode($listWraps['attrs']));
 $listRow = $navigation('.links{display:flex}.menu{display:flex}', $list);
 $assert('nowrap' === ($listRow['attrs']['layout']['flexWrap'] ?? null), 'a non-wrapping list inside a flex nav is still nowrap', json_encode($listRow['attrs']));
+
+// 5. A custom property could resolve to `wrap` or `column`: keep core's default,
+// as a source row group does (InlineGeometry::withRowNoWrap()).
+$custom = $navigation('.links{display:flex;flex-flow:var(--links-flow)}');
+$assert(!isset($custom['attrs']['layout']['flexWrap']), 'a custom-property flex-flow keeps core\'s wrap', json_encode($custom['attrs']));
+
+// 6. Every lowering that emits a horizontal core/navigation carries the row's
+// nowrap: the brand carrier (a brand anchor beside a menu list, #7880) and a
+// menu row beside its controls.
+$compileHtml = static function (string $html): array {
+    $result = (new ArtifactCompiler())->compile(array('generated_html' => $html))->toArray();
+    $markup = (string) $result['serialized_blocks'];
+    preg_match('/<!-- wp:navigation (\{.*?\}) \/?-->/', $markup, $match);
+    return array('attrs' => json_decode($match[1] ?? 'null', true), 'markup' => $markup);
+};
+$carrierPage = static fn (string $css): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>'
+    . 'nav{display:flex;align-items:center;justify-content:space-between;padding:10px 28px}'
+    . '.nav-logo{display:flex;align-items:center;gap:10px;text-decoration:none}.nav-logo img{width:46px;height:46px}'
+    . '.nav-links{display:flex;gap:20px;list-style:none;margin:0;padding:0}' . $css
+    . '</style></head><body><nav><a class="nav-logo" href="#"><img src="logo.png" alt="Mascot" width="52" height="52"> Now Deals PA</a>'
+    . '<ul class="nav-links"><li><a href="#c">Categories</a></li><li><a href="#a">About Us</a></li><li><a href="#s">See Inventory</a></li></ul></nav>'
+    . '<main><h1>Title</h1></main></body></html>';
+$carrier = $compileHtml($carrierPage(''));
+$assert(str_contains($carrier['markup'], 'blocks-engine-brand-navigation-carrier') && is_array($carrier['attrs']), 'the brand and menu import as a brand carrier holding core/navigation', $carrier['markup']);
+$assert('nowrap' === ($carrier['attrs']['layout']['flexWrap'] ?? null) && 'flex' === ($carrier['attrs']['layout']['type'] ?? null), 'the brand carrier navigation carries its list\'s nowrap row', json_encode($carrier['attrs']));
+$carrierWraps = $compileHtml($carrierPage('@media(max-width:500px){.nav-links{flex-wrap:wrap}}'));
+$assert(is_array($carrierWraps['attrs']) && !isset($carrierWraps['attrs']['layout']['flexWrap']), 'a brand carrier list that wraps at a breakpoint keeps core\'s wrap', json_encode($carrierWraps['attrs']));
+
+$item = static fn (string $id, string $label): string => '<div class="item"><button id="' . $id . '" type="button" aria-haspopup="menu" aria-controls="p-' . $id . '" aria-expanded="false" data-blocks-engine-capture-dialog-trigger="p-' . $id . '">' . $label . '</button>'
+    . '<div class="panel data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown" hidden id="p-' . $id . '" data-blocks-engine-capture-dialog-panel="p-' . $id . '"><a href="#' . $id . '-1">One</a><a href="#' . $id . '-2">Two</a></div></div>';
+$menuRowPage = static fn (string $css): string => '<style>.row{display:flex;gap:16px}' . $css . '</style><nav class="bar"><a href="#top" class="logo"><img src="logo.png" alt="Acme"></a><div class="row">'
+    . $item('shop', 'Shop') . $item('help', 'Help') . '<a href="#about">About</a>'
+    . '<div class="lang" aria-label="Switch language"><button type="button" aria-pressed="true">EN</button><span>|</span><button type="button" aria-pressed="false">ES</button></div></div></nav>';
+$menuRow = $compileHtml($menuRowPage(''));
+$assert(is_array($menuRow['attrs']), 'the menu row beside controls is core/navigation', $menuRow['markup']);
+$assert('nowrap' === ($menuRow['attrs']['layout']['flexWrap'] ?? null), 'a menu row beside controls carries its row\'s nowrap', json_encode($menuRow['attrs']));
+$menuRowWraps = $compileHtml($menuRowPage('.row{flex-wrap:wrap}'));
+$assert(is_array($menuRowWraps['attrs']) && !isset($menuRowWraps['attrs']['layout']['flexWrap']), 'a wrapping menu row keeps core\'s wrap', json_encode($menuRowWraps['attrs']));
 
 // The responsive list container's wrap rule is asserted in
 // tests/unit/engine-support-css-asset.php.

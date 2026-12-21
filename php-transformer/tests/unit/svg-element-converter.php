@@ -122,6 +122,12 @@ $assert('core/image' === ($drawable['blockName'] ?? ''), 'decorative-drawable-bl
 $drawableVisualLayer = $converter->convert($elementFrom('<svg id="Layer_1"><path d="M0 0"></path></svg>'), 'svg', $fallbacks)->block;
 $assert('core/image' === ($drawableVisualLayer['blockName'] ?? ''), 'decorative-drawable-visual-layer');
 
+// aria-hidden only empties the alt: a positioned or decor-classed visual layer
+// that draws artwork keeps it instead of becoming an empty presentation group (#7840).
+foreach ( array( '<svg class="decorative"><path d="M0 0"></path></svg>', '<svg style="position:absolute;top:22px;opacity:.9"><path d="M0 0"></path></svg>' ) as $layer ) {
+    $assert('core/image' === ($converter->convert($elementFrom($layer), 'svg', $fallbacks)->block['blockName'] ?? ''), 'decorative-drawable-positioned-layer:' . $layer);
+}
+
 $state->mode = 'visual';
 $visual = $converter->convert($elementFrom('<svg class="decorative"><path d="M0 0"></path></svg>'), 'svg', $fallbacks)->block;
 $assert('core/group' === ($visual['blockName'] ?? '') && 'visual-svg' === ($visual['attrs']['className'] ?? ''), 'visual-layer-carrier');
@@ -165,6 +171,7 @@ $names = array(
     'title-attribute' => array( 'title="T" alt="F"', '', 'T' ),
     'aria-label' => array( 'aria-label="A" title="T" alt="F"', '<title>T</title>', 'A' ),
     'hidden' => array( 'aria-hidden="true" aria-label="A" title="T" alt="F"', '<title>T</title>', '' ),
+    'hidden-positioned' => array( 'aria-hidden="true" style="position:absolute;top:22px;left:5%;opacity:.92;z-index:1"', '', '' ),
 );
 foreach ( $wrappers as $wrapper ) {
     foreach ( $names as $name => [$attributes, $title, $expectedAlt] ) {

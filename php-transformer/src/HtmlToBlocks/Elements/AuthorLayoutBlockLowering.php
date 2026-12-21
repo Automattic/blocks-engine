@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
 
@@ -39,16 +40,27 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
     /** @param array<int, array<string, mixed>> $fallbacks */
     public function authorLayoutBlockFromElement(DOMElement $element, array &$fallbacks): array
     {
-        if ( ! $this->emptyVisualRetention->scriptStateDisposition($element)->isPreserve() ) {
+        // The block built here is a Core block, which carries a folded device
+        // variant's tag itself (BlockMaterializer), so that tag alone does
+        // not keep the wrapper as a layout shell. A Group carries a native
+        // `hidden` too, when it can keep the source tag: a hidden flex item
+        // stays a Group, as it does in flow, while a hidden `<label>` keeps
+        // its shell.
+        $tagName = strtolower($element->tagName);
+        $scriptState = in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true) && ! in_array($tagName, array( 'form', 'fieldset' ), true)
+            ? $this->emptyVisualRetention->scriptStateNeedsLayoutShell($element)
+            : $this->emptyVisualRetention->scriptStateDisposition($element, true)->isPreserve();
+        if ( ! $scriptState ) {
             $paragraph = $this->textOnlyLayoutDivParagraph($element);
             if ( null !== $paragraph ) {
                 return $paragraph;
             }
         }
         $children = $this->tree->children($element, $fallbacks, true);
-        // A wrapper holding script-observed state stays its own layout shell.
-        if ( $this->emptyVisualRetention->scriptStateDisposition($element)->isPreserve() ) {
-            return $this->layoutShells->blockForElements(array( $element ), $children, $element);
+        // A wrapper holding script-observed state keeps its own box: a layout
+        // shell, or a published core/group for a captured listbox surface.
+        if ( $scriptState ) {
+            return $this->layoutShells->scriptStateBlock($element, $children);
         }
         $isAuthorOwnedLayout = $this->authorLayoutOwnership->isAuthorOwnedLayout($element);
         $sourceChildCount = $isAuthorOwnedLayout ? SourceDom::childElementCount($element) : 0;

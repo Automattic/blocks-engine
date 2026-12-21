@@ -186,9 +186,19 @@ final class TypographyParityAnalyzer
         $variables = $this->planBuilder->cssVariableValues($stylesheets);
         foreach ( $stylesheets as $css ) {
             $offset = 0;
-            while ( preg_match('/([^{}]+)\{([^{}]*)\}/s', $css, $rule, PREG_OFFSET_CAPTURE, $offset) ) {
-                $offset = $rule[0][1] + strlen($rule[0][0]);
-                if ( ! preg_match('/font-family\s*:\s*([^;{}]+)/i', (string) $rule[2][0], $fontFamily) ) {
+            $length = strlen($css);
+            while ( $offset < $length ) {
+                $start = $offset;
+                $open = $start + strcspn($css, '{}', $start);
+                if ( $open === $length ) break;
+                $offset = $open + 1;
+                if ( $open === $start || '{' !== $css[$open] || $offset === $length ) continue;
+                $close = $offset + strcspn($css, '{}', $offset);
+                if ( $close === $length ) break;
+                if ( '}' !== $css[$close] ) continue;
+                $body = substr($css, $offset, $close - $offset);
+                $offset = $close + 1;
+                if ( ! preg_match('/font-family\s*:\s*([^;{}]+)/i', $body, $fontFamily) ) {
                     continue;
                 }
                 $value = $this->planBuilder->resolveCssVariableValue((string) $fontFamily[1], $variables);
@@ -196,17 +206,18 @@ final class TypographyParityAnalyzer
                 if ( '' === $family ) {
                     continue;
                 }
-                foreach ( array_map('trim', explode(',', (string) $rule[1][0])) as $selector ) {
-                $role = $this->roleForSelector($selector);
-                if ( '' === $role ) {
-                    continue;
-                }
-                $declarations[] = array(
-                    'family'         => $family,
-                    'role'           => $role,
-                    'selector'       => $selector,
-                    'source_snippet' => $this->boundSnippet(trim((string) $rule[0][0])),
-                );
+                $snippet = $this->boundSnippet(trim(substr($css, $start, $offset - $start)));
+                foreach ( array_map('trim', explode(',', substr($css, $start, $open - $start))) as $selector ) {
+                    $role = $this->roleForSelector($selector);
+                    if ( '' === $role ) {
+                        continue;
+                    }
+                    $declarations[] = array(
+                        'family'         => $family,
+                        'role'           => $role,
+                        'selector'       => $selector,
+                        'source_snippet' => $snippet,
+                    );
                 }
             }
         }

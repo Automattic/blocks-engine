@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -284,8 +285,10 @@ final class ImageBoxResolver
                     continue 2;
                 }
             }
+            // A layer, a known-true `@supports` or a media-type-only query
+            // holds at every viewport, so it does not condition the axis.
             foreach ($rule['conditions'] ?? array() as $condition) {
-                if (! preg_match('/^@layer\b/i', trim($condition))) return true;
+                if (! ConditionalStyleResolver::conditionResolvesStatically($condition)) return true;
             }
         }
         $desktop = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->reference($image, array( $property ))[$property] ?? ''));
@@ -442,14 +445,17 @@ final class ImageBoxResolver
         // `width:100%`) keeps core's responsive default untouched. Percentage
         // heights depend on the containing block and may become auto when
         // positioning moves to a wrapper; they must not lift the clamp.
-        // An inline definite width the source does not clamp (a focal-point
-        // crop sized `width:1440px` or `width:max(674px, 100vw)` inside a
-        // narrower clipping frame) overflowed its container the same way.
+        // A definite width the source does not clamp (a focal-point crop
+        // sized `width:1440px` or `width:max(674px, 100vw)` inside a narrower
+        // clipping frame), inline or, when no native width carries it, from
+        // the stylesheet at both reference viewports, overflowed its
+        // container the same way.
         if (
             (('' === $nativeWidth
                 && (1 === preg_match('/^(?:\d+|\d*\.\d+)(?:px|em|rem|ch|ex|cap|ic|lh|rlh|cm|mm|q|in|pt|pc|[sld]?v[whib]|[sld]?vmin|[sld]?vmax)?$/i', $nativeHeight)
                     || $this->imageHasViewportDerivedWidth($image)))
-                || $this->imageInlineWidthIsDefinite($declarations))
+                || $this->imageInlineWidthIsDefinite($declarations)
+                || ('' === $nativeWidth && $this->imageCascadedWidthIsDefinite($image)))
             && ! isset($box['max-width'])
             && ! $this->imageAxisVariesByViewport($image, 'max-width')
             && $this->imageComputedMaxWidthIsNone($declarations)
@@ -476,11 +482,18 @@ final class ImageBoxResolver
         $declarationList = array();
         $inlineDeclarationList = array();
         $inlineProperties = array();
+        // core/image's save writes `height:auto` inline whenever the block has
+        // a width and no height. A height this carrier states for the same
+        // image is the source's used height, so it has to outrank that inline
+        // value; otherwise the image falls back to the file's aspect ratio.
+        $coreWritesInlineAutoHeight = '' !== $nativeWidth && '' === $nativeHeight;
         foreach ($box as $property => $value) {
             $sourceImportant = (bool) ($declarations[$property]['important'] ?? false);
-            $important = $sourceImportant && ! CssValueInspector::isImportant($value) ? '!important' : '';
+            $overridesCoreAuto = 'height' === $property && $coreWritesInlineAutoHeight
+                && 'auto' !== CssValueInspector::comparable($value);
+            $important = ($sourceImportant || $overridesCoreAuto) && ! CssValueInspector::isImportant($value) ? '!important' : '';
             if (($declarations[$property]['inline'] ?? false) && ! $sourceImportant) {
-                $inlineDeclarationList[] = $property . ':' . $value;
+                $inlineDeclarationList[] = $property . ':' . $value . $important;
                 $inlineProperties[] = $property;
                 continue;
             }
@@ -628,6 +641,22 @@ final class ImageBoxResolver
         return false;
     }
 
+    /** Whether a responsive image relies on its candidate's density-corrected size. */
+    public function responsiveImageUsesSourceSize(DOMElement $image): bool
+    {
+        if ('img' !== strtolower($image->tagName) || $image->hasAttribute('width') || $image->hasAttribute('height')) {
+            return false;
+        }
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        foreach ($candidates as $candidate) {
+            if (! preg_match('/^[1-9][0-9]*w$/', $candidate['descriptor'])) {
+                return false;
+            }
+        }
+
+        return array() !== $candidates;
+    }
+
     /** Preserve source overflow on responsive media emitted without a figure. */
     public function responsiveImageOverflowClassName(DOMElement $image): string
     {
@@ -651,10 +680,31 @@ final class ImageBoxResolver
      */
     private function imageInlineWidthIsDefinite(array $declarations): bool
     {
-        if (! ($declarations['width']['inline'] ?? false)) {
-            return false;
+        return ($declarations['width']['inline'] ?? false)
+            && self::isContainerIndependentLength((string) ($declarations['width']['value'] ?? ''));
+    }
+
+    /**
+     * Whether the image's winning width, from any rule, is a definite length
+     * that does not depend on its container at both reference viewports.
+     */
+    private function imageCascadedWidthIsDefinite(DOMElement $image): bool
+    {
+        foreach (array(
+            $this->authorViewport->reference($image, array('width')),
+            $this->authorViewport->collapsed($image, array('width')),
+        ) as $declarations) {
+            if (! self::isContainerIndependentLength($this->customProperties->resolveCascaded($declarations['width'] ?? '', $image))) {
+                return false;
+            }
         }
-        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($declarations['width']['value'] ?? '')));
+
+        return true;
+    }
+
+    private static function isContainerIndependentLength(string $value): bool
+    {
+        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
 
         return '' !== $value
             && ! str_contains($value, '%')
@@ -847,8 +897,8 @@ final class ImageBoxResolver
     public function imageShapeDeclarations(DOMElement $element): array
     {
         $facts = array();
-        foreach ($this->session->sourceStyleResolutionState()->imageShapeRules() as $rule) {
-            if (!$this->session->sourceStyleResolutionState()->matches($element, $rule['selector']) || !($this->conditionsApplyAtReferenceViewport)($rule['conditions'])) continue;
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, 'image-shape') as $rule) {
+            if (!($this->conditionsApplyAtReferenceViewport)($rule['conditions'])) continue;
             CssCascade::apply($facts, $rule['property'], array(
                 'value' => $rule['value'],
                 'important' => CssValueInspector::isImportant($rule['value']),

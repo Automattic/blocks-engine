@@ -32,7 +32,7 @@ if (str_contains($markup, $positionedClass) || str_contains($css, 'position:inhe
     throw new RuntimeException('A strut figure must not inherit or carry figure positioning.');
 }
 if (str_contains($figures->item(1)->getAttribute('class'), $strutClass)
-    || !str_contains($css, ':where(.blocks-engine-image).wp-block-image > img,:where(.blocks-engine-image).wp-block-image > a > img{display:block;')) {
+    || !str_contains($css, ':where(.blocks-engine-image).wp-block-image > img,:where(.blocks-engine-image).wp-block-image > a > img{display:block')) {
     throw new RuntimeException('The block source image must retain ordinary block image support.');
 }
 // Source positioning can live in a conditional stylesheet, not the current

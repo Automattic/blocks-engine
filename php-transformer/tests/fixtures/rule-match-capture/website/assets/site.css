@@ -1,0 +1,38 @@
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font-family: Georgia, serif; color: #222; background: #faf7f2; line-height: 1.5; }
+.site-header { display: flex; justify-content: space-between; align-items: center; padding: 16px 32px; background: #1f2a33; }
+.site-header .brand-link { color: #f5e9d7; font-weight: 700; text-decoration: none; font-size: 20px; }
+.menu .menu-toggle { display: none; }
+.menu > .menu-list { list-style: none; margin: 0; padding: 0; display: flex; gap: 24px; }
+.menu-list li a { color: #f5e9d7; text-decoration: none; }
+nav a:hover { color: #ffb347; }
+.hero { padding: 64px 32px; background: #efe4d2; }
+.hero .title { font-size: 40px; margin: 0 0 16px; color: #1f2a33; }
+.hero .lead + .note { font-style: italic; margin-top: 4px; }
+.badge { display: inline-block; padding: 4px 10px; background: #1f2a33; color: #fff; border-radius: 999px; font-size: 14px; }
+.hero .badge::before { content: "\2605"; margin-right: 6px; color: #ffb347; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; padding: 48px 32px; }
+.cards > .card { background: #fff; padding: 24px; border: 1px solid #e3d9c8; border-radius: 8px; }
+.cards .card:nth-child(2) { background: #fff6e8; border-color: #ffb347; }
+.card + .card { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06); }
+.cards .card:hover { transform: translateY(-2px); }
+.cards .card p { margin: 0; color: #555; }
+.features { padding: 48px 32px; }
+.features h2 ~ p { margin: 0 0 8px; color: #444; }
+.features .list { padding-left: 20px; }
+.features .list li:nth-child(odd) { color: #7a4b00; }
+.features .list li::before { content: "\2014  "; color: #b0a08a; }
+.site-footer { padding: 24px 32px; background: #1f2a33; color: #cfc6b8; }
+.site-footer p { margin: 0 0 6px; }
+footer .legal { font-size: 13px; opacity: 0.8; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.hero .title { animation: fade-in 0.6s ease-out both; }
+@media (max-width: 600px) {
+  .site-header { flex-direction: column; gap: 12px; }
+  .menu .menu-toggle { display: inline-block; }
+  .menu > .menu-list { display: none; }
+  .hero .title { font-size: 28px; }
+  .cards { grid-template-columns: 1fr; padding: 24px 16px; }
+  .cards > .card { padding: 16px; }
+  .cards .card:nth-child(2) { border-width: 2px; }
+}

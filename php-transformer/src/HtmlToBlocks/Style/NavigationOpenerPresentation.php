@@ -71,8 +71,9 @@ final class NavigationOpenerPresentation
         if (null === $this->svgMarkup) return null;
         $svg = $this->icon($control);
         if (!$svg instanceof DOMElement) return $this->barArtwork($control);
-        if (!SvgMaterializer::isPassiveSvgMarkup($svg) || !SourceDom::svgHasDrawableContent($svg)) return null;
-        foreach ($svg->getElementsByTagName('*') as $node) {
+        $resting = self::withoutScriptStartedAnimation($svg);
+        if (!SvgMaterializer::isPassiveSvgMarkup($resting) || !SourceDom::svgHasDrawableContent($resting)) return null;
+        foreach ($resting->getElementsByTagName('*') as $node) {
             if (!in_array(strtolower($node->tagName), array('title', 'desc', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'), true)) return null;
         }
         $markup = ($this->svgMarkup)($svg);
@@ -84,14 +85,18 @@ final class NavigationOpenerPresentation
         $icon[''] ??= array();
         // A wrapped SVG's intrinsic attributes need not describe its painted
         // box: its wrapper can size it through inherited tokens or percentages.
+        // The wrapper is the icon's box inside the control's padding, so the
+        // nearest sized wrapper's dimensions become the native SVG's own; on
+        // the button they would include its padding and shrink the artwork.
         if (!$svg->parentNode->isSameNode($control)) {
+            $wrapped = array();
             for ($wrapper = $svg->parentNode; $wrapper instanceof DOMElement && !$wrapper->isSameNode($control); $wrapper = $wrapper->parentNode) {
                 $dimensions = $this->styles->conditionalStyle()->authoredControlPresentation($wrapper, array('width', 'height'));
                 foreach ($dimensions as $condition => $values) {
                     foreach ($values as $property => $value) {
-                        $value = $this->styles->customProperties->resolveAtViewport($value, $wrapper, StyleResolver::MOBILE_REFERENCE_WIDTH);
-                        $button[$condition][$property] ??= $value;
-                        $icon[$condition][$property] = '100%';
+                        if (isset($wrapped[$condition][$property])) continue;
+                        $wrapped[$condition][$property] = true;
+                        $icon[$condition][$property] = $this->styles->customProperties->resolveAtViewport($value, $wrapper, StyleResolver::MOBILE_REFERENCE_WIDTH);
                     }
                 }
             }
@@ -122,6 +127,24 @@ final class NavigationOpenerPresentation
         $icon['']['fill'] ??= 'black';
         $icon['']['stroke'] ??= 'none';
         return array('artwork' => $markup, 'button' => $button, 'icon' => $icon);
+    }
+
+    /**
+     * The icon as it rests without its source runtime. A SMIL animation with
+     * `begin="indefinite"` starts only when script calls it, and the inline
+     * SVG sanitizer drops it, so it never changes the painted resting icon.
+     */
+    private static function withoutScriptStartedAnimation(DOMElement $svg): DOMElement
+    {
+        $resting = $svg->cloneNode(true);
+        if (!$resting instanceof DOMElement) return $svg;
+        foreach (iterator_to_array($resting->getElementsByTagName('*')) as $node) {
+            if (in_array(strtolower($node->tagName), array('animate', 'animatemotion', 'animatetransform', 'set'), true)
+                && 'indefinite' === strtolower(trim($node->getAttribute('begin')))) {
+                $node->parentNode?->removeChild($node);
+            }
+        }
+        return $resting;
     }
 
     /** Materialize a passive, text-free stack of painted CSS bars as the native icon. */

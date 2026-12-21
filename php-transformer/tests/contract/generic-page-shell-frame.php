@@ -36,8 +36,13 @@ $assert(isset($templates['page-bare']) && !str_contains($templates['page-bare'],
 // compiled its own. The generic template keeps one set, and the rules aimed at
 // those markers are site-wide, so any page rendered in it is styled.
 preg_match('/blocks-engine-control-[0-9a-f]{12}-\d+/', $templates['page'], $marker);
-$globalRule = array_filter($plan['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? null) && array(array('kind' => 'global')) === ($asset['scopes'] ?? array()) && isset($marker[0]) && str_contains((string) ($asset['content'] ?? ''), $marker[0]) && str_contains((string) $asset['content'], 'border-radius:99px'));
+$globalRule = array_filter($plan['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? null) && array(array('kind' => 'global')) === ($asset['scopes'] ?? array()) && isset($marker[0]) && str_contains((string) ($asset['content'] ?? ''), $marker[0]) && str_contains((string) $asset['content'], 'padding:8px 16px'));
 $assert(isset($marker[0]) && array() !== $globalRule, 'The rules for the frame button are in a site-wide stylesheet.');
+// The radius every page's button shares is the theme's button element, which
+// is site-wide too, or stays in that stylesheet.
+$theme = array();
+foreach ($plan['writes'] as $write) if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
+$assert('99px' === ($theme['styles']['elements']['button']['border']['radius'] ?? null) || array() !== array_filter($globalRule, static fn (array $asset): bool => str_contains((string) $asset['content'], 'border-radius:99px')), 'The frame button radius is site-wide.');
 $bootstrap = '';
 foreach ($plan['writes'] as $write) if (str_ends_with((string) $write['target_path'], 'functions.php')) $bootstrap = (string) ($write['payload']['data'] ?? '');
 $assert(1 === preg_match('/if \( ! \$blocks_engine_route_styles \) wp_enqueue_style\( \'blocks-engine-frame-fallback-/', $bootstrap), 'A page without a stylesheet of its own gets the stylesheet of the page that authored the generic frame.');

@@ -72,6 +72,25 @@ final class RenderEquivalentMarkup
         }, $html) ?? $html;
     }
 
+    /**
+     * Device-inline evidence (`{"mobile":"…"}`) carries each device's inline
+     * declarations as the capturing client serialized them, so one route may
+     * read `grid-row` and `grid-column` back as the `grid-area` shorthand.
+     * One spelling per device, like the element's own style; anything that is
+     * not a device map of declaration strings is returned unchanged.
+     */
+    public static function canonicalDeviceStyles(string $value, bool $ignoreMotion = false): string
+    {
+        $styles = json_decode($value, true);
+        if (!is_array($styles) || array() === $styles) return $value;
+        foreach ($styles as $device => $style) {
+            if (!is_string($device) || !is_string($style)) return $value;
+            $styles[$device] = self::canonicalStyle($style, $ignoreMotion);
+        }
+        ksort($styles);
+        return (string) json_encode($styles, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
     /** Inline declarations as `property:value;…`, optionally ignoring resting-chrome stagger delays. */
     public static function canonicalStyle(string $style, bool $ignoreMotion = false): string
     {

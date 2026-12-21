@@ -44,14 +44,14 @@ $blocks = (string) ($result['serialized_blocks'] ?? '');
 $assert(str_contains($blocks, 'site-footer') && str_contains($blocks, 'footer-mobile'), 'both complementary responsive footer variants remain editable');
 $assert(str_contains($blocks, 'Privacy Policy') && str_contains($blocks, '© 2035 by Nimbus Commute'), 'footer row content survives in both variants');
 $assert(
-    (bool) preg_match('/\.site-footer\{[^}]*grid-template-rows:min-content min-content min-content/', $authorCss)
+    (bool) preg_match('/\.site-footer\{[^}]*grid-template-rows:min-content minmax\(auto,max-content\) min-content/', $authorCss)
         && ! preg_match('/\.site-footer\{[^}]*grid-template-rows:[^;}]*1fr/', $authorCss),
     'auto-height footer grids collapse leftover fractional row tracks',
     $authorCss
 );
 $assert(
     (bool) preg_match('/\.footer-mobile\{[^}]*display:none/', $authorCss)
-        && (bool) preg_match('/\.footer-mobile\{[^}]*grid-template-rows:min-content min-content min-content/', $authorCss)
+        && (bool) preg_match('/\.footer-mobile\{[^}]*grid-template-rows:min-content minmax\(auto,max-content\) min-content/', $authorCss)
         && ! preg_match('/\.footer-mobile\{[^}]*grid-template-rows:[^;}]*1fr/', $authorCss),
     'hidden complementary footer structures keep display:none and collapse leftover fractional tracks',
     $authorCss
@@ -77,7 +77,7 @@ $revealed = (new HtmlTransformer())->transform(
 )->toArray();
 $revealedCss = $css($revealed);
 $assert(
-    (bool) preg_match('/\.drawer\{[^}]*grid-template-rows:min-content min-content/', $revealedCss)
+    (bool) preg_match('/\.drawer\{[^}]*grid-template-rows:min-content minmax\(auto,max-content\)/', $revealedCss)
         && str_contains($revealedCss, '@media (max-width:1023px){.drawer{display:grid;min-height:100vh;grid-template-rows:1fr auto}}'),
     'a hidden complementary grid keeps collapsed leftover tracks until its visible breakpoint owns a definite height',
     $revealedCss
@@ -122,7 +122,7 @@ $assert(
     $collapsibleCss
 );
 $assert(
-    (bool) preg_match('/\.faq-c\{[^}]*grid-template-rows:0fr min-content/', $collapsibleCss),
+    (bool) preg_match('/\.faq-c\{[^}]*grid-template-rows:0fr minmax\(auto,max-content\)/', $collapsibleCss),
     'zero-valued fractional row tracks survive alongside collapsed non-zero tracks',
     $collapsibleCss
 );

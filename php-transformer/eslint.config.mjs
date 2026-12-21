@@ -61,6 +61,30 @@ export default [
         rules: { 'no-unused-vars': 'off' },
     },
     {
+        files: ['resources/editor/{accessible-link,authored-native-form}/index.js'],
+        languageOptions: { globals: { safeEditorUrl: 'readonly' } },
+    },
+    {
+        files: ['resources/editor/{copy-to-clipboard,theme-toggle}/index.js'],
+        languageOptions: { globals: { safeIcon: 'readonly' } },
+    },
+    {
+        // The injected passive-icon helper reads this option.
+        files: ['resources/editor/copy-to-clipboard/index.js'],
+        rules: { 'no-unused-vars': ['error', { varsIgnorePattern: '^allowImageIcon$' }] },
+    },
+    {
+        files: ['resources/editor/shared/passive-icon.js'],
+        languageOptions: {
+            globals: {
+                __PASSIVE_ICON_POLICY__: 'readonly',
+                allowImageIcon: 'readonly',
+                DOMParser: 'readonly',
+                safeEditorUrl: 'readonly',
+            },
+        },
+    },
+    {
         // Legacy edit callbacks are passed directly to registerBlockType.
         files: ['resources/editor/{accessible-link,author-layout,captured-dialog,description-list,layout-shell,linked-responsive-content}/index.js'],
         rules: { 'react-hooks/rules-of-hooks': 'off' },

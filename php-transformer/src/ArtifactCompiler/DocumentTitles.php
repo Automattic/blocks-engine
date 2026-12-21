@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -19,6 +20,12 @@ final class DocumentTitles
 {
     private const DOCUMENT_TITLE_SEPARATOR = '/\s+[|\x{2013}\x{2014}\x{00B7}\x{2022}:-]\s+/u';
 
+    /** Display values that put an inline element on a line of its own. */
+    private const BLOCK_LINE_DISPLAY = '/^(?:block|flex|grid|list-item|table)\b/i';
+
+    /** Display values that lay an element out as a box of its own. */
+    private const BOX_DISPLAY = '/^(?:inline-)?(?:block|flex|grid|table)\b|^list-item\b/i';
+
     /**
      * The site-name run a multi-page site repeats in every document title
      * ("About | Example", "Contact | Example" share the trailing "Example";
@@ -33,21 +40,29 @@ final class DocumentTitles
      * edge is which end of the title the run was found on. Each distinct
      * title votes once so routes serving a stale title cannot dominate.
      *
+     * Too few separated titles to form a majority ("Example" on the front
+     * page, "Example - Pricing" on the only inner page) still name the site
+     * when the front page's bare title is the edge segment of most of them.
+     *
      * @param array<int, array<string, mixed>> $files
      * @return array{segments: list<string>, edge: string}
      */
-    public function sharedDocumentTitleSegment(array $files): array
+    public function sharedDocumentTitleSegment(array $files, string $entryPath = ''): array
     {
         $titles = array();
+        $entryTitle = '';
         foreach ( $files as $file ) {
             if ( 'html' !== ($file['kind'] ?? '') || HtmlFragmentIncludes::isTemplatePartFile($file) ) {
                 continue;
             }
             $declarations = HtmlTagScanner::scan((string) ($file['content'] ?? ''), 'title');
-            if ( isset($declarations[0]) ) {
+            if ( isset($declarations[0]) && strlen($declarations[0]['content']) <= 2048 ) {
                 $title = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($declarations[0]['content']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
                 if ( '' !== $title ) {
                     $titles[] = $title;
+                    if ( '' !== $entryPath && $entryPath === ($file['path'] ?? null) ) {
+                        $entryTitle = $title;
+                    }
                 }
             }
         }
@@ -69,7 +84,7 @@ final class DocumentTitles
                 if ( count($segments) < 2 ) {
                     continue;
                 }
-                for ( $length = 1, $total = count($segments); $length <= $total; ++$length ) {
+                for ( $length = 1, $total = min(16, count($segments)); $length <= $total; ++$length ) {
                     $run = implode("\0", $leading ? array_slice($segments, 0, $length) : array_slice($segments, $length * -1));
                     $counts[$length][$run] = ($counts[$length][$run] ?? 0) + 1;
                 }
@@ -86,6 +101,21 @@ final class DocumentTitles
         };
         $leading = $sharedRun($titles, true);
         $trailing = $sharedRun($titles, false);
+        if ( array() === $leading && array() === $trailing && '' !== $entryTitle && 1 !== preg_match(self::DOCUMENT_TITLE_SEPARATOR, $entryTitle) ) {
+            $edges = array('leading' => 0, 'trailing' => 0);
+            foreach ( $titles as $title ) {
+                $segments = preg_split(self::DOCUMENT_TITLE_SEPARATOR, $title) ?: array();
+                if ( count($segments) >= 2 && 0 === strcasecmp($segments[0], $entryTitle) ) {
+                    ++$edges['leading'];
+                } elseif ( count($segments) >= 2 && 0 === strcasecmp($segments[count($segments) - 1], $entryTitle) ) {
+                    ++$edges['trailing'];
+                }
+            }
+            $edge = $edges['leading'] >= $edges['trailing'] ? 'leading' : 'trailing';
+            if ( $edges[$edge] * 2 > $separated ) {
+                return array('segments' => array($entryTitle), 'edge' => $edge);
+            }
+        }
 
         return count($trailing) >= count($leading)
             ? array('segments' => $trailing, 'edge' => 'trailing')
@@ -102,6 +132,7 @@ final class DocumentTitles
      */
     private static function siteNameEdgeRun(array $segments, array $siteNameSegments, bool $trailing): int
     {
+        if (count($segments) > 128 || count($siteNameSegments) > 16) return 0;
         $fold = static fn (array $values): array => array_map(static fn (string $value): string => mb_strtolower(trim($value)), $values);
         $segments = $fold($segments);
         $siteName = $fold($siteNameSegments);
@@ -214,8 +245,10 @@ final class DocumentTitles
      * @param string       $entryDocumentTitle The front page's original head title.
      * @param array<string, int> $titleCounts Route counts for each document title.
      * @param array<int, array<string, mixed>> $files Site files for inbound labels.
+     * @param list<array<string, mixed>> $stylesheets The document's authored stylesheet assets, read for
+     *                                                heading lines they display as blocks.
      */
-    public function titleFromHtml(string $html, string $path, string $entryPath = '', string $entryTitle = '', array $siteNameSegments = array(), string $siteNameEdge = '', string $navigationLabel = '', string $entryDocumentTitle = '', array $titleCounts = array(), array $files = array(), ?string $declaredTitle = null): string
+    public function titleFromHtml(string $html, string $path, string $entryPath = '', string $entryTitle = '', array $siteNameSegments = array(), string $siteNameEdge = '', string $navigationLabel = '', string $entryDocumentTitle = '', array $titleCounts = array(), array $files = array(), ?string $declaredTitle = null, array $stylesheets = array()): string
     {
         if (null !== $declaredTitle) return $declaredTitle;
 
@@ -243,6 +276,9 @@ final class DocumentTitles
             $titleHtml = str_replace("\u{00A0}", ' ', html_entity_decode(strip_tags($titleHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             // Zero-width spaces and other format characters render nothing.
             $titleHtml = preg_replace('/\p{Cf}+/u', '', $titleHtml) ?? $titleHtml;
+            // A stacked line holding only a full stop or comma ends the line
+            // before it; on one line it attaches to the previous word.
+            $titleHtml = preg_replace('/\s+([.,\x{2026}]+)(?=\s|$)/u', '$1', $titleHtml) ?? $titleHtml;
 
             return trim(preg_replace('/\s+/', ' ', $titleHtml) ?? '');
         };
@@ -251,7 +287,7 @@ final class DocumentTitles
         $titleKey = null !== $titleDeclaration ? trim(html_entity_decode(strip_tags($titleDeclaration['content']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) : '';
         // Content shown only on demand (a closed dialog, a hidden panel) never
         // names the page a visitor lands on.
-        $visibleHtml = self::withoutTitleHeadingChrome(self::withoutHiddenSubtrees($html));
+        $visibleHtml = self::withStylesheetHeadingLineBreaks(self::withoutTitleHeadingChrome(self::withoutHiddenSubtrees($html)), $stylesheets);
         if ( $path !== $entryPath && ($titleCounts[$titleKey] ?? 0) > 1 ) {
             // A title served verbatim by multiple routes cannot identify one.
             // The entry page owns its title; the routes that copy it do not.
@@ -416,6 +452,65 @@ final class DocumentTitles
         }
 
         return ArtifactPath::title($path);
+    }
+
+    /**
+     * Heading lines an author stylesheet stacks by displaying inline elements
+     * as blocks (`.hero>span{display:block}`) carry no whitespace in the
+     * markup. Put a space at each edge of those elements so the flattened
+     * heading keeps the word break the visitor sees. The display is the
+     * element's cascaded value at the desktop reference viewport, so a later
+     * or more specific inline rule keeps an intentional split joined.
+     *
+     * A button, or a link the author boxed into a control of its own (an
+     * `inline-flex` call to action beside the heading text), is not part of
+     * the heading's name, so it is removed while the heading keeps other
+     * text. A link that runs inline with the text stays.
+     *
+     * @param list<array<string, mixed>> $stylesheets
+     */
+    private static function withStylesheetHeadingLineBreaks(string $html, array $stylesheets): string
+    {
+        if ( ! preg_match('/<h[1-6]\b/i', $html) ) {
+            return $html;
+        }
+        $rules = array() !== $stylesheets ? AuthorStyleRules::declaring($stylesheets, array('display')) : array();
+        $boxes = array_filter($rules, static fn (array $rule): bool => 1 === preg_match(self::BOX_DISPLAY, trim($rule['declarations']['display'])));
+        if ( array() === $boxes && ! preg_match('/<button\b|<a\b[^>]*\sstyle\s*=\s*["\'][^"\']*display\s*:\s*(?:inline-)?(?:block|flex|grid)/i', $html) ) {
+            return $html;
+        }
+        $resolve = AuthorStyleRules::resolver($rules);
+        $display = static fn (DOMElement $element): string => trim($resolve($element, array('display'), StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '');
+        $dom = HtmlSerialization::parseDocument($html);
+        $xpath = new DOMXPath($dom);
+        $headings = '//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]';
+        $changed = false;
+        $controls = array();
+        foreach ( $xpath->query($headings . '//*[self::a or self::button]') ?: array() as $control ) {
+            if ( $control instanceof DOMElement && ( 'button' === $control->nodeName || 1 === preg_match(self::BOX_DISPLAY, $display($control)) ) ) {
+                $controls[] = $control;
+            }
+        }
+        foreach ( $controls as $control ) {
+            $heading = $xpath->query('ancestor::*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][1]', $control)?->item(0);
+            if ( null !== $heading && null !== $control->parentNode && '' !== trim(str_replace($control->textContent, '', $heading->textContent)) ) {
+                $control->parentNode->removeChild($control);
+                $changed = true;
+            }
+        }
+        $inline = 'self::span or self::a or self::em or self::strong or self::b or self::i or self::small or self::mark or self::label';
+        foreach ( $xpath->query($headings . '//*[' . $inline . ']') ?: array() as $element ) {
+            if ( ! $element instanceof DOMElement || null === $element->parentNode ) {
+                continue;
+            }
+            if ( 1 === preg_match(self::BLOCK_LINE_DISPLAY, $display($element)) ) {
+                $element->parentNode->insertBefore($dom->createTextNode(' '), $element);
+                $element->parentNode->insertBefore($dom->createTextNode(' '), $element->nextSibling);
+                $changed = true;
+            }
+        }
+        $root = $dom->documentElement;
+        return $changed && $root instanceof DOMElement ? ($dom->saveHTML($root) ?: $html) : $html;
     }
 
     /** Remove heading candidates in comments/complementary/page-footer regions, forms, or after the entry body. */

@@ -2,6 +2,8 @@ import { createRequire } from 'node:module';
 import { bootstrap } from './bootstrap.js';
 import { UNWRAP_SELECTOR } from '../raw-convertible.js';
 import { requireWp } from './require-wp.js';
+import { sanitize } from '../sanitize.js';
+import { scanForInjection } from '../validate.js';
 
 type JSDOMConstructor = new (html: string) => { window: { document: Document } };
 type RawHandler = (options: { HTML: string }) => unknown[];
@@ -131,7 +133,7 @@ export function rawConvert(html: string): { html: string | null; wpHtmlResidue: 
   if (!html || !html.trim()) return { html: '', wpHtmlResidue: 0 };
   try {
     const { rawHandler, serialize } = loadRuntime();
-    const { html: preprocessedHtml, spacers } = preprocess(html);
+    const { html: preprocessedHtml, spacers } = preprocess(sanitize(html));
     let markup = serialize(rawHandler({ HTML: preprocessedHtml }));
     markup = markup.replace(
       /<!-- wp:paragraph -->\s*<p>@@SPACER_(\d+)@@<\/p>\s*<!-- \/wp:paragraph -->/g,
@@ -141,6 +143,7 @@ export function rawConvert(html: string): { html: string | null; wpHtmlResidue: 
       console.error('[rawConvert] spacer sentinel survived serialization -- forcing fallback');
       return { html: '', wpHtmlResidue: Infinity };
     }
+    if (scanForInjection(markup, true).length) return { html: null, wpHtmlResidue: Infinity };
     const wpHtmlResidue = (markup.match(/<!-- wp:html/g) || []).length;
     return { html: markup, wpHtmlResidue };
   } catch (e) {
