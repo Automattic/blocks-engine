@@ -91,9 +91,9 @@
             "removed ul": 1,
             "retagged div>p [blocks-engine-lowered-paragraph]": 1,
             "retagged div>p [blocks-engine-synthetic-paragraph]": 1,
-            "retagged footer>cite": 1,
+            "retagged footer>div [blocks-engine-attribute]": 1,
             "retagged span>mark": 3,
-            "retagged span>p [blocks-engine-synthetic-paragraph]": 40,
+            "retagged span>p [blocks-engine-synthetic-paragraph]": 42,
             "retagged svg>figure [blocks-engine-synthetic-image-figure]": 1,
             "retagged svg>img": 1
         },
