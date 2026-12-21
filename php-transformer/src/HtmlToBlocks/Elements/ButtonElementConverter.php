@@ -79,7 +79,10 @@ final class ButtonElementConverter implements ElementConverter
         }
 
         if ( $this->hasAccessibleIconOnlyContent($element) ) {
-            return ConversionOutcome::handled($this->context->runtimeButton($element));
+            // Artwork composed inside a painted box (a switch track holding
+            // its icons and knob) is a tree of core boxes and images inside
+            // the native control, not an opaque contentParts companion.
+            return ConversionOutcome::handled($this->context->runtimeButton($element, $this->hasPaintedArtworkBox($element)));
         }
 
         // Block content must not reach core/button's phrasing RichText, which
@@ -139,6 +142,25 @@ final class ButtonElementConverter implements ElementConverter
 
         foreach ( $element->getElementsByTagName('div') as $box ) {
             if ( null !== $box->firstElementChild && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether an icon-only control composes its artwork inside a box that
+     * paints its own surface (fill, border, shadow or outline), such as a
+     * switch track around its icons and knob. A lone or merely wrapped icon
+     * paints nothing of its own.
+     */
+    private function hasPaintedArtworkBox(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('*') as $box ) {
+            if ( in_array(strtolower($box->tagName), array( 'div', 'span', 'i', 'b', 'em', 'strong', 'small' ), true)
+                && null !== $box->firstElementChild
+                && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
                 return true;
             }
         }
