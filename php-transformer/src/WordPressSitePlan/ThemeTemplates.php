@@ -285,6 +285,20 @@ final class ThemeTemplates
         return $tied ? null : $best;
     }
 
+    /**
+     * A page keeps the part's area while its content carries that landmark,
+     * unless the part was extracted from this page: its shell then moved into
+     * the part, and a landmark it still carries (a hero `<header>` between
+     * its sections) is page content, not a second copy of the chrome.
+     *
+     * @param array<string,mixed> $page @param array<string,mixed> $part
+     */
+    private static function pageRetainsChrome(array $page, array $part): bool
+    {
+        if (isset($part['provenance']['sources'][$page['source_path'] ?? ''])) return false;
+        return self::contentCarriesChrome((string) $page['canonical_block_markup'], (string) $part['area']);
+    }
+
     /** Captured landmarks remain content-owned until shell extraction removes them. */
     public static function contentCarriesChrome(string $markup, string $area): bool
     {
@@ -347,7 +361,7 @@ final class ThemeTemplates
                  // A lifecycle may bind chrome only after its captured content
                  // relinquishes that area, including responsive document copies.
                  $retainsChrome = false;
-                 foreach ($pages as $page) if (TemplateSlugs::forPage($page) === $templateSlug && self::contentCarriesChrome($page['canonical_block_markup'], $part['area'])) $retainsChrome = true;
+                 foreach ($pages as $page) if (TemplateSlugs::forPage($page) === $templateSlug && self::pageRetainsChrome($page, $part)) $retainsChrome = true;
                  if ($retainsChrome) continue;
                  // The lifecycle's shared frame may already render this area.
                  if (isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells']) {
@@ -723,7 +737,7 @@ final class ThemeTemplates
             // source document authors, as extraction recorded.
             $allowed = 'inline_shared_shell' === ($part['placement']['kind'] ?? null) ? max(self::documentCopyCount($template['canonical_block_markup']), (int) ($part['placement']['references_per_source'][$template['source_path'] ?? ''] ?? 0)) : 1;
             $contentOwnsChrome = self::contentCarriesChrome($template['canonical_block_markup'], $part['area']);
-            foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::contentCarriesChrome($page['canonical_block_markup'], $part['area'])) $contentOwnsChrome = true;
+            foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::pageRetainsChrome($page, $part)) $contentOwnsChrome = true;
             if (0 === $references && $contentOwnsChrome) continue;
             if (in_array($template['slug'], $boundTemplates, true) && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');
             if (!in_array($template['slug'], $boundTemplates, true) && 0 !== $references) throw new InvalidArgumentException('WordPress site plan has an unproven template part binding.');
