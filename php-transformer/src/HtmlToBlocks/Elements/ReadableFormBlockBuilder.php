@@ -204,7 +204,12 @@ final class ReadableFormBlockBuilder
             $this->controlIndices[(string) $control->getNodePath()] = $index;
             $presenter = FormControlClassifier::presentingElement($control);
             $this->presentedControls[(string) $presenter->getNodePath()] = $control;
+            // A caption the walk keeps as flow content is not part of the
+            // control's field box: the walk paints it in its source frame.
             $label = $this->metadataBuilder->labelElement($control);
+            if ( null !== $label && $this->isFlowLabel($label, $control) ) {
+                $label = null;
+            }
             if ( null !== $label ) {
                 $this->controlLabels[(string) $label->getNodePath()] = true;
             }
@@ -953,7 +958,7 @@ final class ReadableFormBlockBuilder
         // its source position, so the control must not paint a second copy.
         $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock = $control->isSameNode($presenter)
-            ? $this->controlBlockConverter->convert($control, null !== $label && $this->isFlowLabel($label) ? null : $label, $forceNative)
+            ? $this->controlBlockConverter->convert($control, null !== $label && $this->isFlowLabel($label, $control) ? null : $label, $forceNative)
             : $this->controlBlockConverter->convertSubmitPresenter($presenter);
         if ( null === $readableControlBlock ) {
             return null;
@@ -1070,15 +1075,20 @@ final class ReadableFormBlockBuilder
     }
 
     /**
-     * A control's label rides on the control only when the walk reaches the
-     * label itself. A label whose parent holds no control (a caption row above
-     * the field's input wrapper) is lowered with that parent as flow content.
+     * A control's label rides on the control only when it wraps the control
+     * or stands beside it. A label beside a wrapper that holds the input (or
+     * in a caption row of its own) is the field's caption row: it is lowered
+     * as flow content at its source position, so its classes stay on its own
+     * element and the control's wrapper keeps the control alone.
      */
-    private function isFlowLabel(DOMElement $label): bool
+    private function isFlowLabel(DOMElement $label, DOMElement $control): bool
     {
         $parent = $label->parentNode;
 
-        return $parent instanceof DOMElement && ! $parent->isSameNode($this->form) && 0 === $this->containedControlCount($parent);
+        return $parent instanceof DOMElement
+            && ! $parent->isSameNode($this->form)
+            && ! $parent->isSameNode($control->parentNode)
+            && ! $this->contains($label, $control);
     }
 
     /** How many of the build's inventory controls the element contains. */

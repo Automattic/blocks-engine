@@ -56,6 +56,21 @@ function safecss_filter_attr(string $value): string
     return $value;
 }
 
+function wp_unique_prefixed_id(string $prefix): string
+{
+    static $id = 0;
+    return $prefix . ++$id;
+}
+
+function wp_style_engine_get_styles(array $style, array $options): void
+{
+    if ('block-supports' !== ($options['context'] ?? null)) return;
+    $color = $style['color']['text'];
+    $prefix = 'var:preset|color|';
+    if (str_starts_with($color, $prefix)) $color = 'var(--wp--preset--color--' . substr($color, strlen($prefix)) . ')';
+    $GLOBALS['listingLinkSupportCss'] .= $options['selector'] . '{color:' . $color . '}';
+}
+
 function listingLinkRenderer(string $bootstrap, string $block): Closure
 {
     if (preg_match_all('~\$blocks_engine_listing_(?:link_paint|carrier_open) = .*?\n\};~s', $bootstrap, $helpers)) eval(implode("\n", $helpers[0]));

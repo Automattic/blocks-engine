@@ -3,12 +3,13 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /**
- * The browser's own button chrome on a source `<button>`.
+ * The browser's own chrome on a source button or button-type input.
  *
- * A `<button>` paints the user-agent control for each chrome family its
+ * A native button paints the user-agent control for each chrome family its
  * author never states: a `buttonface` fill, the user-agent border and square
  * corners. Lowered to core/button, the same element would take the theme's
  * button fill and pill radius instead, and any author radius (even the square
@@ -18,9 +19,6 @@ use DOMElement;
  */
 final class NativeButtonChrome
 {
-    /** Declarations that replace every family of the user-agent chrome. */
-    private const ALL_CHROME_PROPERTY = '/^(?:all|-webkit-appearance|appearance)$/';
-
     /** Declarations that replace one family of the user-agent chrome. */
     private const FAMILY_PROPERTY = array(
         'background' => '/^background(?:-.+)?$/',
@@ -28,10 +26,11 @@ final class NativeButtonChrome
         'radius'     => '/^border(?:-[a-z]+)*-radius$/',
     );
 
-    /** Whether the button paints every family of the user-agent chrome. */
-    public static function userAgentPainted(DOMElement $element, StyleResolver $resolver): bool
+    /** Whether an explicit square radius would interfere with the UA-painted face. */
+    public static function userAgentFaceAndRadius(DOMElement $element, StyleResolver $resolver): bool
     {
-        return count(self::FAMILY_PROPERTY) === count(self::userAgentFamilies($element, $resolver));
+        $families = self::userAgentFamilies($element, $resolver);
+        return in_array('background', $families, true) && in_array('radius', $families, true);
     }
 
     /** Whether the button shows the user-agent `buttonface` fill. */
@@ -41,20 +40,29 @@ final class NativeButtonChrome
     }
 
     /**
-     * The chrome families (`background`, `border`, `radius`) a `<button>`
+     * The chrome families (`background`, `border`, `radius`) a native button
      * leaves to the user-agent stylesheet, at any viewport.
      *
      * @return list<string>
      */
     public static function userAgentFamilies(DOMElement $element, StyleResolver $resolver): array
     {
-        if ( 'button' !== strtolower($element->tagName) ) {
+        if ( ! FormControlClassifier::isNativeButton($element) ) {
             return array();
         }
         $families = self::FAMILY_PROPERTY;
-        foreach ( array_keys($resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null)) as $property ) {
-            if ( 1 === preg_match(self::ALL_CHROME_PROPERTY, (string) $property) ) {
+        foreach ( $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null) as $property => $values ) {
+            if ( 'all' === $property ) {
                 return array();
+            }
+            // Normalize.css's appearance: button keeps the native rendering.
+            if ( 'appearance' === $property || '-webkit-appearance' === $property ) {
+                foreach ( $values as $value ) {
+                    if ( 'none' === CssValueInspector::comparable($value) ) {
+                        return array();
+                    }
+                }
+                continue;
             }
             foreach ( $families as $family => $pattern ) {
                 if ( 1 === preg_match($pattern, (string) $property) ) {
@@ -66,9 +74,46 @@ final class NativeButtonChrome
         return array_keys($families);
     }
 
-    /** Whether the author states the button's foreground; otherwise it is the user-agent `buttontext`. */
-    public static function ownsColor(DOMElement $element, StyleResolver $resolver): bool
+    /**
+     * The standalone guard's UA paint families as base form presentation.
+     * Use the system color for the fill: the provider needs a paint value,
+     * rather than a revert tied to the saved element's UA rule.
+     *
+     * @return array<string, string>
+     */
+    public static function formControlStyles(DOMElement $element, StyleResolver $resolver): array
     {
-        return array() !== $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'color' ));
+        $families = self::userAgentFamilies($element, $resolver);
+        if ( ! in_array('background', $families, true) || array() !== $resolver->sourceBackgroundInteractionStates($element) ) {
+            return array();
+        }
+        $styles = array( 'background_color' => 'buttonface' );
+        foreach ( self::sharedRevertProperties($element, $resolver, $families) as $properties ) {
+            foreach ( $properties as $property ) {
+                $styles[str_replace('-', '_', $property)] = 'revert';
+            }
+        }
+        return $styles;
+    }
+
+    /**
+     * UA chrome reverts shared by controls, unlike the per-control fill guard.
+     *
+     * @param list<string> $families
+     * @return array<string, list<string>>
+     */
+    public static function sharedRevertProperties(DOMElement $element, StyleResolver $resolver, array $families): array
+    {
+        $properties = array();
+        if ( in_array('border', $families, true) ) {
+            $properties['border'] = array( 'border-style', 'border-width', 'border-color' );
+        }
+        if ( in_array('radius', $families, true) ) {
+            $properties['radius'] = array( 'border-radius' );
+        }
+        if ( in_array('background', $families, true) && array() === $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'color' )) ) {
+            $properties['color'] = array( 'color' );
+        }
+        return $properties;
     }
 }

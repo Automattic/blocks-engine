@@ -133,6 +133,11 @@ final class NavigationPatternContext
     /** Source list identity also survives when its landmark owns another block. */
     public function navigationListHostIdentity(DOMElement $element, ?DOMElement $list = null, ?string $rowGap = null): string
     {
+        // A probe's block is discarded. A marker it installed would still
+        // claim the list's author rules for a class no emitted block carries.
+        if (!$this->publishesSubjects) {
+            return '';
+        }
         $boxMarker = $this->navigationListBoxMarker($list);
         if ('' !== $boxMarker && null !== $rowGap && !$this->declaresColumns($list)) {
             // Core's flow layout does not render blockGap as a horizontal gap.
