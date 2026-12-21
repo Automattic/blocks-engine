@@ -1171,7 +1171,7 @@
             "added p [blocks-engine-synthetic-paragraph]": 3,
             "removed nav": 1,
             "retagged dialog>div [wp-block-group]": 1,
-            "retagged figcaption>p": 4,
+            "retagged figcaption>p [blocks-engine-lowered-paragraph]": 4,
             "retagged figure>div [wp-block-group]": 4
         },
         "81-dental-practice": {
