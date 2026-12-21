@@ -1204,8 +1204,13 @@ final class AuthorStylesheetProjector
                 $whiteSpace = strtolower(trim(preg_replace('/\s*!important\s*$/i', '', $declarations['white-space'] ?? '') ?? ''));
                 $nowrap = in_array($whiteSpace, array('nowrap', 'pre'), true);
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
-                if ( ( '' === $position && ! $nowrap ) || null === $selectors ) {
+                $pointerEvents = trim((string) ($declarations['pointer-events'] ?? ''));
+                if ( null === $selectors ) {
                     return '';
+                }
+                $pointerCss = '' === $pointerEvents ? '' : $this->editorPointerEventsRules($selectors, $pointerEvents, $ids);
+                if ( '' === $position && ! $nowrap ) {
+                    return $pointerCss;
                 }
                 $editorSelectors = array();
                 foreach ( $selectors as $selector ) {
@@ -1256,11 +1261,57 @@ final class AuthorStylesheetProjector
                     $overrides .= 'text-wrap-mode:nowrap!important';
                 }
 
-                return array() === $editorSelectors || '' === $overrides
+                return ( array() === $editorSelectors || '' === $overrides
                     ? ''
-                    : implode(',', $editorSelectors) . '{' . rtrim($overrides, ';') . '}';
+                    : implode(',', $editorSelectors) . '{' . rtrim($overrides, ';') . '}' ) . $pointerCss;
             }
         );
+    }
+
+    /**
+     * Core's canvas gives every block `pointer-events:auto` at (0,2,0)
+     * (`.block-editor-block-list__layout .block-editor-block-list__block`),
+     * which beats an authored `pointer-events:none` on a single class. A
+     * click-through source layer (a full-page decoration stacked over the
+     * text) then catches every click meant for the blocks beneath it, which
+     * the front end lets through. Each authored pointer-events value is
+     * mirrored under the canvas scope, so it outranks core's default and the
+     * source rules keep their relative order.
+     *
+     * Editable content stays editable, as core intends: an editable RichText
+     * block (`contenteditable`) keeps core's value, and RichText inside a
+     * click-through layer (a caption, a button label) takes pointer events
+     * again, as core's rule restores them on the layer's inner blocks.
+     * Images keep theirs through the theme's image interaction rule.
+     *
+     * @param list<string> $selectors
+     * @param array<string,true> $ids
+     */
+    private function editorPointerEventsRules(array $selectors, string $value, array $ids): string
+    {
+        $editorSelectors = array();
+        foreach ( $selectors as $selector ) {
+            $selector = trim($selector);
+            // Pseudo-elements are not blocks and core gives them no value.
+            if ( '' === $selector || str_starts_with($selector, ':host') || str_contains($selector, '.editor-styles-wrapper') || str_contains($selector, '::')
+                || 1 === preg_match('/:(?:before|after|first-line|first-letter)(?![\w-])/i', $selector) ) {
+                continue;
+            }
+            $selector = ScopedAnchorSelectorProjection::selector($selector, $ids);
+            if ( 1 === preg_match('/^(?:html|:root|body)(?![\w-])/i', $selector) ) {
+                continue;
+            }
+            $editorSelectors[] = ':root .editor-styles-wrapper ' . $selector . ':not([contenteditable])';
+        }
+        if ( array() === $editorSelectors ) {
+            return '';
+        }
+        $css = implode(',', $editorSelectors) . '{pointer-events:' . $value . '}';
+        if ( 'none' === CssValueInspector::comparable(CssValueInspector::withoutImportant($value)) ) {
+            $css .= implode(',', array_map(static fn (string $selector): string => $selector . ' [contenteditable="true"]', $editorSelectors)) . '{pointer-events:auto}';
+        }
+
+        return $css;
     }
 
     /** @param array<string, string> $declarations */
