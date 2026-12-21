@@ -209,6 +209,14 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/device-rich-text-editor-layout-browser.mjs
 
+      - name: Verify device-only line breaks keep their device condition in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/device-line-break-editor-layout-browser.mjs
+
+      - name: Verify a click-through source layer stays click-through in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/click-through-layer-editor-selection-browser.mjs
+
       - name: Verify an image stacked behind its parent's content stays selectable in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/behind-content-image-editor-selection-browser.mjs
