@@ -15,7 +15,7 @@ final class DeviceGateRender
 {
     public static function markup(string $markup): string
     {
-        return (string) preg_replace_callback('/(<!-- wp:group (\{.*?\}) -->\s*<div)\b/', static function (array $match): string {
+        return (string) preg_replace_callback('/(<!-- wp:group (\{(?:(?!-->).)*\}) -->\s*<div)\b/', static function (array $match): string {
             $attributes = json_decode($match[2], true);
             $runtime = is_array($attributes) ? ($attributes['metadata']['blocksEngineRuntimeAttributes'] ?? array()) : array();
             $gate = is_array($runtime) ? array_intersect_key($runtime, array_flip(DeviceDocumentGroups::GATE_ATTRIBUTES)) : array();

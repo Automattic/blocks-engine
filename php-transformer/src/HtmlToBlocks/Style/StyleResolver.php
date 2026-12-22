@@ -3043,6 +3043,31 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether any author rule, under any condition, gives this element a
+     * `::before` or `::after` box, even one another rule removes elsewhere.
+     */
+    public function mayGeneratePseudoElementBox(DOMElement $element): bool
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        foreach ($state->pseudoElementRules() as $rule) {
+            $content = $rule['declarations']['content'] ?? null;
+            if (is_string($content) && in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
+                && self::contentGeneratesBox($content) && $state->matches($element, (string) $rule['selector'])) return true;
+        }
+        return false;
+    }
+
+    private static function contentGeneratesBox(string $content): bool
+    {
+        return !in_array(self::comparableContent($content), array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit'), true);
+    }
+
+    private static function comparableContent(string $content): string
+    {
+        return strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', trim($content))));
+    }
+
+    /**
      * The winning `content` of each of the element's `::before`/`::after`, by
      * specificity then source order, lowercased, without `!important`, and
      * omitted when it generates no box.
@@ -3062,9 +3087,8 @@ final class StyleResolver implements ElementPresentationResolver
         }
         $generated = array();
         foreach ($winners as $pseudo => $winner) {
-            $content = strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', trim($winner['content']))));
-            if (!in_array($content, array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit'), true)) {
-                $generated[$pseudo] = $content;
+            if (self::contentGeneratesBox($winner['content'])) {
+                $generated[$pseudo] = self::comparableContent($winner['content']);
             }
         }
         return $generated;

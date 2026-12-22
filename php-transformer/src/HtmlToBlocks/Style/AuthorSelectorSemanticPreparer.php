@@ -391,7 +391,7 @@ final class AuthorSelectorSemanticPreparer
             $rightmostSpan = $parsed['rightmost_compound_span'] ?? null;
             $ancestry = is_array($rightmostSpan) ? substr($selector, 0, (int) $rightmostSpan['start']) : '';
             $dataAncestry = '/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i';
-            if ( preg_match($dataAncestry, $ancestry) ) {
+            if ( preg_match($dataAncestry, $ancestry) && ! SourceAttributeSubjects::survivesDeviceGate($parsed) ) {
                 // A device-document gate is no ancestor state when the
                 // published document scope carries it into the output: the
                 // live gate keeps selecting exactly these subjects.
