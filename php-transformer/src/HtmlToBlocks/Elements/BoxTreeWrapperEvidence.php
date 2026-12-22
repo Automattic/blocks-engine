@@ -265,11 +265,11 @@ final class BoxTreeWrapperEvidence
      *   is definite exactly where the parent's height is;
      * - the child is a static or relative block-level box without margins at
      *   the wrapper's origin, its width and at least its height, so the
-     *   parent's scrollable overflow ends where it did. It is a formatting
-     *   context, so no margin inside it reaches past its bottom edge, where
-     *   It is empty or a
-     *   formatting context, so has no bottom
-     *   padding, which would move from under the wrapper to under the child.
+     *   parent's scrollable overflow ends where it did. It is empty or a
+     *   formatting context, so no margin inside it reaches past its bottom
+     *   edge, where the wrapper's fixed height stopped it. The parent has no
+     *   bottom padding, which would move from under the wrapper to under the
+     *   child.
      */
     public function isPassThroughFrame(DOMElement $wrapper, DOMElement $child): bool
     {
