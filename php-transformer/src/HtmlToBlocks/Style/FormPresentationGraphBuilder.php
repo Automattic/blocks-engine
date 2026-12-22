@@ -1035,9 +1035,19 @@ final class FormPresentationGraphBuilder
     {
         return match ($role) {
             'control' => self::isChoiceControl($element) ? self::CHOICE_CONTROL_PAINT_PROPERTIES : array(),
-            'label', 'required_marker' => self::LABEL_PAINT_PROPERTIES,
+            // A label that wraps its control mutes the control too: that is the field box's paint, not the text's.
+            'label' => self::wrapsControl($element) ? array_values(array_diff(self::LABEL_PAINT_PROPERTIES, array( 'opacity' ))) : self::LABEL_PAINT_PROPERTIES,
+            'required_marker' => self::LABEL_PAINT_PROPERTIES,
             default => array(),
         };
+    }
+
+    private static function wrapsControl(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( FormControlClassifier::isControlElement($descendant) ) return true;
+        }
+        return false;
     }
 
     /** A radio or checkbox input, whose own paint can be hidden behind its label. */
