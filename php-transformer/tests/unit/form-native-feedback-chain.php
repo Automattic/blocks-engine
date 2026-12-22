@@ -46,10 +46,10 @@ foreach (array(array('', 1), array('', 2), array(' style=""', 1), array(' style=
     }
 }
 
-// An empty error slot that is a box of its own (a flex item) lowers to an empty
+// An empty error slot that takes space in its field (a flex item beside a gap) lowers to an empty
 // Group. It is feedback a script fills later, not part of a composite control.
 foreach (array(1, 2) as $slots) {
-    $html = '<style>.columns{display:flex}.column{display:flex;flex-direction:column;flex:1 1 50%}.field{padding:0 1rem;height:100%;display:flex;flex-direction:column}.field textarea{height:100%}</style>'
+    $html = '<style>.columns{display:flex}.column{display:flex;flex-direction:column;flex:1 1 50%}.field{padding:0 1rem;height:100%;display:flex;flex-direction:column;gap:4px}.field textarea{height:100%}</style>'
         . '<form><div class="columns"><div class="column"><div class="field"><label>Name</label><input id="name" name="name"></div></div>'
         . '<div class="column"><div class="field"><label>Message</label><textarea id="message" name="message" required></textarea>'
         . str_repeat('<div class="error-slot"></div>', $slots) . '</div></div></div><button type="submit">Send</button></form>';
