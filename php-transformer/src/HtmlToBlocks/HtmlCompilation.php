@@ -2198,11 +2198,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     /** @return array<string, mixed> */
-    private function runtimeAuthoredButton(DOMElement $element, bool $composedArtwork = false): array
+    private function runtimeAuthoredButton(DOMElement $element, bool $iconOnlyArtwork = false): array
     {
         $this->formRuntimeIslandRecorder->recordControl($element);
 
-        return $this->authoredFormControlBlockConverter->runtimeButton($element, $composedArtwork);
+        return $this->authoredFormControlBlockConverter->runtimeButton($element, $iconOnlyArtwork);
     }
 
     /** @return array<string, mixed>|null */
