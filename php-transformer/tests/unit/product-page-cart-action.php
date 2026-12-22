@@ -31,6 +31,7 @@ $mini = '<div><span>Panier</span><button data-add-cart="lamp">+</button></div>';
 $stepper = '<div><button data-add-cart="lamp"><span>Diminuer</span></button><input type="number" value="1"><button data-add-cart="lamp"><span>Augmenter</span></button></div>';
 $cardWithStepper = str_replace('<button', str_replace('lamp', 'item-1', $stepper) . '<button', $card);
 $cases = array(
+    'catalog only' => array($catalog, '<main>Home</main>', array()),
     'catalog stepper' => array($grid($cardWithStepper), '<main>Home</main>', array()),
     'wrapped secondary' => array('', $schema . $plain($buy('lamp') . '<div><button data-add-cart="lamp">Favoris</button></div>'), array('product')),
     'sticky before detail' => array('', $schema . '<div><div><span>Lamp</span>' . $button . '</div>' . $plain($button) . '</div>', array('product')),
@@ -81,6 +82,7 @@ foreach ($cases as $case => $fixture) {
         }
     }
     if ($expected !== $products) throw new RuntimeException("$case unexpected bindings " . json_encode($products));
+    if ('catalog only' === $case && 2 !== (array_count_values($roles)['commerce_controls'] ?? 0)) throw new RuntimeException('Expected both catalog controls.');
     if ('catalog stepper' === $case && in_array('commerce_controls', $roles, true)) throw new RuntimeException('Catalog quantity bound as purchase.');
     if ('drawer quantity' === $case && !in_array('commerce_cart', $roles, true)) throw new RuntimeException('Lost the cart drawer.');
 }

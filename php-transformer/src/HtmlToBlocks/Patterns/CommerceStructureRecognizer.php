@@ -704,6 +704,8 @@ final class CommerceStructureRecognizer
             // A quantity stepper can carry the same key as the purchase button.
             if ( $includeKeys && self::isLabelledCartButton($descendant) ) {
                 $key = self::purchaseActionKey($descendant);
+                // Store-wide evidence needs any action. Only a single purchase region needs a unique one.
+                if ( $includeNavigation && null !== $key && '' !== $key ) return $descendant;
                 if ( null === $key || '' === $key || (null !== $markedButton
                     && ($key !== self::purchaseActionKey($markedButton) || $this->collapsedText($descendant) !== $this->collapsedText($markedButton))) ) {
                     $ambiguous = true;
