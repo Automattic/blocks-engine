@@ -89,7 +89,11 @@ final class PresetBlockBinding
             $this->refuseLiteralColors($attributes);
             return null;
         }
-        $observed = $this->cascade->classStyles[PresetCascade::authoredClassKey(is_string($attributes->className ?? null) ? $attributes->className : '')] ?? array();
+        $className = is_string($attributes->className ?? null) ? $attributes->className : '';
+        $observed = $this->cascade->classStyles[PresetCascade::authoredClassKey($className)] ?? array();
+        // Text blocks only: within one document, conversion gives just these
+        // their own colour when their class list paints several.
+        if (isset($observed['color']) && in_array($name, array('paragraph', 'heading'), true)) $observed['color'] = $this->cascade->textColorObservation($className);
         if (!isset($attributes->style) && array() === $observed) return null;
         if (isset($attributes->style) && !$attributes->style instanceof \stdClass) return null;
 

@@ -55,6 +55,9 @@ final class PresetCascade
     private array $stateTokens = array();
     /** @var array<string,array<string,string>> Authored class list => property => the one observation every element agreed on, or `!`. */
     public readonly array $classStyles;
+    /** @var array<string,array<string,string>> Document source path => authored class list => the one text colour its elements agree on there, where documents disagree. */
+    private array $documentClassColors = array();
+    private ?string $source = null;
 
     /** @var array<string,array<string,list<string>>> Unconditional single-class colour and font-size declarations. */
     private array $classColors = array();
@@ -68,6 +71,30 @@ final class PresetCascade
     public function __construct(array $usageBySource)
     {
         $this->classStyles = self::mergeClassStyles($usageBySource);
+        if (count($usageBySource) < 2) return;
+        foreach ($usageBySource as $source => $usage) {
+            foreach (self::mergeClassStyles(array($source => $usage)) as $key => $properties) {
+                $color = $properties['color'] ?? '!';
+                if ('!' !== $color && '!' === ($this->classStyles[$key]['color'] ?? null)) $this->documentClassColors[(string) $source][$key] = $color;
+            }
+        }
+    }
+
+    /** Select the document whose blocks are being bound, or null for markup no one document owns. */
+    public function selectDocument(?string $source): void
+    {
+        $this->source = $source;
+    }
+
+    /**
+     * The text colour observation of a paragraph's or heading's class list.
+     * Where documents disagree, the document being bound answers for its own
+     * blocks when its elements agree.
+     */
+    public function textColorObservation(string $className): ?string
+    {
+        $key = self::authoredClassKey($className);
+        return $this->documentClassColors[$this->source ?? ''][$key] ?? $this->classStyles[$key]['color'] ?? null;
     }
 
     /** @return array<string,list<array{0:string,1:string}>> */
