@@ -63,7 +63,7 @@ foreach (array(1, 2) as $slots) {
     $xpath = new DOMXPath($dom);
     $has = static fn (string $class): string => 'contains(concat(" ",normalize-space(@class)," ")," ' . $class . ' ")';
     $field = '//div[' . $has('column') . ' and ' . $has('wp-block-group') . ']/div[' . $has('field') . ' and ' . $has('wp-block-group') . ']';
-    if (1 !== $xpath->query($field . '/textarea[@id="message"]')->length
+    if (1 !== $xpath->query($field . '/label/textarea[@id="message"]')->length
         || $slots !== $xpath->query($field . '/div[' . $has('error-slot') . ' and ' . $has('wp-block-group') . ']')->length) {
         throw new RuntimeException('Native Groups must keep the column, field, control and empty slot edges.');
     }
