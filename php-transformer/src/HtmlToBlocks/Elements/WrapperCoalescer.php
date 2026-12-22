@@ -624,8 +624,15 @@ final class WrapperCoalescer
         // differs from its child's (#4397).
         $framed = ($this->backgroundFigureFrames ??= new BackgroundFigureFrameFold($this->styleResolver, $this->session, $this->createBlock, $this))->fold($element, $childBlock);
         if (null !== $framed) return $framed;
-        if ( null !== $this->decision()->preflight($element, $childBlock) ) {
-            return null;
+        $preflight = $this->decision()->preflight($element, $childBlock);
+        if ( null !== $preflight ) {
+            // The observation of classes a script had added is chrome
+            // comparison evidence, not script identity. It still keeps the
+            // wrapper from the paths that prove nothing about it, but not
+            // from the fold that proves box, paint, selectors and scripts.
+            return $this->decision()->onlyRuntimeStateClassesKeep($preflight, $element, $childBlock)
+                ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
+                : null;
         }
         $textWrapper = $this->coalescedInheritedTextWrapper($element, $childBlock);
         if (null !== $textWrapper) return $textWrapper;
@@ -655,6 +662,28 @@ final class WrapperCoalescer
         if (null !== $proof) $this->session->layoutGeometryState()->recordProof($proof);
 
         return $this->createBlock->createBlock((string) $childBlock['blockName'], $childAttrs, $childBlock['innerBlocks'] ?? array(), $sourceChild);
+    }
+
+    /**
+     * The folded survivor's record of script-added classes, less the ones the
+     * wrapper authored: they are the survivor's own now, and chrome
+     * comparison strips every class the record names.
+     *
+     * @param array<string, mixed>|null $block @return array<string, mixed>|null
+     */
+    private static function withoutAuthoredRuntimeStateClasses(DOMElement $wrapper, ?array $block): ?array
+    {
+        $record = $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES] ?? null;
+        if (! is_string($record)) return $block;
+        $classes = array_diff(SourceDom::tokens($record), SourceDom::classNames($wrapper));
+        if (array() !== $classes) {
+            $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES] = implode(' ', $classes);
+            return $block;
+        }
+        unset($block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES]);
+        if (array() === $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]) unset($block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]);
+        if (array() === $block['attrs']['metadata']) unset($block['attrs']['metadata']);
+        return $block;
     }
 
     private ?BackgroundFigureFrameFold $backgroundFigureFrames = null;
