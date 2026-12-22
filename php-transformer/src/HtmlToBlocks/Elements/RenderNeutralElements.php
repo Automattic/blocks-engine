@@ -684,9 +684,9 @@ final class RenderNeutralElements
      * handlers, Interactivity API directives), a host that names a runtime
      * media component (`media-host`, `x-player`) or has its own ARIA role or
      * accessible name (a widget, not a wrapper) stays on the preservation
-     * path, as do the legacy Shadow DOM insertion points `content` and
-     * `shadow`, and a textless hyphenated custom element, which a script may
-     * still upgrade into rendered shadow content. A named landmark role
+     * path, as does a textless hyphenated custom element, which a script may
+     * still upgrade into rendered shadow content. The obsolete Shadow DOM v0
+     * elements `content` and `shadow` are ordinary unknown elements. A named landmark role
      * (`role="region" aria-label="…"`, see namedLandmark()) only names a
      * section of the page, so it does not make the host a widget. Passive
      * graphic-only light DOM, captured native media, or an empty host painting only its inline
