@@ -1595,7 +1595,9 @@ final class CommerceFallbackReporter
             if ( $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control) ) {
                 $key = self::purchaseActionKey($control);
                 foreach ( $emitted as $other ) {
-                    if ( CommerceStructureRecognizer::isAddToCartButton($other) && self::purchaseActionKey($other) !== $key ) continue 2;
+                    if ( $other === $control || ! CommerceStructureRecognizer::isAddToCartButton($other) ) continue;
+                    $otherKey = self::purchaseActionKey($other);
+                    if ( '' !== $otherKey && $otherKey !== $key ) continue 2;
                 }
                 if ( null === $key ) continue;
                 if ( '' !== $key ) $finding['purchase_action_key'] = $key;

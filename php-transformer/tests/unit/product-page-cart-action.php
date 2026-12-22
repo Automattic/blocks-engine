@@ -26,7 +26,10 @@ $drawer = '<aside id="cart-drawer"><h2>Cart</h2><div><h3>Lamp</h3><p>$40.00</p><
 $translated = str_replace(array('Lamp', 'product.html'), array('Lampe', 'lampe.html'), $schema);
 $sku = static fn (string $html): string => str_replace('"@type":"Product"', '"@type":"Product","sku":"shared"', $html);
 $localized = static fn (string $key): string => str_replace('data-add-cart="lamp"', 'data-add-cart="' . $key . '"', $button);
+$mini = '<div><span>Panier</span><button data-add-cart="lamp">+</button></div>';
 $cases = array(
+    'quantity before purchase' => array('', $schema . $plain($mini . $button), array('product')),
+    'secondary flag' => array('', $schema . $plain($buy('123') . '<button data-add-to-cart>Buy it now</button>'), array('product')),
     'shared flag' => array(str_replace(array('item-1', 'item-2'), 'true', $catalog), $schema . $plain($buy('true')), array('product')),
     'canonical permalink' => array('', str_replace('/product.html', '/products/lamp', $schema) . $plain($buy('123')), array('lamp')),
     'translated drawer' => array('', $schema . $plain($button) . str_replace(array('cart-drawer', 'Cart', 'Subtotal', 'Checkout'), array('panier', 'Panier', 'Sous-total', 'Commander'), $drawer), array('product')),

@@ -685,7 +685,10 @@ final class CommerceStructureRecognizer
                 continue;
             }
 
-            if ( $includeKeys && self::isAddToCartButton($descendant) ) $markedButton ??= $descendant;
+            // A quantity stepper can carry the same key as the purchase button.
+            if ( $includeKeys && self::isAddToCartButton($descendant) && preg_match('/\p{L}/u', $descendant->textContent) ) {
+                $markedButton ??= $descendant;
+            }
             $haystack = $this->controlVocabulary($descendant, $includeNavigation);
 
             // A link that navigates to a cart or checkout page ("view cart") is
