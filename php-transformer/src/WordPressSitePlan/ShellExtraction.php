@@ -1098,13 +1098,26 @@ final class ShellExtraction
                     $primary = CaptureEvidence::DESKTOP_DOCUMENT_CLASS;
                     // Ignore generated rule-match classes as areaClusters() does.
                     $primaryIdentity = ChromeIdentity::withoutRuleMatchClasses($absorbed['identities'][$primary]);
+                    $copies = array('device' => $absorbed['common_footer']);
+                    $unmarked = ChromeIdentity::withoutRuleMatchClasses($copies['device']);
                     foreach (array_diff_key($withoutShells, $absorbed['pages']) as $index => $clean) {
                         $candidate = $candidates[$index][0];
                         if (!empty($candidate['nested_shell']) || !empty($candidate['device_document_bundle']) || null !== ShellCandidateDiscovery::responsiveVariantClass($candidate)) continue;
                         if ($primaryIdentity !== ChromeIdentity::withoutRuleMatchClasses($candidate['identity_markup'] ?? $candidate['markup'])) continue;
                         if ($this->discovery->retainsResponsiveVariantLandmark($clean, $area)) continue;
-                        $absorbed['pages'][$index] = $clean;
-                        $absorbed['markup'] = $absorbed['common_footer'];
+                        $copy = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($candidate['markup']), $area);
+                        if (ChromeIdentity::withoutRuleMatchClasses($copy) !== $unmarked) continue;
+                        $copies[$index] = $copy;
+                    }
+                    // A compiled selector needs its matching class on the shared copy.
+                    $shared = $copies[ChromeIdentity::commonRuleMatchCopies($copies)[0]];
+                    if ($shared === $copies['device'] || $unmarked === $copies['device']) {
+                        unset($copies['device']);
+                        foreach ($copies as $index => $copy) {
+                            if ($copy !== $shared && $copy !== $unmarked) continue;
+                            $absorbed['pages'][$index] = $withoutShells[$index];
+                            $absorbed['markup'] = $shared;
+                        }
                     }
                 }
                 [$withoutShells, $excluded] = $this->withAdoptedVariantShells($pages, $absorbed['pages'], $excluded, $area, $absorbed['identities'], $runtimeDeclarations);
