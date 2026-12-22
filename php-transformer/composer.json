@@ -82,6 +82,7 @@
     "test:sibling-link-lists-browser": "node tests/contract/sibling-link-lists-browser.mjs",
     "test:navigation-icon-reset-browser": "node tests/unit/navigation-icon-reset-browser.mjs",
     "test:navigation-opener-inherited-font-browser": "node tests/contract/navigation-opener-inherited-font-browser.mjs",
+    "test:inherited-font-shorthand-button-element-browser": "node tests/contract/inherited-font-shorthand-button-element-browser.mjs",
     "test:root-absolute-sprite-links-browser": "node tests/contract/root-absolute-sprite-links-browser.mjs",
     "test:layout-shell-inner-blocks-position-browser": "node tests/contract/layout-shell-inner-blocks-position-browser.mjs",
     "test:social-links-icon-font-browser": "node tests/unit/social-links-icon-font-browser.mjs",

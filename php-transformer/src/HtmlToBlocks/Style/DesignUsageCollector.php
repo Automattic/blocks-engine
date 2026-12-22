@@ -628,6 +628,10 @@ final class DesignUsageCollector
         foreach (array('line-height', 'font-weight') as $property) {
             $pendingFont = $this->resolver->typography()->restingFontShorthand($element, $property);
             if (null === $pendingFont) continue;
+            if ($this->inheritsFont($pendingFont, $element)) {
+                $declarations[$property] = 'inherit';
+                continue;
+            }
             $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($pendingFont, $element), true);
             if (isset($expanded[$property])) $declarations[$property] = $expanded[$property];
         }
@@ -703,7 +707,11 @@ final class DesignUsageCollector
                 if (!in_array(strtolower(self::clean($value)), array('inherit', 'unset'), true)) $shorthand = $value;
             }
         }
-        if (null !== $shorthand) {
+        // `font: inherit` states the family around the element, which a form
+        // control would not take on its own.
+        if (null !== $shorthand && $this->inheritsFont($shorthand, $element)) {
+            $context['family'] = $parent['family'];
+        } elseif (null !== $shorthand) {
             $font = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($shorthand, $element), true);
             $context['family'] = isset($font['font-family']) && !str_contains($font['font-family'], 'var(') ? self::clean($font['font-family']) : null;
         } elseif (null !== $family && !in_array($family, array('inherit', 'unset'), true)) {
@@ -716,6 +724,12 @@ final class DesignUsageCollector
             $context['family'] = null;
         }
         return $context;
+    }
+
+    /** Whether a pending `font` shorthand takes every longhand from the parent. */
+    private function inheritsFont(string $shorthand, DOMElement $element): bool
+    {
+        return in_array($this->keyword($this->resolver->customProperties->resolveCascaded($shorthand, $element)), array('inherit', 'unset'), true);
     }
 
     /**
