@@ -23,6 +23,9 @@ use InvalidArgumentException;
  */
 final class ContentDecisions
 {
+    /** Evidence that an entry's listing is not its direct parent folder, so that folder is no section of the site. */
+    public const LISTING_ANCESTOR = 'listing:ancestor';
+
     /**
      * Article markers alone (no publication date) are weak: page builders stamp
      * Article JSON-LD on ordinary service pages. They only count as publication
@@ -115,7 +118,11 @@ final class ContentDecisions
             foreach ($routes as $index => $route) if ($ancestor === $route || $ancestor === PageRoute::paginationParent($route)) $linked += array_flip(self::documentLinkedRoutes($documents[$index], $route));
             $entries = array_filter($indexes, static fn(int $index): bool => isset($linked[$routes[$index]]));
             if (count($entries) < 2) continue;
-            foreach ($entries as $index) if (!isset($listings[PageRoute::parent($routes[$index])])) $parents[$index] = $ancestor;
+            foreach ($entries as $index) {
+                // Stronger evidence already makes a post without a listing.
+                if (array('html:visible-date') !== array_values(array_unique(array_column($evidenceByIndex[$index], 'source')))) continue;
+                if (!isset($listings[PageRoute::parent($routes[$index])])) $parents[$index] = $ancestor;
+            }
         }
         return $parents;
     }
@@ -450,7 +457,7 @@ final class ContentDecisions
                     }
                 }
                 if (!$hasListing && count($evidence) < 16) {
-                    $evidence[] = array('source' => 'listing:parent');
+                    $evidence[] = array('source' => isset($listingParents[$index]) ? self::LISTING_ANCESTOR : 'listing:parent');
                 }
             }
             // Page evidence must not participate in publication/listing inference.

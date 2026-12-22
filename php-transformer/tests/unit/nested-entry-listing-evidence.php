@@ -27,13 +27,16 @@ $site = static function (array $listed, bool $dated = true) use ($entries): arra
 };
 $all = array_keys($entries);
 
-$pages = $plan($site($all));
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $site($all)))->toArray();
+$sitePlan = (new WordPressSitePlan())->fromCompilerResult($result);
+$assert(array() === $sitePlan['taxonomy_entities'], 'the entries\' own folders are not categories', $sitePlan['taxonomy_entities']);
+$pages = array_column($sitePlan['pages'], null, 'source_path');
 $assert('page' === $pages['journal/index.html']['post_type'], 'the listing stays a page', $pages['journal/index.html']['content_decision']);
 foreach ($entries as $route => $title) {
     $page = $pages["journal/{$route}/index.html"];
     $assert('post' === $page['post_type'], "{$route} is a post", $page['content_decision']);
     $assert('2021-07-01T00:00:00Z' === ($page['publication_timestamp'] ?? null), "{$route} keeps its visible date", $page['publication_timestamp'] ?? null);
-    $assert(array('html:visible-date', 'listing:parent') === array_column($page['content_decision']['evidence'], 'source'), "{$route} cites its date and its listing", $page['content_decision']);
+    $assert(array('html:visible-date', 'listing:ancestor') === array_column($page['content_decision']['evidence'], 'source'), "{$route} cites its date and its listing", $page['content_decision']);
     $assert($title === $page['title'], "{$route} is named by its headline", $page['title']);
     $assert("/journal/{$route}" === $page['route']['path'], "{$route} keeps its route", $page['route']);
 }
