@@ -4,12 +4,10 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
 /**
@@ -81,9 +79,6 @@ final class StructuralRichTextContainerLowering
                     $containerAttrs = $attrs;
                     unset($containerAttrs['content'], $containerAttrs['level']);
                     $containerAttrs = $this->styleResolver->headingContainerAttributes($sourceElement, $containerAttrs);
-                }
-                if ( 'legend' === strtolower($sourceElement->tagName) ) {
-                    $containerAttrs['className'] = SourceDom::mergeClassNames((string) ($containerAttrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS, HtmlCompilation::LOWERED_LEGEND_CLASS);
                 }
                 return $this->blocks->createBlock('core/group', $containerAttrs, $children, $sourceElement, $logicalSourceElement);
             }

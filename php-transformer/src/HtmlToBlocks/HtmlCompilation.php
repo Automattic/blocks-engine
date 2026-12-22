@@ -336,9 +336,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
      */
     public const LOWERED_PARAGRAPH_CLASS = 'blocks-engine-lowered-paragraph';
 
-    /** Marks a block lowered from a legend, whose user-agent inline padding a paragraph lacks. */
-    public const LOWERED_LEGEND_CLASS = 'blocks-engine-lowered-legend';
-
     /**
      * Marks an emptied block that exists only as a runtime target. Emitted
      * here and read back by {@see NavigationStyleProjector}, which projects the
@@ -1479,13 +1476,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         foreach ($fallbacks as $fallback) {
             if ( is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks'] ) {
                 $readableMarkup .= $this->runtime->serializeBlocks(DefaultCommentAttributes::strip($fallback['readable_blocks']));
-                // A provider renders a group's label from its attributes, so
-                // the support CSS those classes need ships with the form.
-                array_walk_recursive($fallback['readable_blocks'], static function (mixed $value, int|string $key) use (&$readableMarkup): void {
-                    if ( 'className' === $key && is_string($value) && str_contains($value, self::LOWERED_LEGEND_CLASS) ) {
-                        $readableMarkup .= '<p class="' . htmlspecialchars($value, ENT_QUOTES) . '"></p>';
-                    }
-                });
             }
         }
         $this->fallbackBindings->anchorPurchaseControlRuns($blocks, $fallbacks);
