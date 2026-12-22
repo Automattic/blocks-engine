@@ -1575,7 +1575,7 @@ final class CommerceFallbackReporter
                 $this->session->sourceStyleResolutionState()->formLayoutCss(),
                 $this->formFallbackContext->styleResolver
             );
-            $fallbacks[] = FallbackDiagnostic::build(array(
+            $finding = FallbackDiagnostic::build(array(
                 'type' => 'html',
                 'reason' => 'commerce_controls_require_runtime',
                 'diagnostic_code' => 'html_commerce_controls_fallback',
@@ -1590,7 +1590,20 @@ final class CommerceFallbackReporter
                 'control_count' => count($controls),
                 'presentation_graph' => $presentationGraph,
             ) + (isset($needsCard[$regionSelector]) ? array('_requires_card_product' => $headingText) : array()), $this->provenance->fallback());
+            if ( $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control) ) {
+                $finding['purchase_action_key'] = self::purchaseActionKey($control);
+            }
+            $fallbacks[] = $finding;
         }
+    }
+
+    private static function purchaseActionKey(DOMElement $button): string
+    {
+        $keys = array_unique(array_filter(array(
+            trim($button->getAttribute('data-add-cart')),
+            trim($button->getAttribute('data-add-to-cart')),
+        ), 'strlen'));
+        return 1 === count($keys) ? hash('sha256', reset($keys)) : '';
     }
 
     /**
@@ -1953,7 +1966,11 @@ final class CommerceFallbackReporter
                 // (`appendProductGridFallbacks()`) before this reaches a
                 // published finding; never part of the diagnostic contract.
                 // A product of the caller's declared catalog is strong evidence.
-                $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $this->recognizer->cartControlElement($child);
+                $action = $this->recognizer->cartControlElement($child);
+                $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $action;
+                if ( $action instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($action) ) {
+                    $product['purchase_action_key'] = self::purchaseActionKey($action);
+                }
                 $card = $this->blockForSourceSelector($blocks, SourceDom::elementSelector($child));
                 if ( is_int($card['_source_provenance_id'] ?? null) ) {
                     // Internal marker consumed by fallback-binding
