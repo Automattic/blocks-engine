@@ -2187,6 +2187,18 @@ final class SourceDom
         return false;
     }
 
+    /** Whether a dialog the engine projected from the capture, and drives with its own view script, holds the element. */
+    public static function isInsideProjectedDialog(DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'true' === self::attr($node, 'data-blocks-engine-captured-dialog') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function isBoundCapturedDialogControl(DOMElement $element, string $binding): bool
     {
         $id = trim(self::attr($element, 'id'));

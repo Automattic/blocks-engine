@@ -41,10 +41,10 @@ $assert = static function (bool $condition, string $message, string $context = '
     ++$failures;
     fwrite(STDERR, "FAIL: {$message}\n{$context}\n");
 };
-$convert = static function (string $button, string $script = ''): array {
+$convert = static function (string $button, string $script = '', string $dialog = 'data-blocks-engine-capture-dialog-panel="panel"'): array {
     $html = '<!doctype html><html><head><style>.close{position:absolute;top:10px;right:10px;border:0;font-size:24px}</style></head><body><main><h2>Contact</h2>'
         . '<button id="opener" type="button">Write to us</button>'
-        . '<dialog id="panel" data-blocks-engine-capture-dialog-panel="panel">' . $button . '<h3>Write to us</h3><p>We reply within a day.</p></dialog></main></body></html>';
+        . '<dialog id="panel" ' . $dialog . '>' . $button . '<h3>Write to us</h3><p>We reply within a day.</p></dialog></main></body></html>';
     return (new HtmlTransformer())->transform($html, '' === $script ? array() : array('runtime_dom_selectors' => array($script)))->toArray();
 };
 $findClose = static function (array $blocks) use (&$findClose): ?array {
@@ -84,6 +84,16 @@ $unnamed = (string) $convert('<button class="close" type="button"' . $binding . 
 $assert(str_contains($unnamed, '/authored-button') && str_contains($unnamed, 'data-blocks-engine-capture-dialog-close'), 'an unnamed close control keeps its binding', $unnamed);
 $scripted = (string) $convert('<button class="close" type="button" aria-label="Close message"' . $binding . '>×</button>', '.close')['serialized_blocks'];
 $assert(str_contains($scripted, '/authored-button'), 'a close control that page code addresses keeps its hooks', $scripted);
+
+// The capture's own disclosure script addresses every close control by its
+// binding. It owns the control of a dialog it still opens, and not that of a
+// dialog the engine projected, whose view script replaced it.
+$captureScript = '[data-blocks-engine-capture-dialog-close]';
+$named = '<button class="close" type="button" aria-label="Close message"' . $binding . '>×</button>';
+$projected = (string) $convert($named, $captureScript, 'data-blocks-engine-captured-dialog="true" data-blocks-engine-triggers="opener"')['serialized_blocks'];
+$assert(str_contains($projected, '<!-- wp:button ') && !str_contains($projected, '/authored-button'), 'the spent capture script does not own a projected dialog close control', $projected);
+$unprojected = (string) $convert($named, $captureScript)['serialized_blocks'];
+$assert(str_contains($unprojected, '/authored-button'), 'a dialog the capture script still opens keeps its close binding', $unprojected);
 
 if (0 !== $failures) exit(1);
 echo "captured-dialog-close-core-button: ok\n";
