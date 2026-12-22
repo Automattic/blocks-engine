@@ -29,6 +29,8 @@ declare(strict_types=1);
  *   between are a sole-child chain already folded into it.
  * - An inline style that only sets custom properties moves onto the child
  *   when nothing inside sets one or one their values read.
+ * - The proof's selector reads grow with the folds, and not with rules that
+ *   name neither the wrapper nor its child.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -494,5 +496,33 @@ foreach (array(
     $markup = $compile($siblingPage(), $css, array_replace($neutral, $siblingNodes))['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "empty sibling ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+
+// 17. The proof's selector reads grow with the folds, not with folds times
+//     document: peer wrappers restate the same arms, and an element checked
+//     against an arm for one fold is not checked again for the next. Rules
+//     that can name neither the wrapper nor its child add no reads.
+$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence): int {
+    $body = '';
+    $nodes = array();
+    for ($i = 0; $i < $peers; $i++) {
+        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"><div class="inner" data-blocks-engine-node-id="c' . $i . '">'
+            . str_repeat('<p class="item">Item</p>', 6) . '</div></div>';
+        $nodes['w' . $i] = $nodes['c' . $i] = array('box' => array(8, 120 + 200 * $i, 1424, 200));
+    }
+    $css = '.col{margin:0}.col .inner{padding:1px}.col .inner .item{color:red}';
+    for ($i = 0; $i < $unrelatedRules; $i++) $css .= '.page .item{color:blue}';
+    $html = '<html><body><main class="page"><p>Intro</p>' . $body . '</main></body></html>';
+    $options = array('source' => 'peer-reads', 'static_css' => $css);
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert($peers === preg_match_all('/<div[^>]*class="(?=[^"]*\binner\b)' . ($withEvidence ? '(?=[^"]*\bcol\b)' : '') . '[^"]*"/', (string) $result['serialized_blocks']), 'every peer child should be emitted, folded when there is evidence: ' . $result['serialized_blocks']);
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$proofCost = static fn (int $peers, int $unrelatedRules): int => $peerReads($peers, $unrelatedRules, true) - $peerReads($peers, $unrelatedRules, false);
+$tenPeers = $proofCost(10, 0);
+$fortyPeers = $proofCost(40, 0);
+rwf_assert($fortyPeers <= 5 * max(1, $tenPeers), "four times the peer wrappers should cost about four times the proof reads ({$tenPeers} for 10, {$fortyPeers} for 40)");
+$unrelated = $proofCost(10, 50);
+rwf_assert($unrelated <= $tenPeers, "rules naming neither the wrapper nor its child should add no proof reads ({$tenPeers} without, {$unrelated} with 50)");
 
 echo "restated-wrapper-fold: ok\n";
