@@ -247,6 +247,7 @@ final class OverlaidImageLinkLowering
     {
         $layer = self::value($this->styleResolver->authorViewport->reference($link, array( 'z-index' ))['z-index'] ?? '');
         $area = 1 === preg_match('/^-?\d+$/', $layer) ? 'z-index:' . $layer . ';' : '';
+        $area .= 'pointer-events:auto;';
         if ( true === $this->statePaintsBackground($link) ) {
             // The source link painted its background over the image. The
             // stretched area shows it there; clipped to the link's text, of
@@ -256,9 +257,11 @@ final class OverlaidImageLinkLowering
         }
         $geometry = $this->session->layoutGeometryState();
         $carrier = $geometry->allocateCarrier("overlaid-image-link\n" . $box . "\n" . $area);
-        // The stretched area is pinned to the box the source link covered.
-        $geometry->registerRule($carrier, ':root figure.' . $carrier . '>a{' . $box . 'position:static!important;margin:0!important;padding:0!important;border:0!important}'
-            . ('' === $area ? '' : ':root figure.' . $carrier . '>a::after{' . $area . '}'));
+        // The stretched area is pinned to the box the source link covered, and
+        // it alone takes the pointer: the image's margins or overflow were
+        // never part of the link.
+        $geometry->registerRule($carrier, ':root figure.' . $carrier . '>a{' . $box . 'position:static!important;margin:0!important;padding:0!important;border:0!important;pointer-events:none}'
+            . ':root figure.' . $carrier . '>a::after{' . $area . '}');
         return $carrier;
     }
 

@@ -52,7 +52,7 @@ $assert(1 === preg_match('/<a href="https:\/\/example\.com\/home" target="_blank
 // The area that shows a source hover tint is the stretched one, not the box behind the image.
 [$markup, $sheet] = $transform('<div class="box">' . $image . $cover . '</div>', 'a:hover{background-color:rgba(0,0,0,.1)}');
 $assert(1 === preg_match($linkedImage, $markup), 'a hover tint does not keep the link apart', $markup);
-$assert(1 === preg_match('/figure\.(be-inline-geometry-[a-f0-9]+)>a::after\{background:inherit;/', $sheet, $tint) && str_contains($markup, $tint[1]), 'the stretched area paints the hover tint');
+$assert(1 === preg_match('/figure\.(be-inline-geometry-[a-f0-9]+)>a::after\{[^}]*background:inherit;/', $sheet, $tint) && str_contains($markup, $tint[1]), 'the stretched area paints the hover tint');
 
 // Anything the image's own link could not reproduce keeps its own block.
 foreach (array(

@@ -35,6 +35,7 @@ try {
                 box: [x - area.x, y - area.y, width, height, area.width, area.height],
                 corners: [[2, 2], [area.width - 2, 2], [2, area.height - 2], [area.width - 2, area.height - 2]]
                     .map(([dx, dy]) => hit(area.x + dx, area.y + dy)?.closest('a')?.getAttribute('href') ?? null),
+                beside: hit(area.right + 20, area.y + area.height / 2)?.closest('a')?.getAttribute('href') ?? null,
                 focusable: document.activeElement === link,
                 block: hit(x + width / 2, y + height / 2)?.closest('.block-editor-block-list__block')?.tagName ?? null,
             };
@@ -58,6 +59,7 @@ try {
         const expected = measured.source[i];
         measured.frontend[i].box.forEach((value, axis) => assert.ok(Math.abs(value - expected.box[axis]) < 1, `${name}: front-end geometry ${measured.frontend[i].box} matches source ${expected.box}`));
         assert.deepEqual(measured.frontend[i].corners, expected.corners, `${name}: the whole source area still links`);
+        assert.equal(measured.frontend[i].beside, expected.beside, `${name}: nothing beside that area links`);
         assert.deepEqual(measured.frontend[i].hover, expected.hover, `${name}: the hover tint still paints over the image`);
         assert.ok(measured.frontend[i].focusable, `${name}: the link takes keyboard focus`);
         assert.equal(measured.editor[i].block, 'FIGURE', `${name}: an editor click reaches the image block`);
