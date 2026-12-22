@@ -41,7 +41,8 @@
             props[ 'aria-label' ] = attrs.ariaLabel || undefined;
             if ( attrs.role ) props.role = attrs.role;
             if ( Number.isInteger( attrs.tabIndex ) ) props.tabIndex = attrs.tabIndex;
-            props[ 'aria-pressed' ] = String( !! attrs.initial );
+            var aria = state && state.expansion ? 'aria-expanded' : 'aria-pressed';
+            props[ aria ] = String( !! attrs.initial );
             props[ 'aria-selected' ] = state && state.selected || undefined;
             props[ 'data-state' ] = state && state.dataState || undefined;
             props[ 'data-wp-context' ] = JSON.stringify( context( attrs ) );
@@ -50,7 +51,7 @@
             if ( Number.isInteger( attrs.active && attrs.active.tabIndex ) || Number.isInteger( attrs.inactive && attrs.inactive.tabIndex ) ) props[ 'data-wp-bind--tabindex' ] = store + '::state.choiceTabIndex';
             props[ 'data-wp-bind--class' ] = store + '::state.choiceClass';
             props[ 'data-wp-bind--style' ] = store + '::state.choiceStyle';
-            props[ 'data-wp-bind--aria-pressed' ] = store + '::state.choicePressed';
+            props[ 'data-wp-bind--' + aria ] = store + '::state.choicePressed';
             props[ 'data-wp-bind--aria-selected' ] = store + '::state.choiceSelected';
             props[ 'data-wp-bind--data-state' ] = store + '::state.choiceDataState';
         }

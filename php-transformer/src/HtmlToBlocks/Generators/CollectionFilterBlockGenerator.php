@@ -48,6 +48,15 @@ const choice = () => {
 // Read the owner-edited native content, including collapsed answers, while
 // excluding only zero-font aria-hidden decorations such as core's toggle glyph.
 export function refresh( root, context ) {
+    if ( context.mode === 'table-expansion' ) {
+        // Native table rows have no saved marker classes. The capture proves a prefix in table order.
+        const rows = root.querySelectorAll( '.wp-block-table > table > tbody > tr' );
+        if ( rows.length !== context.items.length ) return;
+        rows.forEach( ( row, index ) => {
+            row.hidden = ! context.items[ index ].categories.includes( context.category );
+        } );
+        return;
+    }
     const query = ( context.query || '' ).toLowerCase();
     const finite = context.mode === 'category-or-global-search';
     const globalSearch = ( finite || context.mode === 'captured-union' ) && query !== '';
@@ -133,7 +142,8 @@ store( namespace, {
         },
         choose() {
             const context = getContext( namespace );
-            context.category = context.choiceIndex;
+            context.category = context.mode === 'table-expansion' && context.category === context.choiceIndex
+                ? 0 : context.choiceIndex;
             if ( context.mode === 'captured-union' ) context.query = '';
         },
         chooseKey( event ) {
@@ -222,9 +232,10 @@ JS;
             $html['aria-label'] = $attrs['ariaLabel'] ?? '';
             if (in_array($attrs['role'] ?? '', array('tab', 'button'), true)) $html['role'] = $attrs['role'];
             if (is_int($attrs['tabIndex'] ?? null)) $html['tabindex'] = (string) $attrs['tabIndex'];
-            $html += array('aria-pressed' => !empty($attrs['initial']) ? 'true' : 'false', 'aria-selected' => $state['selected'] ?? '', 'data-state' => $state['dataState'] ?? '', 'data-wp-context' => json_encode(array('choiceIndex' => $attrs['index'], 'active' => $attrs['active'], 'inactive' => $attrs['inactive']), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'data-wp-on--click' => $store . '::actions.choose');
+            $aria = !empty($state['expansion']) ? 'aria-expanded' : 'aria-pressed';
+            $html += array($aria => !empty($attrs['initial']) ? 'true' : 'false', 'aria-selected' => $state['selected'] ?? '', 'data-state' => $state['dataState'] ?? '', 'data-wp-context' => json_encode(array('choiceIndex' => $attrs['index'], 'active' => $attrs['active'], 'inactive' => $attrs['inactive']), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'data-wp-on--click' => $store . '::actions.choose');
             if ('button' !== $tag) $html['data-wp-on--keydown'] = $store . '::actions.chooseKey';
-            $html += array('data-wp-bind--class' => $store . '::state.choiceClass', 'data-wp-bind--style' => $store . '::state.choiceStyle', 'data-wp-bind--aria-pressed' => $store . '::state.choicePressed', 'data-wp-bind--aria-selected' => $store . '::state.choiceSelected', 'data-wp-bind--data-state' => $store . '::state.choiceDataState');
+            $html += array('data-wp-bind--class' => $store . '::state.choiceClass', 'data-wp-bind--style' => $store . '::state.choiceStyle', 'data-wp-bind--' . $aria => $store . '::state.choicePressed', 'data-wp-bind--aria-selected' => $store . '::state.choiceSelected', 'data-wp-bind--data-state' => $store . '::state.choiceDataState');
             if (is_int($attrs['active']['tabIndex'] ?? null) || is_int($attrs['inactive']['tabIndex'] ?? null)) $html['data-wp-bind--tabindex'] = $store . '::state.choiceTabIndex';
             if ('button' === $tag) $html['type'] = 'button';
         } elseif (self::CHOICES === $local) {

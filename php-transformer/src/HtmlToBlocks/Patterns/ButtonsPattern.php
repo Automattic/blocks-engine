@@ -339,6 +339,7 @@ final class ButtonsPattern
             }
         }
         if ( ! $button instanceof DOMElement
+            || $button->hasAttribute('data-blocks-engine-collection-choice')
             || $buttons->isRuntimeDomTarget($button) || $buttons->isRuntimeDomTarget($element)
             || null !== $this->guardedWrappedButtonAnchor($button)
             || $this->hasUnportedRuntimeHandler($button)
