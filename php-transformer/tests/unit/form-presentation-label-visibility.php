@@ -68,23 +68,23 @@ $variants = array_values(array_filter($presentation['variants'] ?? array(), stat
 $assert('hidden' === ($variants[0]['style_patch']['visibility'] ?? null), 'conditional label visibility is a label variant', json_encode($presentation['variants'] ?? array()));
 $valid($presentation, 'conditional label visibility');
 
-// Labels own visibility only, not the choice controls' other paint facts.
-$presentation = $graph('.field-label{opacity:0;clip-path:inset(50%)}');
+// Clips stay owned by choice controls (label opacity: form-presentation-label-opacity.php).
+$presentation = $graph('.field-label{clip:auto;clip-path:inset(50%)}');
 $styles = $rows($presentation)[0]['label']['styles'] ?? array();
-$assert(array() === array_intersect_key($styles, array_flip(array( 'opacity', 'clip_path' ))), 'a label reports no other paint facts', json_encode($styles));
+$assert(array() === array_intersect_key($styles, array_flip(array( 'clip', 'clip_path' ))), 'a label reports no clip facts', json_encode($styles));
 $tampered = $presentation;
 foreach ( $tampered['controls'] as &$controlRow ) {
     if ( 0 === $controlRow['index'] ) {
-        $controlRow['label']['styles']['opacity'] = '0';
-        $controlRow['label']['provenance'][0]['properties'][] = 'opacity';
+        $controlRow['label']['styles']['clip_path'] = 'inset(50%)';
+        $controlRow['label']['provenance'][0]['properties'][] = 'clip-path';
     }
 }
 unset($controlRow);
 try {
     FormPresentationGraphBuilder::assertValid($tampered);
-    $assert(false, 'a label opacity fact is rejected');
+    $assert(false, 'a label clip fact is rejected');
 } catch (InvalidArgumentException $expected) {
-    $assert(true, 'a label opacity fact is rejected');
+    $assert(true, 'a label clip fact is rejected');
 }
 
 if ( 0 < $failures ) {

@@ -81,12 +81,12 @@ $variants = array_values(array_filter($conditional['variants'] ?? array(), stati
 $assert('0' === ($variants[0]['style_patch']['opacity'] ?? null), 'conditional choice paint is a control variant', json_encode($conditional['variants'] ?? array()));
 FormPresentationGraphBuilder::assertValid($conditional);
 
-// Paint facts are owned by choice controls; a label claiming one is invalid.
+// Clips are owned by choice controls; a label claiming one is invalid.
 $tampered = $presentation;
 foreach ( $tampered['controls'] as &$controlRow ) {
     if ( 0 === $controlRow['index'] ) {
-        $controlRow['label']['styles']['opacity'] = '0';
-        $controlRow['label']['provenance'][0]['properties'][] = 'opacity';
+        $controlRow['label']['styles']['clip_path'] = 'inset(50%)';
+        $controlRow['label']['provenance'][0]['properties'][] = 'clip-path';
     }
 }
 unset($controlRow);
