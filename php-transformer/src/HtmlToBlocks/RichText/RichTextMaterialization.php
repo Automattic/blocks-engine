@@ -58,7 +58,8 @@ interface RichTextMaterialization
 
     /**
      * The element's markup (its own tag included when `$includeElement`) with
-     * each text run an author rule paints owning that colour inline.
+     * each text run an author rule paints owning that colour inline. Colours
+     * resolve against `$element`; `$serialized` is its prepared copy to print.
      */
-    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string;
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false, ?DOMElement $serialized = null): string;
 }

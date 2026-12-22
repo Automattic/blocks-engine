@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -29,14 +30,21 @@ final class ButtonLinkDispatchContext
         private readonly ?FormRuntimeIslandRecorder $formRuntimeIslandRecorder = null,
         private readonly ?ButtonLinkLeftovers $leftovers = null,
         private readonly Runtime $runtime = new Runtime(),
-        private readonly ?\Closure $runtimeAuthoredButton = null
+        private readonly ?\Closure $runtimeAuthoredButton = null,
+        private readonly ?RichTextMaterialization $richTextMaterializer = null
     ) {
     }
 
-    /** The anchor's markup as paragraph RichText {@see StyleResolver::richTextSerializationSource()}. */
+    /**
+     * The anchor's markup as paragraph RichText {@see StyleResolver::richTextSerializationSource()}.
+     * Text a rule paints inside the link owns that colour inline, as other
+     * RichText does; the link's own colour belongs to its host paragraph.
+     */
     public function richTextOuterHtml(DOMElement $element): string
     {
-        return SourceDom::outerHtml($this->presentationResolver instanceof StyleResolver ? $this->presentationResolver->richTextSerializationSource($element, true) : $element);
+        $serialized = $this->presentationResolver instanceof StyleResolver ? $this->presentationResolver->richTextSerializationSource($element, true) : null;
+
+        return $this->richTextMaterializer?->markupWithOwnedTextColors($element, true, false, $serialized) ?? SourceDom::outerHtml($serialized ?? $element);
     }
 
     public function isRuntimeDomTarget(DOMElement $element): bool
