@@ -595,9 +595,15 @@ final class RestatedWrapperFold
         // rule reaching it alone would land on a child of another size.
         $frame = $evidence->isPassThroughFrame($wrapper, $child);
         $containingBlock = $frame ? true : null;
+        $insetContainer = $inset && ! self::observedEverywhere($evidence, $child, 'display', array('block'));
+        if ($inset) {
+            $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child)
+                ?? ($insetContainer ? $this->insetContainerFailure($wrapperRules, $childRules, $wrapper, $evidence) : null);
+            if (null !== $failure) return $failure;
+        }
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
-            if ($inset && in_array($property, self::SIZE_PROPERTIES, true)) {
+            if ($inset && in_array($property, self::SIZE_PROPERTIES, true) && ! ($insetContainer && self::isInitialSize($other['value']))) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset_sizing');
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
@@ -677,6 +683,11 @@ final class RestatedWrapperFold
                     if ($this->shadowedInheritedDeclaration($property, $wrapperRules, $childRules, $sharedRules, $wrapper, $child, $evidence)) continue;
                     return $inheritedFailure;
                 }
+                // A relative length was resolved against the wrapper's font;
+                // on a child with its own font size it would resolve against that.
+                if (1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', $value) && ($fontSized || ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence))) {
+                    return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':relative');
+                }
                 // Box sizing the child computes alike whichever declaration
                 // wins leaves every inherit chain below it as it was.
                 if ('box-sizing' === $property && array() !== $overlapping && self::boxSizingOutcomeAgrees($value, $overlapping, $wrapper, $child, $evidence)) continue;
@@ -698,6 +709,163 @@ final class RestatedWrapperFold
             }
         }
         return null;
+    }
+
+    /**
+     * Why padding cannot move onto the child, or null when it can at every
+     * width, captured or not. The child's content box must stay where it was:
+     *
+     * - no rule of the child, under any condition, gives it a box of its own
+     *   (size, padding, margin, border, position, paint) or hides it, which
+     *   would leave the wrapper's padding behind. A rule the wrapper takes
+     *   too counts: both boxes had its padding, and the fold keeps one;
+     * - a wrapper that sizes itself keeps its box sizing on the child.
+     *
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     */
+    private function insetFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child): ?array
+    {
+        $wrapperDeclarations = self::boxDeclarations($wrapperRules, $wrapper);
+        $wrapperSized = array() !== array_filter($wrapperDeclarations, static fn (array $declaration): bool => in_array($declaration[0], self::SIZE_PROPERTIES, true) && ! self::isInitialSize($declaration[1]));
+        $wrapperSizing = array_column(array_filter($wrapperDeclarations, static fn (array $declaration): bool => 'box-sizing' === $declaration[0]), 1);
+        $childDeclarations = self::boxDeclarations($childRules, $child);
+        $borderless = false;
+        foreach ($childDeclarations as [$property, $value, $order]) {
+            if (in_array($property, array('border', 'border-width'), true) && 1 === preg_match('/^0(?![.\d])/', $value) && $this->isUnconditional($order)) $borderless = true;
+        }
+        // `border: none` resets the width to `medium`, which a style then draws.
+        if (in_array(array('border', 'none'), array_map(static fn (array $declaration): array => array($declaration[0], $declaration[1]), $childDeclarations), true)) $borderless = false;
+        foreach ($childDeclarations as [$property, $value]) {
+            if ('box-sizing' === $property) {
+                if ($wrapperSized && array($value) !== array_values(array_unique($wrapperSizing))) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset');
+                continue;
+            }
+            if ($this->isInherited($property) || in_array($property, self::CONTAINER_PROPERTIES, true) || in_array($property, self::ITEM_PROPERTIES, true)
+                || ('display' === $property && in_array($value, array('block', 'flow-root', 'grid', 'flex'), true))
+                || (in_array($property, self::SIZE_PROPERTIES, true) && self::isInitialSize($value))
+                || (1 === preg_match('/^(?:margin|padding)(?:-|$)/', $property) && 1 === preg_match('/^(?:0(?:[a-z]+|%)?\s*){1,4}$/', $value))
+                || (1 === preg_match('/^border(?:-|$)/', $property) && (1 === preg_match('/^(?:0(?![.\d])|none\b)|^(?:0(?:[a-z]+)?\s*){1,4}$/', $value) || ('border-style' === $property && $borderless) || 1 === preg_match('/-(?:color|radius)$/', $property)))
+                || in_array($value, self::NEUTRAL_VALUES[$property] ?? array(), true)) continue;
+            return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset');
+        }
+        return null;
+    }
+
+    /**
+     * Why padding cannot move onto a grid or flex child in particular, whose
+     * tracks and items read its height and which floats push aside:
+     *
+     * - the child's height stays its content's. A block wrapper of a fixed or
+     *   stretched height leaves its child alone, but the same height on the
+     *   child stretches its tracks and realigns its items. So the wrapper
+     *   declares no height, and its parent is a block under every rule;
+     * - the wrapper generates no box, which would become an item, and is not
+     *   positioned: a grid places the absolute boxes it contains by its areas;
+     * - no float can reach the wrapper. A float overlaps a block's padding
+     *   but pushes a formatting context's whole border box aside.
+     *
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     */
+    private function insetContainerFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, BoxTreeWrapperEvidence $evidence): ?array
+    {
+        foreach ($wrapperRules as $key => $entry) {
+            if ('' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+            if (! isset($childRules[$key]) || ! in_array(self::plainValue((string) ($entry['declarations']['content'] ?? 'none')), array('none', 'normal'), true)) {
+                return self::failure(self::WRAPPER_RULE_NOT_RESTATED, 'generated_box_in_container:' . $entry['selector']);
+            }
+        }
+        foreach (self::boxDeclarations($wrapperRules, $wrapper) as [$property, $value]) {
+            if ((1 === preg_match('/^(?:(?:min-|max-)?(?:height|block-size)|aspect-ratio)$/', $property) && ! self::isInitialSize($value))
+                || ('position' === $property && 'static' !== $value)) {
+                return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':inset_container');
+            }
+        }
+        $parent = $wrapper->parentNode;
+        if (! $parent instanceof DOMElement || ! self::observedEverywhere($evidence, $parent, 'display', array('block', 'flow-root'))
+            || array() !== array_diff(array_column($this->declared($parent, 'display'), 0), array('block', 'flow-root', 'none'))) {
+            return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'parent_layout:inset_container');
+        }
+        return $this->floatMayReach($wrapper) ? self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'float:inset_container') : null;
+    }
+
+    /**
+     * The element's own declarations under every condition, inline style
+     * included, as name, plain value and rule order (-1 inline).
+     *
+     * @param array<string, array<string, mixed>> $rules
+     * @return list<array{0: string, 1: string, 2: int}>
+     */
+    private static function boxDeclarations(array $rules, DOMElement $element): array
+    {
+        $declarations = array();
+        foreach (SourceDeclarations::parse(SourceDom::attr($element, 'style')) as $property => $value) $declarations[] = array(strtolower((string) $property), self::plainValue((string) $value), -1);
+        foreach ($rules as $entry) {
+            if ('' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+            foreach ($entry['declarations'] as $property => $value) $declarations[] = array(strtolower((string) $property), self::plainValue((string) $value), (int) ($entry['rule_order'] ?? -1));
+        }
+        return $declarations;
+    }
+
+    /**
+     * Every value a rule, under any condition, or the inline style gives the
+     * element's property, and whether it applies unconditionally.
+     *
+     * @return list<array{0: string, 1: bool}>
+     */
+    private function declared(DOMElement $element, string $property): array
+    {
+        $values = array();
+        foreach (self::boxDeclarations($this->matched($element, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()), $element) as [$name, $value, $order]) {
+            if ($name === $property) $values[] = array($value, $this->isUnconditional($order));
+        }
+        return $values;
+    }
+
+    /** Whether a declaration {@see self::boxDeclarations()} read applies at every width: inline, or outside any condition. */
+    private function isUnconditional(int $order): bool
+    {
+        $rule = -1 === $order ? array() : ($this->rulesByOrder()[$order] ?? null);
+        return null !== $rule && array() === ($rule['conditions'] ?? array());
+    }
+
+    /** Whether, at some width, a float before the element can share its block formatting context. */
+    private function floatMayReach(DOMElement $element): bool
+    {
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            if ($node !== $element && $this->alwaysContainsFloats($node)) return false;
+            for ($sibling = $node->previousSibling; null !== $sibling; $sibling = $sibling->previousSibling) {
+                if ($sibling instanceof DOMElement && $this->mayLeakFloat($sibling)) return true;
+            }
+        }
+        return false;
+    }
+
+    private function mayLeakFloat(DOMElement $element): bool
+    {
+        if ($element->hasAttribute('align') || array() !== array_diff(array_column($this->declared($element, 'float'), 0), array('none'))) return true;
+        if ($this->alwaysContainsFloats($element)) return false;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && $this->mayLeakFloat($child)) return true;
+        }
+        return false;
+    }
+
+    /** Whether the element is a flex, grid or flow-root box, whose floats stay inside, under every condition that renders it. */
+    private function alwaysContainsFloats(DOMElement $element): bool
+    {
+        $displays = $this->declared($element, 'display');
+        return in_array(true, array_column($displays, 1), true)
+            && array() === array_diff(array_column($displays, 0), array('flex', 'grid', 'flow-root', 'inline-flex', 'inline-grid', 'inline-block', 'none'));
+    }
+
+    /** Whether a size declaration states the initial value, which sizes nothing. */
+    private static function isInitialSize(string $value): bool
+    {
+        return in_array(self::plainValue($value), array('auto', 'none'), true);
     }
 
     /**
