@@ -267,6 +267,13 @@ final class FlowContainerElementConverter implements ElementConverter
             if ( null !== $inlineRun ) return ConversionOutcome::handled($inlineRun);
         }
 
+        // A photo box holding only a stretched empty link is a linked image,
+        // not a hero: a cover would hold the link in an empty paragraph.
+        $linkedImage = $this->imageLowering->linkedBackgroundImageBlock($element);
+        if ( null !== $linkedImage ) {
+            return ConversionOutcome::handled($linkedImage);
+        }
+
         // Editable background heroes must be considered before CSS layout ownership.
         $cover = $this->context->recognizePatterns($element, $fallbacks, array( CoverPattern::class ));
         if ( null !== $cover ) {

@@ -333,7 +333,8 @@ final class SchemaProductEvidence
         if ('' === trim($url) && $isGroup) $url = '/' . $pagePath;
         $urlPath = (string) (parse_url($url, PHP_URL_PATH) ?: '');
         $segments = array_values(array_filter(explode('/', trim($urlPath, '/')), 'strlen'));
-        $productSlug = $slug($segments ? preg_replace('/\.html?$/i', '', (string) end($segments)) : $name);
+        if ($segments) $segments[] = (string) preg_replace('/\.html?$/i', '', (string) array_pop($segments));
+        $productSlug = $slug(RouteSlug::slashedName($segments, $name) ?? ($segments ? (string) end($segments) : $name));
         if ('' === $productSlug) return null;
         $fields = array('name' => $name, 'slug' => $productSlug, 'regular_price' => $regularPrice, 'source_path' => $path);
         $fields['url'] = '' !== $url ? $url : '/' . $pagePath;

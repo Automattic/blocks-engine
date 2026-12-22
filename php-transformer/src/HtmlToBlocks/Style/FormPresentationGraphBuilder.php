@@ -711,14 +711,23 @@ final class FormPresentationGraphBuilder
                     foreach ($this->customProperties->conditionsChanging($fact['value'], $element, $customPropertyAnalysis['rules'], true) as $condition) $conditional[json_encode($condition)][$property] ??= $fact;
                 }
                 $carried = array();
+                $labelInset = null;
                 // A button, or the element painting a hidden native submit, carries its caption.
                 $buttonCaption = 'control' === $role && ( 'button' === strtolower($control->tagName) || ! FormControlClassifier::isControlElement($control) );
+                if ( $buttonCaption && null !== ($labelInset = $this->labelInset($element, $matched['base'], $conditional, $analysis['rules'], $customPropertyAnalysis['rules'])) ) {
+                    [$styles, $provenance] = $this->withCarriedTypography(
+                        self::withoutPadding($styles),
+                        self::asPaddingProvenance($provenance, false),
+                        array( 'styles' => array( 'padding' => $labelInset['padding'] ), 'provenance' => $labelInset['provenance'] )
+                    );
+                    foreach ( array_keys($labelInset['conditional']) as $encoded ) $conditional[$encoded] ??= array();
+                }
                 if ( 'label' === $role || $buttonCaption ) {
                     // The label's text is painted by its sole text carrier (a `<p>`
                     // or `<span>` inside it). Typography that carrier declares wins
                     // over the label's own for that text, property by property, so a
                     // provider label that renders the text directly keeps it.
-                    $carried = $this->carrierTypography($buttonCaption ? array() : $roles, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $conditional, $buttonCaption && ! $this->hasPadding($styles));
+                    $carried = $this->carrierTypography($buttonCaption ? array() : $roles, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $conditional, $buttonCaption && null === $labelInset && ! $this->hasPadding($styles));
                     if ( array() !== $carried ) {
                         [$styles, $provenance] = $this->withCarriedTypography($styles, $provenance, $carried);
                     }
@@ -775,6 +784,14 @@ final class FormPresentationGraphBuilder
                     $patch = $this->styles($facts, $element, $condition, $customPropertyAnalysis['rules']);
                     $patch = array_merge($patch, $carrierPatch['styles'] ?? array());
                     $variantProvenance = array_merge($this->provenance($facts, $condition), $carrierPatch['provenance'] ?? array());
+                    $precedence = array_merge($this->precedence($facts), $carrierPatch['precedence'] ?? array());
+                    if ( isset($labelInset['conditional'][$encoded]) ) {
+                        $insetPatch = $labelInset['conditional'][$encoded];
+                        $patch = array( 'padding' => $insetPatch['padding'] ) + self::withoutPadding($patch);
+                        $precedence = $insetPatch['precedence'] + self::withoutPadding($precedence);
+                        ksort($precedence);
+                        $variantProvenance = array_merge(self::asPaddingProvenance($variantProvenance, false), $insetPatch['provenance']);
+                    }
                     if ( 'label' === $role ) {
                         $this->carryLabelColumnGap($patch, $variantProvenance, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $condition);
                     }
@@ -793,7 +810,7 @@ final class FormPresentationGraphBuilder
                             'role' => $role,
                             'condition' => $condition,
                             'style_patch' => $patch,
-                            'precedence' => array_merge($this->precedence($facts), $carrierPatch['precedence'] ?? array()),
+                            'precedence' => $precedence,
                             'provenance' => $variantProvenance,
                         );
                     }
@@ -1335,6 +1352,110 @@ final class FormPresentationGraphBuilder
             }
         }
         return array( 'styles' => $styles, 'provenance' => $this->provenance($facts, null), 'variants' => $variants );
+    }
+
+    /**
+     * The button padding that includes its caption boxes' margin and padding,
+     * at rest and under each condition that changes either. Null when no
+     * caption box adds any, or its spacing is not the button's to carry.
+     *
+     * @param array<string, array<string, mixed>> $base
+     * @param array<string, array<string, array<string, mixed>>> $conditional
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customPropertyRules
+     * @return array{padding: string, provenance: list<array<string, mixed>>, conditional: array<string, array{padding: string, precedence: array<string, mixed>, provenance: list<array<string, mixed>>}>}|null
+     */
+    private function labelInset(DOMElement $control, array $base, array $conditional, array $rules, array $customPropertyRules): ?array
+    {
+        $chain = array( array( 'element' => $control, 'base' => $base, 'conditional' => $conditional ) );
+        $boxes = array();
+        for ( $element = self::soleTextCarrier($control); $element instanceof DOMElement && ! $element->isSameNode($control); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) {
+            $matched = $this->matched($element, $rules);
+            array_unshift($boxes, array( 'element' => $element, 'base' => $matched['base'], 'conditional' => $this->effectiveConditional($matched['conditional'], $matched['base']) ));
+        }
+        if ( array() === $boxes ) return null;
+        $chain = array_merge($chain, $boxes);
+        $read = array_flip(ButtonLabelInset::PROPERTIES);
+        $spacing = array_flip(ButtonLabelInset::SPACING_PROPERTIES);
+        $padding = array_filter($spacing, static fn (string $property): bool => str_starts_with($property, 'padding'), ARRAY_FILTER_USE_KEY);
+        $conditions = array();
+        foreach ( $chain as $index => &$box ) {
+            $box['base'] = array_intersect_key($box['base'], $read);
+            foreach ( $box['base'] as $property => $fact ) {
+                foreach ( $this->customProperties->conditionsChanging($fact['value'], $box['element'], $customPropertyRules, true) as $condition ) $box['conditional'][json_encode($condition)][$property] ??= $fact;
+            }
+            foreach ( $box['conditional'] as $encoded => $facts ) {
+                if ( array() !== array_intersect_key($facts, 0 === $index ? $padding : $spacing) ) $conditions[$encoded] = true;
+            }
+        }
+        unset($box);
+        $resolve = function (?string $encoded) use ($chain, $read, $customPropertyRules): ?array {
+            $condition = null === $encoded ? null : json_decode($encoded, true);
+            $resolved = array();
+            foreach ( $chain as $box ) {
+                $facts = $box['base'];
+                if ( null !== $encoded ) $facts = $this->shorthandCascade(array_replace($facts, array_intersect_key($box['conditional'][$encoded] ?? array(), $read)));
+                $declarations = array();
+                foreach ( $this->styles($facts, $box['element'], $condition, $customPropertyRules, null === $condition) as $key => $value ) $declarations[str_replace('_', '-', $key)] = $value;
+                $resolved[] = array( 'tag' => strtolower($box['element']->tagName), 'declarations' => $declarations );
+            }
+            return ButtonLabelInset::padding($resolved[0], array_slice($resolved, 1));
+        };
+        $rest = $resolve(null);
+        if ( null === $rest ) return null;
+        $adds = $rest['adds'];
+        $result = array( 'padding' => ButtonLabelInset::shorthand($rest['padding']), 'provenance' => array(), 'conditional' => array() );
+        foreach ( $boxes as $box ) $result['provenance'] = array_merge($result['provenance'], self::asPaddingProvenance($this->provenance(array_intersect_key($box['base'], $spacing), null)));
+        foreach ( array_keys($conditions) as $encoded ) {
+            $inset = $resolve($encoded);
+            if ( null === $inset ) return null;
+            $adds = $adds || $inset['adds'];
+            $condition = json_decode($encoded, true);
+            $winner = null;
+            $provenance = array();
+            foreach ( $chain as $index => $box ) {
+                $facts = array_intersect_key($box['conditional'][$encoded] ?? array(), 0 === $index ? $padding : $spacing);
+                foreach ( $facts as $fact ) if ( null === $winner || CssCascade::wins($fact, $winner) ) $winner = $fact;
+                // The control's own facts are already in its variant.
+                if ( 0 !== $index ) $provenance = array_merge($provenance, self::asPaddingProvenance($this->provenance($facts, $condition)));
+            }
+            $result['conditional'][$encoded] = array(
+                'padding' => ButtonLabelInset::shorthand($inset['padding']),
+                'precedence' => null === $winner ? array() : $this->precedence(array( 'padding' => $winner )),
+                'provenance' => $provenance,
+            );
+        }
+
+        return $adds ? $result : null;
+    }
+
+    /**
+     * Name the combined `padding` as what box spacing declarations contribute
+     * to. The control's own margin ($margins false) stays a margin.
+     *
+     * @param list<array<string, mixed>> $provenance
+     * @return list<array<string, mixed>>
+     */
+    private static function asPaddingProvenance(array $provenance, bool $margins = true): array
+    {
+        foreach ( $provenance as &$source ) {
+            $source['properties'] = array_values(array_unique(array_map(
+                static fn (string $property): string => str_starts_with($property, 'padding') || ($margins && str_starts_with($property, 'margin')) ? 'padding' : $property,
+                $source['properties']
+            )));
+        }
+
+        return $provenance;
+    }
+
+    /**
+     * @template T
+     * @param array<string, T> $styles
+     * @return array<string, T>
+     */
+    private static function withoutPadding(array $styles): array
+    {
+        return array_filter($styles, static fn (string $property): bool => ! str_starts_with($property, 'padding'), ARRAY_FILTER_USE_KEY);
     }
 
     /** Carrier typography wins per property: overridden provenance is pruned, then its styles and provenance merge in. */

@@ -848,7 +848,11 @@ $displayFamilies = array_column($displayTheme['settings']['typography']['fontFam
 $assert(str_contains((string) ($displayFamilies['heading'] ?? ''), 'Fraunces') && str_starts_with((string) ($displayFamilies['body'] ?? ''), '-apple-system'), 'system-stack-display-headings: heading is the webfont headings render, body the system stack (' . json_encode($displayFamilies) . ')');
 $displayMarkup = implode('', array_column($displayPlan['pages'], 'canonical_block_markup'));
 $assert(!preg_match('/<!-- wp:heading \{"className":"text-xl","level":3[^}]*"fontFamily"/', $displayMarkup), 'system-stack-display-headings: system-stack headings do not bind to the display family');
-$assert('inherit' === ($displayTheme['styles']['elements']['heading']['typography']['fontFamily'] ?? null), 'system-stack-display-headings: inherited minority families prevent a display heading default');
+// The system-stack headings are every `h3`, so that level states the inherited
+// face itself and the webfont can still be the shared heading default.
+$displayElements = $displayTheme['styles']['elements'] ?? array();
+$assert('var:preset|font-family|heading' === ($displayElements['heading']['typography']['fontFamily'] ?? null) && !isset($displayElements['h1']['typography']['fontFamily']) && !isset($displayElements['h2']['typography']['fontFamily']), 'system-stack-display-headings: the display webfont is the one heading default (' . json_encode($displayElements) . ')');
+$assert('var:preset|font-family|body' === ($displayElements['h3']['typography']['fontFamily'] ?? null), 'system-stack-display-headings: the level that inherits the system stack keeps it (' . json_encode($displayElements) . ')');
 $assert(!str_contains($displayMarkup, '"fontFamily":"sans-serif"'), 'system-stack-display-headings: ordinary headings do not pin a literal family');
 $unanimous = $displayFixture;
 $unanimous['files']['contact.html'] = str_replace('<h3 class="text-xl">', '<h3 class="font-display text-xl">', $unanimous['files']['contact.html']);

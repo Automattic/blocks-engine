@@ -1416,7 +1416,7 @@ final class ListingQueryLoops
     {
         if (!self::isShareControl($slice)) return null;
         $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
-        $trigger = $panel = $dialog = $panelDialog = $listParent = null;
+        $trigger = $panel = $dialog = $panelDialog = $list = null;
         foreach ($index->ranges() as $range) {
             $block = substr($slice, $range['offset'], $range['length']);
             $classes = self::blockClasses($block);
@@ -1438,7 +1438,7 @@ final class ListingQueryLoops
             $listClasses = preg_split('/\s+/', $wrapper['attributes']['class'] ?? implode(' ', $classes)) ?: array();
             if (!in_array('share-buttons', $listClasses, true)) continue;
             if (null !== $panel) return null;
-            $listParent = $index->parent($range);
+            $list = $range;
             $items = '';
             foreach ($index->children($range) as $child) $items .= substr($slice, $child['offset'], $child['length']);
             if ('' === $items) return null;
@@ -1447,7 +1447,8 @@ final class ListingQueryLoops
                 : '<!-- wp:group {"tagName":"ul","className":"share-buttons"} --><ul class="wp-block-group share-buttons">' . $items . '</ul><!-- /wp:group -->';
         }
         if (null === $trigger || null === $panel) return null;
-        if (isset($trigger['target']) && ($panelDialog !== $listParent || $trigger['target'] !== ($dialog['id'] ?? null)
+        // The list Group is the dialog itself, or sits directly in its shell.
+        if (isset($trigger['target']) && (!in_array($panelDialog, array($list, $index->parent($list)), true) || $trigger['target'] !== ($dialog['id'] ?? null)
             || !in_array($trigger['id'], preg_split('/\s+/', (string) ($dialog['data-blocks-engine-triggers'] ?? ''), -1, PREG_SPLIT_NO_EMPTY), true))) return null;
         // Details owns the toggle. Strip IDs and references from both halves,
         // including references to the discarded control and dialog envelopes.
@@ -1753,7 +1754,20 @@ final class ListingQueryLoops
     /** @return array{offset:int,length:int}|null A unique microformat article body. */
     public static function articleBody(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): ?array
     {
-        $body = null;
+        $bodies = self::articleBodies($index);
+        return 1 === count($bodies) ? $bodies[0] : null;
+    }
+
+    /**
+     * Every microformat article body in document order. An archive that prints
+     * whole posts holds one per post.
+     *
+     * @return list<array{offset:int,length:int}>
+     */
+    public static function articleBodies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): array
+    {
+        $bodies = array();
+        if (!str_contains($index->markup, 'entry-content')) return $bodies;
         foreach ($index->ranges() as $range) {
             if (array() === $index->children($range)) continue;
             $slice = substr($index->markup, $range['offset'], $range['length']);
@@ -1762,11 +1776,9 @@ final class ListingQueryLoops
             for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
                 if (in_array('hentry', self::blockClasses(substr($index->markup, $parent['offset'], $parent['length'])), true)) break;
             }
-            if (null === $parent) continue;
-            if (null !== $body) return null;
-            $body = $range;
+            if (null !== $parent) $bodies[] = $range;
         }
-        return $body;
+        return $bodies;
     }
 
     /** @param array{offset:int,length:int}|null $range @return list<string> */

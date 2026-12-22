@@ -61,7 +61,8 @@ $makeConverter = static function (array $overrides = array()): TableElementConve
         $c['group'],
         $c['media'],
         $c['tableAttrs'],
-        static fn (DOMElement $e): bool => $policy->cellsRoundTripRichText($e)
+        static fn (DOMElement $e): bool => $policy->cellsRoundTripRichText($e),
+        static fn (DOMElement $e, array &$fallbacks): ?array => null
     ));
 };
 

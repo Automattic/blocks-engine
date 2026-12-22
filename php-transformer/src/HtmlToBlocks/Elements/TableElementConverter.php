@@ -38,6 +38,10 @@ final class TableElementConverter implements ElementConverter
 
         $policy = $this->context->classificationPolicy();
 
+        if ( ! $policy->hasRows($element) ) {
+            return ConversionOutcome::handled($this->context->rowlessTableBlock($element, $fallbacks));
+        }
+
         if ( $policy->isSingleColumnLayoutTable($element) ) {
             return ConversionOutcome::handled($this->context->singleColumnLayoutTableGroupBlock($element, $fallbacks));
         }

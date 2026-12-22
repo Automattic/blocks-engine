@@ -1,0 +1,199 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
+
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
+
+/**
+ * The padding a button needs once the boxes around its label are gone.
+ *
+ * core/button and provider submits render the caption directly, so the margin
+ * and padding of the source's inner label boxes have no element left to sit
+ * on. Added to the control's own padding they keep the source size and label
+ * position. This class only does the arithmetic: callers resolve the
+ * declarations for one viewport or condition and decide who carries the sum.
+ */
+final class ButtonLabelInset
+{
+    /** Declarations {@see self::padding()} reads from the control and each label box. */
+    public const PROPERTIES = array(
+        'display', 'position', 'float', 'width', 'height', 'box-sizing',
+        'background', 'background-color', 'background-image', 'box-shadow', 'outline',
+        'border', 'border-width', 'border-style',
+        ...self::SPACING_PROPERTIES,
+    );
+    public const SPACING_PROPERTIES = array(
+        'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        'margin-block', 'margin-inline', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end',
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
+    );
+    /** The margin collapses out through a control that does not contain it. */
+    private const LEAKS = 'leaks';
+    private const SIDES = array( 'top', 'right', 'bottom', 'left' );
+    /** Sizes that follow the label, so they shrink when its spacing goes. */
+    private const CONTENT_SIZES = array( '', 'auto', 'max-content', 'min-content', 'fit-content' );
+    private const ITEM_CONTAINERS = array( 'flex', 'inline-flex', 'grid', 'inline-grid' );
+    /** Displays that contain the margins of their first and last block. */
+    private const FORMATTING_ROOTS = array( 'inline-block', 'flow-root', ...self::ITEM_CONTAINERS );
+    private const BLOCK_LEVEL = array( 'block', 'list-item', ...self::FORMATTING_ROOTS );
+    private const BLOCK_TAGS = array( 'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'header', 'footer', 'main' );
+
+    /**
+     * Control padding plus the spacing of its label boxes, outermost first.
+     * Null when the boxes' spacing cannot be stated as the control's padding:
+     * a painted box, one taken out of flow, or a length with no fixed sum.
+     *
+     * @param array{tag: string, declarations: array<string, string>} $control
+     * @param list<array{tag: string, declarations: array<string, string>}> $boxes
+     * @return array{padding: array{0: string, 1: string, 2: string, 3: string}, adds: bool}|null
+     */
+    public static function padding(array $control, array $boxes): ?array
+    {
+        $outer = $control['declarations'];
+        $native = 'button' === $control['tag'];
+        $total = self::sides($outer, 'padding', $native ? array( '1px', '6px', '1px', '6px' ) : array( '0', '0', '0', '0' ));
+        if ( null === $total ) return null;
+        $display = self::keyword($outer, 'display');
+        // Margins of the first and last block collapse through a plain block.
+        $contains = $native || in_array($display, self::FORMATTING_ROOTS, true);
+        $itemContainer = in_array($display, self::ITEM_CONTAINERS, true);
+        // A fixed content box already holds the label's spacing.
+        $contentBox = 'content-box' === self::keyword($outer, 'box-sizing', $native ? 'border-box' : 'content-box');
+        $skip = array();
+        if ( $contentBox && ! in_array(self::keyword($outer, 'height'), self::CONTENT_SIZES, true) ) $skip = array( 0, 2 );
+        if ( $contentBox && ! in_array(self::keyword($outer, 'width'), self::CONTENT_SIZES, true) ) array_push($skip, 1, 3);
+
+        $adds = false;
+        // Per vertical side, the outer margin the next box's margin collapses
+        // with; null when something separates the two.
+        $openMargins = array();
+        foreach ( array( 0, 2 ) as $side ) {
+            $openMargins[$side] = $contains || ! CssValueInspector::isZeroLength($total[$side]) ? null : self::LEAKS;
+        }
+        foreach ( $boxes as $box ) {
+            $declarations = $box['declarations'];
+            $display = self::keyword($declarations, 'display');
+            if ( 'contents' === $display ) continue;
+            if ( 'none' === $display || self::paints($declarations)
+                || ! in_array(self::keyword($declarations, 'position'), array( '', 'static', 'relative' ), true)
+                || ( ! $itemContainer && ! in_array(self::keyword($declarations, 'float'), array( '', 'none' ), true) ) ) {
+                return null;
+            }
+            $blockLevel = $itemContainer || in_array($display, self::BLOCK_LEVEL, true)
+                || ( '' === $display && in_array($box['tag'], self::BLOCK_TAGS, true) );
+            $margin = self::sides($declarations, 'margin', array( '0', '0', '0', '0' ));
+            $padding = self::sides($declarations, 'padding', array( '0', '0', '0', '0' ));
+            if ( null === $margin || null === $padding ) return null;
+            // An inline-level box's own margins never collapse.
+            if ( str_starts_with($display, 'inline-') ) $openMargins = array( 0 => null, 2 => null );
+            foreach ( self::SIDES as $side => $unused ) {
+                $vertical = 0 === $side % 2;
+                // Inline boxes do not move their line vertically.
+                if ( in_array($side, $skip, true) || ( $vertical && ! $blockLevel ) ) continue;
+                $spacing = array( $margin[$side], $padding[$side] );
+                if ( $vertical && null !== $openMargins[$side] ) {
+                    if ( self::LEAKS === $openMargins[$side] || $margin[$side] === $openMargins[$side] ) {
+                        $spacing[0] = '0';
+                    } elseif ( ! CssValueInspector::isZeroLength($openMargins[$side]) && ! CssValueInspector::isZeroLength($margin[$side]) ) {
+                        // The larger of two unequal lengths wins; leave that to the source.
+                        return null;
+                    }
+                }
+                foreach ( $spacing as $length ) {
+                    if ( CssValueInspector::isZeroLength($length) ) continue;
+                    $total[$side] = self::sum($total[$side], $length);
+                    $adds = true;
+                }
+            }
+            $isolates = $itemContainer || in_array($display, self::FORMATTING_ROOTS, true);
+            $itemContainer = in_array($display, self::ITEM_CONTAINERS, true);
+            foreach ( array( 0, 2 ) as $side ) {
+                if ( $isolates || ! CssValueInspector::isZeroLength($padding[$side]) ) {
+                    $openMargins[$side] = null;
+                } elseif ( null === $openMargins[$side] || CssValueInspector::isZeroLength($openMargins[$side]) ) {
+                    $openMargins[$side] = $margin[$side];
+                }
+            }
+        }
+
+        return array( 'padding' => $total, 'adds' => $adds );
+    }
+
+    /** @param array{0: string, 1: string, 2: string, 3: string} $sides */
+    public static function shorthand(array $sides): string
+    {
+        [$top, $right, $bottom, $left] = $sides;
+        if ( $left !== $right ) return implode(' ', $sides);
+        if ( $bottom !== $top ) return "{$top} {$right} {$bottom}";
+        return $right !== $top ? "{$top} {$right}" : $top;
+    }
+
+    /**
+     * Physical sides of one box property family, in declaration order.
+     *
+     * @param array<string, string> $declarations
+     * @param array{0: string, 1: string, 2: string, 3: string} $sides Values of the undeclared sides.
+     * @return array{0: string, 1: string, 2: string, 3: string}|null
+     */
+    private static function sides(array $declarations, string $family, array $sides): ?array
+    {
+        $targets = array(
+            '' => array( 0, 1, 2, 3 ), '-top' => array( 0 ), '-right' => array( 1 ), '-bottom' => array( 2 ), '-left' => array( 3 ),
+            '-block' => array( 0, 2 ), '-inline' => array( 3, 1 ),
+            '-block-start' => array( 0 ), '-block-end' => array( 2 ), '-inline-start' => array( 3 ), '-inline-end' => array( 1 ),
+        );
+        foreach ( $declarations as $property => $value ) {
+            if ( ! str_starts_with($property, $family) ) continue;
+            $sidesOf = $targets[substr($property, strlen($family))] ?? null;
+            if ( null === $sidesOf ) continue;
+            $value = CssValueInspector::withoutImportant($value);
+            if ( str_contains($value, 'var(') ) return null;
+            $expanded = CssValueInspector::expandBoxShorthand($value);
+            foreach ( $sidesOf as $index => $side ) {
+                $length = strtolower($expanded[$index]);
+                if ( 'margin' === $family && 'auto' === $length ) $length = '0';
+                if ( ! CssValueInspector::isZeroLength($length) && ! self::isLength($length) ) return null;
+                $sides[$side] = $length;
+            }
+        }
+
+        return $sides;
+    }
+
+    /** A length that adds to another without knowing the container: no percentages, no negative pull. */
+    private static function isLength(string $value): bool
+    {
+        return 1 === preg_match('/^(?:\d+\.?\d*|\.\d+)[a-z]+$/', $value)
+            || ( 1 === preg_match('/^(?:calc|min|max|clamp)\([^{}<>;]+\)$/', $value) && ! str_contains($value, '%') && ! preg_match('/(?:^|[\s(,*])-/', $value) );
+    }
+
+    private static function sum(string $left, string $right): string
+    {
+        if ( CssValueInspector::isZeroLength($left) ) return $right;
+        if ( preg_match('/^([\d.]+)([a-z]+)$/', $left, $a) && preg_match('/^([\d.]+)([a-z]+)$/', $right, $b) && $a[2] === $b[2] ) {
+            return substr(CssLength::format((float) $a[1] + (float) $b[1]), 0, -2) . $a[2];
+        }
+
+        return 'calc(' . $left . ' + ' . $right . ')';
+    }
+
+    /** @param array<string, string> $declarations */
+    private static function keyword(array $declarations, string $property, string $default = ''): string
+    {
+        $value = CssValueInspector::comparable($declarations[$property] ?? '');
+
+        return '' === $value ? $default : $value;
+    }
+
+    /** @param array<string, string> $declarations */
+    private static function paints(array $declarations): bool
+    {
+        $style = '';
+        foreach ( $declarations as $property => $value ) $style .= $property . ':' . CssValueInspector::withoutImportant($value) . ';';
+
+        return WrapperDecision::buttonLabelWrapper($style)->isPreserve();
+    }
+}

@@ -6,8 +6,9 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-// A captured dialog keeps both observed states editable: the resting copy
-// from the panel snapshot and the opened copy from the trigger's panel state.
+// A captured dialog whose content changes on opening keeps both observed
+// states editable: the resting copy from the panel snapshot and the opened
+// copy from the trigger's panel state.
 // Only the resting copy carries the capture's native control state; the opened
 // snapshot is serialized from the live page without it. The same control (one
 // id in one panel) must lower to the same core block in both copies, so the
@@ -16,12 +17,12 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 $stateAttribute = static fn (array $state): string => htmlspecialchars((string) json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ENT_QUOTES);
 $caption = "Share this story\nhttps://example.test/story/";
 $textareaState = $stateAttribute(array('version' => 1, 'kind' => 'textarea', 'rendered' => false, 'value' => $caption, 'defaultValue' => $caption));
-$content = static fn (string $textareaAttributes): string => '<h2 id="share-title">Prepare a post</h2>'
+$content = static fn (string $textareaAttributes, string $title): string => '<h2 id="share-title">' . $title . '</h2>'
     . '<label for="share-text">Text to copy</label>'
     . '<textarea id="share-text" readonly="" rows="4"' . $textareaAttributes . '>' . $caption . '</textarea>'
     . '<button id="share-close" type="button">Close</button>';
-$resting = '<dialog aria-labelledby="share-title" id="share-dialog">' . $content(' data-blocks-engine-capture-native-control-state="' . $textareaState . '"') . '</dialog>';
-$opened = '<dialog aria-labelledby="share-title" id="share-dialog" open="" style="display: block !important; visibility: visible !important;">' . $content('') . '</dialog>';
+$resting = '<dialog aria-labelledby="share-title" id="share-dialog">' . $content(' data-blocks-engine-capture-native-control-state="' . $textareaState . '"', 'Prepare a post') . '</dialog>';
+$opened = '<dialog aria-labelledby="share-title" id="share-dialog" open="" style="display: block !important; visibility: visible !important;">' . $content('', 'Your post is ready') . '</dialog>';
 $existing = htmlspecialchars((string) json_encode(array('resting' => array('html' => $resting, 'style' => null, 'class' => null, 'hidden' => true)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ENT_QUOTES);
 $panelState = htmlspecialchars((string) json_encode(array('html' => $opened, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog'), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ENT_QUOTES);
 $html = '<html lang="en"><head><style>.share textarea{box-sizing:border-box;width:100%;padding:12px}</style></head><body><main><section class="share"><h2>Share</h2>'

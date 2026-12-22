@@ -546,9 +546,18 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
             $target = $targets[$index] ?? null;
-            if ( $target instanceof DOMElement && null !== ( $color = $this->ownedTextColor($element) ) ) {
-                $this->colorTarget($target, $color);
+            if ( $target instanceof DOMElement ) {
+                $this->carryRunColor($element, $target);
             }
+        }
+    }
+
+    /** Gives a copied text run the colour an author rule paints on its source. */
+    public function carryRunColor(DOMElement $source, DOMElement $target): void
+    {
+        $color = $this->ownedTextColor($source);
+        if ( null !== $color ) {
+            $this->colorTarget($target, $color);
         }
     }
 

@@ -589,7 +589,11 @@ final class RestatedWrapperFold
         // wrapper with no padding or border at any viewport moves none: its
         // child already has the wrapper's box, and its sizes resolve as before.
         $inset = ! $evidence->bordersAndPaddingAreZero($wrapper) && $evidence->insetTransfersTo($wrapper, $child);
-        $containingBlock = null;
+        // A frame that only fills its parent hands the child its parent's box
+        // and nothing of its own: its sizes are dropped with it, and any other
+        // rule reaching it alone would land on a child of another size.
+        $frame = $evidence->isPassThroughFrame($wrapper, $child);
+        $containingBlock = $frame ? true : null;
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
             if ($inset && in_array($property, self::SIZE_PROPERTIES, true)) {
@@ -602,7 +606,7 @@ final class RestatedWrapperFold
         }
         // The wrapper's inline style reaches the child with its classes, on an
         // engine-owned rule stronger than any author rule: it is proven as one.
-        $inline = RestatedWrapperIdentity::provableInlineDeclarations($wrapper);
+        $inline = $frame ? null : RestatedWrapperIdentity::provableInlineDeclarations($wrapper);
         if (null !== $inline) {
             $wrapperRules[self::INLINE_RULE] = array(
                 'key' => self::INLINE_RULE, 'selector' => self::INLINE_RULE, 'rule_order' => PHP_INT_MAX,
@@ -619,6 +623,7 @@ final class RestatedWrapperFold
             }
             // A rule that already reached the child brings nothing new.
             if (isset($childRules[$key]) || isset($sharedRules[$key])) continue;
+            if ($frame) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, 'frame:' . $entry['selector']);
             // Generated-box declarations style the pseudo-element, not its host.
             // The geometry proof and host match proof move that box with its token.
             if ('' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
@@ -876,6 +881,12 @@ final class RestatedWrapperFold
         // fills its parent's content box, as the child fills it.
         // A child that is already relative already holds every containing block below it.
         if ('position' === $property && 'relative' === $value) return $evidence->positionTransfersTo($wrapper, $child) || self::observedEverywhere($evidence, $child, 'position', array('relative'));
+        // The origin of a transform nothing makes: neither the evidence nor
+        // any rule of the child, in any state, transforms or animates it.
+        if ('transform-origin' === CssPropertyName::unprefixed($property)) {
+            return self::observedEverywhere($evidence, $child, 'transform', array('none')) && self::observedEverywhere($evidence, $child, 'animation-name', array('none'))
+                && array() === preg_grep('/^(?:-[a-z]+-)?(?:all|transform|rotate|scale|translate|offset|animation|transition)(?:-|$)/i', array_column($competitors, 'property'));
+        }
         if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');
         if ('opacity' === $property) return self::observedEverywhere($evidence, $child, 'opacity', array('1', '1.0'));
         // A clip on a box the child shares clips what the wrapper clipped;
