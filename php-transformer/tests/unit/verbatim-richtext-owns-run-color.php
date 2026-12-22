@@ -16,6 +16,9 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // header cell an author rule paints owns that colour with the same mark, so a
 // block colour control around the table is not silently overridden by a
 // stylesheet colour on the cell.
+// A loose link becomes its own paragraph holding the link verbatim. An
+// `aria-hidden` span in it cannot become a mark (the attribute would be lost),
+// so it owns its rule colour in its own style and keeps its attributes.
 $html = '<!doctype html><html><head><style>
 body{color:#131310;background:#f8f4ea}:root{--paper:#f8f4ea}
 .kicker{display:flex;gap:9px}.kicker strong{color:#ab2911}
@@ -26,6 +29,12 @@ body{color:#131310;background:#f8f4ea}:root{--paper:#f8f4ea}
 .grid{width:100%;border-collapse:separate}.grid thead th{background:#edf4e7;color:#165525;font-weight:800}
 .details b{color:var(--detail-ink)}
 @media(max-width:600px){.details .adaptive b{color:#165525}}
+a{color:inherit;text-decoration:none}:root{--cue:#a87980}
+.more{color:#493c3d}.more:hover{color:var(--cue)}.more span{margin-left:6px;color:var(--cue)}
+.brand .name{font-weight:700}.brand .name b{color:#a87980}
+.lively:hover span{color:#165525}
+@media(max-width:600px){.fluid span{color:#165525}}
+.bare{color:#493c3d}.bare span{margin-left:6px}
 </style></head><body><main>
 <section><h2>Stories</h2><div class="kicker"><strong>Kicker run</strong><span>Dakar</span></div>
 <div class="plain"><strong>Plain run</strong><span>Lagos</span></div></section>
@@ -36,6 +45,11 @@ body{color:#131310;background:#f8f4ea}:root{--paper:#f8f4ea}
 <section><h2>Prices</h2><table class="grid"><thead><tr><th scope="col">Stay</th><th scope="col">Price</th></tr></thead><tbody><tr><th scope="row">One night</th><td>Plain cell</td></tr></tbody></table></section>
 <section><h2>Details</h2><ul class="details" style="--detail-ink:#ab2911">
 <li><b>Static label</b> One</li><li class="adaptive"><b>Adaptive label</b> Two</li></ul></section>
+<section><h2>Links</h2><div><a class="more" href="#one">Static link <span aria-hidden="true">↗</span></a></div>
+<div><a class="brand" href="#two"><span class="name">Brand <b>link</b></span></a></div>
+<div><a class="more lively" href="#three">Hover link <span aria-hidden="true">↗</span></a></div>
+<div><a class="more fluid" href="#four">Fluid link <span aria-hidden="true">↗</span></a></div>
+<div><a class="bare" href="#five">Bare link <span aria-hidden="true">↗</span></a></div></section>
 </main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
@@ -65,4 +79,12 @@ foreach (array('Varied caption', 'Hovered caption', 'Bare caption') as $text) {
 }
 if (!preg_match('#<li\b[^>]*><b>(<mark\b[^>]*>)Static label</mark></b>\s*One</li>#', $markup, $match) || '#ab2911' !== $markColor($match[1])) throw new RuntimeException('A list label must own the static colour resolved against its source list.');
 if (!str_contains($markup, '<b>Adaptive label</b>')) throw new RuntimeException('A responsive list label must not freeze its colour in a mark.');
+if (!preg_match('#Static link (<span\b[^>]*>)↗</span></a></p>#', $markup, $match)) throw new RuntimeException('A loose link must keep its inline span.');
+if (!str_contains($match[1], 'aria-hidden="true"')) throw new RuntimeException('The span in a loose link must keep its attributes.');
+if (!preg_match('/style="[^"]*(?<![-\w])color:\s*(?:var\(--wp--preset--color--([a-z0-9-]+)\)|(#[0-9a-f]{6}))/i', $match[1], $color)
+    || '#a87980' !== strtolower($color[2] ?? $palette[$color[1]] ?? '')) throw new RuntimeException('A rule-painted span in a loose link must own its colour inline: ' . $match[1]);
+if (!preg_match('#<mark\b[^>]*font-weight:700[^>]*>Brand <b>#', $markup)) throw new RuntimeException('A styled span that becomes a mark must keep carrying its own styles around a coloured format tag.');
+foreach (array('Hover link', 'Fluid link', 'Bare link') as $text) {
+    if (!preg_match('#' . $text . ' (<span\b[^>]*>)↗</span></a></p>#', $markup, $match) || preg_match('/(?<![-\w])color:/', $match[1])) throw new RuntimeException('A span colour a state or breakpoint varies, or no rule paints, stays with the stylesheet: ' . $text);
+}
 echo "Verbatim RichText run colour ownership passed.\n";
