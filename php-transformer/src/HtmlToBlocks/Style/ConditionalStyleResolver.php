@@ -563,6 +563,28 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     }
 
     /**
+     * Whether the element's own `display` draws a box at a viewport width.
+     */
+    public function displaysAtWidth(DOMElement $element, float $width): bool
+    {
+        $display = SourceDeclarations::inline($element)['display']
+            ?? $this->declaredPresentation($element, 'display')->resolvedValueWhere(fn (array $conditions): bool => $this->cascade->conditionsApplyAtViewport($conditions, $width));
+
+        return 'none' !== CssValueInspector::comparable($display);
+    }
+
+    /**
+     * The element's resolved author declarations (inline included) at a
+     * viewport width.
+     *
+     * @return array<string, string>
+     */
+    public function resolvedDeclarationsAtWidth(DOMElement $element, float $width): array
+    {
+        return SourceDeclarations::parse(($this->resolvedCascadeStyle)($element, 'static-conditional', $width));
+    }
+
+    /**
      * Everything the source stylesheet declares for one property on one element.
      *
      * Carriers used to walk the candidate rules themselves and resolve straight
