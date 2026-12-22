@@ -2709,9 +2709,24 @@ final class NavigationPatternContext
             $resets[] = 'border-radius:0!important';
             $resets[] = 'box-shadow:none!important';
         }
-        if ( $this->navigationDeclaresAny($navigation, array( 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'border-top', 'border-bottom', 'border-block', 'border-width', 'border-top-width', 'border-bottom-width' )) ) {
+        $frameProperties = array( 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'border-top', 'border-bottom', 'border-block', 'border-width', 'border-top-width', 'border-bottom-width' );
+        $conditionalResets = array();
+        if ( $this->navigationDeclaresAny($navigation, $frameProperties) ) {
             $resets[] = 'padding:0!important';
             $resets[] = 'border:0!important';
+        } elseif ( null === $list || $list->isSameNode($navigation) ) {
+            // Only a synthetic list has no frame of its own. Keep a responsive
+            // frame reset inside the same queries as the source declaration.
+            foreach ( $frameProperties as $property ) {
+                $presentation = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, $property);
+                foreach ( $presentation->conditional() as $queries => $value ) {
+                    if ( in_array(CssValueInspector::comparable($value), array( 'none', '0', '0px', '0 none' ), true) ) {
+                        continue;
+                    }
+                    $family = str_starts_with($property, 'padding') ? 'padding' : 'border';
+                    $conditionalResets[$queries][$family] = $family . ':0!important';
+                }
+            }
         }
         // Core already zeroes the container's margin, but a source rule keyed on
         // the menu class outranks that reset and offsets the list inside its own
@@ -2719,7 +2734,7 @@ final class NavigationPatternContext
         if ( $this->navigationDeclaresAny($navigation, array( 'margin', 'margin-top', 'margin-bottom', 'margin-block' )) ) {
             $resets[] = 'margin:0!important';
         }
-        if ( array() === $resets ) {
+        if ( array() === $resets && array() === $conditionalResets ) {
             return;
         }
 
@@ -2741,7 +2756,11 @@ final class NavigationPatternContext
         // Descendant, not child: core nests the container inside its responsive
         // wrapper, so a child combinator never reaches it.
         $selector = '.wp-block-navigation' . CssIdent::compoundClassSelector($classes) . ' .wp-block-navigation__container';
-        $this->sourceTargetProjection->record(SourceDom::elementSelector($navigation), $selector, implode(';', $resets));
+        $source = SourceDom::elementSelector($navigation);
+        $this->sourceTargetProjection->record($source, $selector, implode(';', $resets));
+        foreach ( $conditionalResets as $queries => $declarations ) {
+            $this->sourceTargetProjection->record($source, $selector, implode(';', $declarations), explode('{', $queries));
+        }
     }
 
     /**
