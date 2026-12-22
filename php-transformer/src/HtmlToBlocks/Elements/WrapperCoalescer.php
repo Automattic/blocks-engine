@@ -699,6 +699,17 @@ final class WrapperCoalescer
     }
 
     /**
+     * An inline wrapper around one block, folded into it when its evidence
+     * and rules prove it adds nothing ({@see BoxTreeWrapperEvidence::isTransparent()}).
+     *
+     * @param array<string, mixed> $childBlock @return array<string, mixed>|null
+     */
+    public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
+    {
+        return null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+    }
+
+    /**
      * The folded survivor's record of script-added classes, less the ones the
      * wrapper authored: they are the survivor's own now, and chrome
      * comparison strips every class the record names.

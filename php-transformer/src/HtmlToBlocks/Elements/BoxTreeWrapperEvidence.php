@@ -216,7 +216,7 @@ final class BoxTreeWrapperEvidence
             } elseif ('static' !== $position) {
                 return self::answer(self::LOAD_BEARING, 'position:' . $position);
             }
-            if (! self::sameBox($box, $childObservation['border_box']) && (! $restate || ! $this->isPassThroughFrame($wrapper, $child))) {
+            if (! self::sameBox($box, $childObservation['border_box']) && (! $restate || (! $this->isPassThroughFrame($wrapper, $child) && ! $this->isTransparent($wrapper, $child)))) {
                 $kind = self::geometryKind($styles);
                 if (! $restate || ! $this->insetTransfersTo($wrapper, $child)) {
                     $detail = 'inset' === $kind && $restate ? ':' . $this->insetRefusal($wrapper, $child) : '';
@@ -306,6 +306,62 @@ final class BoxTreeWrapperEvidence
             $frame = $outer['border_box'];
             $box = $inner['border_box'];
             if ($box['height'] < $frame['height'] - self::BOX_TOLERANCE || ! self::sameBox(array('height' => $frame['height']) + $box, $frame)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wrapper adds no box: without it, the child is laid out at
+     * the same place in the same containing block, although its side margins
+     * may give it another box than the wrapper's. At every captured viewport:
+     *
+     * - the wrapper is static, unfloated, without margin, padding, border or
+     *   generated box. It is either inline, so its parent lays the block
+     *   inside it out as a block of its own, or a block that spans the
+     *   content box of a block container;
+     * - the child is an in-flow block-level box as tall as the wrapper, whose
+     *   side margins alone account for the rest: together they fill it.
+     *
+     * An inline wrapper has no containing block of its own; a block one hands
+     * the child its parent's. What the wrapper's rules do on the child, and at
+     * widths not captured, is {@see RestatedWrapperFold}'s to prove.
+     */
+    public function isTransparent(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $parent = $wrapper->parentNode;
+        $wrapperNode = $this->node($wrapper);
+        $childNode = $this->node($child);
+        $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
+        if (null === $wrapperNode || null === $childNode || null === $parentNode || $child->parentNode !== $wrapper
+            || ! $this->bordersAndPaddingAreZero($wrapper) || ! $this->generatedBoxesAreEmpty($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($wrapperNode, $viewport);
+            $inner = self::observation($childNode, $viewport);
+            $container = self::observation($parentNode, $viewport);
+            if (null === $outer || null === $inner || null === $container) return false;
+            $styles = $outer['used_styles'];
+            $childStyles = $inner['used_styles'];
+            $display = self::style($styles, 'display');
+            if ('static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')
+                || ! in_array(self::style($childStyles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
+                || ! in_array(self::style($childStyles, 'position'), array('static', 'relative'), true)
+                || 'none' !== self::style($childStyles, 'float')) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
+            }
+            if ('block' === $display) {
+                $content = in_array(self::style($container['used_styles'], 'display'), array('block', 'flow-root', 'list-item', 'inline'), true) ? self::contentBox($container) : null;
+                if (null === $content || ! self::sameBox(array('x' => $content['x'], 'width' => $content['width']) + $outer['border_box'], $outer['border_box'])) return false;
+            } elseif ('inline' !== $display) {
+                return false;
+            }
+            $left = self::pixels(self::style($childStyles, 'margin-left'));
+            $right = self::pixels(self::style($childStyles, 'margin-right'));
+            if (null === $left || null === $right) return false;
+            $filled = $inner['border_box'];
+            $filled['x'] -= $left;
+            $filled['width'] += $left + $right;
+            if (! self::sameBox($filled, $outer['border_box'])) return false;
         }
         return true;
     }
@@ -1039,22 +1095,33 @@ final class BoxTreeWrapperEvidence
         $node = $this->node($parent);
         $observation = null === $node ? null : self::observation($node, $viewport);
         if (null === $observation) return false;
+        $content = self::contentBox($observation);
+        return null !== $content && self::sameBox($box, $content);
+    }
+
+    /**
+     * The observed border box less its borders and padding, or null when one is unreadable.
+     *
+     * @param array{border_box: array{x: float, y: float, width: float, height: float}, used_styles: array<string, mixed>} $observation
+     * @return array{x: float, y: float, width: float, height: float}|null
+     */
+    private static function contentBox(array $observation): ?array
+    {
         $styles = $observation['used_styles'];
         $inset = array();
         foreach (array('top', 'right', 'bottom', 'left') as $side) {
             $border = self::pixels(self::borderWidth(self::style($styles, 'border-' . $side)));
             $padding = self::pixels(self::style($styles, 'padding-' . $side));
-            if (null === $border || null === $padding) return false;
+            if (null === $border || null === $padding) return null;
             $inset[$side] = $border + $padding;
         }
         $parentBox = $observation['border_box'];
-        $content = array(
+        return array(
             'x' => $parentBox['x'] + $inset['left'],
             'y' => $parentBox['y'] + $inset['top'],
             'width' => $parentBox['width'] - $inset['left'] - $inset['right'],
             'height' => $parentBox['height'] - $inset['top'] - $inset['bottom'],
         );
-        return self::sameBox($box, $content);
     }
 
     /** The width part of a computed border shorthand (`0px none rgb(0, 0, 0)`), `0px` when its style is none. */
