@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $html = <<<'HTML'
 <html data-blocks-engine-node-id="h"><head data-blocks-engine-node-id="hd">
-<style data-blocks-engine-node-id="s">.menu a{padding:7px 12px}.menu a:last-child{margin-left:auto}.menu{display:flex}</style>
+<style data-blocks-engine-node-id="s">.menu a{padding:7px 12px}.menu a:last-child{padding:4px;margin-left:auto}.menu{display:flex}</style>
 </head><body data-blocks-engine-node-id="b">
 <nav class="menu" data-blocks-engine-node-id="n">
     <a href="/first/" data-blocks-engine-node-id="a">First</a>
