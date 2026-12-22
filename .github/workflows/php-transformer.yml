@@ -326,6 +326,8 @@ jobs:
           php tests/unit/captured-dialog-panels.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-dropdown-panel-browser.mjs
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-resting-content-browser.mjs
+          php tests/unit/captured-modal-source-fragment.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-modal-source-fragment-browser.mjs
           php tests/unit/scriptless-device-overlay-resting.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/scriptless-device-overlay-resting-browser.mjs
           php tests/unit/collapsed-menu-dialog-copy.php
@@ -395,6 +397,9 @@ jobs:
       - name: Verify a multi-frame slideshow paints every frame of its view
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-multi-frame-slideshow-browser.mjs
+      - name: Verify a rebuilt slideshow shows slides its library hides until ready
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-initialized-slideshow-browser.mjs
       - name: Verify a lowered background image is not restyled as an author figure or img
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/background-image-selector-ownership-browser.mjs

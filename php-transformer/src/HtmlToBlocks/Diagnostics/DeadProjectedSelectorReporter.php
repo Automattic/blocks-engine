@@ -32,7 +32,7 @@ final class DeadProjectedSelectorReporter
     public const CODE = 'dead_projected_author_selector';
 
     private const ENGINE_PREFIX = 'blocks-engine-';
-    private const ENGINE_CLASS_PATTERN = '(?:inline-layout-carrier|css-owned-layout|css-owned-grid|css-owned-flow|synthetic-paragraph|synthetic-anchor-undecorated|synthetic-anchor-block-display|synthetic-blockified-item|empty-flex-item|empty-flex-column-item)';
+    private const ENGINE_CLASS_PATTERN = '(?:inline-layout-carrier|css-owned-layout|css-owned-grid|css-owned-flow|synthetic-paragraph|synthetic-anchor-undecorated|synthetic-anchor-block-display|synthetic-blockified-item|synthetic-out-of-flow-item|empty-flex-item|empty-flex-column-item)';
 
     /**
      * @param list<array{authored: string, projected: string, stylesheet?: string, scope?: string}> $bindings

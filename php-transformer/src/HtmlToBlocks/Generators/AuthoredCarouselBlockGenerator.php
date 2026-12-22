@@ -85,6 +85,8 @@ final class AuthoredCarouselBlockGenerator
     private const SLIDESHOW_EDITOR_STYLE = '.blocks-engine-authored-carousel-editor__source-scope{display:contents!important}'
         . '.blocks-engine-authored-carousel-editor--slideshow{position:relative;isolation:isolate}'
         . '.blocks-engine-authored-carousel-editor--slideshow>.block-editor-inner-blocks>.block-editor-block-list__layout>.wp-block{position:relative!important;inset:auto!important;z-index:auto!important;transform:none!important;opacity:1!important;visibility:visible!important;height:var(--blocks-engine-carousel-height,auto)!important;overflow:hidden;contain:paint}';
+    /** A slider script appends its state classes after the root's authored ones, so the bound leaves room for both. */
+    private const MAX_SOURCE_ROOT_CLASSES = 32;
     private const ROOT_GEOMETRY_PROPERTIES = array('margin', 'margin-bottom', 'margin-top', 'margin-inline', 'margin-left', 'margin-right', 'position');
     private const SLIDE_INDEX_ATTRIBUTES = array('data-slide', 'data-slide-index', 'data-carousel-index', 'data-slideshow-item', 'data-uk-slideshow-item');
     private const GEOMETRY_VALUE_PATTERN = '^[0-9a-zA-Z.%()+*/,_ -]+(?:\\s*!important)?$';
@@ -312,6 +314,13 @@ const syncSrcSwap = ( root, context ) => {
     } );
 };
 
+// A source list that clipped its own slides still does so as the track, which
+// leaves the viewport nothing to scroll. Page the box that holds the overflow.
+const scrollerOf = ( viewport ) => {
+    const track = viewport.querySelector( '.blocks-engine-authored-carousel__track' );
+    return track && track.scrollWidth > track.clientWidth && 'visible' !== window.getComputedStyle( track ).overflowX ? track : viewport;
+};
+
 const show = ( requested, reveal = true ) => {
     const context = getContext();
     const { ref } = getElement();
@@ -337,7 +346,7 @@ const show = ( requested, reveal = true ) => {
     const viewport = root.querySelector( '.blocks-engine-authored-carousel__viewport' );
     const slide = slidesOf( root )[ context.index ];
     if ( viewport && slide ) {
-        viewport.scrollTo( {
+        scrollerOf( viewport ).scrollTo( {
             left: slide.offsetLeft,
             behavior: window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 'auto' : 'smooth',
         } );
@@ -654,7 +663,7 @@ JS;
         $classes = 'blocks-engine-authored-carousel blocks-engine-authored-carousel--items-' . $items . ' blocks-engine-authored-carousel--' . $presentation . ' blocks-engine-authored-carousel--transition-' . $transitionStyle . ($fullBleed ? ' blocks-engine-authored-carousel--full-bleed' : '') . (!empty($attributes['sourceControlArtwork']) ? ' blocks-engine-authored-carousel--source-control-artwork' : '') . ('' !== trim((string) ($attributes['sourceControlTopology'] ?? '')) ? ' blocks-engine-authored-carousel--source-control-topology' : '')
             . (1 < count($thumbnails) ? ' blocks-engine-authored-carousel--thumbnails blocks-engine-authored-carousel--thumbnails-' . $thumbnailPosition : '');
         $classes .= '' !== trim((string) ($attributes['sourcePresentationClasses'] ?? ''))
-            ? ' ' . implode(' ', SourceDom::boundedClassTokens((string) $attributes['sourcePresentationClasses']))
+            ? ' ' . implode(' ', SourceDom::boundedClassTokens((string) $attributes['sourcePresentationClasses'], self::MAX_SOURCE_ROOT_CLASSES))
             : '';
         if (!empty($attributes['showStatus'])) $classes .= ' blocks-engine-authored-carousel--show-status';
         if ('src-swap' === $presentation) $classes = 'blocks-engine-authored-carousel--src-swap' . ('' !== trim((string) ($attributes['sourcePresentationClasses'] ?? '')) ? ' ' . implode(' ', SourceDom::boundedClassTokens((string) $attributes['sourcePresentationClasses'])) : '');
@@ -983,6 +992,7 @@ JS;
                 $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
+        $pagingOffsets = $this->withoutSharedPagingOffset($items, $styleResolver);
         $trackShareWidths = $this->withoutTrackShareWidths($items, $styleResolver);
         try {
             foreach ( $items as $sourceItem ) {
@@ -1044,6 +1054,7 @@ JS;
             }
         } finally {
             $this->restoreInlineStyles($trackShareWidths);
+            $this->restoreInlineStyles($pagingOffsets);
         }
 
         [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
@@ -1217,6 +1228,8 @@ JS;
             else $slides[] = $createBlock->createBlock('core/group', array('layout' => array('type' => 'default')), $children, $item);
         }
         $registry->register(self::class, $this->definition($registry->namespace()));
+        $rootClasses = SourceDom::boundedClassTokens(SourceDom::attr($element, 'class'), self::MAX_SOURCE_ROOT_CLASSES);
+        if (array() !== $rootClasses) $settings['sourcePresentationClasses'] = implode(' ', $rootClasses);
         // The saved dot count follows the actual slides, not a source-provided loop bound.
         $settings['slideCount'] = count($slides);
         return $this->carouselBlock($registry, $settings, $slides);
@@ -3399,6 +3412,35 @@ JS;
             }
             $snapshot[] = array('element' => $item, 'style' => $item->getAttribute('style'));
             unset($declarations['width']);
+            $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+        }
+        return $snapshot;
+    }
+
+    /**
+     * A slider that pages by moving its slides rather than their track leaves
+     * the same horizontal translation inline on every slide: the page it was
+     * captured on, measured at the capture width. The carousel owns paging, so
+     * that offset is runtime state, not slide geometry. Offsets that differ
+     * between slides place each slide and stay, as does a percentage below
+     * 100%, which shifts a slide within its own slot.
+     *
+     * @param array<int, DOMElement> $items
+     * @return array<int, array{element: DOMElement, style: ?string}> Snapshot for restoreInlineStyles().
+     */
+    private function withoutSharedPagingOffset(array $items, StyleResolver $styleResolver): array
+    {
+        $transforms = array_unique(array_map(static fn (DOMElement $item): string => CssValueInspector::declared(SourceDeclarations::inline($item), 'transform'), $items));
+        if ( 1 !== count($transforms)
+            || 1 !== preg_match('/^translate(?:3d|x)?\(\s*-?(?:\d+(?:\.\d+)?px|\d{3,}(?:\.\d+)?%)(?:\s*,\s*-?0(?:\.0+)?(?:px)?){0,2}\s*\)$/D', trim(reset($transforms)))
+        ) {
+            return array();
+        }
+        $snapshot = array();
+        foreach ( $items as $item ) {
+            $snapshot[] = array('element' => $item, 'style' => $item->getAttribute('style'));
+            $declarations = SourceDeclarations::inline($item);
+            unset($declarations['transform']);
             $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
         return $snapshot;

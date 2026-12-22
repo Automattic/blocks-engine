@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ButtonLinkDispa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RichTextElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
@@ -173,6 +174,30 @@ final class EngineSupportCss
                 // the carrier's strut no longer adds height around it
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
+        }
+        if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
+            // An absolutely positioned item without offsets sits where its
+            // flex or grid container's alignment puts it. As an inline box the
+            // carrier is an item instead: the container aligns that empty,
+            // zero-width item, and the element starts at its edge (a centred
+            // 20px icon 10px too far along). Boxless, the element is the
+            // container's own child again, in or out of flow.
+            $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}'
+                // In the editor canvas the carrier is the RichText root, which
+                // needs a box to take focus. That box repeats the container's
+                // layout and alignment, so the element keeps its position.
+                . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . ')[contenteditable="true"]{display:inherit;flex-direction:inherit;justify-content:inherit;justify-items:inherit;align-content:inherit;align-items:inherit}';
+        }
+        if (str_contains($serializedBlocks, BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS)) {
+            // The author's own generated content separates these items, or
+            // nothing does; Core's character and its margins are not theirs.
+            $parts[] = '.wp-block-breadcrumbs.' . BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS . ' ol li::after{content:none;margin:0;opacity:1}';
+        }
+        if (str_contains($serializedBlocks, '<!-- wp:breadcrumbs ')) {
+            // Any other trail's separator is the block's own character. The
+            // rule that generated it in the source reaches Core's items too
+            // and would draw it a second time.
+            $parts[] = '.wp-block-breadcrumbs:not(.' . BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS . ') ol li::before{content:none!important}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so
@@ -808,10 +833,12 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_PARAGRAPH_CLASS) ) {
             $parts[] = ':root :where(p.' . HtmlCompilation::LOWERED_PARAGRAPH_CLASS . '){margin-block-start:0;margin-block-end:0}';
         }
-        // A stylesheet-painted source box has no padding of its own: Core's
-        // 1em cover padding must not fill the sides the author left unset.
-        if ( str_contains($serializedBlocks, CoverPattern::CONSUMED_BACKGROUND_CLASS) ) {
-            $parts[] = ':root :where(.wp-block-cover.' . CoverPattern::CONSUMED_BACKGROUND_CLASS . '){padding:0}';
+        // A painted source box has no padding of its own: Core's 1em cover
+        // padding must not fill the sides the author left unset.
+        foreach ( array( CoverPattern::CONSUMED_BACKGROUND_CLASS, CoverPattern::SOURCE_PADDING_CLASS ) as $marker ) {
+            if ( str_contains($serializedBlocks, $marker) ) {
+                $parts[] = ':root :where(.wp-block-cover.' . $marker . '){padding:0}';
+            }
         }
         // A layout shell's inner-blocks carrier keeps the source wrapper's own
         // position in the canvas; authored editor position copies still win.

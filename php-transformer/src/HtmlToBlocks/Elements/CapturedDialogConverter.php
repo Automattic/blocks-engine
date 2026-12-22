@@ -120,11 +120,12 @@ final class CapturedDialogConverter implements ElementConverter
      * `absolute` from its own author rules) drew its own box: the source panel
      * was not a `<dialog>`, so it had no user agent padding, border, auto
      * margins, insets or size caps. Mark it so the block stylesheet drops that
-     * geometry and the source rules alone place the panel.
+     * geometry and the source rules alone place the panel. A panel that was a
+     * native `<dialog>` in the source keeps that box, as it had it there.
      */
     private function modalPlacement(DOMElement $element): string
     {
-        if ( 'dialog' !== strtolower($element->tagName) || '' !== SourceDom::attr($element, 'data-blocks-engine-presentation') ) {
+        if ( 'dialog' !== strtolower($element->tagName) || '' !== SourceDom::attr($element, 'data-blocks-engine-presentation') || 'true' === SourceDom::attr($element, 'data-blocks-engine-native-dialog') ) {
             return '';
         }
 
@@ -180,6 +181,8 @@ final class CapturedDialogConverter implements ElementConverter
             if (isset($attrs[$key])) $opening .= ' ' . $attribute . '="' . $escape((string) $attrs[$key]) . '"';
         }
         if (isset($attrs['triggerIds'])) $opening .= ' data-blocks-engine-triggers="' . $escape(implode(' ', $attrs['triggerIds'])) . '"';
+        $modalFragment = trim(SourceDom::attr($element, 'data-blocks-engine-dialog-fragment'));
+        if ('' !== $modalFragment) $opening .= ' data-blocks-engine-dialog-fragment="' . $escape($modalFragment) . '"';
         if (isset($attrs['closerIds'])) $opening .= ' data-blocks-engine-closers="' . $escape(implode(' ', $attrs['closerIds'])) . '"';
         if (isset($attrs['gallerySelection'])) $opening .= ' data-blocks-engine-gallery-selection="' . $escape(json_encode($attrs['gallerySelection'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"';
         if (isset($attrs['ancestorState'])) $opening .= ' data-blocks-engine-ancestor-state="' . $escape(json_encode($attrs['ancestorState'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"';

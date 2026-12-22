@@ -8,9 +8,11 @@ const blockLibrary = readFileSync(process.env.BLOCK_LIBRARY_CSS, 'utf8');
 const transform = `require 'vendor/autoload.php'; $r = (new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform(stream_get_contents(STDIN), array())->toArray(); $css = ''; foreach ($r['assets'] ?? array() as $a) { if ('css' === ($a['kind'] ?? '')) { $css .= "\\n" . $a['content']; } } echo json_encode(array('blocks' => $r['serialized_blocks'], 'css' => $css));`;
 const browser = await chromium.launch({headless: true});
 try {
-    // A stylesheet-painted hero keeps exactly the padding its author declared.
-    for (const padding of ['padding-top:0;padding-bottom:150px', 'padding:40px 60px']) {
-        const source = `<!doctype html><html><head><style>body{margin:0}.contact{min-height:600px;background-image:url(https://example.test/hero.jpg);background-size:cover;${padding}}.box{width:100%;height:200px}</style></head><body><section class="contact"><div class="box"><h2>Get in touch</h2><p>Write to us any time.</p></div></section></body></html>`;
+    // A painted hero keeps exactly the padding its author declared, whether
+    // its stylesheet or its own style attribute paints it.
+    const paint = 'background-image:url(https://example.test/hero.jpg);background-size:cover';
+    for (const [padding, inline] of [['padding-top:0;padding-bottom:150px', ''], ['padding:40px 60px', ''], ['', paint], ['padding:40px 60px', paint], ['', `${paint};padding:30px 10px`], ['} @media(min-width:900px){.contact{padding:25px}', paint]]) {
+        const source = `<!doctype html><html><head><style>body{margin:0}.contact{min-height:600px;${inline ? '' : paint + ';'}${padding}}.box{width:100%;height:200px}</style></head><body><section class="contact"${inline ? ` style="${inline}"` : ''}><div class="box"><h2>Get in touch</h2><p>Write to us any time.</p></div></section></body></html>`;
         const result = JSON.parse(execFileSync('php', ['-r', transform], {input: source, encoding: 'utf8'}));
         assert.ok(result.blocks.includes('<!-- wp:cover'), 'the hero becomes a cover');
         const page = await browser.newPage({viewport: {width: 1440, height: 900}});
@@ -25,7 +27,7 @@ try {
         // WordPress prints block styles before the theme's generated CSS.
         await page.setContent(`<style>body{margin:0}${blockLibrary}</style><style>${result.css}</style>${result.blocks}`);
         const actual = await measure();
-        console.log(JSON.stringify({padding, expected, actual}));
+        console.log(JSON.stringify({padding, inline, expected, actual}));
         assert.deepEqual(actual, expected, 'the cover keeps the source padding and content box');
         await page.close();
     }

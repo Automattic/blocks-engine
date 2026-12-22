@@ -35,9 +35,8 @@ if ('' !== $chrome) {
             foreach (array('source', 'output') as $page) {
                 file_put_contents($dir . '/frame.html', '<!doctype html><body style="margin:0"><script>addEventListener("message",e=>{document.body.dataset.runs=e.data})</script>'
                     . '<iframe src="' . $page . '.html" style="width:' . $width . 'px;height:900px;border:0"></iframe></body>');
-                $output = shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
-                    . ' --window-size=1600,1000 --dump-dom --virtual-time-budget=2000 ' . escapeshellarg('file://' . $dir . '/frame.html') . ' 2>/dev/null');
-                preg_match('/data-runs="([^"]+)"/', (string) $output, $match);
+                $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $dir . '/frame.html', 'body[data-runs]', array('--window-size=1600,1000'));
+                preg_match('/data-runs="([^"]+)"/', $output, $match);
                 $runs[$page] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
             }
             if (!is_array($runs['source']) || 10 !== count($runs['source']) || $runs['source'] !== $runs['output']) {

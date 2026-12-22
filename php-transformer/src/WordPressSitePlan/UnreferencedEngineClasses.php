@@ -115,7 +115,7 @@ final class UnreferencedEngineClasses
                 $tokens = self::tokens($list['value']);
                 $kept = array_values(array_filter($tokens, static fn (string $token): bool => !isset($candidates[$token])));
                 if (count($kept) === count($tokens)) continue;
-                if (('html' === $list['context'] && array() === $kept) || !self::sameMatches($predicates, $list['value'], implode(' ', $kept))) {
+                if (('comment' !== $list['context'] && array() === $kept) || !self::sameMatches($predicates, $list['value'], implode(' ', $kept))) {
                     foreach ($tokens as $token) unset($candidates[$token]);
                 }
             }
@@ -242,8 +242,9 @@ final class UnreferencedEngineClasses
     }
 
     /**
-     * Class lists in block markup: HTML `class` attributes and the `className`
-     * or wrapper `class` attributes block comments carry.
+     * Class lists in block markup: HTML `class` attributes, the `className`
+     * or wrapper `class` attributes block comments carry, and the elements a
+     * block attribute holds as HTML (a navigation link's rich label).
      *
      * @return list<array{context:string,value:string}>
      */
@@ -252,6 +253,7 @@ final class UnreferencedEngineClasses
         $lists = array();
         if (preg_match_all(self::HTML_CLASS, $markup, $matches)) foreach ($matches[2] as $value) $lists[] = array('context' => 'html', 'value' => html_entity_decode($value, ENT_QUOTES | ENT_HTML5));
         foreach (BlockCommentClasses::values($markup) as $value) $lists[] = array('context' => 'comment', 'value' => $value);
+        foreach (BlockCommentClasses::attributeHtmlValues($markup) as $value) $lists[] = array('context' => 'attribute_html', 'value' => $value);
         return $lists;
     }
 
@@ -277,7 +279,7 @@ final class UnreferencedEngineClasses
         };
         $markup = preg_replace_callback(self::HTML_CLASS, static fn (array $match): string => $match[1] . $filter($match[2]) . $match[3], $markup) ?? $markup;
         return preg_replace_callback(self::BLOCK_COMMENT, static function (array $comment) use ($filter): string {
-            $rewritten = BlockCommentClasses::rewrite($comment[0], $filter);
+            $rewritten = BlockCommentClasses::rewriteAttributeHtml(BlockCommentClasses::rewrite($comment[0], $filter), $filter);
             // An emptied className is no attribute at all.
             return (string) preg_replace(array('/,"className":null(?=[,}])/', '/(?<=\{)"className":null,?/', '/\s\{\}(?=\s+\/?-->)/'), '', $rewritten);
         }, $markup) ?? $markup;

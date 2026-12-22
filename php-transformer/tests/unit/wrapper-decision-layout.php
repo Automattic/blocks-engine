@@ -152,6 +152,8 @@ $assert(null === WrapperDecision::listItemContentHoisting(true, $no), 'hoist-lis
 $d = WrapperDecision::contentWrappingSpan(array(), $yes);
 $assert($d->isPreserve() && 'rich_text_safe_identity' === $d->reason, 'hoist-identity', $d->reason);
 $assert('rich_text_marker_declaration' === WrapperDecision::contentWrappingSpan(array( '--blocks-engine-richtext-marker' => '1' ), $no)->reason, 'hoist-marker');
+$d = WrapperDecision::contentWrappingSpan(array( 'font-kerning' => 'normal' ), $no);
+$assert($d->isPreserve() && 'text_metric_without_block_support' === $d->reason, 'hoist-text-metric', $d->reason);
 $d = WrapperDecision::contentWrappingSpan(array( 'color' => 'red' ), $no);
 $assert($d->isFold() && 'content_wrapping_span_hoisted' === $d->reason, 'hoist-fold', $d->reason);
 

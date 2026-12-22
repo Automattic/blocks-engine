@@ -296,6 +296,9 @@ final class InlineContentElementConverter implements ElementConverter
             if ($this->isBlockifiedInlineItem($element)) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
             }
+            if ($this->isOutOfFlowLayoutItem($element)) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS);
+            }
         }
         if ($retainAlignment) {
             $presentation = $this->styleResolver->presentationAttributes($element);
@@ -333,6 +336,29 @@ final class InlineContentElementConverter implements ElementConverter
 
         return $this->displaysOnlyAtAnyViewport($element, array( '', 'inline' ))
             && $this->displaysOnlyAtAnyViewport($parent, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ));
+    }
+
+    /**
+     * An inline element that is absolutely positioned in a flex or grid parent
+     * at some viewport. The parent's alignment sets its static position, which
+     * a carrier paragraph with a box of its own would take instead.
+     */
+    private function isOutOfFlowLayoutItem(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+
+        return $parent instanceof DOMElement
+            && $this->declaresAnyAtAnyViewport($element, 'position', array( 'absolute', 'fixed' ))
+            && $this->declaresAnyAtAnyViewport($parent, 'display', array( 'flex', 'inline-flex', 'grid', 'inline-grid' ));
+    }
+
+    /** @param list<string> $wanted */
+    private function declaresAnyAtAnyViewport(DOMElement $element, string $property, array $wanted): bool
+    {
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( $property ))[$property] ?? array();
+        $values[] = (string) ($this->styleResolver->structuralPresentationDeclarations($element)[$property] ?? '');
+
+        return array() !== array_intersect(array_map(static fn ($value): string => CssValueInspector::comparable((string) $value), $values), $wanted);
     }
 
     /** @param list<string> $allowed Display values the element may take, '' standing for undeclared. */

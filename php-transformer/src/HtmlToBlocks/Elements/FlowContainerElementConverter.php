@@ -543,7 +543,7 @@ final class FlowContainerElementConverter implements ElementConverter
         $panels = array();
         $xpath = new \DOMXPath($container->ownerDocument);
         foreach ($xpath->query('.//*[@aria-expanded][not(@aria-haspopup) or @aria-haspopup="false"][@aria-controls]', $container) ?: array() as $control) {
-            $panels[$control->getAttribute('aria-controls')] = true;
+            if ($control instanceof DOMElement) $panels += array_fill_keys(SourceDom::controlledIds($control), true);
         }
         return $panels;
     }
