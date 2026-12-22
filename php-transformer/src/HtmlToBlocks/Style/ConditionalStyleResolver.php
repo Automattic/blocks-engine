@@ -976,6 +976,32 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return $declared;
     }
 
+    /**
+     * What author rules declare for the element's states (`:hover`) and its
+     * generated boxes (`::before`), keyed by selector and conditions. The
+     * resolved declarations of an element never include these.
+     *
+     * @return array<string, array<string, string>>
+     */
+    public function stateAndPseudoElementDeclarations(DOMElement $element): array
+    {
+        $sourceStyles = $this->session->sourceStyleResolutionState();
+        $declared = array();
+        foreach ( $sourceStyles->pseudoElementRules() as $rule ) {
+            if ( $sourceStyles->matches($element, $rule['selector']) ) {
+                $declared[ (string) json_encode(array( $rule['selector'], $rule['pseudo'] ?? '', $rule['conditions'] ?? array() )) ] = $rule['declarations'] ?? array();
+            }
+        }
+        foreach ( $this->session->authorStyleRuleCandidates($element) as $rule ) {
+            if ( isset($rule['parsed']['pseudo_state_suffix_span'])
+                && $sourceStyles->selectorMatchCache->matches($element, $rule['selector'], $rule['parsed'], true)['matches'] ) {
+                $declared[ (string) json_encode(array( $rule['selector'], $rule['conditions'] ?? array() )) ] = $rule['declarations'] ?? array();
+            }
+        }
+
+        return $declared;
+    }
+
     public function hasConditionalVisibleDisplay(DOMElement $element): bool
     {
         foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
