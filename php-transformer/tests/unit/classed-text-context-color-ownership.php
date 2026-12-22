@@ -8,8 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // (`.story-header .intro`). Class-list observations see only the class
 // recipe, so the context colour needs the block's native colour support, or
 // it stays in the stylesheet where no block control reaches it. A colour that
-// changes with a breakpoint or a state stays with the stylesheet, and a
-// classed element's contextual font keeps its class binding.
+// changes with a breakpoint or a state stays with the stylesheet. A classed
+// paragraph's contextual font is owned the same way, as a font preset.
 $html = '<!doctype html><html><head><style>
 body{color:#131310;background:#f8f4ea;font-family:Arial,sans-serif}
 .story-header .intro{font-size:1.125rem;color:#534d42}
@@ -49,5 +49,5 @@ foreach (array('Responsive copy', 'Stateful copy') as $text) {
     if (isset($attrs['textColor']) || isset($attrs['style']['color']['text']) || str_contains($tag, 'has-text-color')) throw new RuntimeException('A colour a breakpoint or state varies stays with the stylesheet: ' . $text);
 }
 [$attrs, $tag] = $block('paragraph', 'Byline copy');
-if (isset($attrs['fontFamily']) || isset($attrs['style']['typography']['fontFamily']) || str_contains($tag, 'font-family')) throw new RuntimeException('A classed paragraph keeps its contextual font with its class.');
+if (!isset($attrs['fontFamily']) || !str_contains($tag, 'has-' . $attrs['fontFamily'] . '-font-family')) throw new RuntimeException('A classed paragraph must own its contextual font as a preset.');
 echo "Classed text context colour ownership passed.\n";
