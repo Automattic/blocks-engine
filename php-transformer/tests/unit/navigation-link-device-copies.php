@@ -93,6 +93,32 @@ $assert(2 === preg_match_all('/<a\b[^>]*>Acme</', $compiled['page']) && !str_con
 $compiled = $compile('<div class="m">' . $menu . '</div><div class="d">' . $menu . '</div>', $base);
 $assert(array('Work', 'About') === $compiled['labels'] && !str_contains($compiled['page'], 'be-device-copy-'), 'Repeated menus stay with navigation: ' . $compiled['page']);
 
+// The kept link's box restates the dropped copy's font. No heading carries that
+// class, so a display class the h1 shares with the box still yields the heading
+// face to Global Styles. A folded heading does carry its class, and there the
+// restated font competes, so the display class keeps its face.
+$fontCss = $base . 'body{font-family:Arial,sans-serif}.face{font-family:Georgia,serif}';
+$fontPage = static function (string $nav, string $main) use ($fontCss, $assert): array {
+    $html = '<!doctype html><html><head><title>Home</title><style>' . $fontCss . '</style></head><body><header><nav>' . $nav . '</nav></header><main>' . $main . '<p>Opening hours and directions.</p></main></body></html>';
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+    $plan = $result['source_reports']['wordpress_site_plan'];
+    $heading = null;
+    foreach ($plan['writes'] as $write) {
+        if ('theme.json' === $write['target_path']) $heading = json_decode($write['payload']['data'], true)['styles']['elements']['heading']['typography']['fontFamily'] ?? null;
+    }
+    $assert(null !== $heading, 'Global Styles sets the heading face');
+    $css = implode("\n", array_column($plan['assets'], 'content'));
+    $assert(1 === preg_match('/\.be-device-copy-[a-f0-9]{16}\{[^}]*font-family:/', $css), 'The fold restates a font: ' . $css);
+
+    return array($css, $result['serialized_blocks']);
+};
+$yields = '/\.face:not\(:where\(h1[^{]*\{font-family:/';
+[$css] = $fontPage('<div class="m"><div class="face"><div><a href="/">Acme</a></div></div></div><div class="d"><div><a href="/">Acme</a></div></div>' . $menu, '<h1 class="face">Welcome</h1>');
+$assert(1 === preg_match($yields, $css), 'A restated link box leaves the heading face to Global Styles: ' . $css);
+[$css, $page] = $fontPage($menu, '<div><div class="m"><h1 class="face">Welcome</h1></div><div class="d"><h1>Welcome</h1></div></div>');
+$assert(1 === preg_match('/<h1 class="[^"]*be-device-copy-/', $page), 'The kept heading carries the restated font: ' . $page);
+$assert(1 !== preg_match($yields, $css), 'A restated font on a heading still competes: ' . $css);
+
 $chrome = HeadlessChrome::find();
 if ('' === $chrome) {
     echo 'SKIP rendered checks: ' . HeadlessChrome::MISSING . "\n";

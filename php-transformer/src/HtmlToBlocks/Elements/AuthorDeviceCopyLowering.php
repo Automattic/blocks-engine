@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutGeometryState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -181,7 +182,7 @@ final class AuthorDeviceCopyLowering
             }
             if ('' === $css) continue;
             // Source classes pass into className; generated geometry carriers do not.
-            $carrier = 'be-device-copy-' . substr(hash('sha256', $css), 0, 16);
+            $carrier = EngineMarker::DEVICE_COPY_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
             $this->geometry->registerRule($carrier, str_replace("\0", $carrier, $css));
             $element->setAttribute('class', SourceDom::mergeClassNames($element->getAttribute('class'), $carrier));
         }
