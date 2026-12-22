@@ -1,0 +1,25 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+$capturedHidden = ' data-blocks-engine-capture-native-control-state=\'{"version":1,"kind":"file","rendered":false}\'';
+$html = '<main><form method="post"><label for="message">Message</label><input id="message" name="message">'
+    . '<span role="button">Choose files</span><input type="file" name="attachments" multiple accept=".pdf,image/*" style="display:none"' . $capturedHidden . '>'
+    . '<label for="photo">Choose a photo</label><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '>'
+    . '<div hidden><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
+    . '<input type="file" name="trap" tabindex="-1" aria-hidden="true" style="display:none"' . $capturedHidden . '>'
+    . '<button type="submit">Send</button></form></main>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+$declaration = current(array_filter($result['source_reports']['wordpress_site_plan']['runtime_declarations'] ?? array(), static fn (array $d): bool => 'forms' === ($d['type'] ?? null)));
+$files = array_filter($declaration['payload']['entities'][0]['controls'] ?? array(), static fn (array $control): bool => 'file' === ($control['type'] ?? null));
+$byName = array_column($files, null, 'name');
+if ( array('attachments', 'photo') !== array_keys($byName) ) {
+    throw new RuntimeException('Only the file pickers with active triggers reach the form contract.');
+}
+if ( isset($byName['attachments']['hidden']) || isset($byName['photo']['hidden'])
+    || true !== ($byName['attachments']['multiple'] ?? null) || '.pdf,image/*' !== ($byName['attachments']['accept'] ?? null) ) {
+    throw new RuntimeException('File pickers reach the provider without hidden suppression and retain authored upload constraints.');
+}

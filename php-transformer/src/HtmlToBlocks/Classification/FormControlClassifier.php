@@ -354,7 +354,9 @@ final class FormControlClassifier
      */
     public static function isNonAuthoredControl(DOMElement $control): bool
     {
-        if ( false === ( NativeControlState::payload($control)['rendered'] ?? null )
+        $hiddenFilePicker = self::isHiddenFilePicker($control);
+        if ( ! $hiddenFilePicker
+            && false === ( NativeControlState::payload($control)['rendered'] ?? null )
             && self::hasRenderedFormPeer($control)
             && ! self::isConditionallyRevealedField($control) ) {
             return true;
@@ -362,7 +364,7 @@ final class FormControlClassifier
         if ( 'hidden' === self::controlType($control) ) {
             return true;
         }
-        if ( 'none' === (SourceDeclarations::inline($control)['display'] ?? '') ) {
+        if ( ! $hiddenFilePicker && 'none' === (SourceDeclarations::inline($control)['display'] ?? '') ) {
             return true;
         }
         if ( 'new-password' === strtolower(trim($control->getAttribute('autocomplete'))) ) {
@@ -383,6 +385,32 @@ final class FormControlClassifier
                 $insideNativeForm = true;
             }
             if ( ! $insideNativeForm && SourceDom::isAriaHidden($parent) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A form can hide its file picker and open it from a label or scripted
+     * trigger. Hiding on a wrapper is still evidence against a visible field.
+     */
+    private static function isHiddenFilePicker(DOMElement $control): bool
+    {
+        if ( 'file' !== self::controlType($control)
+            || ( ! $control->hasAttribute('hidden')
+                && ! CssValueInspector::hidesBox(SourceDeclarations::inline($control))
+                && array() === SourceDom::associatedLabels($control) ) ) {
+            return false;
+        }
+
+        for ( $parent = $control->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
+            if ( $parent->hasAttribute('hidden') || SourceDom::isAriaHidden($parent)
+                || CssValueInspector::hidesBox(SourceDeclarations::inline($parent)) ) {
+                return false;
+            }
+            if ( 'form' === strtolower($parent->tagName) ) {
                 return true;
             }
         }
