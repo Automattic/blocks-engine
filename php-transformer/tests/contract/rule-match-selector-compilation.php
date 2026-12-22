@@ -150,6 +150,18 @@ $css = '.reveal{opacity:0;transition:opacity 1s}.reveal.is-visible{opacity:1}.b.
     array('.b.open', array(array('text' => '.b.open')), array('desktop' => array(array('n5')))),
 )));
 rmc_assert(str_starts_with($compiled, '.' . $class('.reveal') . '{opacity:0;transition:opacity 1s}.reveal.is-visible{opacity:1}.b.open{color:red}'), 'a class the entrance replay or a runtime script toggles keeps the trigger selector: ' . $compiled);
+
+// An attribute-tested start pose keeps its text with the pose a runtime class
+// completes: the editor has the classes but not the attribute, so a compiled
+// start alone would hide the text there.
+$pose = '[data-reveal^="fade"]{opacity:0}[data-reveal^="fade"].is-visible{opacity:1}[data-reveal="fade-in"]{color:red}';
+$posePage = str_replace('class="reveal is-visible"', 'class="reveal is-visible" data-reveal="fade-in"', $page);
+[$compiled] = rmc_compile(sprintf($posePage, $pose), rmc_tree($ids, array(
+    array('[data-reveal^="fade"]', array(array('text' => '[data-reveal^="fade"]')), array('desktop' => array(array('n4')))),
+    array('[data-reveal^="fade"].is-visible', array(array('text' => '[data-reveal^="fade"].is-visible')), array('desktop' => array(array('n4')))),
+    array('[data-reveal="fade-in"]', array(array('text' => '[data-reveal="fade-in"]')), array('desktop' => array(array('n4')))),
+)));
+rmc_assert('[data-reveal^="fade"]{opacity:0}[data-reveal^="fade"].is-visible{opacity:1}.' . $class('[data-reveal="fade-in"]') . '{color:red}' === $compiled, 'an attribute-tested start pose keeps its text beside the pose a runtime class completes: ' . $compiled);
 rmc_assert(array($class('.reveal')) === ($classes['n4'] ?? null) && ! isset($classes['n5']), 'only the resting rule\'s class lands on the entrance element');
 
 // #8207 typography: RichText strips a format tag's class onto a carrier
