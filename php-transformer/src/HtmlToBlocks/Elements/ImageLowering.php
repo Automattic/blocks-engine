@@ -643,7 +643,7 @@ final class ImageLowering
         return $this->imageLinkAccessibleName($link, $image) ?: $alt;
     }
 
-    private function imageLinkAccessibleName(DOMElement $link, DOMElement $image): string
+    public function imageLinkAccessibleName(DOMElement $link, DOMElement $image): string
     {
         $text = '';
         foreach ( $this->textNodesOutside($link, $image) as $node ) {
@@ -675,10 +675,12 @@ final class ImageLowering
 
     /**
      * @param array<int, string> $figureMarkers Engine classes the caller knows the figure needs.
+     * @param bool $keepsFrame The caller keeps the box between the figure and the image, so none of it folds into them.
      * @return array<string, mixed>|null
      */
-    public function convertImage(DOMElement $image, ?DOMElement $figure = null, ?DOMElement $picture = null, ?DOMElement $link = null, bool $nativeImage = false, array $figureMarkers = array()): ?array
+    public function convertImage(DOMElement $image, ?DOMElement $figure = null, ?DOMElement $picture = null, ?DOMElement $link = null, bool $nativeImage = false, array $figureMarkers = array(), bool $keepsFrame = false): ?array
     {
+        $foldedFrameFigure = $keepsFrame ? null : $figure;
         $this->imageDimensions->fillParentImageViewportPair($image);
         if ( null === $picture ) {
             $this->replayBoxFillOriginal($image);
@@ -785,7 +787,7 @@ final class ImageLowering
                 $height = $this->cssPixelValue($fixedSize['height']);
             }
         }
-        if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $figure) ) {
+        if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $foldedFrameFigure) ) {
             // The folded frame derives height from its ratio. The source's
             // percentage height referred to the wrapper we no longer emit.
             $height = '';
@@ -868,13 +870,13 @@ final class ImageLowering
             isset($lowered['aspectRatio']),
             '' === (string) ($attrs['width'] ?? '') && $this->imageDimensions->authorResolvesDimensionToAuto($image, 'width'),
             '' === (string) ($attrs['height'] ?? '') && $this->imageDimensions->authorResolvesDimensionToAuto($image, 'height'),
-            $figure
+            $foldedFrameFigure
         );
         if ( '' !== $boxCarrier ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $boxCarrier);
         }
 
-        $frameOverflow = $this->styleResolver->imageBox()->flattenedImageFrameOverflowClassName($image, $figure);
+        $frameOverflow = $this->styleResolver->imageBox()->flattenedImageFrameOverflowClassName($image, $foldedFrameFigure);
         if ( '' !== $frameOverflow ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $frameOverflow);
         }

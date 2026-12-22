@@ -77,6 +77,9 @@ final class RestatedWrapperFold
      */
     public const PROJECTED_ATTRIBUTE_PREFIX = 'data-blocks-engine-restated-';
 
+    /** The key, and the name in a refusal, of the wrapper's inline style read as a rule. */
+    private const INLINE_RULE = 'style attribute';
+
     /** Elements read before and after the fold; a larger region is not proven. */
     private const MAX_CHECKED_ELEMENTS = 4000;
 
@@ -86,7 +89,9 @@ final class RestatedWrapperFold
         'hyphens', 'text-rendering', '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'text-align-last', 'text-justify',
         'list-style', 'list-style-type', 'list-style-position', 'list-style-image', 'quotes', 'tab-size', 'caret-color',
         'accent-color', 'text-decoration-skip-ink', 'text-underline-offset', 'text-underline-position', 'font-feature-settings',
-        'font-variant', 'font-kerning', 'font-optical-sizing', 'font-variation-settings', 'writing-mode',
+        'font-variant', 'font-kerning', 'font-optical-sizing', 'font-variation-settings', 'writing-mode', 'text-orientation',
+        'text-size-adjust', 'print-color-adjust', 'tap-highlight-color', 'text-fill-color', 'text-stroke', 'text-stroke-width',
+        'text-stroke-color', 'line-break',
     );
 
     /** Sizing the child resolves to the wrapper's box when it sizes its border box or has no padding or border. */
@@ -595,6 +600,15 @@ final class RestatedWrapperFold
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property);
             }
         }
+        // The wrapper's inline style reaches the child with its classes, on an
+        // engine-owned rule stronger than any author rule: it is proven as one.
+        $inline = RestatedWrapperIdentity::provableInlineDeclarations($wrapper);
+        if (null !== $inline) {
+            $wrapperRules[self::INLINE_RULE] = array(
+                'key' => self::INLINE_RULE, 'selector' => self::INLINE_RULE, 'rule_order' => PHP_INT_MAX,
+                'declarations' => array_map(static fn (string $value): string => $value . ' !important', $inline),
+            );
+        }
         foreach ($wrapperRules as $key => $entry) {
             $pseudo = self::withoutPseudoElement((string) $entry['selector'])[1];
             if ('' !== $pseudo && ! isset($childRules[$key])) {
@@ -671,7 +685,7 @@ final class RestatedWrapperFold
                     if (! $this->containerTypeRestatesOnChild($comparable, $wrapper, $child, $wrapperRules, $childRules, $competitors, $evidence)) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property);
                     continue;
                 }
-                if (! $this->restatesOnChild($property, $comparable, $wrapper, $child, $evidence)) {
+                if (! $this->restatesOnChild($property, $comparable, $wrapper, $child, $evidence, $competitors)) {
                     return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property);
                 }
             }
@@ -751,6 +765,8 @@ final class RestatedWrapperFold
                 continue;
             }
             if (! in_array($property, $declared, true)) continue;
+            // The engine's carrier for the inline style has no author selector to split.
+            if (self::INLINE_RULE === (string) $entry['selector']) return false;
             foreach ($declared as $other) {
                 if ($other !== $property && (self::covers($other, $property) || self::covers($property, $other))) return false;
             }
@@ -849,8 +865,12 @@ final class RestatedWrapperFold
         return $this->rulesByOrder = $rules;
     }
 
-    /** Whether a box declaration the child does not contest lands on the child without changing what it renders. */
-    private function restatesOnChild(string $property, string $value, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
+    /**
+     * Whether a box declaration the child does not contest lands on the child without changing what it renders.
+     *
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
+     */
+    private function restatesOnChild(string $property, string $value, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence, array $competitors): bool
     {
         // The evidence already proved the wrapper's float layout-neutral: it
         // fills its parent's content box, as the child fills it.
@@ -872,6 +892,7 @@ final class RestatedWrapperFold
         // A child running no animation of its own has none to be replaced.
         if (1 === preg_match('/^(?:animation(?:-[a-z]+)*|view-timeline(?:-[a-z]+)?)$/', $property)) return self::observedEverywhere($evidence, $child, 'animation-name', array('none'));
         if (in_array($property, self::SIZE_PROPERTIES, true)) return $evidence->sizeTransfersTo($child);
+        if ('contain' === $property && 'style' === $value) return $this->styleContainmentTransfers($wrapper, $child, $competitors, $evidence);
         // Without padding or border the content and border boxes coincide:
         // either sizing resolves to the same box. A box below the child that
         // inherits the new value must be unaffected too.
@@ -997,6 +1018,39 @@ final class RestatedWrapperFold
             }
         }
         return $this->containerQueriedRuleOrders = $orders;
+    }
+
+    /**
+     * Whether `contain: style` on the child scopes what it scoped on the
+     * wrapper: the counters and quotes changed inside it. Containment never
+     * covers the element's own counter changes, so an increment or set the
+     * child makes would escape. A counter the child resets is new, and
+     * reaches only the child, its following siblings and their descendants:
+     * it stays put when the wrapper has no following sibling, element or
+     * generated. A list item increments, and a list resets, the `list-item`
+     * counter without declaring it.
+     *
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
+     */
+    private function styleContainmentTransfers(DOMElement $wrapper, DOMElement $child, array $competitors, BoxTreeWrapperEvidence $evidence): bool
+    {
+        $counters = array_filter(array_column($competitors, 'property'), static fn (string $property): bool => str_starts_with(strtolower($property), 'counter-'));
+        $display = $evidence->usedValues($child, 'display');
+        $tag = strtolower($child->tagName);
+        if ('li' === $tag || null === $display || array() !== preg_grep('/list-item/', $display)) return false;
+        if (array() === $counters && ! in_array($tag, array('ol', 'ul', 'menu', 'dir'), true)) return true;
+        foreach ($counters as $property) {
+            if ('counter-reset' !== strtolower($property)) return false;
+        }
+        for ($sibling = $wrapper->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling) {
+            if ($sibling instanceof DOMElement) return false;
+        }
+        $parent = $wrapper->parentNode;
+        if (! $parent instanceof DOMElement) return false;
+        foreach ($this->matched($parent, new CssSelectorMatchCache(), array()) as $entry) {
+            if ('after' === strtolower(ltrim(self::withoutPseudoElement((string) $entry['selector'])[1], ':'))) return false;
+        }
+        return true;
     }
 
     /** Whether the property sets part of a border other than its radii. */
