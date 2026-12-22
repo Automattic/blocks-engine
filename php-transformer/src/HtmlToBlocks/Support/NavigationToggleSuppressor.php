@@ -1218,19 +1218,35 @@ final class NavigationToggleSuppressor
                 && $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element) );
     }
 
-    /** @return list<DOMElement> The menus a control names, or none when it also names anything else. */
+    /**
+     * The menus a control names, or none when it also names anything else. A
+     * device copy of the document suffixes its ids, but a script's target
+     * attribute keeps the authored one, so every copy of the id counts.
+     *
+     * @return list<DOMElement>
+     */
     private function navigationMenusNamedBy(DOMElement $control): array
     {
         $menus = array();
         foreach ( SourceDom::tokens(SourceDom::attr($control, 'aria-controls') . ' ' . ( SourceDom::attr($control, 'data-bs-target') ?: SourceDom::attr($control, 'data-target') )) as $token ) {
-            $menu = NavigationToggleRecognizer::elementWithId($control, ltrim($token, '#'));
-            if ( ! $menu instanceof DOMElement
-                || in_array(strtolower(SourceDom::attr($menu, 'role')), array( 'dialog', 'alertdialog' ), true)
-                || $menu->hasAttribute(CaptureEvidence::DIALOG_PANEL) || 'true' === SourceDom::attr($menu, 'data-blocks-engine-captured-dialog')
-                || ! ( $this->isNavigationLandmark($menu) || $this->ownsCoreNavigation($menu) ) ) {
+            $id = ltrim($token, '#');
+            $named = 0;
+            foreach ( $control->ownerDocument?->getElementsByTagName('*') ?? array() as $menu ) {
+                $menuId = SourceDom::attr($menu, 'id');
+                if ( '' === $id || ( $id !== $menuId && ! str_starts_with($menuId, $id . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX) ) ) {
+                    continue;
+                }
+                if ( in_array(strtolower(SourceDom::attr($menu, 'role')), array( 'dialog', 'alertdialog' ), true)
+                    || $menu->hasAttribute(CaptureEvidence::DIALOG_PANEL) || 'true' === SourceDom::attr($menu, 'data-blocks-engine-captured-dialog')
+                    || ! ( $this->isNavigationLandmark($menu) || $this->ownsCoreNavigation($menu) ) ) {
+                    return array();
+                }
+                $menus[] = $menu;
+                ++$named;
+            }
+            if ( 0 === $named ) {
                 return array();
             }
-            $menus[] = $menu;
         }
 
         return $menus;

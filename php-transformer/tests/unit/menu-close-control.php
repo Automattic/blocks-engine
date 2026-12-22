@@ -34,6 +34,11 @@ foreach ( array( 'drawer', '#drawer' ) as $target ) {
     $assert(! str_contains((string) json_encode($result['fallbacks'] ?? array()), 'data-action'), 'the dropped button is not reported as a kept static control');
 }
 
+// A device copy suffixes the menu's id; the button still names the authored one.
+$copy = str_replace('id="drawer"', 'id="drawer--data-blocks-engine-capture-mobile"', $menu);
+$assert(! $keeps($transform($close('off', 'drawer') . $copy)), 'the button of a device copy is dropped without the original menu');
+$assert(! $keeps($transform($close('off', 'drawer') . $menu . $close('off', 'drawer') . $copy)), 'the buttons of both copies are dropped');
+
 // Core's overlay replaces the menu, so even a painted close button is surplus.
 $toggle = '<button type="button" class="menu-toggle" aria-controls="drawer" aria-expanded="false" aria-label="Menu"><span></span></button>';
 $collapsing = '<style>.menu-toggle{display:none}@media(max-width:767px){.menu-toggle{display:block}#drawer{display:none}}</style>' . $toggle . $close('', 'drawer') . '<nav id="drawer">' . $links . '</nav>';
