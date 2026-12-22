@@ -86,7 +86,7 @@ final class ContextTextPaint
         $wanted = array();
         $contextColor = '!context' === ( $origins['color'] ?? null )
             || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
-            || ( $classed && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
+            || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
         if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
