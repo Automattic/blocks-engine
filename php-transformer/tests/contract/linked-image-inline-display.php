@@ -31,4 +31,16 @@ foreach (array(
 if ($path = getenv('LINKED_INLINE_ARTIFACT')) {
     file_put_contents($path, json_encode($fixtures, JSON_THROW_ON_ERROR));
 }
+// A display:none under a media query hides the image's box-less figure, so a
+// heavier rule that only sizes the image cannot bring it back.
+$source = '<style>@media(max-width:576px){.wide-only{display:none}}#room img{max-width:100%}</style>'
+    . '<main><section id="room"><p>Lead</p><img class="wide-only" src="photo.jpg" width="300" height="200" alt="Photo"></section></main>';
+$out = (new HtmlTransformer())->transform($source)->toArray();
+$css = str_replace('@media(max-width:576px)', '@media all', implode("\n", array_column($out['assets'], 'content')));
+$dom = new DOMDocument();
+@$dom->loadHTML($out['serialized_blocks']);
+$figure = (new DOMXPath($dom))->query('//figure[img]')->item(0);
+if ('none' !== ((new StaticCssCascade($dom, $css))->resolve($figure, array('display'), array())['display'] ?? '')) {
+    throw new RuntimeException('An image hidden by a class rule under a media query must hide its box-less figure.');
+}
 echo "Linked image inline display contract passed.\n";

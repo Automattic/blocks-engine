@@ -122,6 +122,9 @@ final class EngineSupportCss
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
             $parts[] = ':root .blocks-engine-social-source-row{font-size:inherit;line-height:inherit}';
             $parts[] = ':root .blocks-engine-social-source-row>:where(.wp-social-link)>a{line-height:inherit}';
+            // The list and its items have no box here, so core's flex anchors would
+            // stack in the source row. Authored displays still win.
+            $parts[] = ':root .blocks-engine-social-source-row:where(.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern::INLINE_ITEMS_CLASS . ')>:where(.wp-social-link)>a{display:inline}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
             // The paragraph stands for inline source content: an inline
@@ -270,6 +273,23 @@ final class EngineSupportCss
             // Other positioned siblings (a centered frame, a corner badge)
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS) ) {
+            // A layout layer stacked over an image takes every click in
+            // the canvas, where core gives each block `pointer-events:auto`.
+            // Its own box and its layout containers let clicks through to the
+            // image; the text, buttons and images inside keep core's value, as
+            // do a container with a background of its own (a panel hides the
+            // image beneath it) and an empty container's block appender.
+            $layer = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS;
+            $parts[] = $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
+                . $layer . ' .block-list-appender{pointer-events:auto}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS) ) {
+            // Core's canvas puts most fixed layers in flow with
+            // `position:relative`, where the bottom offset lifts the layer over
+            // the blocks before it. Keep every such layer in its own place.
+            $parts[] = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS . '{position:relative!important;bottom:auto!important}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
             // An image layered behind its parent's later content is covered by

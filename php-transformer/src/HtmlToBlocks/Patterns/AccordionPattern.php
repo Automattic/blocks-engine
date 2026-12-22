@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -33,6 +35,17 @@ final class AccordionPattern implements PatternRecognizerInterface
         $leadingElements = array();
         $itemElements = $this->accordionItemElements($element, $leadingElements);
         if ( array() === $itemElements ) {
+            return null;
+        }
+
+        // A flex or grid wrapper lays the item container out as one item. Folding
+        // the two would lay out the rows instead, so the container converts alone.
+        $container = $itemElements[0]->parentNode;
+        if ( $container instanceof DOMElement
+            && $element->isSameNode($container->parentNode)
+            && $this->isFlexOrGridItem($container, $context)
+            && array() !== $this->accordionItemElements($container)
+        ) {
             return null;
         }
 
@@ -97,6 +110,24 @@ final class AccordionPattern implements PatternRecognizerInterface
             $createBlock('core/group', $withRootClasses($presentationAttributes($element)), $blocks, $element),
             $fallbacks
         );
+    }
+
+    /** Follows `display:inherit` up, which makes a wrapper the flex or grid its own parent is. */
+    private function isFlexOrGridItem(DOMElement $element, PatternContext $context): bool
+    {
+        for ( $item = $element; $item instanceof DOMElement; $item = $item->parentNode ) {
+            if ( in_array($context->layoutParticipation($item)?->context, array( LayoutParticipation::FLEX_ITEM, LayoutParticipation::GRID_ITEM ), true) ) {
+                return true;
+            }
+            $parent = $item->parentNode;
+            if ( ! $parent instanceof DOMElement
+                || ! in_array('inherit', array_map(CssValueInspector::comparable(...), $context->spacerAuthoredValues($parent)['display'] ?? array()), true)
+            ) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /** @param list<array<string, mixed>> $fallbacks */

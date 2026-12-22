@@ -77,4 +77,15 @@ foreach (array('mobile copy first' => array($mobile, $desktop), 'desktop copy fi
         $assert(array('heading', 'text', 'heading') === $sequence, $order . ': copies around ' . $kind . ' stay in source order, found ' . implode(', ', $sequence) . ': ' . $markup);
     }
 }
+
+// Copies that differ only in where one breaks its line are one text: the block
+// takes the break and hides it where the unbroken copy showed.
+$html = '<!doctype html><html><head><title>Home</title><style>'
+    . '.desktop{display:none}@media (min-width:1024px){.desktop{display:block}.mobile{display:none}}'
+    . '</style></head><body><main><section><h1 class="mobile">Sky High Safety First</h1><h1 class="desktop">Sky High<br>Safety First</h1></section>'
+    . '<p>Licensed drone photography.</p></main></body></html>';
+$plan = json_encode((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'], JSON_UNESCAPED_SLASHES);
+preg_match_all('/<h1\b[^>]*(be-device-copy-[0-9a-f]+)[^>]*>Sky High <br>Safety First</', $plan, $matches);
+$assert(1 === count(array_unique($matches[1])) && 0 === preg_match('/>Sky High Safety First<\/h1/', $plan), 'Copies that differ by a line break lower to one broken heading');
+$assert(str_contains($plan, '@media (max-width:1023.98px){.' . $matches[1][0] . ' br{display:none!important}}'), 'The break is hidden where the unbroken copy showed');
 echo "Author device copies single block passed\n";
