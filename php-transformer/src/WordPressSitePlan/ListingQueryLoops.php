@@ -1416,7 +1416,7 @@ final class ListingQueryLoops
     {
         if (!self::isShareControl($slice)) return null;
         $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
-        $trigger = $panel = $dialog = $panelDialog = $listParent = null;
+        $trigger = $panel = $dialog = $panelDialog = $list = null;
         foreach ($index->ranges() as $range) {
             $block = substr($slice, $range['offset'], $range['length']);
             $classes = self::blockClasses($block);
@@ -1438,7 +1438,7 @@ final class ListingQueryLoops
             $listClasses = preg_split('/\s+/', $wrapper['attributes']['class'] ?? implode(' ', $classes)) ?: array();
             if (!in_array('share-buttons', $listClasses, true)) continue;
             if (null !== $panel) return null;
-            $listParent = $index->parent($range);
+            $list = $range;
             $items = '';
             foreach ($index->children($range) as $child) $items .= substr($slice, $child['offset'], $child['length']);
             if ('' === $items) return null;
@@ -1447,7 +1447,8 @@ final class ListingQueryLoops
                 : '<!-- wp:group {"tagName":"ul","className":"share-buttons"} --><ul class="wp-block-group share-buttons">' . $items . '</ul><!-- /wp:group -->';
         }
         if (null === $trigger || null === $panel) return null;
-        if (isset($trigger['target']) && ($panelDialog !== $listParent || $trigger['target'] !== ($dialog['id'] ?? null)
+        // The list Group is the dialog itself, or sits directly in its shell.
+        if (isset($trigger['target']) && (!in_array($panelDialog, array($list, $index->parent($list)), true) || $trigger['target'] !== ($dialog['id'] ?? null)
             || !in_array($trigger['id'], preg_split('/\s+/', (string) ($dialog['data-blocks-engine-triggers'] ?? ''), -1, PREG_SPLIT_NO_EMPTY), true))) return null;
         // Details owns the toggle. Strip IDs and references from both halves,
         // including references to the discarded control and dialog envelopes.
