@@ -559,14 +559,16 @@ final class RouteStylesheetDeliveries
      * more theme bytes than they save across those routes (each counted
      * once). Each such route loads the shared sheet again, as the frame
      * fallback already does, so a small site ships one sheet rather than one
-     * near-full copy per route.
+     * near-full copy per route. A route's weight includes the CSS its runtime
+     * entities add outside the plan ({@see RuntimeEntityStyleWeight}).
      *
      * @param list<array<string,mixed>> $assets
      * @param list<array<string,mixed>> $pages
      * @param list<array<string,mixed>> $rootDocuments
+     * @param array<string,int> $runtimeBytes By document source path.
      * @return list<array<string,mixed>>
      */
-    public static function withoutUnneededCopies(array $assets, array $pages, array $rootDocuments = array()): array
+    public static function withoutUnneededCopies(array $assets, array $pages, array $rootDocuments = array(), array $runtimeBytes = array()): array
     {
         $bytes = array();
         foreach ($assets as $asset) $bytes[(string) ($asset['target_path'] ?? '')] = is_string($asset['content'] ?? null) ? strlen($asset['content']) : (int) ($asset['size_bytes'] ?? 0);
@@ -580,7 +582,7 @@ final class RouteStylesheetDeliveries
             foreach ($asset[self::FIELD] as $copy) $saved += $shared - $bytes[$copy];
             if ($saved > array_sum(array_map(static fn(string $copy): int => $bytes[$copy], $copies))) continue;
             foreach ($asset[self::FIELD] as $source => $copy) {
-                $weights[$source] ??= array_sum(array_map(static fn(array $sheet): int => 'editor' === $sheet['stylesheet_target'] ? 0 : $bytes[$sheet['target_path']] ?? 0, ThemeBootstrap::documentStylesheets($plan, (string) $source)));
+                $weights[$source] ??= ($runtimeBytes[$source] ?? 0) + array_sum(array_map(static fn(array $sheet): int => 'editor' === $sheet['stylesheet_target'] ? 0 : $bytes[$sheet['target_path']] ?? 0, ThemeBootstrap::documentStylesheets($plan, (string) $source)));
                 if ($weights[$source] - $bytes[$copy] + $shared > self::ROUTE_CSS_BUDGET_BYTES) continue 2;
             }
             foreach ($asset[self::FIELD] as $source => $copy) $weights[$source] += $shared - $bytes[$copy];
