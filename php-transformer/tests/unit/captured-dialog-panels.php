@@ -249,7 +249,7 @@ HTML;
 
 // The same overflow menu on a page whose footer navigation links to a captured
 // modal by its fragment. The capture wired that link to the modal's panel.
-$requestDialog = '<dialog id="request-dialog" aria-label="Request"><p>Tell us more.</p></dialog>';
+$requestDialog = '<div id="request-dialog" role="dialog" aria-label="Request"><p>Tell us more.</p></div>';
 $requestState = array('html' => $requestDialog, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog');
 $requestResting = $requestState + array('hidden' => true);
 $clickOpenerHtml = str_replace('</main>', '</main><footer><nav aria-label="Footer"><a href="/about">About</a>'
