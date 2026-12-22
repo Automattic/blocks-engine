@@ -11,8 +11,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 // important author rule. Such a rule steps aside for the side the block sets
 // and keeps every other side, and applies in full before any edit.
 $site = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
-    'index.html' => '<!doctype html><link rel="stylesheet" href="style.css"><main><section><h2>Films</h2><p class="note">Body copy.</p></section><div class="panel"><p>One</p><p>Two</p></div><div class="wrap"><p>Three</p><p>Four</p></div></main>',
-    'style.css' => 'h2{padding:10px 0}h2:first-child{padding-top:0!important}.note{padding:4px 8px!important}.panel{padding:30px 0}.wrap>*:first-child{padding-top:0!important}',
+    'index.html' => '<!doctype html><link rel="stylesheet" href="style.css"><main><section><h2>Films</h2><p class="note">Body copy.</p></section><div class="panel"><h2>Panel</h2><p>One</p></div><div class="wrap"><p>Three</p><p>Four</p></div></main>',
+    'style.css' => 'h2{padding:10px 0}h2:first-child{padding-top:0!important}.note{padding:4px 8px!important}.panel{padding:55px 0 30px}.wrap>*:first-child{padding-top:0!important}',
 )))->toArray()['source_reports'];
 $plan = $site['wordpress_site_plan'];
 $site = $site['compiled_site'];
