@@ -12,6 +12,42 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 $photo = 'https://example.com/photo.png';
 $base = '.photo{padding-bottom:35vh;background-size:cover;background-position:center center;background-repeat:no-repeat}';
 
+if ( in_array('--browser', $argv, true) ) {
+    // Block markup as WordPress renders it: core's background support prints
+    // the group's background attributes as inline declarations.
+    $render = static function (string $markup): string {
+        return (string) preg_replace_callback('/<!-- wp:group (\{.*?\}) -->\s*<div /s', static function (array $match): string {
+            $background = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR)['style']['background'] ?? null;
+            if ( null === $background ) {
+                return $match[0];
+            }
+            $css = "background-image:url('" . $background['backgroundImage']['url'] . "')";
+            foreach ( array( 'backgroundPosition' => 'position', 'backgroundRepeat' => 'repeat', 'backgroundSize' => 'size', 'backgroundAttachment' => 'attachment' ) as $key => $property ) {
+                $css .= isset($background[$key]) ? ';background-' . $property . ':' . $background[$key] : '';
+            }
+            return '<div style="' . $css . '" ';
+        }, $markup);
+    };
+    $pages = array();
+    foreach ( array(
+        'fixed'        => $base . '.photo{background-attachment:fixed}',
+        'fixed-wide'   => $base . '@media(min-width:1200px) and (min-height:900px){.photo{padding-bottom:45vh;background-attachment:fixed}}',
+        'scroll-small' => $base . '.photo{background-attachment:fixed}@media(max-width:900px){.photo{background-attachment:scroll}}',
+        'scroll'       => $base,
+    ) as $name => $css ) {
+        $css = 'body{margin:0}' . $css;
+        $html = '<main><div class="photo" style="background-image:url(\'' . $photo . '\')"></div></main>';
+        $result = (new HtmlTransformer())->transform('<!doctype html><html><head><style>' . $css . '</style></head><body>' . $html . '</body></html>')->toArray();
+        $styles = implode('', array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $result['assets'] ?? array()));
+        $pages[$name] = array(
+            'source' => '<!doctype html><style>' . $css . '</style>' . $html,
+            'native' => '<style>' . $styles . '</style>' . $render((string) $result['serialized_blocks']),
+        );
+    }
+    echo json_encode($pages, JSON_THROW_ON_ERROR);
+    return;
+}
+
 /** @return array{0: array<string, mixed>, 1: string} the block owning .photo, and the whole output */
 $convert = static function (string $css, string $inline = '', string $inner = '', string $attributes = '') use ($photo): array {
     $inline = '' !== $inline ? $inline : "background-image:url('" . $photo . "')";
