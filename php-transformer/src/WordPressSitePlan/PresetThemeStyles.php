@@ -279,7 +279,7 @@ final class PresetThemeStyles
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
-                } elseif (!str_contains($subject = PresetCascade::subjectCompound($selector), '::') && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
+                } elseif (!CssStylesheetTransformer::namesPseudoElement($subject = PresetCascade::subjectCompound($selector)) && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
                     && $this->rendersDefaultFont('body', $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
                     // other author font can sit between its elements and
@@ -840,7 +840,7 @@ final class PresetThemeStyles
             if ($rule['inherits'] || (null !== $rule['value'] && $this->rendersDefaultTypeface('body', $rule['value']))) continue;
             $subject = PresetCascade::subjectCompound($rule['selector']);
             // A button's link holds its label's inline text, never blocks.
-            if (str_contains($subject, '::') || 1 === preg_match('/\.wp-block-button__link(?![\w-])/', $subject) || self::selectsDocumentRoot($subject)) continue;
+            if (CssStylesheetTransformer::namesPseudoElement($subject) || 1 === preg_match('/\.wp-block-button__link(?![\w-])/', $subject) || self::selectsDocumentRoot($subject)) continue;
             if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $match) && in_array(strtolower($match[1]), array_merge(array('html', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'), self::FONT_RESET_TAGS), true)) continue;
             return true;
         }
