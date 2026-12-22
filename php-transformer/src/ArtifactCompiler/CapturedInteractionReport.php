@@ -147,7 +147,8 @@ final class CapturedInteractionReport
         }
         if ($exceeded || $bytes > self::MAX_EXPANDED_BYTES) {
             $admitted = CapturedInteractionBudget::admitPages($report['pages'], $shared);
-            $report['pages'] = $admitted['pages'];
+            // Pages now hold what they use, so nothing else may count against the size limit.
+            $report = array('schema' => $report['schema'], 'pages' => $admitted['pages'], '_reader_diagnostics' => array());
             if (null !== $admitted['diagnostic']) $report['_reader_diagnostics'][] = $admitted['diagnostic'];
         } else {
             foreach ($report['pages'] as &$page) {
@@ -174,16 +175,16 @@ final class CapturedInteractionReport
         return $report;
     }
 
-    /** The shared id a page entry names: null for an inline component, '' for an unusable id. */
-    public static function ref(mixed $component): ?string
+    /** The shared id a page entry names: null for an inline component, false for an unusable id. */
+    public static function ref(mixed $component): string|false|null
     {
         if (!is_array($component) || !array_key_exists('ref', $component)) return null;
-        return is_string($component['ref']) ? $component['ref'] : '';
+        return is_string($component['ref']) ? $component['ref'] : false;
     }
 
     /** @param array<int|string,mixed> $shared */
-    public static function resolves(string $ref, array $shared): bool
+    public static function resolves(string|false $ref, array $shared): bool
     {
-        return is_array($shared[$ref] ?? null) && !array_key_exists('ref', $shared[$ref]);
+        return false !== $ref && is_array($shared[$ref] ?? null) && !array_key_exists('ref', $shared[$ref]);
     }
 }

@@ -39,9 +39,10 @@ $projection = (new CaptureProjection())->project($artifact(array_merge(array_fil
 $same(1, $projection['captured_dialogs']['projected_count'], 'the dialog after 1,100 plain disclosures and 1,100 unsupported entries is projected');
 $same(array(), $losses($projection), 'dropping unread entries is not a loss');
 
-// A plain disclosure still tells the collection projector why members appeared.
-$collection = array('kind' => 'collection', 'status' => 'captured', 'selector' => '#list');
-$same(array(0, 2), $counts($artifact(array(array_fill(0, 1100, $disclosure(1)), array($disclosure(1), $collection)))), 'a disclosure is kept beside a collection only');
+// A plain disclosure explains a collection behind the same control, even one captured on another page.
+$toggle = array_merge($disclosure(1), array('transitions' => array(array('from' => 'closed', 'to' => 'open', 'trigger' => array('selector' => '#toggle', 'action' => 'click')))));
+$collection = array('kind' => 'collection', 'status' => 'captured', 'selector' => '#list', 'collection' => array('controls' => array('#toggle')));
+$same(array(0, 1, 1), $counts($artifact(array(array_fill(0, 1100, $disclosure(1)), array($toggle), array($collection)), '<main></main>')), 'only the disclosure behind a collection control is kept');
 
 // Whole pages are omitted, later pages still fit, and the omission is a counted loss.
 $over = array_merge(array(array_fill(0, 65, $dialog('open'))), array_fill(0, 16, array_fill(0, 63, $dialog('open'))), array(array_fill(0, 17, $dialog('open')), array_fill(0, 16, $dialog('open'))));
@@ -57,6 +58,17 @@ $header = implode('', array_map(static fn(string $id): string => '<div><button i
 $files = $artifact(array_merge(array(array_map($dialog, array('one', 'two', 'three'))), array_fill(0, 341, array())), '<header>' . $header . '</header>');
 $same(array(3 => 1, 2 => 341), array_count_values($counts($files)), 'two controls reach every page and the third reaches none');
 $same(array('captured_interaction_shared_limit_exceeded' => array('retained_components' => 685, 'omitted_components' => 341, 'affected_page_count' => 341, 'affected_pages' => array_map($url, range(1, 20)))), $losses((new CaptureProjection())->project($files)), 'omitted sharing is reported');
+
+// Expanded pages replace the shared dictionary, so the kept report stays within the size limit.
+$large = array_merge($dialog('open'), array('label' => str_repeat('x', 9 * 1024 * 1024)));
+$report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'sharedComponents' => array('large' => $large), 'pages' => array(array('sourceUrl' => $url(0), 'components' => array(array('ref' => 'large')))));
+$read = CapturedInteractionReport::read(array(array('path' => 'interaction-states.json', 'content' => json_encode($report))));
+$same(array(1, true), array(count($read['pages'][0]['components']), strlen(serialize($read)) <= CapturedInteractionReport::MAX_EXPANDED_BYTES), 'a kept report holds each component once');
+
+// A malformed reference names nothing, even when shared ids look like it.
+$report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'sharedComponents' => array('' => $dialog('open'), '0' => $dialog('open')), 'pages' => array(array('sourceUrl' => $url(0), 'components' => array(array('ref' => null)))));
+$read = CapturedInteractionReport::read(array(array('path' => 'interaction-states.json', 'content' => json_encode($report))));
+$same(array(0, array('captured_interaction_ref_unresolved')), array(count($read['pages'][0]['components']), array_column($read['_reader_diagnostics'], 'code')), 'a malformed reference stays unresolved');
 
 if ($failures) {
     fwrite(STDERR, implode(PHP_EOL, $failures) . PHP_EOL);

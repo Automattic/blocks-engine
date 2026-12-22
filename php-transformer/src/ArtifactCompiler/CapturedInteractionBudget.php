@@ -11,11 +11,6 @@ final class CapturedInteractionBudget
 
     private const MAX_REPORTED_PAGES = 20;
 
-    private const UNREAD = 'unread';
-    private const COLLECTION = 'collection';
-    private const COLLECTION_CONTEXT = 'collection-context';
-    private const EVIDENCE = 'evidence';
-
     /**
      * Keep the components a projector can read, then admit whole pages in report
      * order. A page is never split: its projectors read its components together.
@@ -29,31 +24,27 @@ final class CapturedInteractionBudget
      */
     public static function admitPages(array $pages, array $shared): array
     {
-        $uses = $sizes = $omitted = array();
+        $controls = $reads = $sizes = $omitted = array();
         $count = $bytes = $omittedCount = 0;
-        $use = static function (mixed $component) use (&$uses, $shared): string {
-            $ref = CapturedInteractionReport::ref($component);
-            if (null === $ref) return self::componentUse($component);
-            return $uses[$ref] ??= CapturedInteractionReport::resolves($ref, $shared) ? self::componentUse($shared[$ref]) : self::UNREAD;
-        };
+        foreach ($shared as $component) $controls += self::collectionControl($component);
+        foreach ($pages as $page) {
+            foreach (is_array($page) && is_array($page['components'] ?? null) ? $page['components'] : array() as $component) $controls += self::collectionControl($component);
+        }
+        unset($page);
         foreach ($pages as &$page) {
             if (!is_array($page) || !is_array($page['components'] ?? null)) continue;
-            $hasCollection = false;
-            foreach ($page['components'] as $component) {
-                if (self::COLLECTION !== $use($component)) continue;
-                $hasCollection = true;
-                break;
-            }
             $kept = array();
             $entries = $pageBytes = 0;
             foreach ($page['components'] as $component) {
-                if (!self::isRead($use($component), $hasCollection)) continue;
-                if (++$entries > CapturedInteractionReport::MAX_COMPONENTS_PER_PAGE) continue;
                 $ref = CapturedInteractionReport::ref($component);
+                $read = null === $ref ? self::isRead($component, $controls)
+                    : false !== $ref && ($reads[$ref] ??= CapturedInteractionReport::resolves($ref, $shared) && self::isRead($shared[$ref], $controls));
+                if (!$read || ++$entries > CapturedInteractionReport::MAX_COMPONENTS_PER_PAGE) continue;
                 $kept[] = null === $ref ? $component : $shared[$ref];
                 $pageBytes += null === $ref ? strlen(serialize($component)) : ($sizes[$ref] ??= strlen(serialize($shared[$ref])));
             }
             $page['components'] = array();
+            $bytes += strlen(serialize($page));
             if (0 === $entries) continue;
             if ($entries > CapturedInteractionReport::MAX_COMPONENTS_PER_PAGE
                 || $count + $entries > CapturedInteractionReport::MAX_COMPONENTS
@@ -91,11 +82,11 @@ final class CapturedInteractionBudget
         $sizes = array_map(static fn(mixed $component): int => strlen(serialize($component)), $components);
         $diagnostic = null;
         if (!self::fits($own, $inherited, $sizes)) {
-            $uses = array_map(self::componentUse(...), $components);
-            $receivers = array();
+            $controls = $receivers = array();
+            foreach ($components as $component) $controls += self::collectionControl($component);
+            $readable = array_filter($components, static fn(mixed $component): bool => self::isRead($component, $controls));
             $count = $bytes = 0;
             foreach ($own as $index => $identities) {
-                $readable = self::readable(array_intersect_key($uses, $identities + $inherited[$index]));
                 $own[$index] = array_intersect_key($identities, $readable);
                 $inherited[$index] = array_intersect_key($inherited[$index], $readable);
                 $count += count($own[$index]);
@@ -156,31 +147,37 @@ final class CapturedInteractionBudget
         return true;
     }
 
-    /** How projectors read a component: a plain disclosure only explains a collection on its page. */
-    private static function componentUse(mixed $component): string
+    /**
+     * The one control that reveals a collection. Its projector looks for a
+     * disclosure with that control, which may be shared from another page.
+     *
+     * @return array<string,true>
+     */
+    private static function collectionControl(mixed $component): array
     {
-        if (!is_array($component) || 'unsupported' === ($component['kind'] ?? null)) return self::UNREAD;
-        if ('collection' === ($component['kind'] ?? null)) return self::COLLECTION;
-        if ('disclosure' !== ($component['kind'] ?? null)) return self::EVIDENCE;
-        foreach (is_array($component['states'] ?? null) ? $component['states'] : array() as $state) {
-            if (is_array($state) && is_array($state['evidence'] ?? null)) return self::EVIDENCE;
-        }
-        return self::COLLECTION_CONTEXT;
+        if (!is_array($component) || 'collection' !== ($component['kind'] ?? null)) return array();
+        $controls = is_array($component['collection'] ?? null) ? $component['collection']['controls'] ?? null : null;
+        return is_array($controls) && 1 === count($controls) && is_string($controls[0] ?? null) ? array($controls[0] => true) : array();
     }
 
     /**
-     * @param array<int|string,string> $uses Uses of one page's components.
-     * @return array<int|string,string>
+     * Whether a projector reads a component. A disclosure without evidence only
+     * explains a collection behind the same control.
+     *
+     * @param array<string,true> $controls Collection controls anywhere in the report.
      */
-    private static function readable(array $uses): array
+    private static function isRead(mixed $component, array $controls): bool
     {
-        $hasCollection = in_array(self::COLLECTION, $uses, true);
-        return array_filter($uses, static fn(string $use): bool => self::isRead($use, $hasCollection));
-    }
-
-    private static function isRead(string $use, bool $hasCollection): bool
-    {
-        return self::UNREAD !== $use && ($hasCollection || self::COLLECTION_CONTEXT !== $use);
+        if (!is_array($component) || 'unsupported' === ($component['kind'] ?? null)) return false;
+        if ('disclosure' !== ($component['kind'] ?? null)) return true;
+        foreach (is_array($component['states'] ?? null) ? $component['states'] : array() as $state) {
+            if (is_array($state) && is_array($state['evidence'] ?? null)) return true;
+        }
+        foreach (is_array($component['transitions'] ?? null) ? $component['transitions'] : array() as $transition) {
+            $selector = is_array($transition) && is_array($transition['trigger'] ?? null) ? $transition['trigger']['selector'] ?? null : null;
+            if (is_string($selector) && isset($controls[$selector])) return true;
+        }
+        return false;
     }
 
     /**
