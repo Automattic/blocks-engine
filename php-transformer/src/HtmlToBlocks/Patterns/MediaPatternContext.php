@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ImageDimensionResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SiblingOverlay;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use DOMElement;
@@ -65,6 +66,11 @@ final class MediaPatternContext
             }
         }
         return false;
+    }
+    /** Whether the source lays one child over the other at some viewport (a caption on a picture). */
+    public function overlaysSiblings(DOMElement $parent, DOMElement $first, DOMElement $second): bool
+    {
+        return (new SiblingOverlay($this->styleResolver))->existsAtAnyViewport($parent, $first, $second);
     }
     public function mediaTextStyle(DOMElement $element): string { return $this->styleResolver->mediaTextPresentation()->mediaTextPresentationStyle($element); }
     /**
