@@ -30,6 +30,8 @@ final class ButtonLabelInset
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
     );
+    /** Declarations {@see self::alignment()} reads from each label box, besides its width. */
+    public const ALIGNMENT_PROPERTIES = array( 'display', 'text-align', 'vertical-align' );
     /** The margin collapses out through a control that does not contain it. */
     private const LEAKS = 'leaks';
     private const SIDES = array( 'top', 'right', 'bottom', 'left' );
@@ -120,6 +122,44 @@ final class ButtonLabelInset
         }
 
         return array( 'padding' => $total, 'adds' => $adds );
+    }
+
+    /**
+     * Link declarations that place the caption where its label boxes, outermost
+     * first, aligned it; '' when they align nothing.
+     *
+     * @param array{tag: string, declarations: array<string, string>} $control
+     * @param list<array{tag: string, declarations: array<string, string>}> $boxes
+     */
+    public static function alignment(array $control, array $boxes): string
+    {
+        $outer = $control['declarations'];
+        $table = array( 'table' => 'grid', 'inline-table' => 'inline-grid!important' )[self::keyword($outer, 'display')] ?? '';
+        $text = '';
+        $placement = '';
+        foreach ( $boxes as $index => $box ) {
+            $declarations = $box['declarations'];
+            $display = self::keyword($declarations, 'display');
+            $cell = 'table-cell' === $display;
+            // Only a box as wide as the link moves its text within the link.
+            $fills = $cell || ( in_array(self::keyword($declarations, 'width'), array( '', 'auto', '100%' ), true)
+                && ( 'block' === $display || ( '' === $display && in_array($box['tag'], self::BLOCK_TAGS, true) ) ) );
+            if ( ! $fills ) break;
+            $align = self::keyword($declarations, 'text-align');
+            if ( in_array($align, array( 'left', 'center', 'right', 'start', 'end', 'justify' ), true) ) {
+                $text = 'text-align:' . $align . '!important';
+            }
+            // A sized table stretches its cell, which places the text line in
+            // it. The link has no cell left, so its own grid places the line.
+            $vertical = array( 'middle' => 'center', 'bottom' => 'end' )[self::keyword($declarations, 'vertical-align')] ?? '';
+            if ( 0 === $index && $cell && '' !== $table && '' !== $vertical
+                && ! in_array(self::keyword($outer, 'width'), self::CONTENT_SIZES, true)
+                && ! in_array(self::keyword($outer, 'height'), self::CONTENT_SIZES, true) ) {
+                $placement = 'display:' . $table . ';align-content:' . $vertical;
+            }
+        }
+
+        return implode(';', array_filter(array( $text, $placement )));
     }
 
     /** @param array{0: string, 1: string, 2: string, 3: string} $sides */
