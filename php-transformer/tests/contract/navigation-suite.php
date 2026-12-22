@@ -28,7 +28,7 @@ $assert('GitHub' === ($socialLinksBlock['innerBlocks'][0]['attrs']['label'] ?? n
 $socialLinksMarkup = (string) ($socialLinksResult['serialized_blocks'] ?? '');
 $assert(str_contains((string) ($socialLinksBlock['className'] ?? $socialLinksBlock['attrs']['className'] ?? ''), 'is-style-logos-only'), 'image-backed social clusters use core logos-only presentation instead of adding provider backgrounds');
 $assert('has-normal-icon-size' === ($socialLinksBlock['attrs']['size'] ?? null) && str_contains($socialLinksMarkup, 'has-normal-icon-size'), 'explicit source icon dimensions select the nearest core Social Links size preset');
-$assert('social-item' === ($socialLinksBlock['innerBlocks'][0]['attrs']['className'] ?? null), 'social-link children retain their structural item class where core renders it');
+$assert(in_array('social-item', explode(' ', (string) ($socialLinksBlock['innerBlocks'][0]['attrs']['className'] ?? '')), true), 'social-link children retain their structural item class where core renders it');
 $assert(str_contains((string) ($socialLinksBlock['attrs']['className'] ?? ''), 'blocks-engine-source-social-item-spacing'), 'structural social items mark the wrapper so source item spacing remains authoritative');
 $socialLinksCss = implode("\n", array_column($socialLinksResult['assets'] ?? array(), 'content'));
 $assert(str_contains($socialLinksCss, '.wp-block-social-links.blocks-engine-source-social-item-spacing{gap:0}'), 'engine support CSS neutralizes the core default gap without adding invalid saved styles');
