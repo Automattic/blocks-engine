@@ -6,6 +6,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
 /** Intersection of media query lists, without changing query-level negation. */
 final class MediaCondition
 {
+    /** A width in CSS pixels no browser viewport is narrower than. */
+    private const NARROWEST_VIEWPORT = 100.0;
+
     /**
      * Whether any alternative of a media query list can match a screen. A
      * list that names only `print` or `speech` never renders on screen at
@@ -87,26 +90,58 @@ final class MediaCondition
     public static function withoutUnreachableBlocks(string $css, string $delivery): string
     {
         $delivery = trim($delivery);
-        if ('' === $delivery || 'all' === strtolower($delivery) || false === stripos($css, '@media')) return $css;
+        if ('' === $delivery || 'all' === strtolower($delivery)) return $css;
+        return self::withoutMedia($css, static fn(string $condition): ?string => self::disjoint($delivery, $condition) ? 'block' : null);
+    }
+
+    /**
+     * Unwraps `@media` blocks whose only condition is a minimum width every
+     * viewport meets. Mobile-first sources write their base styles in one
+     * (`@media (min-width:1px)`), where they would read as a breakpoint's
+     * variation instead of the resting style. The rules keep their place in
+     * the cascade, because a media query adds no specificity.
+     */
+    public static function withoutAlwaysMetConditions(string $css): string
+    {
+        return self::withoutMedia($css, static fn(string $condition): ?string => 1 === preg_match('/^(?:(?:only\s+)?all\s+and\s+)?\(\s*min-width\s*:\s*(\d+(?:\.\d+)?|\.\d+)px\s*\)$/i', trim($condition), $width)
+            && self::NARROWEST_VIEWPORT >= (float) $width[1] ? 'wrapper' : null);
+    }
+
+    /**
+     * Removes each `@media` rule's whole `block`, or only its `wrapper`, as
+     * the callback answers for its condition; null keeps the rule.
+     *
+     * @param callable(string):?string $removes
+     */
+    private static function withoutMedia(string $css, callable $removes): string
+    {
+        if (false === stripos($css, '@media')) return $css;
         $tree = new CssRuleTree($css);
         if (!$tree->wellFormed) return $css;
         $removals = array();
-        $walk = static function (int $scope) use (&$walk, &$removals, $tree, $css, $delivery): void {
+        $walk = static function (int $scope) use (&$walk, &$removals, $tree, $css, $removes): void {
             foreach ($tree->rules($scope) as $rule) {
                 if ('{' !== ($css[$rule['boundary']] ?? '')) continue;
                 $prelude = substr($css, $rule['start'], $rule['boundary'] - $rule['start']);
                 $plain = trim(CssSyntaxScanner::withoutComments($prelude));
-                if (preg_match('/^@media\s+(.+)$/is', $plain, $match) && self::disjoint($delivery, $match[1])) {
+                $removed = preg_match('/^@media\s*(.+)$/is', $plain, $match) ? $removes($match[1]) : null;
+                if (null !== $removed) {
                     // Keep comments (licenses) that precede the rule.
                     $at = strripos($prelude, '@');
-                    $removals[] = array(false === $at ? $rule['start'] : $rule['start'] + $at, $rule['end'] + 1);
-                } elseif (preg_match('/^@(?:media|supports|layer)\b/i', $plain)) {
-                    $walk($rule['boundary']);
+                    $start = false === $at ? $rule['start'] : $rule['start'] + $at;
+                    if ('block' === $removed) {
+                        $removals[$start] = $rule['end'] + 1;
+                        continue;
+                    }
+                    $removals[$start] = $rule['boundary'] + 1;
+                    $removals[$rule['end']] = $rule['end'] + 1;
                 }
+                if (preg_match('/^@(?:media|supports|layer)\b/i', $plain)) $walk($rule['boundary']);
             }
         };
         $walk(-1);
-        foreach (array_reverse($removals) as [$start, $end]) $css = substr_replace($css, '', $start, $end - $start);
+        krsort($removals);
+        foreach ($removals as $start => $end) $css = substr_replace($css, '', $start, $end - $start);
         return $css;
     }
 
