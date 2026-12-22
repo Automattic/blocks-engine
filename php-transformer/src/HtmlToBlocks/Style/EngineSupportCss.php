@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ButtonLinkDispa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RichTextElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
@@ -173,6 +174,17 @@ final class EngineSupportCss
                 // the carrier's strut no longer adds height around it
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
+        }
+        if (str_contains($serializedBlocks, BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS)) {
+            // The author's own generated content separates these items, or
+            // nothing does; Core's character and its margins are not theirs.
+            $parts[] = '.wp-block-breadcrumbs.' . BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS . ' ol li::after{content:none;margin:0;opacity:1}';
+        }
+        if (str_contains($serializedBlocks, '<!-- wp:breadcrumbs ')) {
+            // Any other trail's separator is the block's own character. The
+            // rule that generated it in the source reaches Core's items too
+            // and would draw it a second time.
+            $parts[] = '.wp-block-breadcrumbs:not(.' . BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS . ') ol li::before{content:none!important}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so

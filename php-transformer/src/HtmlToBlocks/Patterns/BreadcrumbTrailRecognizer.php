@@ -16,6 +16,9 @@ use DOMElement;
  */
 final class BreadcrumbTrailRecognizer
 {
+    /** The source draws the trail's separators itself, so Core's character is off. */
+    public const SOURCE_SEPARATOR_CLASS = 'blocks-engine-breadcrumb-source-separator';
+
     /** @var \WeakMap<DOMElement, bool> */
     private \WeakMap $commerceContexts;
 
@@ -108,15 +111,15 @@ final class BreadcrumbTrailRecognizer
             'showHomeItem' => '/' === $crumbs[0]['route'],
             'metadata' => array('blocksEngineBreadcrumbTrail' => $crumbs, 'blocksEngineCommerceBreadcrumb' => true),
         );
-        $class = SourceDom::mergeClassNames(SourceDom::attr($element, 'class'), SourceDom::attr($host, 'class'));
-        if ('' !== $class) $attributes['className'] = $class;
         $separator = '' === $separator ? $this->trailSeparator($items, $context) : $separator;
         if ('' !== $separator) $attributes['separator'] = $separator;
+        $class = $list ? $this->installTrailSubjects($list, $element, $items, $separator, $context) : SourceDom::attr($element, 'class');
         $marker = $separatorElement ? $this->separatorSpacingMarker($separatorElement, $context) : '';
-        if ('' !== $marker) $attributes['className'] = SourceDom::mergeClassNames($attributes['className'] ?? '', $marker);
-        $style = $context->resolvedStyleAttributes($host);
+        if ('' !== $marker) $class = SourceDom::mergeClassNames($class, $marker);
+        if ('' !== $class) $attributes['className'] = $class;
+        // A list trail's box is painted by its rules on Core's <ol>.
+        $style = $list ? array() : $context->resolvedStyleAttributes($host);
         if ($style) $attributes['style'] = $style;
-        if ($list) $context->session()->authorSelectorProjectionState()->installInnerSubject($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
         return new PatternRecognitionResult($createBlock('core/breadcrumbs', $attributes, array(), $element));
     }
 
@@ -288,8 +291,8 @@ final class BreadcrumbTrailRecognizer
     }
 
     /**
-     * The trail block: the source separator, link color, surface and padding
-     * mapped onto the block's own attributes, with no route-named attribute
+     * The trail block: the source separator, link color and surface mapped
+     * onto the block's own attributes, with no route-named attribute
      * that would make each document need its own menu entity.
      *
      * The separator's own color (the source often paints the glyph, e.g.
@@ -302,11 +305,12 @@ final class BreadcrumbTrailRecognizer
     private function breadcrumbTrailBlock(DOMElement $list, DOMElement $element, array $links, callable $createBlock, NavigationPatternContext $navigationContext): array
     {
         $attributes = array();
-        $className = SourceDom::mergeClassNames(SourceDom::attr($element, 'class'), SourceDom::attr($list, 'class'));
+        $items = array_column($links, 'item');
+        $separator = $this->trailSeparator($items, $navigationContext);
+        $className = $this->installTrailSubjects($list, $element, $items, $separator, $navigationContext);
         if ( '' !== $className ) {
             $attributes['className'] = $className;
         }
-        $separator = $this->trailSeparator(array_column($links, 'item'), $navigationContext);
         if ( '' !== $separator && '/' !== $separator ) {
             $attributes['separator'] = $separator;
         }
@@ -330,11 +334,63 @@ final class BreadcrumbTrailRecognizer
         }
         $attributes['metadata']['blocksEngineBreadcrumbTrail'] = $trail;
 
-        // Core renders the source classes on its wrapper and a bare <ol>
-        // inside; rules written for the source list address that <ol>.
-        $navigationContext->session()->authorSelectorProjectionState()->installInnerSubject($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
-
         return $createBlock('core/breadcrumbs', $attributes, array(), $element);
+    }
+
+    /**
+     * Core renders a bare `<ol><li><a>` inside its wrapper, so the rules
+     * written for the source list, its items and their links address those
+     * parts. The list's own classes stay off the wrapper: with them its box
+     * would paint twice, once around the `<ol>` and once on it.
+     *
+     * An item part is named by its place in the trail, not its index, so a
+     * shared template keeps its presentation on a trail of another depth.
+     *
+     * @param list<DOMElement> $items
+     * @return string The block's class name.
+     */
+    private function installTrailSubjects(DOMElement $list, DOMElement $element, array $items, string $separator, NavigationPatternContext $navigationContext): string
+    {
+        $projections = $navigationContext->session()->authorSelectorProjectionState();
+        $projections->installInnerSubject($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
+        // Core's separator attribute already draws a separator character.
+        $ownsSeparator = '' === $separator && $this->itemsHoldOnlyLabels($items);
+        $last = count($items) - 1;
+        foreach ( $items as $index => $item ) {
+            $target = '.wp-block-breadcrumbs li' . match ( $index ) {
+                0 => ':first-child',
+                $last => ':last-child',
+                default => ':not(:first-child):not(:last-child)',
+            };
+            $projections->installInnerSubject($item->getNodePath() ?? '', $target);
+            $label = $item->getElementsByTagName('a')->item(0);
+            if ( $label instanceof DOMElement ) {
+                // Core never links the current item.
+                $projections->installInnerSubject($label->getNodePath() ?? '', $target . '>' . ( $index === $last ? 'span' : 'a' ));
+            }
+        }
+
+        return SourceDom::mergeClassNames(
+            $element === $list ? '' : SourceDom::attr($element, 'class'),
+            $ownsSeparator ? self::SOURCE_SEPARATOR_CLASS : ''
+        );
+    }
+
+    /**
+     * Whether no item holds an element beside its label, such as an icon that
+     * separates it from the next one and that Core's character stands in for.
+     *
+     * @param list<DOMElement> $items
+     */
+    private function itemsHoldOnlyLabels(array $items): bool
+    {
+        foreach ( $items as $item ) {
+            if ( 1 < $item->childElementCount || ( 1 === $item->childElementCount && $item !== end($items) && 'a' !== strtolower($item->firstElementChild->tagName ?? '') ) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Whether the trail list is the element's only element child. */
@@ -384,7 +440,8 @@ final class BreadcrumbTrailRecognizer
 
     /**
      * The trail's own presentation that the block's style attributes keep:
-     * the list's surface, and the links' color as the block's link color.
+     * the list's surface, and the links' color as the block's link color. The
+     * list's padding stays on its rules, which address Core's `<ol>`.
      *
      * @param array<int, array<string, mixed>> $links
      * @return array<string, mixed>
@@ -395,9 +452,6 @@ final class BreadcrumbTrailRecognizer
         $trail = $navigationContext->resolvedStyleAttributes($list);
         if ( isset($trail['color']['background']) ) {
             $style['color']['background'] = $trail['color']['background'];
-        }
-        if ( isset($trail['spacing']['padding']) ) {
-            $style['spacing']['padding'] = $trail['spacing']['padding'];
         }
         $linkColor = trim((string) ( $navigationContext->resolvedDeclarations($anchor)['color'] ?? '' ));
         if ( '' !== $linkColor ) {
