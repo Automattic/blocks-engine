@@ -581,7 +581,7 @@ final class RuntimeEntityCollector
         $keys = $this->routeActionKeys[$route] ?? array();
         // An established action can carry a flag or opaque value, but a
         // catalog that identifies this page must agree with the button.
-        if ( null === $heading ) return isset($keys[$key]) || ( ! $keys && ! isset($this->catalogActionKeys[$key]) );
+        if ( null === $heading ) return ! $keys || isset($keys[$key]);
 
         $schema = $this->pageEvidence[$path] ?? array();
         if ( $schema && ($this->detailPages[$path] ?? null) !== $route ) return false;
