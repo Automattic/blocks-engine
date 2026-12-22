@@ -41,11 +41,11 @@ foreach (array('State paint', 'Responsive paint') as $text) {
     if (!preg_match('/<p\b([^>]*)>' . $text . '<\/p>/', $markup, $match)) throw new RuntimeException('Variant paragraph stays native.');
     if (str_contains($match[1], 'has-text-color') || str_contains($match[1], 'color:')) throw new RuntimeException('Native binding must not freeze a selector variant.');
 }
-// An element with its own author class is identified by class-list
-// observations, which own its paint through that class: the context handoff
-// must not bind a second, literal copy of it.
+// Class-list observations see only the class recipe, so an author-classed
+// paragraph's contextual font needs the same native owner, as a preset and
+// never as a second literal copy.
 if (!preg_match('/<p\b([^>]*)>Classed paint<\/p>/', $markup, $match)) throw new RuntimeException('Classed paragraph stays native.');
-if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context paint handoff must leave an author-classed paragraph to its class.');
+if (!preg_match('/has-[a-z0-9-]+-font-family/', $match[1]) || str_contains($match[1], 'font-family:')) throw new RuntimeException('A classed paragraph must own its contextual font as a preset.');
 // A classless heading's contextual colour reaches native colour support too;
 // its font stays with the Global Styles heading element.
 if (!preg_match('/<h2\b([^>]*)>Heading paint<\/h2>/', $markup, $match)) throw new RuntimeException('Context heading stays native.');

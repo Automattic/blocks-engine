@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 
 $failures = 0;
 $assert = static function (bool $condition, string $message) use (&$failures): void {
@@ -99,15 +100,25 @@ foreach (array('h2' => 'contact', 'p' => 'stay') as $tag => $id) {
     $assert(str_contains($boundEditor, '.blocks-engine-editor-anchor-' . $id . ')') && str_contains($boundEditor, 'font-family:Georgia'), 'The editor sheet restates the id-bound ' . $tag . ' rule on its anchor class.');
     $assert(1 === preg_match('/<' . $tag . '\b[^>]*class="[^"]*\bblocks-engine-editor-anchor-' . $id . '\b/', $boundMarkup), 'An id-bound ' . $tag . ' carries the editor anchor class its editor repair names.');
 }
-// The same holds under a published device-document gate: the preparer leaves
-// that gate live, yet the projection still binds the subject by its id.
+// Under a published device-document gate the class rule stays live, so it needs
+// no id binding: the heading keeps its font in the canvas, where the block's id
+// is block-<clientId>, and the other document's heading never gets it.
 $gatedHtml = '<style>:where([data-blocks-engine-capture-device-document="desktop"]) .title{font-family:Georgia}</style>';
 foreach (array('desktop', 'mobile') as $device) {
     $gatedHtml .= '<div data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope=""><main><h2 class="title" id="title-' . $device . '">Contact us</h2><p>Body</p></main></div>';
 }
 $gated = (new HtmlTransformer())->transform($gatedHtml)->toArray();
-$gatedEditor = implode("\n", array_column(array_filter($gated['assets'] ?? array(), static fn(array $asset): bool => 'editor-static-state' === ($asset['source'] ?? '')), 'content'));
-$assert(str_contains($gatedEditor, '.blocks-engine-editor-anchor-title-desktop)'), 'The editor sheet restates the device-gated id-bound rule on its anchor class.');
-$assert(1 === preg_match('/<h2\b[^>]*class="[^"]*\bblocks-engine-editor-anchor-title-desktop\b/', (string) ($gated['serialized_blocks'] ?? '')), 'A device-gated id-bound h2 carries the editor anchor class its editor repair names.');
+$gatedCss = implode("\n", array_column(array_filter($gated['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+foreach (array('published page' => false, 'editor canvas' => true) as $surface => $renamesIds) {
+    $dom = new DOMDocument();
+    @$dom->loadHTML('<html><body>' . (string) ($gated['serialized_blocks'] ?? '') . '</body></html>');
+    $cascade = new StaticCssCascade($dom, $gatedCss);
+    $fonts = array();
+    foreach (iterator_to_array($dom->getElementsByTagName('h2')) as $index => $heading) {
+        if ($renamesIds) $heading->setAttribute('id', 'block-' . $index);
+        $fonts[] = $cascade->resolve($heading, array('font-family'), array())['font-family'] ?? '';
+    }
+    $assert(array('Georgia', '') === $fonts, 'A device-gated class rule reaches only its own document\'s h2 in the ' . $surface . '. Got: ' . json_encode($fonts));
+}
 fwrite(STDOUT, 'Multi-page fixture editor-static-state bytes: ' . $bytes . PHP_EOL);
 exit($failures ? 1 : 0);

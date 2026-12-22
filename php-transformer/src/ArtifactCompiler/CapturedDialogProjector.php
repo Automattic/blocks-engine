@@ -119,6 +119,7 @@ final class CapturedDialogProjector
                         $native = $document->createElement('div');
                         $slides = array();
                         $missing = array();
+                        $hasImages = $resolvedAny = false;
                         $initial = 0;
                         foreach ($show['frames'] ?? array() as $index => $frame) {
                             if ($this->isCloneFrame($frame)) continue;
@@ -138,6 +139,8 @@ final class CapturedDialogProjector
                             // its placeholder) resolves each image by the frame's own source URL.
                             $own = array() === ($frame['media'] ?? array()) ? $this->frameImagePaths($snapshot, $assets, $prefix, (string) ($page['sourceUrl'] ?? '')) : array();
                             $resolved = array() !== $paths || array() !== array_filter($own);
+                            $hasImages = $hasImages || array() !== ($frame['media'] ?? array()) || array() !== $own;
+                            $resolvedAny = $resolvedAny || $resolved;
                             if (count($paths) < count($frame['media'] ?? array()) || in_array(null, $own, true) || !$resolved) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
                             // Unresolved media omits an image-only frame; a frame with its own
                             // text (a review or testimonial card) stays without that image.
@@ -169,7 +172,9 @@ final class CapturedDialogProjector
                             $slides[] = $item;
                         }
                         if ($missing) $diagnostics[] = $this->diagnostic('captured_slideshow_partial', 'warning', 'Slideshow unresolved slots: ' . implode(', ', $missing), array('slots' => $missing));
-                        if (!$slides) continue;
+                        // Asset evidence that resolves none of the images cannot say which
+                        // are missing: the source slider still holds them, so it stays.
+                        if (!$slides || ($hasImages && !$resolvedAny)) continue;
                         $modes = array_column($show['navigation'] ?? array(), 'mode');
                         $attributes = array('presentation' => 'slideshow', 'itemsPerView' => 1, 'slideCount' => count($slides), 'initialSlide' => $initial,
                             'showArrows' => !$modes || in_array('arrows', $modes, true), 'showDots' => in_array('dots', $modes, true),

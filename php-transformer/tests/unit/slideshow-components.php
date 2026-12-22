@@ -83,6 +83,19 @@ if (!str_contains(json_encode($missing['diagnostics']), 'slide-4') || !str_conta
     || !str_contains($missingBlocks, '<!-- wp:custom/authored-carousel ')) {
     throw new RuntimeException('Missing final slideshow asset should diagnose its slot while preserving authored carousel');
 }
+// Without usable asset evidence no slide image resolves: the source slider keeps
+// its images instead of becoming text-only slides.
+$unprovenFiles = require dirname(__DIR__) . '/fixtures/slideshow-components.php';
+$unprovenReport = json_decode($unprovenFiles[2]['content'], true);
+foreach ($unprovenReport['pages'][0]['components'][0]['slideshow']['frames'] as &$unprovenFrame) $unprovenFrame['html'] .= '<p>Caption</p>';
+unset($unprovenFrame);
+$unprovenFiles[2]['content'] = json_encode($unprovenReport);
+$unprovenFiles = array_values(array_filter($unprovenFiles, static fn (array $file): bool => 'asset-evidence.json' !== $file['path']));
+$unproven = (new CapturedDialogProjector())->project($unprovenFiles);
+if (str_contains($unproven['files'][0]['content'], 'data-blocks-engine-slideshow') || !str_contains($unproven['files'][0]['content'], 'Frozen')
+    || !str_contains(json_encode($unproven['diagnostics']), 'captured_slideshow_partial')) {
+    throw new RuntimeException('A slideshow whose images all stay unresolved should keep its source: ' . $unproven['files'][0]['content']);
+}
 // A captured "slideshow" whose every view shows all frames never pages: it is
 // a static grid, so its source cards stay native content, not a carousel.
 $grid = $compiler->compile(array('entrypoint' => 'website/index.html', 'files' => require dirname(__DIR__) . '/fixtures/static-grid-slideshow.php'))->toArray()['serialized_blocks'];

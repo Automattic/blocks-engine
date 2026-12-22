@@ -63,6 +63,9 @@ final class GeneratedSupportStylesheetState
     private array $videoSizeHintRules = array();
 
     /** @var array<string, string> */
+    private array $breadcrumbSeparatorRules = array();
+
+    /** @var array<string, string> */
     private array $headerRichTextRules = array();
 
     /** @var array<string, string> */
@@ -249,6 +252,11 @@ final class GeneratedSupportStylesheetState
     public function registerNativeNavigationOverlay(string $marker, string $rule): void
     {
         $this->nativeNavigationOverlayRules[$marker] = $rule;
+    }
+
+    public function registerBreadcrumbSeparator(string $className, string $rule): void
+    {
+        $this->breadcrumbSeparatorRules[$className] = $rule;
     }
 
     public function registerVideoSizeHint(string $className, string $rule): void
@@ -648,6 +656,11 @@ final class GeneratedSupportStylesheetState
         foreach ($this->buttonWrapperSpacing as $className => $declarations) {
             if (str_contains($serializedBlocks, $className)) {
                 $parts[] = '.wp-block-buttons.' . $className . '{' . $declarations . '}';
+            }
+        }
+        foreach ($this->breadcrumbSeparatorRules as $className => $rule) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = $rule;
             }
         }
         foreach ($this->videoSizeHintRules as $className => $rule) {

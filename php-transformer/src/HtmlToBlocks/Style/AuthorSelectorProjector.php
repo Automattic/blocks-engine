@@ -388,7 +388,7 @@ final class AuthorSelectorProjector
         }
         ++$this->selectorArmProjections;
         $diagnostics = count($context->evidence->conversionDiagnostics());
-        $arms = $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
+        $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered = $this->projectedArms[$context] ?? array();
             $remembered[$key] = $arms;
@@ -396,6 +396,70 @@ final class AuthorSelectorProjector
         }
 
         return $arms;
+    }
+
+    /**
+     * A replaced element renders no `::before`/`::after`, but the figure
+     * core/image wraps around it does, and that figure wears the image's
+     * classes and id. When a pseudo-element rule has a source image among its
+     * subjects, keep its arms off image figures, except one that is the box
+     * of a source wrapper (`<figure>`, `<picture>`) the rule can name. One
+     * constant zero-specificity guard covers them all, so the rule's other
+     * subjects keep it and the selector does not grow with the page.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutImageFigurePseudoElements(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $pseudoElement = '/:{1,2}(?:before|after)\s*$/i';
+        if ( ! str_contains($context->emittedMarkup, 'wp-block-image') || 1 !== preg_match($pseudoElement, $selector) ) {
+            return $arms;
+        }
+        $origin = (string) preg_replace(array( $pseudoElement, self::STATE_PSEUDO_CLASS_PATTERN ), '', $selector);
+        if ( 1 === preg_match('/(?:^|[\s>+~])$/', $origin) ) {
+            $origin .= '*';
+        }
+        $parsed = $context->sourceStyles->parsedSelector($origin);
+        if ( ! $parsed['supported'] ) {
+            return $arms;
+        }
+        // A universal reset (`*::before{box-sizing:…}`) draws nothing by
+        // itself: it matters only to an image some rule gives content.
+        $universal = self::hasBareUniversalSubject($parsed);
+        $matches = $this->matchingSourceElements($origin, $parsed, $context);
+        $reachesImageFigure = false;
+        foreach ( $matches as $element ) {
+            if ( in_array(strtolower($element->tagName), array( 'img', 'svg' ), true)
+                && '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '')
+                && ( ! $universal || $this->styleResolver->mayGeneratePseudoElementBox($element) ) ) {
+                $reachesImageFigure = true;
+                break;
+            }
+        }
+        if ( ! $reachesImageFigure ) {
+            return $arms;
+        }
+        $excluded = '.wp-block-image';
+        foreach ( $matches as $element ) {
+            if ( $element->getElementsByTagName('img')->length > 0 ) {
+                $excluded = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS
+                    . ':not(.' . SourceBlockAttributeProjector::GENERATED_CONTENT_IMAGE_HOST_CLASS . ')';
+                break;
+            }
+        }
+        $guard = ':not(:where(' . $excluded . '))';
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $compounds = CssSelectorMatcher::parse((string) preg_replace($pseudoElement, '', $target))['compounds'] ?? array();
+                $type = strtolower((string) (CssSelectorCompoundInspector::rightmost($compounds)['type'] ?? ''));
+                $guarded[] = in_array($type, array( '', 'figure' ), true)
+                    ? (string) preg_replace($pseudoElement, $guard . '$0', $target)
+                    : $target;
+            }
+        }
+        return $guarded;
     }
 
     /**
@@ -550,9 +614,9 @@ final class AuthorSelectorProjector
             return $arms;
         }
 
-        $attributeAncestryProjection = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $matches, $context, $controlWrapper);
-        if ( null !== $attributeAncestryProjection ) {
-            array_push($arms, ...$attributeAncestryProjection);
+        [$attributeAncestryArms, $matches] = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $matches, $context, $controlWrapper);
+        array_push($arms, ...$attributeAncestryArms);
+        if ( array() === $matches ) {
             return $arms;
         }
         $attributeProjection = $this->projectSourceAttributeSelector($selector, $parsed, $matches, $context, $controlWrapper);
@@ -807,8 +871,10 @@ final class AuthorSelectorProjector
         if ($parsed['supported'] && str_contains($selector, ':not(')) {
             $sourceMatches = $this->matchingSourceElements($selector, $parsed, $context);
             if (array() !== $sourceMatches) {
-                $attributeProjection = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $sourceMatches, $context, $controlWrapper)
-                    ?? $this->projectSourceAttributeSelector($selector, $parsed, $sourceMatches, $context, $controlWrapper);
+                [$ancestryArms, $remaining] = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $sourceMatches, $context, $controlWrapper);
+                $attributeProjection = array() === $remaining
+                    ? $ancestryArms
+                    : $this->projectSourceAttributeSelector($selector, $parsed, $sourceMatches, $context, $controlWrapper);
                 if (null !== $attributeProjection) {
                     return $attributeProjection;
                 }
@@ -1879,14 +1945,22 @@ final class AuthorSelectorProjector
         return null;
     }
 
-    /** @param array<string, mixed> $parsed @param list<DOMElement> $matches @return list<string>|null */
-    private function projectSourceAttributeAncestrySelector(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context, bool $controlWrapper = false): ?array
+    /**
+     * Arms for a rule scoped by an ancestor's data attribute, which lowering
+     * drops, and the matches still left to the ordinary projection: all of
+     * them when this rule does not apply.
+     *
+     * @param array<string, mixed> $parsed
+     * @param list<DOMElement> $matches
+     * @return array{list<string>, list<DOMElement>}
+     */
+    private function projectSourceAttributeAncestrySelector(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context, bool $controlWrapper = false): array
     {
-        if (SourceAttributeSubjects::retainsDataPredicates($parsed, $context->authorStyles)) return null;
+        if (SourceAttributeSubjects::retainsDataPredicates($parsed, $context->authorStyles)) return array(array(), $matches);
         $rightmost = $parsed['rightmost_compound_span'] ?? null;
         $ancestry = is_array($rightmost) ? substr($selector, 0, (int) $rightmost['start']) : '';
         if ( null !== $parsed['pseudo_state_suffix_span'] || ! preg_match('/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i', $ancestry) ) {
-            return null;
+            return array(array(), $matches);
         }
         // Document attributes survive on their actual ancestors. Flattening a
         // route-owned predicate onto shared content would freeze one page's
@@ -1895,40 +1969,18 @@ final class AuthorSelectorProjector
             if (!\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector::containsDataAttribute($compound)) continue;
             $predicate = array_replace($parsed, array('compounds' => array($compound), 'combinators' => array()));
             for ($root = $context->authorStyles->sourceBody(); $root instanceof DOMElement; $root = $root->parentNode) {
-                if (CssSelectorMatcher::matches($root, $predicate)['matches']) return null;
+                if (CssSelectorMatcher::matches($root, $predicate)['matches']) return array(array(), $matches);
             }
         }
-        // A device gate survives lowering. If this arm still owns every
-        // source match, keep its live selector instead of binding the gate to
-        // one identity per element. A subset must retain the exclusions below.
-        $allMatches = $this->matchingSourceElements($selector, $parsed, $context);
-        $deviceOnly = true;
-        $hasDevice = false;
-        foreach ($parsed['compounds'] ?? array() as $compound) {
-            foreach ($compound['attributes'] ?? array() as $attribute) {
-                if (in_array($attribute['name'], array(CaptureEvidence::DEVICE_DOCUMENT, EngineMarker::DEVICE_SCOPE_ATTRIBUTE), true)) $hasDevice = true;
-                else $deviceOnly = false;
-            }
-        }
-        $plainSubjects = true;
-        foreach ($matches as $element) {
-            $path = $element->getNodePath() ?? '';
-            if ('' !== $context->selectorProjections->navigationSubject($path)
-                || '' !== $context->selectorProjections->controlMarker($path)
-                || '' !== $context->selectorProjections->imageWrapperMarker($path)
-                || null !== $context->selectorProjections->imageFigure($path)) $plainSubjects = false;
-        }
-        $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
-        // A data predicate nested in the subject's :is()/:where()/:not() is
-        // still a source attribute that lowering drops, so the live selector
-        // would stop matching; bind that subject to its marker like any other.
-        $resetSubject = array() === array_merge($subject['classes'] ?? array(), $subject['ids'] ?? array(), $subject['attributes'] ?? array())
-            && ! CssSelectorCompoundInspector::containsDataAttribute($subject);
-        foreach ($parsed['compounds'] as $compound) {
-            if (array() !== ($compound['ids'] ?? array())) $resetSubject = false;
-        }
-        if ($hasDevice && $deviceOnly && $plainSubjects && $resetSubject && $matches === $allMatches) {
-            return array($this->rewriteSourceTagTypes($selector, $parsed, $context));
+        // A device gate survives lowering. When it still selects every source
+        // match, those matches take the same projection as an ungated rule.
+        // Core's menu items keep their arm below: it names their menu, not
+        // each item, and restates the baseline that beats Core's defaults.
+        $live = array();
+        if (SourceAttributeSubjects::survivesDeviceGate($parsed)) {
+            $isMenuItem = static fn (DOMElement $element): bool => '' !== $context->selectorProjections->navigationSubject($element->getNodePath() ?? '');
+            $live = array_values(array_filter($matches, static fn (DOMElement $element): bool => !$isMenuItem($element)));
+            $matches = array_filter($matches, $isMenuItem);
         }
         $projected = array();
         $scope = '';
@@ -1998,7 +2050,7 @@ final class AuthorSelectorProjector
             } else {
                 $marker = $context->selectorProjections->attributeMarker($element->getNodePath() ?? '', $selector);
                 if ( '' === $marker ) {
-                    return null;
+                    return array(array(), array_merge($live, array_values($matches)));
                 }
                 $target = '.' . $marker;
             }
@@ -2036,7 +2088,7 @@ final class AuthorSelectorProjector
                 : '';
             $projected[] = $scope . ':where(' . $target . ('#' === $target[0] ? '' : $wrapperGuard) . ')' . $host . $shims;
         }
-        return array_values(array_unique($projected));
+        return array(array_values(array_unique($projected)), $live);
     }
 
     /** @param array<string, mixed> $parsed @param list<DOMElement> $matches @return list<string>|null */

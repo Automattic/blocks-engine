@@ -46,13 +46,12 @@ final class ContextTextPaint
             return $attrs;
         }
         // A classed text leaf keeps its class-list binding for paint its
-        // class recipe gives it, and for its font. Its colour moves only when
-        // a context rule (`.story-header .intro`) paints it: class-list
-        // observations see the class recipe alone, so no other path gives
-        // that colour a native owner. A group can carry a component class
+        // class recipe gives it. Its colour, and a paragraph's font, move
+        // only when a context rule (`.story-header .intro`) sets them:
+        // class-list observations see the class recipe alone, so no other
+        // path gives them a native owner. A group can carry a component class
         // without a class recipe for its colour. In that case the contextual
         // winner belongs to this instance.
-        $classed = ! $group && $this->hasAuthorClass($sourceElement);
         // A text wrapper is an intermediate paint owner, not a layout group.
         // Don't pin inherited color on a page section or a mixed-content card.
         if ( $group && ! $this->wrapsParagraphText($sourceElement) ) {
@@ -60,12 +59,16 @@ final class ContextTextPaint
         }
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
+        // A `font` shorthand with a fluid size or a token (`clamp(…)/1.3
+        // var(--serif)`) stays whole, so it has no family longhand.
+        $fontShorthand = $paragraph ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
+        $setsFont = $paragraph && ( null !== $fontShorthand || isset($resting['font-family']) );
         // A contextual typography recipe can bind the wrapper's font and
         // color together. Promote its color and invariant family, leaving
         // ordinary layout palettes and the recipe's responsive sizes in CSS.
         if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
                 || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
-            || ( ! isset($resting['color']) && ( $classed || ! $paragraph || ! isset($resting['font-family']) ) ) ) {
+            || ( ! isset($resting['color']) && ! $setsFont ) ) {
             return $attrs;
         }
         // Only a context selector's paint: a class recipe is the site plan's,
@@ -78,11 +81,18 @@ final class ContextTextPaint
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
-        if ( $paragraph && ! $classed && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        if ( $setsFont && '!context' === ( $origins[null !== $fontShorthand ? 'font' : 'font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
-            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font') ) {
-            $wanted['font-family'] = array( 'font', 'font-family' );
+            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')
+            && ( null === $fontShorthand || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font-family') ) ) {
+            if ( null === $fontShorthand ) {
+                $wanted['font-family'] = array( 'font', 'font-family' );
+            } else {
+                // The presentation keeps the `!important` that
+                // restingFontShorthand() drops.
+                $attrs = $this->withInvariantFamily($attrs, $sourceElement, (string) ( $resting['font'] ?? '' ));
+            }
         }
         // The recipe's family is the wrapper's too when every breakpoint
         // keeps it: the shorthand's token is then redefined only to scale the
@@ -93,11 +103,7 @@ final class ContextTextPaint
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font-family') ) {
-            $family = $this->styleResolver->conditionalStyle()->viewportInvariantFontFamily($sourceElement, (string) ( SourceDeclarations::verbatim($presentation)['font'] ?? '' ));
-            $mapped = null === $family ? array() : $this->styleResolver->styleAttributeMapper()->map(array( 'font-family' => $family ), static fn (string $value): string => $value);
-            if ( isset($mapped['style']['typography']['fontFamily']) ) {
-                $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
-            }
+            $attrs = $this->withInvariantFamily($attrs, $sourceElement, (string) ( SourceDeclarations::verbatim($presentation)['font'] ?? '' ));
         }
         if ( array() === $wanted ) {
             return $attrs;
@@ -129,6 +135,26 @@ final class ContextTextPaint
             } elseif ( 'font-family' === $property && isset($mapped['style']['typography']['fontFamily']) ) {
                 $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
             }
+        }
+        return $attrs;
+    }
+
+    /**
+     * The family a whole `font` shorthand renders at every breakpoint, as
+     * native typography support. Its size and leading stay in the stylesheet.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withInvariantFamily(array $attrs, DOMElement $sourceElement, string $font): array
+    {
+        $family = $this->styleResolver->conditionalStyle()->viewportInvariantFontFamily($sourceElement, $font);
+        // A system font (`font: caption`) or a CSS-wide keyword names no family.
+        $mapped = null === $family || in_array(strtolower($family), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer' ), true)
+            ? array()
+            : $this->styleResolver->styleAttributeMapper()->map(array( 'font-family' => $family ), static fn (string $value): string => $value);
+        if ( isset($mapped['style']['typography']['fontFamily']) ) {
+            $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
         }
         return $attrs;
     }
@@ -219,16 +245,5 @@ final class ContextTextPaint
             ++$items;
         }
         return $items > 0;
-    }
-
-    /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */
-    private function hasAuthorClass(DOMElement $sourceElement): bool
-    {
-        foreach ( preg_split('/\s+/', trim(SourceDom::attr($sourceElement, 'class'))) ?: array() as $class ) {
-            if ( '' !== $class && ! str_starts_with($class, 'blocks-engine-') ) {
-                return true;
-            }
-        }
-        return false;
     }
 }

@@ -332,7 +332,7 @@ final class NavigationContainerHostScope
 
     /**
      * Class compounds of the source prelude's subjects that name a navigation
-     * root and, in the source, a non-list element only.
+     * root and, in the source, no list that root could be built from.
      *
      * @param list<list<string>> $roots
      * @param callable(string): list<DOMElement> $sourceElements
@@ -346,20 +346,36 @@ final class NavigationContainerHostScope
             if ( array() === $classes || in_array($classes, $sets, true) ) {
                 continue;
             }
-            $onRoot = false;
-            foreach ( $roots as $tokens ) {
-                $onRoot = $onRoot || array() === array_diff($classes, $tokens);
-            }
-            if ( ! $onRoot ) {
+            $bearers = array_values(array_filter($roots, static fn (array $tokens): bool => array() === array_diff($classes, $tokens)));
+            if ( array() === $bearers ) {
                 continue;
             }
             $elements = $sourceElements(self::sourceCompound($classes));
-            $lists = array_filter($elements, static fn (DOMElement $element): bool => in_array(strtolower($element->tagName), array( 'ul', 'ol', 'menu' ), true));
+            $lists = array_filter($elements, static fn (DOMElement $element): bool => in_array(strtolower($element->tagName), array( 'ul', 'ol', 'menu' ), true) && self::suppliesRootClasses($element, $bearers));
             if ( array() !== $elements && array() === $lists ) {
                 $sets[] = $classes;
             }
         }
         return $sets;
+    }
+
+    /**
+     * Whether a source list can be where a root got its classes. Core's root
+     * carries every class of the list it was built from, so a list with a
+     * class no root carries is other content that shares a utility class
+     * (`<ul class="mt-4 grid list-disc">` beside `<nav class="grid">`).
+     *
+     * @param list<list<string>> $roots
+     */
+    private static function suppliesRootClasses(DOMElement $list, array $roots): bool
+    {
+        $classes = SourceDom::tokens($list->getAttribute('class'));
+        foreach ( $roots as $tokens ) {
+            if ( array() === array_diff($classes, $tokens) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @return list<list<string>> */

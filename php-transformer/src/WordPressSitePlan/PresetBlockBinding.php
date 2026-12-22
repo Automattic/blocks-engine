@@ -435,7 +435,12 @@ final class PresetBlockBinding
             $literal = $style->typography->{$key} ?? null;
             if (is_string($literal) && str_starts_with($literal, 'var:')) continue;
             if (!is_string($literal) && !in_array($key, $supports, true)) continue;
-            $slug = $this->values->matchBindingPresetSlug($property, $literal, $observed[$property] ?? null);
+            $observation = $observed[$property] ?? null;
+            // A family serialized on this block is its own, whatever other
+            // elements with its class list render in their contexts. safe()
+            // below still refuses state and `!important` rules.
+            if ('fontFamily' === $key && is_string($literal) && in_array($observation, array('!', '!context'), true)) $observation = null;
+            $slug = $this->values->matchBindingPresetSlug($property, $literal, $observation);
             if (null === $slug) {
                 // Class observations may vary across media or elements. An
                 // existing inline size can still name an exact preset without

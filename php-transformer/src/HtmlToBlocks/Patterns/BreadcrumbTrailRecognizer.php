@@ -61,6 +61,7 @@ final class BreadcrumbTrailRecognizer
         $document = $context->session()->sourcePath();
         $crumbs = $items = array();
         $separator = '';
+        $separatorElement = null;
         foreach ($host->childNodes as $node) {
             if (!$node instanceof DOMElement && !$node instanceof \DOMText) continue;
             $text = trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
@@ -73,6 +74,7 @@ final class BreadcrumbTrailRecognizer
             if (in_array($text, array('>', '›', '»', '/', '→'), true)) {
                 if ('' !== $separator && $separator !== $text) return null;
                 $separator = $text;
+                if ($node instanceof DOMElement) $separatorElement ??= $node;
                 continue;
             }
             if ($node instanceof DOMElement && !in_array(strtolower($node->tagName), $list ? array('li') : array('a', 'span', 'strong', 'b'), true)) return null;
@@ -84,7 +86,12 @@ final class BreadcrumbTrailRecognizer
             if ($anchor && $context->targetsCurrentDocument($href)) $route = null;
             $label = $anchor ? trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '') : $text;
             if ('' === $label) return null;
-            $crumbs[] = array('label' => $label, 'route' => $route);
+            $crumb = array('label' => $label, 'route' => $route);
+            // A crumb can name a section of its page (`/#shop`); the plan
+            // resolves the route and puts the section back on it.
+            $fragment = null === $route ? '' : (string) parse_url($href, PHP_URL_FRAGMENT);
+            if ('' !== $fragment) $crumb['fragment'] = $fragment;
+            $crumbs[] = $crumb;
             if ($node instanceof DOMElement) $items[] = $node;
         }
         if (count($crumbs) < 2 || in_array(null, array_column(array_slice($crumbs, 0, -1), 'route'), true)) return null;
@@ -105,10 +112,36 @@ final class BreadcrumbTrailRecognizer
         if ('' !== $class) $attributes['className'] = $class;
         $separator = '' === $separator ? $this->trailSeparator($items, $context) : $separator;
         if ('' !== $separator) $attributes['separator'] = $separator;
+        $marker = $separatorElement ? $this->separatorSpacingMarker($separatorElement, $context) : '';
+        if ('' !== $marker) $attributes['className'] = SourceDom::mergeClassNames($attributes['className'] ?? '', $marker);
         $style = $context->resolvedStyleAttributes($host);
         if ($style) $attributes['style'] = $style;
         if ($list) $context->session()->authorSelectorProjectionState()->installInnerSubject($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
         return new PatternRecognitionResult($createBlock('core/breadcrumbs', $attributes, array(), $element));
+    }
+
+    /**
+     * Core paints the separator as generated content with its own fixed
+     * margin, so the space the source put around its separator element is
+     * restated there. Empty when the source declares none.
+     */
+    private function separatorSpacingMarker(DOMElement $separator, NavigationPatternContext $context): string
+    {
+        $declared = $context->resolvedDeclarations($separator);
+        $margins = array();
+        foreach (array('left', 'right') as $side) {
+            $value = trim((string) ($declared['margin-' . $side] ?? ''));
+            if ('' === $value || 1 === preg_match('/[{}<>;]/', $value)) continue;
+            $margins[] = 'margin-' . $side . ':' . $value;
+        }
+        if (array() === $margins) return '';
+        $declarations = implode(';', $margins);
+        $marker = 'blocks-engine-breadcrumb-separator-' . substr(hash('sha256', $declarations), 0, 12);
+        $context->session()->generatedSupportStylesheetState()->registerBreadcrumbSeparator(
+            $marker,
+            '.wp-block-breadcrumbs.' . $marker . ' li:not(:last-child)::after{' . $declarations . '}'
+        );
+        return $marker;
     }
 
     /**

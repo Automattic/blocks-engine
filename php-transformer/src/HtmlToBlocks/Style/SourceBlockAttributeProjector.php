@@ -60,6 +60,9 @@ final class SourceBlockAttributeProjector
         'padding' => array('core/button'),
     );
     public const SYNTHETIC_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure';
+
+    /** A synthetic image figure that is a source wrapper's own box (a `<picture>`), whose `::before`/`::after` the source renders. */
+    public const GENERATED_CONTENT_IMAGE_HOST_CLASS = 'blocks-engine-generated-content-image-host';
     public const SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-flex-image-figure';
     public const AUTHOR_MAX_WIDTH_IMAGE_CLASS = 'blocks-engine-author-max-width-image';
     public const SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-inline';
@@ -153,6 +156,7 @@ final class SourceBlockAttributeProjector
         'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS),
         'core/image'     => array(
             self::SYNTHETIC_IMAGE_FIGURE_CLASS,
+            self::GENERATED_CONTENT_IMAGE_HOST_CLASS,
             self::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS,
             self::AUTHOR_MAX_WIDTH_IMAGE_CLASS,
             self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS,
@@ -285,6 +289,9 @@ final class SourceBlockAttributeProjector
             // positioned image's containing block). Only a bare replaced leaf
             // needs a layout-transparent figure; wrapper boxes must survive.
             if ( ! in_array($sourceTagName, array( 'img', 'svg' ), true) ) {
+                if ( $this->styleResolver->mayGeneratePseudoElementBox($sourceElement) ) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::GENERATED_CONTENT_IMAGE_HOST_CLASS);
+                }
                 return $attrs;
             }
             if ($this->sourceImageIsFlexOrGridItem($sourceElement)) {
