@@ -4,25 +4,26 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
 const root = process.env.TRANSFORMER_ROOT || new URL('../..', import.meta.url).pathname;
 const source = readFileSync(new URL('../fixtures/overlaid-image-link.html', import.meta.url), 'utf8');
 const code = 'require $argv[1]."/vendor/autoload.php"; echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform(stream_get_contents(STDIN))->toArray());';
 const result = JSON.parse(execFileSync('php', ['-r', code, root], { input: source, encoding: 'utf8' }));
 const css = result.assets.filter(asset => asset.kind === 'css').map(asset => asset.content).join('\n');
-// Core's block-library rules for core/image and its link.
-const core = '.wp-block-image{margin:0 0 1em}.wp-block-image>a,.wp-block-image>figure>a{display:inline-block}.wp-block-image img{box-sizing:border-box;height:auto;max-width:100%;vertical-align:bottom}';
-const cases = ['Inline', 'Fill', 'Row', 'Capped'];
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+assert.ok(process.env.BLOCK_LIBRARY_CSS, 'Set BLOCK_LIBRARY_CSS to WordPress wp-includes/css/dist/block-library/style.min.css');
+const core = readFileSync(process.env.BLOCK_LIBRARY_CSS, 'utf8');
+const cases = ['Inline', 'Fill', 'Row', 'Capped', 'Middle', 'Layer'];
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1400 } });
     const measured = {};
     for (const mode of ['source', 'frontend', 'editor']) {
-        // The editor renders a linked image's anchor click-through and gives each block root its list class.
+        // The editor renders a linked image's anchor inline and click-through and gives each block root its list class.
         const markup = mode === 'editor'
-            ? result.serialized_blocks.replaceAll('<a ', '<a style="pointer-events:none" ').replaceAll('class="wp-block-', 'tabindex="0" class="block-editor-block-list__block wp-block-').replaceAll('<p class="', '<p tabindex="0" contenteditable="true" class="block-editor-block-list__block ')
+            ? result.serialized_blocks.replaceAll('<a ', '<a style="pointer-events:none;display:inline" ').replaceAll('class="wp-block-', 'tabindex="0" class="block-editor-block-list__block wp-block-').replaceAll('<p class="', '<p tabindex="0" contenteditable="true" class="block-editor-block-list__block ')
             : result.serialized_blocks;
-        await page.setContent(mode === 'source' ? source : `<style>${core}${css}</style><body class="${mode === 'editor' ? 'editor-styles-wrapper' : ''}">${markup}</body>`);
+        await page.setContent(mode === 'source' ? source : `<!doctype html><style>${core}${css}</style><body class="${mode === 'editor' ? 'editor-styles-wrapper' : ''}">${markup}</body>`);
         measured[mode] = await page.evaluate(names => names.map(name => {
             const image = document.querySelector(`img[alt="${name}"]`);
             const area = image.closest('.box').getBoundingClientRect();
@@ -31,7 +32,7 @@ try {
             const link = document.querySelector(`a[href$="/${name.toLowerCase()}"]`);
             link.focus();
             return {
-                box: [x - area.x, y - area.y, width, height],
+                box: [x - area.x, y - area.y, width, height, area.width, area.height],
                 corners: [[2, 2], [area.width - 2, 2], [2, area.height - 2], [area.width - 2, area.height - 2]]
                     .map(([dx, dy]) => hit(area.x + dx, area.y + dy)?.closest('a')?.getAttribute('href') ?? null),
                 focusable: document.activeElement === link,

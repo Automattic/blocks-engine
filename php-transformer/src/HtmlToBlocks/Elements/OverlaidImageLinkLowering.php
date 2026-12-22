@@ -202,16 +202,23 @@ final class OverlaidImageLinkLowering
      */
     private function linkBox(DOMElement $image, string $className): ?string
     {
+        // A positioned image's figure is the box the stretched area is pinned
+        // to, so it must be the box the source link covered.
+        $conditional = $this->styleResolver->conditionalStyle();
+        $positions = array_map(self::value(...), $conditional->authorDeclaredValuesAtAnyViewport($image, array( 'position' ))['position'] ?? array());
+        if ( array() !== array_intersect(array( 'absolute', 'fixed', 'sticky' ), $positions) && ! $this->styleResolver->positionedLayerCoversContainingBlock($image) ) {
+            return null;
+        }
         if ( in_array(SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS, SourceDom::tokens($className), true) ) {
             return '';
         }
         // An inline link is no containing block and no box of its own.
-        if ( ! $this->styleResolver->imageBox()->imageIsFlexOrGridItem($image) ) {
+        $imageBox = $this->styleResolver->imageBox();
+        if ( ! $imageBox->imageIsFlexOrGridItem($image) ) {
             return 'display:inline!important;';
         }
         // The link becomes the item in the image's place, so it must take the
         // same size and nothing may place or stretch the image as an item.
-        $conditional = $this->styleResolver->conditionalStyle();
         $parent = $image->parentNode;
         $alignment = $parent instanceof DOMElement ? ($conditional->authorDeclaredValuesAtAnyViewport($parent, array( 'align-items' ))['align-items'] ?? array()) : array();
         if ( array() === $alignment || array() !== array_diff(array_map(self::value(...), $alignment), self::UNSTRETCHED)
@@ -220,7 +227,6 @@ final class OverlaidImageLinkLowering
             return null;
         }
         $box = 'display:block!important;';
-        $imageBox = $this->styleResolver->imageBox();
         foreach ( array( 'width', 'height' ) as $axis ) {
             if ( $imageBox->imageAxisVariesByViewport($image, $axis) ) {
                 return null;
