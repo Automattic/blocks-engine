@@ -22,6 +22,8 @@ final class SyntheticImageFigureFlow
     public const INLINE = 'inline';
     /** The figure is transparent only so the image keeps its line-box strut. */
     public const STRUT = 'strut';
+    /** INLINE for an image that is out of flow at some viewports only, and keeps its strut at the others. */
+    public const POSITIONED_STRUT = 'positioned-strut';
     /** The figure keeps the ordinary block box of core/image. */
     public const BOX = 'box';
 
@@ -36,8 +38,8 @@ final class SyntheticImageFigureFlow
     /**
      * How a synthesized image figure relates to its source line: INLINE when
      * it must be transparent to inline flow and percentage sizing, STRUT when
-     * an ordinary unlinked inline image only needs to keep its line box (INLINE
-     * instead when a rule on its class positions it at some viewport), and
+     * an ordinary unlinked inline image only needs to keep its line box,
+     * POSITIONED_STRUT when a class rule also positions that image, and
      * BOX for a block source image whose own box determines its placement.
      */
     public function syntheticImageFigureFlow(DOMElement $element): string
@@ -57,7 +59,7 @@ final class SyntheticImageFigureFlow
             return self::BOX;
         }
 
-        return $this->figureTakesOutOfFlowRule($element) ? self::INLINE : self::STRUT;
+        return $this->figureTakesOutOfFlowRule($element) ? self::POSITIONED_STRUT : self::STRUT;
     }
 
     /**
