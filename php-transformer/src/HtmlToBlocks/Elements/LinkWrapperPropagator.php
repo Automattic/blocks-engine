@@ -230,14 +230,16 @@ final class LinkWrapperPropagator
      * content. Layout containers (group/columns/column/…) are recursed into so a
      * card whose heading/image/text lives behind wrapper `<div>`s is still
      * covered. Blocks that manage their own link
-     * ({@see self::LINK_SELF_MANAGING_BLOCKS}) are skipped.
+     * ({@see self::LINK_SELF_MANAGING_BLOCKS}) are skipped, and so is the inline
+     * SVG artwork of a native control: it is the control's icon, and an anchor
+     * around it would nest a link inside the published `<button>`.
      *
      * Returns true when the link was carried onto at least one inner block.
      *
      * @param array<int, array<string, mixed>> $blocks
      * @param array<string, string> $linkAttrs
      */
-    public function propagateLinkWrapper(array &$blocks, array $linkAttrs): bool
+    public function propagateLinkWrapper(array &$blocks, array $linkAttrs, bool $insideControl = false): bool
     {
         $preserved = false;
         foreach ( $blocks as $index => $block ) {
@@ -260,6 +262,9 @@ final class LinkWrapperPropagator
             }
 
             if ( 'core/image' === $name ) {
+                if ( $insideControl && isset($block['attrs']['metadata']['blocksEngineInlineSvg']) ) {
+                    continue;
+                }
                 if ( $this->propagateLinkOntoImage($blocks[$index], $linkAttrs) ) {
                     $preserved = true;
                 }
@@ -274,7 +279,8 @@ final class LinkWrapperPropagator
             }
 
             if ( isset($blocks[$index]['innerBlocks']) && is_array($blocks[$index]['innerBlocks']) ) {
-                if ( $this->propagateLinkWrapper($blocks[$index]['innerBlocks'], $linkAttrs) ) {
+                $isControl = $insideControl || isset($block['attrs']['metadata']['blocksEngineControlBox']);
+                if ( $this->propagateLinkWrapper($blocks[$index]['innerBlocks'], $linkAttrs, $isControl) ) {
                     $preserved = true;
                 }
             }

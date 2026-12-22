@@ -9,11 +9,21 @@ use DOMElement;
 /** Context-free rightmost-compound prefilter; candidates still need selector matching. */
 final class CssSubjectIndex
 {
-    /** Rules carry parsed_selector; their input positions preserve cascade order. */
-    public static function build(array $rules): array
+    /**
+     * Rules carry parsed_selector; their input positions preserve cascade order.
+     *
+     * With $attributeValues, an `[name="value"]` subject is filed under its
+     * value rather than every element carrying the attribute: generated
+     * stylesheets that address each element by its own attribute value
+     * (`[data-segment="a-17"]`) would otherwise make every such element a
+     * candidate for every such rule. Only an index whose readers confirm each
+     * candidate with the matcher may opt in; a reader that budgets or reports
+     * the candidates themselves keeps the name-keyed superset.
+     */
+    public static function build(array $rules, bool $attributeValues = false): array
     {
         $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => count($rules));
-        foreach ($rules as $order => $rule) self::insert($index, self::buckets($rule['parsed_selector']), array('order' => (int) $order, 'rule' => $rule));
+        foreach ($rules as $order => $rule) self::insert($index, self::buckets($rule['parsed_selector'], false, $attributeValues), array('order' => (int) $order, 'rule' => $rule));
         return $index;
     }
     /**
@@ -50,6 +60,7 @@ final class CssSubjectIndex
         foreach ($buckets as [$target, $key]) {
             if ('universal' === $target) $index['universal'][] = $entry;
             else $index[$target][$key][] = $entry;
+            if ('attribute_values' === $target) $index['attribute_value_names'][strstr($key, "\0", true)] = true;
         }
     }
     /**
@@ -61,30 +72,35 @@ final class CssSubjectIndex
      *
      * @return list<array{0:string,1:string}>
      */
-    public static function buckets(array $parsed, bool $allowStateSuffix = false): array
+    public static function buckets(array $parsed, bool $allowStateSuffix = false, bool $attributeValues = false): array
     {
         $compounds = $parsed['compounds'] ?? array();
         $subject = array() === $compounds ? null : $compounds[array_key_last($compounds)];
         if (($parsed['supported'] ?? false) && ($allowStateSuffix || null === ($parsed['pseudo_state_suffix_span'] ?? null)) && is_array($subject)) {
-            return self::compoundBuckets($subject) ?? array(array('universal', ''));
+            return self::compoundBuckets($subject, $attributeValues) ?? array(array('universal', ''));
         }
         return array(array('universal', ''));
     }
     /** @return list<array{0:string,1:string}>|null */
-    private static function compoundBuckets(array $subject): ?array
+    private static function compoundBuckets(array $subject, bool $attributeValues): ?array
     {
         foreach (array('ids', 'classes') as $bucket) {
             if (array() !== ($subject[$bucket] ?? array())) return array(array($bucket, (string) $subject[$bucket][0]));
         }
         if (is_string($subject['type'] ?? null) && '' !== $subject['type']) return array(array('tags', strtolower($subject['type'])));
         $name = (string) ($subject['attributes'][0]['name'] ?? '');
-        if (1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) return array(array('attributes', $name));
+        if (1 === preg_match('/^[a-z][a-z0-9_-]*$/', $name)) {
+            if ($attributeValues && '=' === ($subject['attributes'][0]['operator'] ?? null)) {
+                return array(array('attribute_values', self::attributeValueKey($name, (string) $subject['attributes'][0]['value'])));
+            }
+            return array(array('attributes', $name));
+        }
         foreach ($subject['any'] ?? array() as $group) {
             $buckets = array();
             foreach ($group['alternatives'] ?? array(null) as $alternative) {
                 // The parser keeps only alternatives it can match.
                 $compounds = is_array($alternative) ? ($alternative['compounds'] ?? array()) : array();
-                $keys = array() === $compounds ? null : self::compoundBuckets($compounds[array_key_last($compounds)]);
+                $keys = array() === $compounds ? null : self::compoundBuckets($compounds[array_key_last($compounds)], $attributeValues);
                 if (null === $keys) continue 2;
                 foreach ($keys as $key) $buckets[implode("\0", $key)] = $key;
             }
@@ -92,6 +108,31 @@ final class CssSubjectIndex
         }
         return null;
     }
+    /**
+     * An `[name="value"]` subject key. The value is ASCII-case-folded on both
+     * sides, so the key holds whether the matcher compares it case-sensitively
+     * or (an `i` flag, an HTML enumerated attribute) insensitively.
+     */
+    private static function attributeValueKey(string $name, string $value): string
+    {
+        return $name . "\0" . strtolower($value);
+    }
+
+    /**
+     * The element's values of the attributes an index files by value: elements
+     * sharing a candidate signature can still differ in them.
+     */
+    public static function attributeValueSignature(DOMElement $element, array $index, CssSelectorMatchCache $cache): string
+    {
+        if (! isset($index['attribute_value_names'])) return '';
+        $keys = array();
+        foreach ($cache->attributeNames($element) as $name) {
+            if (isset($index['attribute_value_names'][$name])) $keys[] = self::attributeValueKey($name, (string) $cache->attribute($element, $name));
+        }
+        sort($keys, SORT_STRING);
+        return array() === $keys ? '' : "\0" . implode("\0", $keys);
+    }
+
     /** Ordered entries, including sequence ties used by author-style indexes. */
     public static function entries(DOMElement $element, array $index, ?CssSelectorMatchCache $cache = null): array
     {
@@ -106,7 +147,13 @@ final class CssSubjectIndex
         }
         $candidates = array_merge($candidates, $index['tags'][strtolower($element->tagName)] ?? array());
         $names = null !== $cache ? $cache->attributeNames($element) : array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes));
-        foreach ($names as $name) $candidates = array_merge($candidates, $index['attributes'][$name] ?? array());
+        foreach ($names as $name) {
+            $candidates = array_merge($candidates, $index['attributes'][$name] ?? array());
+            if (isset($index['attribute_value_names'][$name])) {
+                $value = null !== $cache ? (string) $cache->attribute($element, $name) : $element->getAttribute($name);
+                $candidates = array_merge($candidates, $index['attribute_values'][self::attributeValueKey($name, $value)] ?? array());
+            }
+        }
         $unique = array();
         foreach ($candidates as $candidate) $unique[$candidate['order'] . ':' . ($candidate['sequence'] ?? '')] = $candidate;
         $candidates = $unique;

@@ -6,6 +6,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceContentConservationReporter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ContentConservation;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 // Issue #6456: rendered source text that reaches no emitted block is a named
 // html_content_dropped finding, not a silent drop.
@@ -30,18 +32,32 @@ $result = $transform($fixture);
 $assert(str_contains((string) $result['serialized_blocks'], 'Sample product'), 'The #6440 fixture keeps its heading on trunk', $result['serialized_blocks']);
 $assert(array() === $dropped($result), 'The #6440 fixture yields no html_content_dropped finding once its content survives', $dropped($result));
 
-// A genuine drop that conversion still makes: a definition term vanishes
-// while its description survives. It must be named, not silent.
-$lossy = '<!DOCTYPE html><html lang="en"><head><title>Glossary</title></head><body><main><dl><dt>Term</dt><dd><p>Block-level description</p></dd></dl></main></body></html>';
-$findings = $dropped($transform($lossy));
+// A definition term beside a block-level description used to vanish while
+// its description survived. The list now keeps its terms, so the check stays
+// quiet on it.
+$definitionList = '<!DOCTYPE html><html lang="en"><head><title>Glossary</title></head><body><main><dl><dt>Term</dt><dd><p>Block-level description</p></dd></dl></main></body></html>';
+$definitionResult = $transform($definitionList);
+$assert(str_contains((string) $definitionResult['serialized_blocks'], 'Term'), 'A definition term beside a block-level description survives conversion', $definitionResult['serialized_blocks']);
+$assert(array() === $dropped($definitionResult), 'A definition list that keeps its terms yields no html_content_dropped finding', $dropped($definitionResult));
+
+// A converter that drops a subtree is named, not silent: the term is missing
+// from the emitted markup while its description survives.
+$lossyDocument = new DOMDocument();
+$lossyDocument->loadHTML('<!DOCTYPE html><html><body><main><dl><dt>Term</dt><dd><p>Block-level description</p></dd></dl></main></body></html>', LIBXML_NOERROR);
+$lossyBody = $lossyDocument->getElementsByTagName('body')->item(0);
+$findings = ( new SourceContentConservationReporter() )->evaluate($lossyBody, array('<!-- wp:paragraph --><p>Block-level description</p><!-- /wp:paragraph -->'), array());
 $assert(1 === count($findings) && in_array('Term', $findings[0]['lost_text'], true), 'A definition term lost from its list is reported', $findings);
 $finding = $findings[0];
-$assert('content_loss' === $finding['loss_class'] && 'warning' === $finding['severity'], 'The finding is a content-loss warning', $finding);
+$assert(SourceContentConservationReporter::CODE === $finding['code'] && 'content_loss' === $finding['loss_class'] && 'warning' === $finding['severity'], 'The finding is a content-loss warning', $finding);
 $assert(is_string($finding['selector'] ?? null) && '' !== $finding['selector'], 'The finding names the dropped subtree', $finding);
 
-$compiled = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $lossy)))->toArray();
-$metrics = $compiled['source_reports']['wordpress_site_plan']['quality']['metrics'] ?? array();
-$assert(( $metrics['content_loss_count'] ?? 0 ) >= 1, 'The site plan counts the dropped content', $metrics);
+// The site plan counts a converter's dropped content the same as plan loss.
+$compiled = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $definitionList)))->toArray();
+$plan = ( new WordPressSitePlan() )->fromResult($compiled);
+$assert(0 === ( $plan['quality']['metrics']['content_loss_count'] ?? null ), 'The site plan counts no loss for a fully kept page', $plan['quality']['metrics'] ?? array());
+$plan['diagnostics'][] = $finding;
+$metrics = ContentConservation::check($plan, $compiled['source_reports']['compiled_site']['pages'])['quality']['metrics'] ?? array();
+$assert(1 === ( $metrics['content_loss_count'] ?? 0 ), 'The site plan counts the dropped content', $metrics);
 
 // Content that conversion keeps, or that never renders, is no finding.
 $negatives = array(

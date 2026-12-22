@@ -33,7 +33,11 @@ if (in_array('--fixture', $argv, true)) {
 if (0 !== $result['metrics']['fallback_count'] || 'pass' !== $result['source_reports']['wp_block_validity']['status']) {
     throw new RuntimeException('Mixed native social context must remain valid without fallback.');
 }
-if (str_contains($result['serialized_blocks'], 'wp:social-link')) {
-    throw new RuntimeException('A mixed cluster with authored SVG artwork must retain its source links rather than fabricate service artwork.');
+$css = rawurldecode(implode("\n", array_column($result['assets'], 'content')));
+if (3 !== substr_count($result['serialized_blocks'], '<!-- wp:social-link ') || str_contains($result['serialized_blocks'], 'accessible-link')) {
+    throw new RuntimeException('One SVG link must not demote the row it shares with other icons.');
+}
+if (!str_contains($css, 'd="M0 0h24v24H0z"')) {
+    throw new RuntimeException('A mixed cluster must paint its authored SVG artwork rather than fabricate service artwork.');
 }
 echo "Social-links source context passed\n";

@@ -106,7 +106,7 @@ final class CoverPattern implements PatternRecognizerInterface
      * @param callable(DOMElement): array<string, string> $htmlAttributes
      * @param callable(string): string $resolveAssetUrl
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
-     * @param (callable(DOMElement): bool)|null $hasConditionalMinHeight
+     * @param (callable(DOMElement, string=): bool)|null $hasConditionalMinHeight
      * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
      * @param (callable(DOMElement): bool)|null $isSizedWithoutMinHeight
      * @return array<string, mixed>|null
@@ -315,9 +315,10 @@ final class CoverPattern implements PatternRecognizerInterface
             );
             $styleSupport['spacing'] = $spacing;
             $attrs['style'] = $styleSupport;
-        } elseif ( null !== $minHeight && ! (null !== $hasConditionalMinHeight && $hasConditionalMinHeight($element)) ) {
-            // A conditional rule varying min-height stays in the author
-            // stylesheet: an inline minHeight would freeze the base value.
+        } elseif ( null !== $minHeight && ! (null !== $hasConditionalMinHeight && $hasConditionalMinHeight($element, empty($minHeight['definite']) ? 'min-height' : 'height')) ) {
+            // A conditional rule varying the source min-height (or the fixed
+            // height it came from) stays in the author stylesheet: an inline
+            // minHeight would freeze the base value.
             $attrs['minHeight'] = $minHeight['minHeight'];
             $attrs['minHeightUnit'] = $minHeight['minHeightUnit'];
         }
