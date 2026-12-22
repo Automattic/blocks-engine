@@ -1852,6 +1852,11 @@ final class FormControlMetadataBuilder
         if ( '' === $caption && 'input' === strtolower($control->tagName) ) {
             return array();
         }
+        // A picture is the caption here. Form metadata carries no images, so
+        // the button's name stands in for it rather than leaving it blank.
+        if ( '' === $caption && '' !== $name && 0 < $control->getElementsByTagName('img')->length ) {
+            return array();
+        }
         return array( 'visible_text' => $caption, 'accessible_name' => $name );
     }
 
@@ -1890,6 +1895,9 @@ final class FormControlMetadataBuilder
             $text .= $this->labelTextWithoutControls($child, true);
         }
         $text = $this->collapseRepeatedLabel(trim(preg_replace('/\s+/', ' ', $text) ?? ''));
+        foreach ( '' === $text ? $control->getElementsByTagName('img') : array() as $image ) {
+            $text = trim($text . ' ' . trim(SourceDom::attr($image, 'alt')));
+        }
         return '' !== $text ? $text : trim(SourceDom::attr($control, 'value'));
     }
 
