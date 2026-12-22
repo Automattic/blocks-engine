@@ -186,7 +186,7 @@ $assert(
 );
 $styledGenericFigure = (new HtmlTransformer())->transform('<style>.cap{font-weight:600;color:#715f53}</style><main><figure><div>Intro</div><figcaption class="cap">Pat Q.</figcaption></figure></main>')->toArray();
 $assert(
-    'cap' === ($styledGenericFigure['blocks'][0]['innerBlocks'][1]['attrs']['className'] ?? null),
+    in_array('cap', explode(' ', (string) ($styledGenericFigure['blocks'][0]['innerBlocks'][1]['attrs']['className'] ?? '')), true),
     'generic figure caption paragraph retains its presentation class'
 );
 $responsiveGallery = ( new HtmlTransformer() )->transform('<div class="gallery"><figure><img src="one.jpg" srcset="one-2x.jpg 2x"></figure><figure><img src="two.jpg"></figure></div>')->toArray();

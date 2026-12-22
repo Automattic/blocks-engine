@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -31,7 +32,7 @@ final class GenericFigureLowering
      * Convert a figure that wraps non-media content (table, code, multiple
      * elements, or text) into the closest faithful native block(s).
      *
-     * The figcaption is consumed as a trailing caption paragraph so it is never
+     * Each figcaption is consumed as a trailing caption paragraph so it is never
      * emitted as a separate orphan fallback. A figure with a single child and no
      * caption unwraps to that child; otherwise the children plus caption are
      * preserved inside a core/group that carries the figure's presentation.
@@ -43,15 +44,21 @@ final class GenericFigureLowering
     {
         $children = $this->tree->childrenWithoutTags($figure, $fallbacks, array( 'figcaption' ));
 
-        $caption = SourceDom::firstChildElement($figure, 'figcaption');
-        if ( $caption instanceof DOMElement ) {
+        foreach ( SourceDom::elementElementChildren($figure) as $caption ) {
+            if ( 'figcaption' !== strtolower($caption->tagName) ) {
+                continue;
+            }
             $captionHtml = $this->styleResolver->innerHtml($caption);
             $disposition = WrapperDecision::figureCaption(
                 $this->runtime->hasVisibleText($captionHtml),
                 fn (): WrapperDisposition => $this->emptyVisualRetention->emptyVisualDisposition($caption)
             );
             if ( 'caption_text' === $disposition->reason ) {
-                $children[] = $this->blocks->createBlock('core/paragraph', array_merge($this->styleResolver->presentationAttributes($caption), array( 'content' => $captionHtml )), array(), $caption);
+                // <figcaption> has no user-agent block margins; the emitted <p>
+                // would gain the paragraph's 1em on any side the author left unset.
+                $attrs = $this->styleResolver->presentationAttributes($caption);
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+                $children[] = $this->blocks->createBlock('core/paragraph', array_merge($attrs, array( 'content' => $captionHtml )), array(), $caption);
             } elseif ( $disposition->isPreserve() ) {
                 // An empty caption can still hold space (padding, border,
                 // height) that the content after its figure depends on.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -504,6 +505,17 @@ final class DisclosureControlPresentation
         return $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($layout);
     }
 
+    /** A `calc()`/custom-property icon size as a positive pixel length, or null. */
+    private function definiteIconLength(string $value, DOMElement $svg): ?string
+    {
+        $resolved = trim($this->styles->customProperties->resolve(CssValueInspector::withoutImportant($value), $svg));
+        if ( '' === $resolved || str_contains($resolved, 'var(') ) return null;
+        $root = CssLength::rootRelative($resolved) ? $this->styles->typography()->documentRootFontSize($svg) : 16.0;
+        $px = null === $root ? null : CssLength::toPx($resolved, $root);
+
+        return null !== $px && $px > 0 ? CssLength::format($px) : null;
+    }
+
     /** Core owns the icon span; carry matching text-icon geometry or passive SVG artwork.
      * Expanded class/style attributes come from a verified producer drive.
      * No icon shape or vendor class name defines an expanded-state rotation.
@@ -540,7 +552,12 @@ final class DisclosureControlPresentation
         foreach ( array('width', 'height') as $property ) {
             $value = trim((string) ($declarations[$property] ?? $svg->getAttribute($property)));
             if ( is_numeric($value) ) $value .= 'px';
-            if ( ! preg_match('/^\d+(?:\.\d+)?(?:px|em|rem)$/', $value) ) return array();
+            if ( ! preg_match('/^\d+(?:\.\d+)?(?:px|em|rem)$/', $value) ) {
+                // A spacing-scale size (`calc(var(--spacing) * 4)`) is a
+                // definite length once its custom property is resolved.
+                $value = $this->definiteIconLength($value, $svg);
+                if ( null === $value ) return array();
+            }
             $dimensions[$property] = $value;
         }
         $clone = $svg->cloneNode(true);

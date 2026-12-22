@@ -105,10 +105,15 @@ final class InlineTextWrapperLowering
             return $this->blocks->createBlock('core/paragraph', $attrs, array(), $element);
         }
 
+        // The group is the source box; the paragraph only carries its inline
+        // content, so it takes no paragraph margins.
         return $this->blocks->createBlock(
             'core/group',
             $this->styleResolver->presentationAttributes($element),
-            array( $this->blocks->createBlock('core/paragraph', array( 'content' => $content )) ),
+            array( $this->blocks->createBlock('core/paragraph', array(
+                'content' => $content,
+                'className' => SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS,
+            )) ),
             $element
         );
     }

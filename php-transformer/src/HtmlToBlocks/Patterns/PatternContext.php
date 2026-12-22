@@ -248,6 +248,12 @@ final class PatternContext
         return $this->styles?->typography()->authoredInheritedPropertyWinner($element, 'color') ?? '';
     }
 
+    /** An SVG paint or colour the source styles resolve to, inheritance included; empty when unset. */
+    public function svgPaint(DOMElement $element, string $property): string
+    {
+        return $this->styles?->resolvedInheritedSvgPaintValue($element, $property) ?? '';
+    }
+
     /** @return array<string, mixed> Materialized metadata for an asset URL (mime_type, path, glyph_color, ...). */
     public function assetMetadata(string $url): array
     {

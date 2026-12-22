@@ -1669,19 +1669,25 @@ final class NavigationToggleSuppressor
     }
 
     /**
-     * A nav in the page's main content is not the desktop half of a site-chrome
-     * drawer. It is content that shares destinations with that drawer, and it
-     * stays inline on phones.
+     * A nav in the page's main content or footer is not the desktop half of a
+     * drawer outside that landmark. It is a menu of its own that shares
+     * destinations with the drawer, and it stays inline on phones.
      */
     private function isContentNavigationBesideChromeVariant(DOMElement $navigation, DOMElement $mobileVariant): bool
     {
-        return $this->isInsideMainContent($navigation) && ! $this->isInsideMainContent($mobileVariant);
+        foreach ( array('main' => 'main', 'footer' => 'contentinfo') as $tag => $role ) {
+            if ( $this->isInsideLandmark($navigation, $tag, $role) && ! $this->isInsideLandmark($mobileVariant, $tag, $role) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    private function isInsideMainContent(DOMElement $element): bool
+    private function isInsideLandmark(DOMElement $element, string $tag, string $role): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( 'main' === strtolower($node->tagName) || 'main' === strtolower(SourceDom::attr($node, 'role')) ) {
+            if ( $tag === strtolower($node->tagName) || $role === SourceDom::role($node) ) {
                 return true;
             }
         }

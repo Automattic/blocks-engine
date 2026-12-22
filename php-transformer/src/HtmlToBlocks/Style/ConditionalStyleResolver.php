@@ -273,7 +273,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
             }
         }
-        foreach ($this->session->sourceStyleResolutionState()->functionalConditionalRules() as $rule) {
+        foreach ($this->functionalConditionalRuleCandidates($element) as $rule) {
             $selector = (string) ($rule['selector'] ?? '');
             // Matching candidates already use the shared equal-value decision.
             // Functional selectors may evade the candidate index. Keep their
@@ -295,6 +295,48 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         }
 
         return $conditionalFamilies;
+    }
+
+    /**
+     * The functional conditional rules, in source order, whose selectors can
+     * name the element's id or one of its classes. A rule naming neither
+     * fails conditionalFamiliesInPlay()'s
+     * `unsupportedSelectorReferencesElement` gate, so it is never weighed:
+     * each element reads its own few rules instead of every functional rule.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function functionalConditionalRuleCandidates(DOMElement $element): array
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        $rules = $state->functionalConditionalRules();
+        $runs = SelectorNameRuns::naming($element);
+        if (null === $runs) {
+            return $rules;
+        }
+        $index = $state->ruleCandidateIndexes['functional-conditional-names'] ??= self::selectorNameRunIndex($rules);
+        $keys = array();
+        foreach ($runs as $run) {
+            $keys += $index[$run] ?? array();
+        }
+
+        return array_intersect_key($rules, $keys);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $rules
+     * @return array<string, array<int, true>>
+     */
+    private static function selectorNameRunIndex(array $rules): array
+    {
+        $index = array();
+        foreach ($rules as $key => $rule) {
+            foreach (SelectorNameRuns::spelled((string) ($rule['selector'] ?? '')) as $run) {
+                $index[$run][$key] = true;
+            }
+        }
+
+        return $index;
     }
 
     /**
@@ -518,6 +560,28 @@ final class ConditionalStyleResolver implements ConditionalPresentation
     public function conditionalDisplayRules(DOMElement $element): array
     {
         return $this->declaredPresentation($element, 'display')->conditional();
+    }
+
+    /**
+     * Whether the element's own `display` draws a box at a viewport width.
+     */
+    public function displaysAtWidth(DOMElement $element, float $width): bool
+    {
+        $display = SourceDeclarations::inline($element)['display']
+            ?? $this->declaredPresentation($element, 'display')->resolvedValueWhere(fn (array $conditions): bool => $this->cascade->conditionsApplyAtViewport($conditions, $width));
+
+        return 'none' !== CssValueInspector::comparable($display);
+    }
+
+    /**
+     * The element's resolved author declarations (inline included) at a
+     * viewport width.
+     *
+     * @return array<string, string>
+     */
+    public function resolvedDeclarationsAtWidth(DOMElement $element, float $width): array
+    {
+        return SourceDeclarations::parse(($this->resolvedCascadeStyle)($element, 'static-conditional', $width));
     }
 
     /**

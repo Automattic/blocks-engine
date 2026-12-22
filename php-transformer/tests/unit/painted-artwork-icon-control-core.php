@@ -75,9 +75,10 @@ $assert($button instanceof DOMElement && 'button' === $button->tagName && 'butto
     && 'switch' === $button->getAttribute('role') && 'false' === $button->getAttribute('aria-checked')
     && 'Night mode' === $button->getAttribute('aria-label') && str_contains($button->getAttribute('class'), 'switch'), 'publishes as the native switch button', $published);
 
-// A lone inline icon has no painted composition: it keeps its existing
-// native authored path.
-$plain = (new HtmlTransformer())->transform('<main><button type="button" aria-label="Search" class="switch">' . $sun . '</button></main>')->toArray();
-$assert(str_contains((string) $plain['serialized_blocks'], '/authored-button'), 'a bare icon button is unchanged', (string) $plain['serialized_blocks']);
+// A merely wrapped icon has no painted composition: it keeps its existing
+// native authored path. A bare SVG icon is a core control box (see
+// bare-icon-only-button-core-control.php).
+$wrapped = (new HtmlTransformer())->transform('<main><button type="button" aria-label="Search" class="switch"><span>' . $sun . '</span></button></main>')->toArray();
+$assert(str_contains((string) $wrapped['serialized_blocks'], '/authored-button'), 'a merely wrapped icon button is unchanged', (string) $wrapped['serialized_blocks']);
 
 echo "Painted artwork icon control core: 10 assertions passed\n";

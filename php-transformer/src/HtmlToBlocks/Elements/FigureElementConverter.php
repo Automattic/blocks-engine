@@ -56,6 +56,12 @@ final class FigureElementConverter implements ElementConverter
             return ConversionOutcome::handled($codeWindow);
         }
 
+        // core/image and core/video keep one caption. Later captions are
+        // content a lone media block has nowhere to keep.
+        if ( 1 < count(array_keys(SourceDom::directChildTags($element), 'figcaption', true)) ) {
+            return ConversionOutcome::handled($this->context->convertGeneric($element, $fallbacks));
+        }
+
         $linkedMedia = $this->context->linkedMediaAnchor($element);
         if ( $linkedMedia instanceof DOMElement ) {
             $linkedPicture = SourceDom::firstChildElement($linkedMedia, 'picture');

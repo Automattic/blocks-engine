@@ -27,6 +27,6 @@ $pages = array_column($plan['pages'], null, 'source_path');
 $markup = $pages['recipes/index.html']['canonical_block_markup'];
 $assert(!in_array('wordpress_site_plan_listing_query_declined', array_column($plan['diagnostics'], 'code'), true), 'card template accepted');
 $assert(str_contains($markup, 'wp:query ') && 1 === substr_count($markup, 'wp:post-title'), 'listing loop with one card template');
-$assert(1 === substr_count($markup, 'aria-label="More actions"'), 'the control stays in the card template');
+$assert(1 === substr_count($markup, '"aria-label":"More actions"') && 1 === substr_count($markup, '"blocksEngineControlTagName":"button"'), 'the control stays in the card template');
 for ($n = 1; $n <= 3; ++$n) $assert(!str_contains($markup, $id($n)), 'the template keeps no card instance id');
 fwrite(STDOUT, "listing-card-instance-ids: passed\n");
