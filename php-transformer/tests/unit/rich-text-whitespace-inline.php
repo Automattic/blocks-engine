@@ -65,6 +65,37 @@ foreach (array(
         exit(1);
     }
 }
+// RichText also drops a space that meets another space across an element
+// boundary. When the cascade paints either one, both must survive; two
+// collapsible ones paint as one space and stay plain. The gap must end with a
+// plain space: a line that breaks there starts at the next word.
+foreach (array(
+    'two pre-wrap spans' => array('<span>Community</span><span class="gap"> </span><span class="gap"> </span><span>through aspens</span>', 2),
+    'three pre-wrap spans' => array('Community<span class="gap"> </span><span class="gap"> </span><span class="gap"> </span>through aspens', 3),
+    'painted after collapsible' => array('Community <span class="gap"> through aspens</span>', 2),
+    'collapsible after painted' => array('<span class="gap">Community </span><span> through aspens</span>', 2),
+    'collapsible run before painted' => array('Community<span> </span><span class="gap"> </span>through aspens', 2),
+    'collapsible pair' => array('<span>Community </span><span> through aspens</span>', 0),
+    'line break between' => array('<span class="gap">Community </span><br><span class="gap"> through aspens</span>', 0),
+) as $label => [$content, $painted]) {
+    $markup = (string) (new HtmlTransformer())->transform('<!doctype html><html><head><style>.gap{white-space:pre-wrap}</style></head><body><main><p>' . $content . '</p></main></body></html>')->toArray()['serialized_blocks'];
+    $paragraph = preg_match('#<p\b[^>]*>(.*?)</p>#s', $markup, $m) ? html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8') : '';
+    $kept = preg_match('/^Community([ \x{00A0}]+)through aspens$/u', $paragraph, $run) ? $run[1] : '';
+    $passes = 0 === $painted ? '' !== $kept && !str_contains($kept, "\u{00A0}") : $painted === mb_strlen($kept) && !str_contains($kept, '  ') && ('collapsible run before painted' === $label || str_ends_with($kept, ' '));
+    if (!$passes) {
+        fwrite(STDERR, "FAIL: {$label}: spaces that meet across elements must read the same in the editor, got " . json_encode($paragraph) . "\n{$markup}\n");
+        exit(1);
+    }
+}
+// Spaces that end a line hang unpainted. A no-break space there would shift a
+// centred line, so they stay plain.
+foreach (array('', '<br>next line') as $after) {
+    $markup = (string) (new HtmlTransformer())->transform('<!doctype html><html><head><style>.gap{white-space:pre-wrap}</style></head><body><main><p>Community<span class="gap"> </span><span class="gap"> </span>' . $after . '</p></main></body></html>')->toArray()['serialized_blocks'];
+    if (str_contains($markup, "\u{00A0}") || str_contains($markup, '&nbsp;')) {
+        fwrite(STDERR, "FAIL: spaces that end a line must not gain no-break spaces\n{$markup}\n");
+        exit(1);
+    }
+}
 $markup = (string) (new HtmlTransformer())->transform('<p>Two  spaces</p>')->toArray()['serialized_blocks'];
 if (str_contains($markup, "\u{00A0}") || str_contains($markup, '&nbsp;')) {
     fwrite(STDERR, "FAIL: a collapsible run must not gain no-break spaces\n{$markup}\n");
