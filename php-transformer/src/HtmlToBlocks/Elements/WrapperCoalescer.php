@@ -145,10 +145,14 @@ final class WrapperCoalescer
         $regionLeads = in_array($ancestorChain[0]['descriptor']['tagName'] ?? null, $semanticTags, true);
         $depthBudget = $hasSemanticRegion && ! $semanticRegion && ! $regionLeads ? 8 : self::MAX_NATIVE_WRAPPER_DEPTH;
         // A shell is only worth its non-core block when folding every chain
-        // below could bring this branch within the document budget.
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => ($wrapperHeight > $depthBudget
-                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)
-                && $depth - 1 + $compressedHeight <= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
+        // below could bring this branch within the budget it exceeds: the
+        // run's own, or the document's. A mixed run that stays over its own
+        // budget fully compressed keeps its Groups while the document allows.
+        $fewestLevels = $depth - 1 + $compressedHeight;
+        $foldMeets = static fn (int $budget): bool => $wrapperHeight > $budget && $fewestLevels <= $budget;
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $foldMeets($depthBudget)
+                || $foldMeets(self::MAX_NATIVE_WRAPPER_DEPTH)
+                || (count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH && $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
 
