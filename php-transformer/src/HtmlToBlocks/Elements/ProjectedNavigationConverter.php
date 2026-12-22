@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
@@ -84,6 +85,8 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $block = $block['innerBlocks'][0];
             }
             if ( null !== $block ) {
+                // The panel may sit elsewhere in the page; the overlay opens here.
+                OverlayContainingBlocks::release($this->session, $this->styleResolver, $element);
                 $nativeClassNames = 'blocks-engine-list-navigation blocks-engine-native-responsive-navigation';
                 if ( $this->navigationToggleSuppressor->isImplicitDialogNavigationControl($element) ) {
                     $nativeClassNames .= ' blocks-engine-projected-dialog-navigation';
@@ -169,6 +172,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( null === $block || 'core/navigation' !== ($block['blockName'] ?? '') ) {
                 return ConversionOutcome::unhandled();
             }
+            OverlayContainingBlocks::release($this->session, $this->styleResolver, $control);
             $block['attrs']['className'] = SourceDom::mergeClassNames(
                 'blocks-engine-list-navigation blocks-engine-native-responsive-navigation',
                 (string) ($block['attrs']['className'] ?? ''),

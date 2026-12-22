@@ -27,22 +27,23 @@ $link = static fn (string $label): string => '<div class="item"><a href="/' . st
 $links = $link('Home') . $link('About') . $link('Work') . $link('Shop');
 $icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="30" height="30"><path d="M6,6 L18,18 M6,18 L18,6" stroke="#fff"/></svg>';
 $close = '<div class="closer"><button type="button" class="icon" aria-label="Close menu">' . $icon . '</button></div>';
-$css = '<style>.bar{display:flex;align-items:center;position:relative;background:#111}.icon{background:0 0;border:none;display:flex}'
+$css = '<style>.push{margin-inline-end:auto}.bar{display:flex;align-items:center;position:relative;background:#111}.icon{background:0 0;border:none;display:flex}'
     . '.root{position:absolute;inset:0}.scrim{position:absolute;width:100%;height:100%}.sheet{background:#fff}'
     . '.body{position:relative;display:flex;flex-direction:column;padding:12px}.paint{position:absolute;inset:0;overflow:hidden}.size{width:100%;height:100%}.fill{position:absolute;inset:0}'
     . '.item{padding:12px 16px}.item a{text-decoration:none}</style>';
 
 $runtime = '<script data-blocks-engine-capture-disclosure-runtime="true">' . trim((string) file_get_contents(dirname(__DIR__) . '/fixtures/capture-disclosure-runtime.js')) . '</script>';
 
-$compile = static function (string $chrome, string $name = 'Navigation Menu', string $popup = 'menu', bool $reported = false) use ($css, $links, $runtime): string {
+$compiledCss = '';
+$compile = static function (string $chrome, string $name = 'Navigation Menu', string $popup = 'menu', bool $reported = false) use ($css, $links, $runtime, &$compiledCss): string {
     $panel = '<div class="root"><div role="none" class="scrim"></div><div class="track"><div data-focus-guard="true" tabindex="0"></div>'
         . '<div class="sheet"><div class="body"><div class="paint"><div class="size"><div class="fill" style="background: rgb(20, 20, 20);"></div></div></div>'
         . $chrome . $links . '</div></div><div data-focus-guard="true" tabindex="0"></div></div></div>';
-    $html = '<!doctype html><html><head>' . $css . $runtime . '</head><body><main><div class="bar">'
+    $html = '<!doctype html><html><head>' . $css . $runtime . '</head><body><main><div class="frame" style="transform: scale(1)"><div class="bar"><div class="push"></div>'
         . '<button type="button" class="icon" aria-label="' . $name . '" data-blocks-engine-capture-dialog-trigger="panel-1" aria-controls="panel-1" aria-expanded="false" aria-haspopup="' . $popup . '">'
         . '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="30" height="30"><path fill="#fff" d="M4 6h16v1H4zM4 12h16v1H4zM4 18h16v1H4z"/></svg></button>'
         . '<div class="data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown" role="dialog" hidden id="panel-1" data-blocks-engine-capture-dialog-panel="panel-1">' . $panel . '</div>'
-        . '</div><h1>Title</h1><p>Body text.</p></main></body></html>';
+        . '</div></div><h1>Title</h1><p>Body text.</p></main></body></html>';
     $result = (new ArtifactCompiler())->compile(array(
         'entrypoint' => 'website/index.html',
         'files' => array_merge(
@@ -55,6 +56,12 @@ $compile = static function (string $chrome, string $name = 'Navigation Menu', st
             )))) : array()
         ),
     ))->toArray();
+
+    $sheets = '';
+    array_walk_recursive($result, static function ($value) use (&$sheets): void {
+        $sheets .= is_string($value) && str_contains($value, '.is-menu-open') ? $value . "\n" : '';
+    });
+    $compiledCss = $sheets;
 
     return (string) ($result['serialized_blocks'] ?? '');
 };
@@ -74,9 +81,18 @@ foreach (array('wired panel' => false, 'adopted dialog' => true) as $form => $re
 
     // 3. The sheet's colour is the paint layer's, not the wrapper it covers.
     $assert('rgb(20, 20, 20)' === ($attrs['customOverlayBackgroundColor'] ?? null), $form . ': the overlay keeps the colour of the layer that paints the sheet', $navigation[1][0] ?? $blocks);
+
+    // 4. The overlay is fixed. A transformed ancestor of the toggle would hold
+    // it inside the header, so that ancestor gives the transform up while open.
+    $released = 1 === preg_match('/:root \.([\w-]+):has\(\.wp-block-navigation__responsive-container\.is-menu-open\)\{transform:none!important\}/', $compiledCss, $rule);
+    $assert($released && 1 === preg_match('/<div class="[^"]*\b' . preg_quote($rule[1] ?? 'none', '/') . '\b/', $blocks), $form . ': a transformed ancestor of the toggle releases the open overlay', $blocks);
+
+    // 5. An empty item with an auto margin is what holds the toggle at the far edge.
+    $push = strpos($blocks, 'wp-block-group push');
+    $assert(false !== $push && $push < strpos($blocks, '<!-- wp:navigation '), $form . ': the empty item that pushes the toggle across the row is kept before it', $blocks);
 }
 
-// 4. Anything that is not chrome is content the overlay does not replace.
+// 6. Anything that is not chrome is content the overlay does not replace.
 foreach (array(
     'a second action' => '<div class="tools"><button type="button" class="icon" aria-label="Search">' . $icon . '</button></div>',
     'text' => '<div class="note">Open every day</div>',
@@ -88,7 +104,7 @@ foreach (array(
     $assert(str_contains($kept, $marker) && ! str_contains($kept, 'wp:navigation') && str_contains($kept, 'data-blocks-engine-capture-dialog-panel="panel-1"') && str_contains($kept, 'Close menu'), 'a panel with ' . $name . ' stays a dialog with its own close button', $kept);
 }
 
-// 5. The same links behind a control that is not a menu toggle stay a panel.
+// 7. The same links behind a control that is not a menu toggle stay a panel.
 foreach (array(
     'a share dropdown' => array('Share', 'menu'),
     'an account dropdown' => array('Your account', 'menu'),
@@ -98,7 +114,7 @@ foreach (array(
     $assert(! str_contains($kept, 'wp:navigation') && str_contains($kept, '/shop/') && str_contains($kept, 'Close menu'), $name . ' does not become navigation', $kept);
 }
 
-// 6. The same links in the page, with no toggle or panel, stay content.
+// 8. The same links in the page, with no toggle or panel, stay content.
 $plain = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'website/index.html',
     'files' => array(array('path' => 'website/index.html', 'content' => '<!doctype html><html><head>' . $css . '</head><body><main><h1>Title</h1><div class="body"><div class="paint"></div>' . $links . '</div></main></body></html>')),
