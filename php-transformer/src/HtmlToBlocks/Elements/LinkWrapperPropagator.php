@@ -102,7 +102,13 @@ final class LinkWrapperPropagator
             $attributes[$property] = $this->wrappedTextOwnsInheritedProperty($anchor, $property) ? 'inherit' : '';
         }
 
-        return array_filter($attributes, static fn (string $value): bool => '' !== trim($value));
+        $attributes = array_filter($attributes, static fn (string $value): bool => '' !== trim($value));
+        // A bare `download` is meaningful, so its empty value is kept.
+        if ( $anchor->hasAttribute('download') ) {
+            $attributes['download'] = SourceDom::attr($anchor, 'download');
+        }
+
+        return $attributes;
     }
 
     /**
@@ -451,6 +457,9 @@ final class LinkWrapperPropagator
         }
         if ( '' !== trim((string) ($linkAttrs['rel'] ?? '')) ) {
             $attributes .= ' rel="' . htmlspecialchars($linkAttrs['rel'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+        }
+        if ( isset($linkAttrs['download']) ) {
+            $attributes .= '' === $linkAttrs['download'] ? ' download' : ' download="' . htmlspecialchars($linkAttrs['download'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
         }
 
         return '<a' . $attributes . '>' . $content . '</a>';
