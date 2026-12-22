@@ -145,4 +145,21 @@ $plainDownload = (new HtmlTransformer())->transform(
 )->toArray();
 if (!in_array('core/file', $blockNames($plainDownload['blocks'] ?? array()), true)) throw new RuntimeException('A plain document link must still lower to core/file.');
 
+// core/file stores its label as one RichText line. A card around flow content
+// lowers the same way whether its destination is a page or a document, so its
+// heading and paragraphs keep their own boxes and the link keeps its attributes.
+$card = static fn (string $href, string $attributes): array => (new HtmlTransformer())->transform(
+    '<main><article><a class="story" href="' . $href . '" ' . $attributes . '><img src="/cover.jpg" alt="Cover"><p class="kicker">Kicker</p><h3>Story title</h3><span class="cue">Read</span></a></article></main>',
+    array('static_css' => '.story{display:flex;flex-direction:column;align-items:center}.story .kicker{margin-bottom:8px}')
+)->toArray();
+foreach (array('target="_blank" rel="noopener"', 'download', 'download="story.pdf"') as $attributes) {
+    $fileCard = $card('/media/story.pdf', $attributes);
+    $names = $blockNames($fileCard['blocks'] ?? array());
+    $markup = (string) ($fileCard['serialized_blocks'] ?? '');
+    if (in_array('core/file', $names, true) || array('core/image', 'core/paragraph', 'core/heading', 'core/paragraph') !== array_values(array_filter($names, static fn (string $name): bool => str_starts_with($name, 'core/') && 'core/group' !== $name))) throw new RuntimeException('A card linking a document must keep its image, paragraph and heading as blocks: ' . $markup);
+    if ($names !== $blockNames($card('/story/', $attributes)['blocks'] ?? array())) throw new RuntimeException('A card must lower the same way for a document and a page destination.');
+    if (1 !== substr_count($markup, '<a ') || !str_contains($markup, '<a href="/media/story.pdf" ' . $attributes . '>Story title</a>')) throw new RuntimeException('The card link must keep its one destination and its link attributes: ' . $markup);
+    if ('pass' !== ((new BlockValidityValidator())->validateBlocks($fileCard['blocks'] ?? array())['status'] ?? '')) throw new RuntimeException('A card linking a document must stay editor-valid.');
+}
+
 fwrite(STDOUT, "link-bearing element lowering contract passed\n");

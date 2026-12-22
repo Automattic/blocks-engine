@@ -583,6 +583,7 @@ final class StyleResolver implements ElementPresentationResolver
         // and pre-line content must retain its meaningful line endings.
         $sources = array_merge(array($element), iterator_to_array($element->getElementsByTagName('*')));
         $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
+        $paintsSpaces = new \SplObjectStorage();
         foreach ($sources as $index => $source) {
             if ( $carrySemanticClasses && 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
                 // Copy identity only: materializing these descendants would drop
@@ -604,7 +605,10 @@ final class StyleResolver implements ElementPresentationResolver
                 if (!in_array($collapse, array('', 'inherit', 'unset'), true)) break;
             }
             if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
-                if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) self::keepPaintedSpaceRuns($targets[$index]);
+                if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) {
+                    self::keepPaintedSpaceRuns($targets[$index]);
+                    $paintsSpaces[$targets[$index]] = true;
+                }
                 continue;
             }
             $endsWithSpace = false;
@@ -619,7 +623,47 @@ final class StyleResolver implements ElementPresentationResolver
                 }
             }
         }
+        if ($paintsSpaces->count() > 0) self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
         return $clone;
+    }
+
+    /**
+     * RichText also drops a space that meets another space across an element
+     * boundary, even where the cascade paints both (two `pre-wrap` spans that
+     * hold one space each). Make the first a no-break space, so the editor
+     * keeps both. The second stays a space: a line that breaks in the gap must
+     * start at the next word, not with a painted no-break space. Two
+     * collapsible spaces stay as they are, since the front end paints one
+     * space for them, as RichText does. So does a gap that ends its line,
+     * whose spaces hang unpainted.
+     *
+     * @param \SplObjectStorage<DOMElement, mixed> $paintsSpaces Elements whose own text keeps its spaces.
+     */
+    private static function keepPaintedBoundarySpaces(DOMElement $root, \SplObjectStorage $paintsSpaces): void
+    {
+        $previous = null;
+        $meeting = array();
+        foreach ((new \DOMXPath($root->ownerDocument))->query('.//text()[. != ""] | .//*[not(node())]', $root) ?: array() as $node) {
+            if (!$node instanceof \DOMText) {
+                // A line break or an image: spaces on its two sides never meet.
+                $previous = null;
+                $meeting = array();
+                continue;
+            }
+            if ($previous instanceof \DOMText && str_ends_with($previous->data, ' ') && str_starts_with($node->data, ' ')) {
+                $previousPaints = $previous->parentNode instanceof DOMElement && isset($paintsSpaces[$previous->parentNode]);
+                if ($previousPaints || ($node->parentNode instanceof DOMElement && isset($paintsSpaces[$node->parentNode]))) {
+                    // A collapsible space with no word before it may itself be
+                    // unpainted (it can start the line); keep the painted one.
+                    $meeting[] = $previousPaints || '' !== rtrim($previous->data, ' ') ? array($previous, -1) : array($node, 0);
+                }
+            }
+            if ('' !== trim($node->data, ' ')) {
+                foreach ($meeting as [$text, $offset]) $text->data = substr_replace($text->data, "\u{00A0}", $offset, 1);
+                $meeting = array();
+            }
+            $previous = $node;
+        }
     }
 
     /**

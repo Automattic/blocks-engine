@@ -340,8 +340,8 @@ $panelCases = array(
         // The resting class sits only on the panel the dialog toggles: closed it is
         // `hidden lg:hidden`, open the dialog swaps it for the opened class.
         $assert(! str_contains(str_replace($match[0] ?? '', '', $markup), 'hidden lg:hidden'), 'the resting class appears on no element outside the dialog', $markup);
-        $assert(1 === preg_match('/^<!-- wp:group \{"anchor":"menuPanel","className":"hidden lg:hidden[^"]*"/', $match[3] ?? ''), 'the resting class is on the adopted panel block', $match[3] ?? $markup);
-        $assert(1 === count($panel['innerBlocks'] ?? array()) && ! isset($panel['attrs']['anchor']) && ! empty($panel['attrs']['metadata']['blocksEngineDialog']['adopt']), 'the dialog shell adopts the panel and renders no element of its own', $match[0] ?? $markup);
+        $assert(1 === preg_match('/^<!-- wp:group \{"anchor":"menuPanel","className":"hidden lg:hidden[^"]*"/', $match[0] ?? ''), 'the resting class is on the adopted panel block', $match[0] ?? $markup);
+        $assert(true === ($panel['attrs']['metadata']['blocksEngineDialog']['adopt'] ?? null) && true === ($panel['attrs']['metadata']['blocksEngineDialog']['self'] ?? null) && 1 === substr_count($markup, '"anchor":"menuPanel"'), 'the panel Group is itself the dialog, with no shell Group around it', $match[0] ?? $markup);
         $resting = is_array($attrs) ? ($attrs['restingState'] ?? null) : null;
         $assert('hidden lg:hidden' === ($resting['closed']['class'] ?? null) && 'lg:hidden' === ($resting['opened']['class'] ?? null) && 'authored' === ($attrs['resting'] ?? null), 'the dialog opens the panel by replacing its resting class', json_encode($attrs));
 

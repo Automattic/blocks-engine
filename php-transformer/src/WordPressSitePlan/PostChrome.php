@@ -590,6 +590,7 @@ final class PostChrome
                     $bySlug[$target]['reconciliation_identity'] = WordPressSitePlan::identity('template', 'wordpress-site-plan/' . $bySlug[$target]['target_path'], $bySlug[$target]['target_path']);
                 }
                 foreach ($parts as &$part) {
+                    $before = $part;
                     if (isset($bySlug[$fallback])) $part = TemplateSlugs::withDerivedTemplate($part, $hierarchy, $fallback);
                     foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
                         if (isset($part['placement'][$field])) $part['placement'][$field] = array_values(array_unique(array_map(static fn(string $value): string => $remap[$value] ?? $value, $part['placement'][$field])));
@@ -599,6 +600,9 @@ final class PostChrome
                         $other = 'template_slugs' === $field ? 'excluded_template_slugs' : 'template_slugs';
                         if (!in_array($hierarchy, $part['placement'][$field] ?? array(), true)) $part['placement'][$field][] = $hierarchy;
                         $part['placement'][$other] = array_values(array_diff($part['placement'][$other] ?? array(), array($hierarchy)));
+                        // Other overrides were cut from the generic template
+                        // before this design took its slot.
+                        $part = TemplateSlugs::withInheritedBindings($part, $before, array_values(array_diff(array_map(strval(...), array_keys($bySlug)), array($hierarchy, $fallback))));
                     }
                     $wrappers = $part['placement']['template_wrappers'] ?? array();
                     if ($wrappers) {

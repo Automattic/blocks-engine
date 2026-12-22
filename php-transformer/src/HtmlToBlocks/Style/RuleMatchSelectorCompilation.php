@@ -34,11 +34,13 @@ use DOMElement;
  * an element default (`h1`, `a`, `main`; see ELEMENT_DEFAULT_SELECTORS); it
  * has no `unmatched_reason`; every rule listing it
  * agrees on its matches; it matched at least one element and only uniquely
- * identified `<body>` descendants; no element it matched at one viewport is
- * observed unmatched at another; its matched selector depends on no class or
- * attribute the page's scripts or the capture's replay state write and on no
- * state beyond document structure; and no element the table cannot name
- * matches it.
+ * identified `<body>` descendants; it did not match every one of those
+ * descendants (a whole-body reset such as `.root *` must also reach the
+ * wrappers WordPress adds, which the capture never saw); no element it
+ * matched at one viewport is observed unmatched at another; its matched
+ * selector depends on no class or attribute the page's scripts or the
+ * capture's replay state write and on no state beyond document structure; and
+ * no element the table cannot name matches it.
  *
  * An element whose block carries its class on another box (images, buttons,
  * RichText format tags) never receives the class. A selector that also
@@ -84,7 +86,7 @@ final class RuleMatchSelectorCompilation
     /** @var array<string, array{matched: string, state: list<string>, pseudo: string|null, ids: array<string, true>, viewports: array<string, array<string, true>>, refused: bool}> */
     private array $index = array();
 
-    /** @var array<string, array{class: string, selector: string, authored: bool, class_only: bool}|null> Compiled selector per canonical source selector, or null to keep it. */
+    /** @var array<string, array{class: string, selector: string, authored: bool, class_only: bool, positional: bool}|null> Compiled selector per canonical source selector, or null to keep it. */
     private array $compiled = array();
 
     /** @var array<string, list<string>> */
@@ -311,11 +313,17 @@ final class RuleMatchSelectorCompilation
         // would repeat every guarded projection of the authored arm, so the
         // rule keeps its text alone. The class still lands on the elements,
         // so shared chrome carries the same classes on every route.
-        if ($compiled['class_only']) return trim($selector);
+        //
+        // The same holds for a selector whose subject tests position alone
+        // (`.stack > :not([hidden]) ~ :not([hidden])`): it matches whatever
+        // block stands in the element's place. Where a link lowers to a
+        // paragraph around its anchor, that is the paragraph, and the class
+        // on the anchor would state the same margin a second time.
+        if ($compiled['class_only'] || $compiled['positional']) return trim($selector);
         return trim($selector) . ',' . $compiled['selector'];
     }
 
-    /** @return array{class: string, selector: string, authored: bool, class_only: bool}|null */
+    /** @return array{class: string, selector: string, authored: bool, class_only: bool, positional: bool}|null */
     private function compile(string $key): ?array
     {
         $entry = $this->index[$key] ?? null;
@@ -323,6 +331,9 @@ final class RuleMatchSelectorCompilation
         $ids = array();
         foreach ($entry['viewports'] as $matched) $ids += $matched;
         if (array() === $ids) return null;
+        // A selector that matched the whole body is a rule about every
+        // element, including the wrappers WordPress adds around these.
+        if (array() === array_diff_key($this->bodyIds, $ids)) return null;
         $relocated = false;
         foreach ($ids as $id => $_) {
             if (! isset($this->bodyIds[$id])) return null;
@@ -355,7 +366,7 @@ final class RuleMatchSelectorCompilation
         foreach ($entry['state'] as $state) $selector .= ':' . $state;
         if (null !== $entry['pseudo']) $selector .= '::' . $entry['pseudo'];
         $this->index[$key]['ids'] = $ids;
-        return array('class' => $class, 'selector' => $selector, 'authored' => $relocated, 'class_only' => self::isClassOnlyCompound($parsed));
+        return array('class' => $class, 'selector' => $selector, 'authored' => $relocated, 'class_only' => self::isClassOnlyCompound($parsed), 'positional' => self::hasPositionalSubject($parsed));
     }
 
     /**
@@ -422,6 +433,26 @@ final class RuleMatchSelectorCompilation
         foreach ($compound as $key => $value) {
             if ('classes' === $key || 'zero_specificity' === $key) continue;
             if (null !== $value && false !== $value && array() !== $value && 0 !== $value) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether a parsed selector finds its subject only by where it stands: a
+     * combinator leads to a compound that names no type, class, id or
+     * attribute the element must have (`.a > *`, `.a > :not([hidden])`).
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private static function hasPositionalSubject(array $parsed): bool
+    {
+        $compounds = $parsed['compounds'] ?? array();
+        if (count($compounds) < 2) return false;
+        $subject = $compounds[count($compounds) - 1];
+        if (null !== ($subject['type'] ?? null)) return false;
+        // `any` holds `:is()` and `:where()` branches, which can name one.
+        foreach (array('classes', 'ids', 'attributes', 'any') as $key) {
+            if (array() !== ($subject[$key] ?? array())) return false;
         }
         return true;
     }

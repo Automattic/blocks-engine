@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use DOMElement;
 
@@ -49,6 +50,7 @@ final class RuntimeWrittenTokens
     private function readReplayState(DOMElement $element): void
     {
         foreach (preg_split('/\s+/', $element->getAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) $this->classes[$class] = true;
+        $this->readRouteState($element);
         if (! $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return;
         $state = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
         $attributes = is_array($state) && is_array($state['attributes'] ?? null) ? $state['attributes'] : null;
@@ -67,6 +69,31 @@ final class RuntimeWrittenTokens
             $before = self::classTokens(is_array($poses) ? $poses['before'] ?? null : null);
             $after = self::classTokens(is_array($poses) ? $poses['after'] ?? null : null);
             foreach (array_merge(array_diff($before, $after), array_diff($after, $before)) as $class) $this->classes[$class] = true;
+        }
+    }
+
+    /**
+     * A client router paints the served route's navigation item with class
+     * tokens and attributes (`text-primary font-semibold`, `aria-current`)
+     * the same item rests without on every other route. The captures prove
+     * them route state ({@see RouteStateProjector::RESTING_STATE_ATTRIBUTE}):
+     * the shared chrome rests the item and the served route's current item
+     * wears them again, so they change with the route, not the document.
+     */
+    private function readRouteState(DOMElement $element): void
+    {
+        if (! $element->hasAttribute(RouteStateProjector::RESTING_STATE_ATTRIBUTE)) return;
+        $state = json_decode($element->getAttribute(RouteStateProjector::RESTING_STATE_ATTRIBUTE), true);
+        foreach (array('rest', 'current') as $side) {
+            $values = is_array($state) && is_array($state[$side] ?? null) ? $state[$side] : array();
+            foreach ($values as $name => $value) {
+                $name = strtolower((string) $name);
+                if ('class' !== $name) {
+                    $this->attributes[$name] = true;
+                    continue;
+                }
+                foreach ((array) $value as $class) if (is_string($class) && '' !== $class) $this->classes[$class] = true;
+            }
         }
     }
 

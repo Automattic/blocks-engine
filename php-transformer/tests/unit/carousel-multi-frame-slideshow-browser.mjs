@@ -11,6 +11,12 @@ const php = 'require $argv[1]."/vendor/autoload.php"; $files = require $argv[1].
     + ' echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform($projection["files"][0]["content"])->toArray());';
 const result = JSON.parse(execFileSync('php', ['-r', php, root], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
 assert.match(result.serialized_blocks, /"capturedViews":\[\{"width":1440,"framesPerView":3\}\]/);
+// Lazy avatars the capture recorded no media for still resolve by their own
+// data-src, so every card keeps its portable avatar and none is dropped.
+for (const name of ['ada', 'ben', 'cleo', 'dirk', 'eva', 'finn']) {
+    assert.match(result.serialized_blocks, new RegExp(`src="(?:\\.\\./)*website/assets/avatar-${name}\\.png"`), `${name}'s card keeps its portable avatar`);
+}
+assert.doesNotMatch(result.serialized_blocks, /example\.org|data:image\/svg/, 'no source or placeholder avatar URL survives');
 const carousel = result.source_reports.generated_blocks.find(block => /authored-carousel$/.test(block.block_json?.name ?? ''));
 assert.ok(carousel, 'the slider compiles to an authored carousel');
 const css = [...result.assets.filter(asset => asset.kind === 'css').map(asset => asset.content),

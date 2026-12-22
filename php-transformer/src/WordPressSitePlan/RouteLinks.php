@@ -25,6 +25,8 @@ final class RouteLinks
     private int $omittedUnresolvedNavigationDiagnostics = 0;
     /** @var array<string,array<string,true>> */
     private array $routeLinkedFragments = array();
+    /** @var array<string,string> lowercase captured source path => WordPress route */
+    private array $routesByFoldedSource = array();
 
     /**
      * @param array<string,string> $routeSources captured source path => WordPress route
@@ -41,6 +43,7 @@ final class RouteLinks
         array $documents,
         private readonly array $routes,
     ) {
+        foreach ($routeSources as $source => $route) $this->routesByFoldedSource[strtolower((string) $source)] = $route;
         $this->routeLinkedFragments = $this->linkedFragments($documents);
     }
 
@@ -411,9 +414,18 @@ final class RouteLinks
 
     private function sourceDocument(string $path): ?string
     {
-        if (isset($this->routeSources[$path])) return $this->routeSources[$path];
         // A directory reference (interactive/, ../) names its index document.
-        foreach (array('index.html', 'index.htm') as $index) { $indexPath = ('' === $path ? '' : rtrim($path, '/') . '/') . $index; if (isset($this->routeSources[$indexPath])) return $this->routeSources[$indexPath]; }
+        $directory = '' === $path ? '' : rtrim($path, '/') . '/';
+        $candidates = array($path, $directory . 'index.html', $directory . 'index.htm');
+        foreach ($candidates as $candidate) if (isset($this->routeSources[$candidate])) return $this->routeSources[$candidate];
+        // A link and its document can differ only by letter case: the source
+        // served both spellings, or a case-insensitive filesystem merged their
+        // directories. The plan rejects two documents whose paths differ only by
+        // case, so the folded path names at most one.
+        foreach ($candidates as $candidate) {
+            $route = $this->routesByFoldedSource[strtolower($candidate)] ?? null;
+            if (null !== $route) return $route;
+        }
         return null;
     }
 
