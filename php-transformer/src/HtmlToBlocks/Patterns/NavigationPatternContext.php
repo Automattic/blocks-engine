@@ -54,8 +54,8 @@ final class NavigationPatternContext
     }
 
     /**
-     * Core adds a list item around a direct link. Move the captured padding
-     * to the link, but keep any class that also lays out the item on the li.
+     * Keep competing captured rules on the same box. If any class controls
+     * item layout, leave the entire set on the list item Core adds.
      *
      * @param list<string> $classes
      * @return list<string>
@@ -65,23 +65,25 @@ final class NavigationPatternContext
         $matches = array_filter($classes, static fn(string $class): bool => str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX));
         if (array() === $matches) return array();
 
-        $padding = $layout = array();
+        $hasPadding = false;
+        $seen = array();
         foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($anchor) as $rule) {
             foreach ($rule['selectors'] as $record) {
                 $class = RuleMatchSelectorCompilation::compiledClassName($record['selector']);
                 if (null === $class || !in_array($class, $matches, true)) continue;
+                $seen[$class] = true;
                 foreach ($rule['declarations'] as $property => $value) {
                     if ('padding' === $property || str_starts_with($property, 'padding-')) {
-                        $padding[$class] = true;
+                        $hasPadding = true;
                         continue;
                     }
                     if ('display' === $property && in_array(CssValueInspector::comparable($value), array('flex', 'inline-flex', 'block', 'inline-block'), true)) continue;
                     if (1 === preg_match('/^(?:border|background|box-shadow|font|color|white-space|text-decoration|transition|min-height|align-items)(?:-|$)/', $property)) continue;
-                    $layout[$class] = true;
+                    return array();
                 }
             }
         }
-        return array_keys(array_diff_key($padding, $layout));
+        return $hasPadding && count($seen) === count($matches) ? array_values($matches) : array();
     }
 
     public function isHiddenPresentationScaffolding(DOMElement $element): bool
