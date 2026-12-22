@@ -10,13 +10,15 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 // An image with `width:100%` inside a shrink-to-fit frame shows at its natural
 // width, limited to the column. core/image keeps no frame, so the percentage
 // must not stretch the image across the figure. A block frame still fills.
+// An inline frame also stood on the figure's line, so `text-align` still
+// places the image, and the line keeps its height.
 $source = (string) file_get_contents(dirname(__DIR__) . '/fixtures/figure-shrink-to-fit-frame.html');
 $result = (new HtmlTransformer())->transform($source)->toArray();
 $markup = (string) $result['serialized_blocks'];
 $css = implode("\n", array_column(array_filter($result['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? null) && 'editor' !== ($asset['stylesheet_target'] ?? null)), 'content'));
 
 $failures = array();
-foreach ( array( 'Narrow' => 'auto', 'Wide' => 'auto', 'Filled' => '100%' ) as $alt => $width ) {
+foreach ( array( 'Narrow' => 'auto', 'Wide' => 'auto', 'Filled' => '100%', 'End' => 'auto', 'Block' => 'auto', 'Top' => 'auto' ) as $alt => $width ) {
     if ( 1 !== preg_match('/<img [^>]*alt="' . $alt . '" style="width:' . $width . '[;"]/', $markup) ) {
         $failures[] = $alt . ' image must be saved with width:' . $width . ': ' . $markup;
     }
@@ -32,11 +34,11 @@ if ( '' !== $chrome ) {
     try {
         file_put_contents($dir . '/source.html', $source);
         file_put_contents($dir . '/compiled.html', '<!doctype html><style>' . $core . "\n" . $css . '</style>' . $markup);
-        file_put_contents($dir . '/measure.html', '<!doctype html><iframe src="source.html" width="1000" height="600"></iframe><iframe src="compiled.html" width="1000" height="600"></iframe><script>
+        file_put_contents($dir . '/measure.html', '<!doctype html>' . implode('', array_map(static fn (int $width): string => '<iframe src="source.html" width="' . $width . '" height="600"></iframe><iframe src="compiled.html" width="' . $width . '" height="600"></iframe>', array( 1000, 400 ))) . '<script>
 window.onload = () => {
     const boxes = [...document.querySelectorAll("iframe")].map(frame => [...frame.contentDocument.images].map(image => {
         const box = image.getBoundingClientRect();
-        return [box.left, box.width, box.height].map(Math.round).join(" ");
+        return [box.left, box.top, box.width, box.height].map(Math.round).join(" ");
     }));
     const report = document.createElement("pre");
     report.id = "boxes";
@@ -48,9 +50,10 @@ window.onload = () => {
         if ( ! preg_match('/<pre id="boxes">(.*?)<\/pre>/', $output, $measurement) ) {
             $failures[] = 'Missing browser measurements.';
         } else {
-            [$sourceBoxes, $compiledBoxes] = json_decode($measurement[1], true, 512, JSON_THROW_ON_ERROR);
-            if ( $sourceBoxes !== $compiledBoxes ) {
-                $failures[] = 'Image boxes (left width height) are ' . json_encode($compiledBoxes) . ', source ' . json_encode($sourceBoxes) . '.';
+            foreach ( array_chunk(json_decode($measurement[1], true, 512, JSON_THROW_ON_ERROR), 2) as [$sourceBoxes, $compiledBoxes] ) {
+                if ( $sourceBoxes !== $compiledBoxes ) {
+                    $failures[] = 'Image boxes (left top width height) are ' . json_encode($compiledBoxes) . ', source ' . json_encode($sourceBoxes) . '.';
+                }
             }
         }
     } finally {
