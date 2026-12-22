@@ -181,7 +181,11 @@ final class EngineSupportCss
             // zero-width item, and the element starts at its edge (a centred
             // 20px icon 10px too far along). Boxless, the element is the
             // container's own child again, in or out of flow.
-            $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}';
+            $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}'
+                // In the editor canvas the carrier is the RichText root, which
+                // needs a box to take focus. That box repeats the container's
+                // layout and alignment, so the element keeps its position.
+                . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . ')[contenteditable="true"]{display:inherit;flex-direction:inherit;justify-content:inherit;justify-items:inherit;align-content:inherit;align-items:inherit}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so
