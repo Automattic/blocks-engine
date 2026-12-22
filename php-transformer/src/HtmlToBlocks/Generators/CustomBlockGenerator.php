@@ -127,9 +127,8 @@ final class CustomBlockGenerator implements ElementConverter
     }
 
     /**
-     * Custom elements and static legacy content containers are presentation-only
-     * only when their host exposes no component API and every child can stand on
-     * its own as a native block.
+     * Custom elements are presentation-only only when their host exposes no
+     * component API and every child can stand on its own as a native block.
      * Explicit ARIA list topology is retained with semantic Group wrappers.
      *
      * @param array<int, array<string, mixed>> $fallbacks
@@ -156,8 +155,7 @@ final class CustomBlockGenerator implements ElementConverter
         $layoutShellBlockForElements = $this->layoutShellBlockForElements ?? throw new LogicException('CustomBlockGenerator was not wired for conversion.');
 
         $tagName = strtolower($element->tagName);
-        $isStaticContentContainer = 'content' === $tagName && ! $element->hasAttribute('select');
-        if ( (! str_contains($tagName, '-') && ! $isStaticContentContainer) || ! $isSafeTransparentCustomElement($element) ) {
+        if ( ! str_contains($tagName, '-') || ! $isSafeTransparentCustomElement($element) ) {
             return null;
         }
 

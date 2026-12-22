@@ -1632,7 +1632,6 @@ final class WrapperDecision
     {
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'not_unknown_or_custom_element', fn (): bool => ! RichTextInlineTags::isUnknownHtmlElement($element) && ! str_contains(strtolower($element->tagName), '-')),
-            array(self::STAGE_IDENTITY, 'shadow_insertion_point', fn (): bool => in_array(strtolower($element->tagName), array( 'content', 'shadow' ), true)),
             // Motion topology names alone do not make static content runtime-owned.
             array(self::STAGE_IDENTITY, 'runtime_media_surface', fn (): bool => $signals->isRuntimeMediaSurfaceElement($element)),
             array(self::STAGE_IDENTITY, 'unsafe_transparent_custom_element', fn (): bool => ! $signals->isSafeTransparentCustomElement($element)),
@@ -1993,7 +1992,6 @@ final class WrapperDecision
             ),
             'transparent_unknown_element' => array(
                 'not_unknown_or_custom_element' => self::STAGE_IDENTITY,
-                'shadow_insertion_point' => self::STAGE_IDENTITY,
                 'runtime_media_surface' => self::STAGE_IDENTITY,
                 'unsafe_transparent_custom_element' => self::STAGE_IDENTITY,
                 'widget_role_or_accessible_name' => self::STAGE_IDENTITY,
