@@ -42,6 +42,9 @@ $assert('44px' === ($styles[0]['control']['min_height'] ?? null), 'the input kee
 $styles = $controls('.row{display:flex}', $label . $row);
 $assert('8px' === ($styles[0]['label']['margin_block_end'] ?? null) && 'end' === ($styles[1]['control']['align_self'] ?? null), 'a flex row behaves the same', $styles);
 
+$styles = $controls('.label{line-height:calc(1.25 / .875)}', $label . $row);
+$assert('2px' === ($styles[0]['label']['padding_top'] ?? null), 'a unitless calc() ratio resolves as a line height', $styles);
+
 $styles = $controls('.go{height:auto}', $label . $row);
 $assert('8px' === ($styles[0]['label']['margin_block_end'] ?? null) && ! isset($styles[1]['control']['align_self']), 'an unsized sibling keeps stretching', $styles);
 

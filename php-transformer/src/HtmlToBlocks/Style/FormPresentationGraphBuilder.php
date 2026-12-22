@@ -2553,6 +2553,9 @@ final class FormPresentationGraphBuilder
             $source = $facts['line-height'];
             if ( 1 === preg_match('/^(?:\d+\.?\d*|\.\d+)$/D', $line) ) {
                 [$factor, $px] = array( (float) $line, null );
+            } elseif ( 1 === preg_match('/^calc\(\s*(\d+\.?\d*|\.\d+)\s*\/\s*(\d+\.?\d*|\.\d+)\s*\)$/D', $line, $ratio) && (float) $ratio[2] > 0 ) {
+                // Tailwind v4 states a type step's line height as this ratio.
+                [$factor, $px] = array( (float) $ratio[1] / (float) $ratio[2], null );
             } elseif ( 1 === preg_match('/^(\d+\.?\d*|\.\d+)%$/D', $line, $percent) ) {
                 [$factor, $px] = array( null, $font * (float) $percent[1] / 100 );
             } elseif ( null !== ($length = CssLength::toPx($line, $root, $font)) ) {
