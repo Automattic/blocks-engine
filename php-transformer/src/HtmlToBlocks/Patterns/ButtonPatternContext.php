@@ -312,8 +312,13 @@ final class ButtonPatternContext
             return false;
         }
 
-        // The responsive link rules already stretch the grid item and size
-        // the flex item. A fixed preset would override both at every width.
+        // The responsive stretch rules only apply to controls without an
+        // authored width, even when the width appears in a media query.
+        if ( isset(SourceDeclarations::inline($element)['width'])
+            || array() !== $this->styleResolver?->authorDeclaredPropertyValues($element, array( 'width' )) ) {
+            return true;
+        }
+
         foreach ( $this->styleResolver?->conditionalStyle()->conditionalDisplayRules($parent) ?? array() as $display ) {
             if ( in_array(CssValueInspector::comparable($display), array( 'flex', 'inline-flex' ), true) ) {
                 return false;
