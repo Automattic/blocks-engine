@@ -576,6 +576,7 @@ final class RestatedWrapperFold
         foreach ($childRules as $key => $entry) {
             if (isset($wrapperRules[$key]) || isset($sharedRules[$key]) || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
             foreach ($entry['declarations'] as $property => $value) {
+                if (CssPropertyName::isIgnoredHack((string) $property)) continue;
                 $competitors[] = array('property' => (string) $property, 'value' => (string) $value, 'precedence' => self::precedence($entry), 'inline' => false);
             }
         }
@@ -630,6 +631,7 @@ final class RestatedWrapperFold
             $precedence = self::precedence($entry);
             foreach ($entry['declarations'] as $property => $value) {
                 $property = strtolower((string) $property);
+                if (CssPropertyName::isIgnoredHack($property)) continue;
                 $value = (string) $value;
                 $overlapping = array_values(array_filter($competitors, static fn (array $other): bool => self::covers($other['property'], $property) || self::covers($property, $other['property'])));
                 if ($this->isInherited($property)) {
@@ -886,6 +888,12 @@ final class RestatedWrapperFold
         if ('transform-origin' === CssPropertyName::unprefixed($property)) {
             return self::observedEverywhere($evidence, $child, 'transform', array('none')) && self::observedEverywhere($evidence, $child, 'animation-name', array('none'))
                 && array() === preg_grep('/^(?:-[a-z]+-)?(?:all|transform|rotate|scale|translate|offset|animation|transition)(?:-|$)/i', array_column($competitors, 'property'));
+        }
+        // Where a background image would sit, on a child that paints none and
+        // that no rule of its own, in any state, gives one.
+        if (1 === preg_match('/^background-(?:position(?:-[xy])?|repeat(?:-[xy])?|size|attachment|origin)$/', $property)) {
+            return self::observedEverywhere($evidence, $child, 'background-image', array('none'))
+                && array() === preg_grep('/^(?:-[a-z]+-)?background(?:-image)?$/i', array_column($competitors, 'property'));
         }
         if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');
         if ('opacity' === $property) return self::observedEverywhere($evidence, $child, 'opacity', array('1', '1.0'));
