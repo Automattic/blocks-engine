@@ -155,8 +155,10 @@ final class StaticStyleParityRunner
                 // An adopted panel's shell renders no element; its bindings
                 // join the panel's own opening tag (resolved below).
                 if (is_array($shell) && !empty($shell['adopt'])) {
-                    $groupTags[] = '';
-                    return '<!--blocks-engine-adopt:' . base64_encode((string) json_encode($shell['attributes'] ?? array())) . '-->';
+                    // The Group that is itself the panel keeps its element.
+                    $self = true === ($shell['self'] ?? null);
+                    $groupTags[] = $self ? null : '';
+                    return '<!--blocks-engine-adopt:' . base64_encode((string) json_encode($shell['attributes'] ?? array())) . '-->' . ($self ? $match[0] : '');
                 }
                 $tag = is_array($shell) ? ($shell['tagName'] ?? null) : null;
                 $groupTags[] = $tag;

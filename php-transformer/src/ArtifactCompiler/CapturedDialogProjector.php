@@ -24,6 +24,13 @@ final class CapturedDialogProjector
 {
     use \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDocumentScopes;
 
+    /**
+     * Evidence one snapshot of a panel can hold without the other, and that
+     * says nothing about how the panel looks: a node's number, a control's
+     * recorded value, and the binding of a control that closes the dialog.
+     */
+    private const ONE_COPY_EVIDENCE = array('data-blocks-engine-node-id', CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
+
     private const MAX_STATES_PER_PAGE = 8;
     // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
     private const MAX_DIALOG_STATES_PER_PAGE = 16;
@@ -836,7 +843,7 @@ final class CapturedDialogProjector
      * @param array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool} $fragment
      * @param array<int, DOMElement> $triggers
      * @param array<int, string> $triggerIds
-     * @param array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, hidden?:bool} $resting
+     * @param array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true, hidden?:bool} $resting
      */
     private function appendProjectedDialog(DOMDocument $document, array $fragment, array $triggers, array $triggerIds, string $identity, bool $dropdown, ?DOMElement $sourcePlace = null, bool $scopedPanel = false, array $resting = array()): DOMElement
     {
@@ -859,7 +866,7 @@ final class CapturedDialogProjector
             $dialogElement->setAttribute('data-blocks-engine-presentation', 'dropdown');
             $dialogElement->setAttribute('data-blocks-engine-placement', 'in-place');
             $dialogElement->setAttribute('data-blocks-engine-resting', ! empty($resting['hidden']) ? 'hidden' : 'authored');
-            $dialogElement->setAttribute('data-blocks-engine-resting-state', json_encode(array('closed' => $resting['closed'] ?? null, 'opened' => $resting['opened'] ?? null), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            $dialogElement->setAttribute('data-blocks-engine-resting-state', json_encode(array_diff_key($resting, array('hidden' => true)), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $ancestorState = $this->triggerAncestorState($triggers);
             if (array() !== $ancestorState) $dialogElement->setAttribute('data-blocks-engine-ancestor-state', json_encode($ancestorState, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $sourcePlace->parentNode?->replaceChild($dialogElement, $sourcePlace);
@@ -1179,7 +1186,7 @@ final class CapturedDialogProjector
      * opens; the snapshot only decides how it presents while closed. Without
      * an opened snapshot, the exported panel (captured open) stands for it.
      *
-     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, hidden?:bool}
+     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true, hidden?:bool}
      */
     private function restingPresentation(DOMElement $panel): array
     {
@@ -1191,10 +1198,11 @@ final class CapturedDialogProjector
         // opened by the capture runtime as a viewport overlay. Its content
         // (a fixed drawer without insets, say) is laid out against that
         // overlay, so the adopted panel opens with the same geometry.
-        if ('true' === strtolower(trim($panel->getAttribute('aria-modal'))) && ! SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) && ! $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) && is_array($opened)) {
+        $modal = 'true' === strtolower(trim($panel->getAttribute('aria-modal'))) && ! SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) && ! $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT);
+        if ($modal) {
             $opened['style'] = trim(rtrim(trim((string) ($opened['style'] ?? '')), ';') . ';' . self::MODAL_OVERLAY_STYLE, ';');
         }
-        $state = CapturedDialogBlockGenerator::restingState(array('closed' => $resting, 'opened' => $opened));
+        $state = CapturedDialogBlockGenerator::restingState(array('closed' => $resting, 'opened' => $opened, 'modal' => $modal));
         if (array() === $state) return array();
         $state['hidden'] = true === ($resting['hidden'] ?? null);
 
@@ -1241,12 +1249,59 @@ final class CapturedDialogProjector
                 }
             }
             $this->carryNativeControlState($closedContent, $openedContent);
-            $copy->appendChild($closedContent);
-            $copy->appendChild($openedContent);
+            if ($this->mergeCaptureEvidence($closedContent, $openedContent, false)) {
+                // Opening changed nothing the page shows:
+                // one copy is both states, and needs no state wrapper.
+                $this->mergeCaptureEvidence($closedContent, $openedContent, true);
+                while ($closedContent->firstChild) $copy->appendChild($closedContent->firstChild);
+            } else {
+                $copy->appendChild($closedContent);
+                $copy->appendChild($openedContent);
+            }
         }
         foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $copy->removeAttribute($attribute);
 
         return (string) $document->saveHTML($copy);
+    }
+
+    /**
+     * Whether two copies of one panel's content are the same source markup:
+     * equal elements, text and attributes. Evidence that shows no visible
+     * difference (ONE_COPY_EVIDENCE) may be on one copy only, but where both
+     * record it, it must agree. With `$apply`, the resting copy also takes
+     * the evidence only the opened copy has.
+     */
+    private function mergeCaptureEvidence(DOMElement $resting, DOMElement $opened, bool $apply): bool
+    {
+        $restingChildren = $this->contentNodes($resting);
+        $openedChildren = $this->contentNodes($opened);
+        if (count($restingChildren) !== count($openedChildren)) return false;
+        foreach ($restingChildren as $index => $child) {
+            $other = $openedChildren[$index];
+            if (! $child instanceof DOMElement || ! $other instanceof DOMElement) {
+                if ($child->nodeType !== $other->nodeType || $child->textContent !== $other->textContent) return false;
+                continue;
+            }
+            if ($child->tagName !== $other->tagName) return false;
+            foreach (array(array($child, $other), array($other, $child)) as [$from, $to]) {
+                foreach ($from->attributes as $attribute) {
+                    if (in_array($attribute->name, self::ONE_COPY_EVIDENCE, true) && ! $to->hasAttribute($attribute->name)) continue;
+                    if (! $to->hasAttribute($attribute->name) || $to->getAttribute($attribute->name) !== $attribute->value) return false;
+                }
+            }
+            if ($apply) {
+                foreach ($other->attributes as $attribute) $child->setAttribute($attribute->name, $attribute->value);
+            }
+            if (! $this->mergeCaptureEvidence($child, $other, $apply)) return false;
+        }
+
+        return true;
+    }
+
+    /** @return list<DOMNode> */
+    private function contentNodes(DOMElement $element): array
+    {
+        return array_values(array_filter(iterator_to_array($element->childNodes), static fn (DOMNode $node): bool => XML_COMMENT_NODE !== $node->nodeType));
     }
 
     /**

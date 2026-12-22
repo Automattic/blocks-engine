@@ -59,10 +59,11 @@ class CapturedDialogBlockContract
      * The closed/opened presentation of a dropdown adopted in place from an
      * existing source panel: the `class` and `style` the panel rests with
      * (authored CSS decides whether it shows while closed) and the ones the
-     * source gave it open. Capture-only class tokens are dropped. A malformed
-     * state yields no rows.
+     * source gave it open. Capture-only class tokens are dropped. `modal` is
+     * kept when the capture observed a modal rather than a dropdown. A
+     * malformed state yields no rows.
      *
-     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}}
+     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true}
      */
     public static function restingState(mixed $state): array
     {
@@ -80,6 +81,7 @@ class CapturedDialogBlockContract
                 $out[$side][$name] = '' === $value ? null : $value;
             }
         }
+        if (true === ($state['modal'] ?? null)) $out['modal'] = true;
         return $out;
     }
 
@@ -269,6 +271,21 @@ class CapturedDialogBlockContract
         var text = ( control.textContent || '' ).trim().toLowerCase();
         return label.indexOf( 'close' ) > -1 || [ 'close', 'x', '\u00d7' ].indexOf( text ) > -1 ? control : null;
     }
+    // A plain activation of a link to a place in this page, outside the panel.
+    // The panel would cover that place, so following the link dismisses it, as
+    // core/navigation's overlay does. An empty or unmatched fragment is often a
+    // script's control, and a link within the panel leaves the visitor in it.
+    function leavesPanel( event, dialog ) {
+        if ( event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ) return false;
+        var link = event.target.closest && event.target.closest( 'a[href]' );
+        if ( ! link || ! link.hash || link.hasAttribute( 'download' ) || ( link.target && '_self' !== link.target ) ) return false;
+        if ( link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search ) return false;
+        var fragment;
+        try { fragment = decodeURIComponent( link.hash.slice( 1 ) ); } catch ( error ) { return false; }
+        var name = CSS.escape( fragment );
+        var places = Array.from( document.querySelectorAll( '[id="' + name + '"],a[name="' + name + '"],[__RESPONSIVE_FRAGMENT__="' + name + '"]' ) );
+        return places.length ? ! places.some( function( place ) { return dialog.contains( place ); } ) : 'top' === fragment.toLowerCase();
+    }
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
         var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
@@ -287,7 +304,8 @@ class CapturedDialogBlockContract
         // the source gave it open, as the capture runtime did.
         var resting = JSON.parse( dialog.getAttribute( 'data-blocks-engine-resting-state' ) || 'null' );
         var panel = resting && resting.closed && resting.opened ? dialog : null;
-        function isOverflowTrigger( trigger ) { return panel && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
+        // A captured modal opens by click only, even from a navigation item.
+        function isOverflowTrigger( trigger ) { return panel && true !== resting.modal && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
         // Core navigation repeats the source wrapper classes and anchor on its
         // inner list. Each copy is subject to the same authored closed rule.
         var panels = panel ? [ panel ] : [];
@@ -353,7 +371,7 @@ class CapturedDialogBlockContract
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
             expanded( true );
         }
-        // A resting dropdown bound to a list item is an overflow menu. Keep
+        // A resting non-modal panel bound to a list item is an overflow menu. Keep
         // it open while the pointer or keyboard focus is in either surface.
         if ( dropdown && panel ) triggers.forEach( function( trigger ) {
             if ( ! isOverflowTrigger( trigger ) ) return;
@@ -397,6 +415,9 @@ class CapturedDialogBlockContract
         // A source close control inside the panel still closes it. Outside
         // clicks are not given a meaning the capture did not observe.
         dialog.addEventListener( 'click', function( event ) { if ( ( ! dropdown && event.target === dialog ) || closeControl( event.target, dialog ) ) close(); } );
+        // Closing before the link's default action lets the browser scroll and
+        // move focus against the closed layout.
+        dialog.addEventListener( 'click', function( event ) { if ( dialog.hasAttribute( 'open' ) && leavesPanel( event, dialog ) ) close(); } );
     }
     function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount ); }
     if ( 'loading' === document.readyState ) document.addEventListener( 'DOMContentLoaded', mountAll ); else mountAll();
@@ -452,7 +473,7 @@ JS;
                     '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
                 )),
             ),
-            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE), $view),
+            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),
         );
     }

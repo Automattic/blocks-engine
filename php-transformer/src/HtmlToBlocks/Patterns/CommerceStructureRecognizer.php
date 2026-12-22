@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SchemaProductEvidence;
@@ -37,6 +38,7 @@ final class CommerceStructureRecognizer
         'checkout' => array( 'checkout' ),
         'order' => array( 'order' ),
         'compact' => array( 'addtocart', 'add-to-cart' ),
+        'empty' => array( 'empty', 'vacío', 'vacio', 'vacía', 'vacia', 'vazio', 'vazia', 'vide', 'leer', 'vuoto', 'leeg' ),
         'close' => MenuVocabulary::CLOSE_WORDS,
     );
 
@@ -868,7 +870,9 @@ final class CommerceStructureRecognizer
      * ("/products/blue-shirt.html" → "blue-shirt"), and a bare directory names
      * itself ("/products/blue-shirt/" → "blue-shirt"). A path that reduces to
      * nothing ("/index.html" at the root) is skipped like an empty path so the
-     * next candidate link can still supply the slug.
+     * next candidate link can still supply the slug. A name's own slash can split
+     * its URL ("Ribbon 5000/Roll" at "/ribbon-5000/roll"); then both segments
+     * are the slug, because "roll" alone names no product.
      */
     private function productLinkSlug(DOMElement $card, string $name): ?string
     {
@@ -876,7 +880,8 @@ final class CommerceStructureRecognizer
         if (null === $url) return null;
         $path = parse_url($url, PHP_URL_PATH);
         $directory = rtrim((string) preg_replace('/(?:^|\/)index\.(?:html?|php)$/i', '', rtrim((string) $path, '/')), '/');
-        return rawurldecode((string) preg_replace('/\.(?:html?|php)$/i', '', basename($directory)));
+        $directory = (string) preg_replace('/\.(?:html?|php)$/i', '', $directory);
+        return RouteSlug::slashedName(explode('/', trim($directory, '/')), $name) ?? rawurldecode(basename($directory));
     }
 
     private function productLinkUrl(DOMElement $card, string $name): ?string
@@ -943,7 +948,7 @@ final class CommerceStructureRecognizer
             // Candidate order is preorder; any descendant candidate must
             // immediately follow this candidate or be preceded by one that does.
             if (isset($candidates[$index + 1]) && SourceDom::elementContains($candidate, $candidates[$index + 1])) continue;
-            return $this->collapsedText($candidate);
+            return $this->leadingProductLinkText($candidate, $card) ?? $this->collapsedText($candidate);
         }
 
         // A detail link may wrap a paragraph title alongside a price. Accept
@@ -962,6 +967,64 @@ final class CommerceStructureRecognizer
             }
         }
         return 1 === count($linkedNames) ? (string) array_key_first($linkedNames) : '';
+    }
+
+    /**
+     * The name a title wrapper's product link states, when the wrapper also
+     * holds separate text such as a SKU line. The link must open the wrapper
+     * and be the card's product link: the image links to the same URL, or the
+     * card links nowhere else. Loose text beside the link, or a second link to
+     * the product, may continue the title, so the wrapper's text stands.
+     */
+    private function leadingProductLinkText(DOMElement $wrapper, DOMElement $card): ?string
+    {
+        $link = null;
+        foreach ( $wrapper->getElementsByTagName('a') as $anchor ) {
+            if ( '' !== $this->collapsedText($anchor) ) {
+                $link = $anchor;
+                break;
+            }
+        }
+        $url = null === $link ? null : $this->detailLinkUrl($link);
+        if ( null === $link || null === $url ) return null;
+
+        $urls = array();
+        $imageLinksToProduct = false;
+        foreach ( $card->getElementsByTagName('a') as $anchor ) {
+            $anchorUrl = $this->detailLinkUrl($anchor);
+            if ( null === $anchorUrl ) continue;
+            $urls[$anchorUrl] = true;
+            // A second text link to the product may hold the rest of its title.
+            if ( $anchorUrl === $url && $anchor !== $link && '' !== $this->collapsedText($anchor) && SourceDom::elementContains($wrapper, $anchor) ) return null;
+            if ( $anchorUrl === $url && $anchor->getElementsByTagName('img')->length > 0 ) $imageLinksToProduct = true;
+        }
+        if ( ! $imageLinksToProduct && 1 !== count($urls) ) return null;
+
+        $opened = false;
+        $separate = false;
+        foreach ( SourceDom::subtreeElements($wrapper) as $element ) {
+            if ( SourceDom::elementContains($link, $element) ) {
+                $opened = true;
+                continue;
+            }
+            foreach ( $element->childNodes as $child ) {
+                if ( ! $child instanceof \DOMText || '' === trim($child->data, " \t\r\n\f\u{00a0}") ) continue;
+                if ( ! $opened || SourceDom::elementContains($element, $link) ) return null;
+                $separate = true;
+            }
+        }
+
+        return $separate ? $this->collapsedText($link) : null;
+    }
+
+    /** A link's URL without query or fragment, unless it is a cart control or names no page. */
+    private function detailLinkUrl(DOMElement $link): ?string
+    {
+        $href = trim(SourceDom::attr($link, 'href'));
+        if ( '' === $href || preg_match('/^(?:#|javascript:|mailto:|tel:)/i', $href) || $this->hasCommerceIdentity($link, array( 'cart', 'buy' )) ) return null;
+        $url = rtrim((string) preg_replace('/[?#].*$/s', '', $href), '/');
+
+        return '' === $url ? null : $url;
     }
 
     private function linkContainsProductName(DOMElement $link, string $name): bool
@@ -1266,6 +1329,95 @@ final class CommerceStructureRecognizer
         }
 
         return array_values($summaries);
+    }
+
+    /**
+     * The empty region of a cart page captured with nothing in the cart, one per
+     * captured device document.
+     *
+     * Such a page has no line items, totals or checkout control to recognize.
+     * Three signals together name it: the document's only `h1` is a cart title,
+     * a short text leaf says the cart is empty, and that leaf sits in an element
+     * whose class or id names a cart. Drawers, dialogs, page chrome and hidden
+     * copies are not the page's cart. The region is the largest one inside the
+     * cart element that leaves the page title in place.
+     *
+     * @return array<int, DOMElement>
+     */
+    public function emptyCartPageRegions(DOMElement $root): array
+    {
+        $titles = array();
+        foreach ( $root->getElementsByTagName('h1') as $heading ) {
+            if ( $heading instanceof DOMElement && $this->isPageContent($heading, $root) ) {
+                $titles[spl_object_id($this->capturedDocument($heading, $root))][] = $heading;
+            }
+        }
+        $titles = array_filter($titles, fn (array $headings): bool => 1 === count($headings)
+            && $this->isShortCartText($headings[0], 4) && ! self::hasCommerceWord($this->collapsedText($headings[0]), array( 'empty' )));
+        $regions = array();
+        foreach ( array() === $titles ? array() : $root->getElementsByTagName('*') as $element ) {
+            if ( ! $element instanceof DOMElement || SourceDom::childElementCount($element) > 0
+                || ! $this->isShortCartText($element, 10) || ! self::hasCommerceWord($this->collapsedText($element), array( 'empty' ))
+                || in_array(strtolower($element->tagName), array( 'a', 'button', 'option', 'script', 'style', 'template' ), true)
+                || ! $this->isPageContent($element, $root) ) {
+                continue;
+            }
+            $document = $this->capturedDocument($element, $root);
+            $id = spl_object_id($document);
+            if ( ! isset($titles[$id]) || isset($regions[$id]) ) {
+                continue;
+            }
+            $region = $element;
+            for ( $node = $element; $node instanceof DOMElement && $node !== $document; $node = $node->parentNode ) {
+                if ( 'main' === strtolower($node->tagName) || '' !== ShellLandmarkPolicy::landmarkKind($node->tagName, SourceDom::attr($node, 'role')) ) {
+                    break;
+                }
+                if ( ! SourceDom::elementContains($node, $titles[$id][0]) ) {
+                    $region = $node;
+                }
+                if ( $this->hasCommerceIdentity($node, array( 'cart', 'container' )) ) {
+                    $regions[$id] = $region;
+                }
+            }
+        }
+
+        return array_values($regions);
+    }
+
+    /** The captured document root holding the element, or the given root. */
+    private function capturedDocument(DOMElement $element, DOMElement $root): DOMElement
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) ) {
+                return $node;
+            }
+        }
+
+        return $root;
+    }
+
+    private function isShortCartText(DOMElement $element, int $maximumWords): bool
+    {
+        $text = $this->collapsedText($element);
+
+        return count(preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: array()) <= $maximumWords
+            && self::hasCommerceWord($text, array( 'cart', 'container' ));
+    }
+
+    /** Visible content of the page itself: no page chrome, dialog, aside or hidden copy. */
+    private function isPageContent(DOMElement $element, DOMElement $root): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            $role = strtolower(SourceDom::attr($node, 'role'));
+            if ( in_array(strtolower($node->tagName), array( 'header', 'footer', 'nav', 'aside', 'dialog', 'template' ), true)
+                || in_array($role, array( 'banner', 'contentinfo', 'navigation', 'complementary', 'dialog', 'alertdialog' ), true)
+                || 'true' === strtolower(SourceDom::attr($node, 'aria-modal')) || 'true' === strtolower(SourceDom::attr($node, 'aria-hidden'))
+                || $node->hasAttribute('hidden') || CssValueInspector::hidesBox(SourceDeclarations::inline($node)) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
