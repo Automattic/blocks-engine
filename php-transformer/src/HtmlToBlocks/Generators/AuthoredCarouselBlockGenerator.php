@@ -85,6 +85,8 @@ final class AuthoredCarouselBlockGenerator
     private const SLIDESHOW_EDITOR_STYLE = '.blocks-engine-authored-carousel-editor__source-scope{display:contents!important}'
         . '.blocks-engine-authored-carousel-editor--slideshow{position:relative;isolation:isolate}'
         . '.blocks-engine-authored-carousel-editor--slideshow>.block-editor-inner-blocks>.block-editor-block-list__layout>.wp-block{position:relative!important;inset:auto!important;z-index:auto!important;transform:none!important;opacity:1!important;visibility:visible!important;height:var(--blocks-engine-carousel-height,auto)!important;overflow:hidden;contain:paint}';
+    /** A slider script appends its state classes after the root's authored ones, so the bound leaves room for both. */
+    private const MAX_SOURCE_ROOT_CLASSES = 32;
     private const ROOT_GEOMETRY_PROPERTIES = array('margin', 'margin-bottom', 'margin-top', 'margin-inline', 'margin-left', 'margin-right', 'position');
     private const SLIDE_INDEX_ATTRIBUTES = array('data-slide', 'data-slide-index', 'data-carousel-index', 'data-slideshow-item', 'data-uk-slideshow-item');
     private const GEOMETRY_VALUE_PATTERN = '^[0-9a-zA-Z.%()+*/,_ -]+(?:\\s*!important)?$';
@@ -661,7 +663,7 @@ JS;
         $classes = 'blocks-engine-authored-carousel blocks-engine-authored-carousel--items-' . $items . ' blocks-engine-authored-carousel--' . $presentation . ' blocks-engine-authored-carousel--transition-' . $transitionStyle . ($fullBleed ? ' blocks-engine-authored-carousel--full-bleed' : '') . (!empty($attributes['sourceControlArtwork']) ? ' blocks-engine-authored-carousel--source-control-artwork' : '') . ('' !== trim((string) ($attributes['sourceControlTopology'] ?? '')) ? ' blocks-engine-authored-carousel--source-control-topology' : '')
             . (1 < count($thumbnails) ? ' blocks-engine-authored-carousel--thumbnails blocks-engine-authored-carousel--thumbnails-' . $thumbnailPosition : '');
         $classes .= '' !== trim((string) ($attributes['sourcePresentationClasses'] ?? ''))
-            ? ' ' . implode(' ', SourceDom::boundedClassTokens((string) $attributes['sourcePresentationClasses']))
+            ? ' ' . implode(' ', SourceDom::boundedClassTokens((string) $attributes['sourcePresentationClasses'], self::MAX_SOURCE_ROOT_CLASSES))
             : '';
         if (!empty($attributes['showStatus'])) $classes .= ' blocks-engine-authored-carousel--show-status';
         if ('src-swap' === $presentation) $classes = 'blocks-engine-authored-carousel--src-swap' . ('' !== trim((string) ($attributes['sourcePresentationClasses'] ?? '')) ? ' ' . implode(' ', SourceDom::boundedClassTokens((string) $attributes['sourcePresentationClasses'])) : '');
@@ -1226,6 +1228,8 @@ JS;
             else $slides[] = $createBlock->createBlock('core/group', array('layout' => array('type' => 'default')), $children, $item);
         }
         $registry->register(self::class, $this->definition($registry->namespace()));
+        $rootClasses = SourceDom::boundedClassTokens(SourceDom::attr($element, 'class'), self::MAX_SOURCE_ROOT_CLASSES);
+        if (array() !== $rootClasses) $settings['sourcePresentationClasses'] = implode(' ', $rootClasses);
         // The saved dot count follows the actual slides, not a source-provided loop bound.
         $settings['slideCount'] = count($slides);
         return $this->carouselBlock($registry, $settings, $slides);

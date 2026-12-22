@@ -182,6 +182,9 @@ final class CapturedDialogProjector
                             'keyboard' => in_array('keyboard', $modes, true), 'swipe' => in_array('swipe', $modes, true), 'capturedViews' => $show['views'] ?? array());
                         foreach ($show['navigation'] ?? array() as $mode) if ('autoplay' === ($mode['mode'] ?? '') && ($mode['intervalMs'] ?? 0) > 0) $attributes['autoplayInterval'] = (int) $mode['intervalMs'];
                         $native->setAttribute('data-blocks-engine-slideshow', json_encode($attributes, JSON_THROW_ON_ERROR));
+                        // Slider CSS can hide the slides until their root carries a ready
+                        // class. The slides keep their classes, so the root does too.
+                        if ($root->hasAttribute('class')) $native->setAttribute('class', $root->getAttribute('class'));
                         foreach ($slides as $slide) $native->appendChild($slide);
                         $root->parentNode?->replaceChild($native, $root);
                         $changed = true;
