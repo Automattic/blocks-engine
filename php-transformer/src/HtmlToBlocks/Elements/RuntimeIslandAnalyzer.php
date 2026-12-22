@@ -67,7 +67,13 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
 
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
-        if ('' !== trim(SourceDom::attr($element, CaptureEvidence::DIALOG_CLOSE))) return true;
+        // The dialog's view script finds a close control it can name without
+        // the capture binding; any other one closes only through it.
+        $captureClose = '' !== trim(SourceDom::attr($element, CaptureEvidence::DIALOG_CLOSE));
+        if ($captureClose && ! SourceDom::isNamedDialogCloseControl($element)) return true;
+        // The capture's disclosure script addresses every close control by
+        // that binding. A projected dialog no longer closes through it.
+        $spentSelector = $captureClose && SourceDom::isInsideProjectedDialog($element) ? '[' . CaptureEvidence::DIALOG_CLOSE . ']' : null;
         $id = trim(SourceDom::attr($element, 'id'));
         if ( '' !== $id && $this->session->runtimeSelectorState()->hasDom('#' . $id) && ! $this->isPresentationalRuntimeSelector('#' . $id) ) {
             return true;
@@ -80,7 +86,7 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         }
 
         foreach ( array_keys($this->session->runtimeSelectorState()->domSelectors()) as $selector ) {
-            if ( ! $this->isPresentationalRuntimeSelector((string) $selector) && $this->elementMatchesRuntimeSelector($element, (string) $selector) ) {
+            if ( $selector !== $spentSelector && ! $this->isPresentationalRuntimeSelector((string) $selector) && $this->elementMatchesRuntimeSelector($element, (string) $selector) ) {
                 return true;
             }
         }
