@@ -309,6 +309,12 @@ final class CommerceStructureRecognizer
         if ( ! $isSchemaProduct && ! $hasCart && ! $isCatalogImageCard && ! $isDeclaredProduct ) {
             return null;
         }
+        // "Buy" on a card priced per period starts a licence or signup flow.
+        // Only that label is this weak: a cart or checkout control, schema.org
+        // and a declared catalog each still name a shop product.
+        if ( ! $isSchemaProduct && ! $isDeclaredProduct && $hasCart && $this->hasPeriodPrice($card) && ! $this->namesCart($card) ) {
+            return null;
+        }
 
         return array_filter(array(
             'name'             => $name,
@@ -512,6 +518,46 @@ final class CommerceStructureRecognizer
         $text = $this->spacedLeafText($card);
 
         return '' !== $text && (bool) preg_match('/\b(?:per|\/)\s*(?:mo|month|months|yr|year|years|wk|week|weeks|day|days)\b|\b(?:monthly|yearly|annually|billed|subscription|recurring)\b/i', $text);
+    }
+
+    /**
+     * Whether the card's first price is stated per period ("$29/mo", "$149"
+     * beside "/ per 30 days"). Reads only the price and what directly follows
+     * it, unlike `isRecurringPriceCard()`: this overrules a buy control, so a
+     * description that mentions a cadence must not count.
+     */
+    private function hasPeriodPrice(DOMElement $card): bool
+    {
+        $path = $this->priceElementPath($card);
+        $price = null === $path ? null : $this->elementAtPath($card, $path);
+        if ( null === $price ) {
+            return false;
+        }
+        $text = $this->collapsedText($price);
+        for ( $next = $price->nextSibling; null !== $next; $next = $next->nextSibling ) {
+            $following = $next instanceof DOMElement || $next instanceof \DOMText ? trim($next->textContent) : '';
+            if ( '' !== $following ) {
+                $text .= ' ' . $following;
+                break;
+            }
+        }
+
+        $unit = '(?:mo|months?|yr|years?|wk|weeks?|days?)';
+
+        return (bool) preg_match('/\d[\d.,]*\s*\p{Sc}?\s*(?:(?:\/\s*(?:per\s+)?|per\s+|every\s+)(?:\d+\s*)?' . $unit . '|\/?\s*(?:weekly|monthly|yearly|annually))\b/iu', $text);
+    }
+
+    /** Whether the card's purchase control names a cart or checkout, not only a buy action. */
+    private function namesCart(DOMElement $card): bool
+    {
+        $control = $this->cartControlElement($card);
+        if ( null === $control ) {
+            return false;
+        }
+        $groups = array( 'cart', 'container', 'checkout', 'compact' );
+        $label = implode(' ', array( $this->collapsedText($control), SourceDom::attr($control, 'value'), SourceDom::attr($control, 'aria-label'), implode(' ', SourceDom::safeDataAttributes($control)) ));
+
+        return self::hasCommerceWord($label, $groups) || $this->hasCommerceIdentity($control, $groups);
     }
 
     /**
