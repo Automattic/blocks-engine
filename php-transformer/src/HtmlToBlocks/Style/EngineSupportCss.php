@@ -438,6 +438,19 @@ final class EngineSupportCss
                 . "\n" . ':root .' . $host . '-cover img{object-fit:cover}'
                 . "\n" . ':root .' . $host . '-contain img{object-fit:contain}';
         }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
+            // The canvas writes `height:auto` inline on an image without saved
+            // dimensions and `display:inline` on its link, which would lay the
+            // photo out at its intrinsic ratio inside the box it covers. A
+            // size the owner sets there (`is-resized`) still wins.
+            $figures = array_map(
+                static fn (string $class): string => '.' . $class . 'cover,.' . $class . 'contain',
+                array( ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS . '-' )
+            );
+            $canvasFigure = ':root .editor-styles-wrapper figure:is(' . implode(',', $figures) . '):not(.is-resized)';
+            $parts[] = $canvasFigure . '>a{display:block!important}'
+                . $canvasFigure . '>img,' . $canvasFigure . '>a>img{height:100%!important}';
+        }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, $serializedBlocks);
             // The editor's links are click-through, so neither a click nor

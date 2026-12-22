@@ -135,8 +135,57 @@ final class ImageLowering
         return 'mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role');
     }
 
-    /** @return array<string, mixed>|null */
-    public function backgroundImageBlock(DOMElement $element): ?array
+    /**
+     * A box that paints a photo and holds nothing but an empty link stretched
+     * over it (`<div class="photo"><a href style="position:absolute;inset:0">`)
+     * is a linked image: the link is the photo's own destination, not text
+     * content over a hero.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function linkedBackgroundImageBlock(DOMElement $element): ?array
+    {
+        $link = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( $link instanceof DOMElement || 'a' !== strtolower($child->tagName) ) {
+                    return null;
+                }
+                $link = $child;
+            } elseif ( $child instanceof \DOMText && '' !== trim($child->textContent) ) {
+                return null;
+            }
+        }
+        if ( ! $link instanceof DOMElement
+            || 0 < SourceDom::childElementCount($link)
+            || '' !== trim($link->textContent)
+            || '' !== SourceDom::attr($link, 'role')
+            || '' === LinkUrlSanitizer::sanitize(SourceDom::attr($link, 'href'))
+            || str_starts_with(trim(SourceDom::attr($link, 'href')), '#')
+            || ! $this->styleResolver->positionedLayerCoversContainingBlock($link)
+            || $this->styleResolver->generatesPseudoElementBox($link)
+            || '' !== $this->backgroundImageExtractor->urlFromStyle($this->styleResolver->mergedPresentationStyle($link)) ) {
+            return null;
+        }
+        // The link covers this box only when the box is its containing block.
+        $host = $this->styleResolver->resolvedPresentationDeclarations($element);
+        if ( in_array(CssValueInspector::declared($host, 'position'), array( '', 'static' ), true)
+            && in_array(CssValueInspector::declared($host, 'transform'), array( '', 'none' ), true) ) {
+            return null;
+        }
+
+        $block = $this->backgroundImageBlock($element, $link);
+        $image = 'core/group' === ($block['blockName'] ?? '') ? ($block['innerBlocks'][0] ?? null) : $block;
+
+        // Only a sized photo fills the box the link covers.
+        return null !== $block && '' !== (string) ($image['attrs']['href'] ?? '') ? $block : null;
+    }
+
+    /**
+     * @param DOMElement|null $link An empty link that covers the whole element.
+     * @return array<string, mixed>|null
+     */
+    public function backgroundImageBlock(DOMElement $element, ?DOMElement $link = null): ?array
     {
         $style = $this->styleResolver->mergedPresentationStyle($element);
         $url = $this->backgroundImageExtractor->urlFromStyle($style);
@@ -234,6 +283,12 @@ final class ImageLowering
         // anchor and source identity, so every author rule sizes, rounds and
         // places it as it did the host, and its image fills it as the
         // background did.
+        $alt = $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element));
+        $linkAttrs = array();
+        if ( $sized && $link instanceof DOMElement ) {
+            $linkAttrs = $this->imageLinkAttributes($link);
+            $alt = '' !== $alt ? $alt : $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($link));
+        }
         $hostAttrs = $sized ? $this->styleResolver->presentationAttributes($element) : array();
         if ( $sized
             && ! $element->hasAttribute(self::KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE)
@@ -247,8 +302,9 @@ final class ImageLowering
             $this->session->layoutGeometryState()->registerRule($paint, ':root .' . $paint . $rule);
             $hostAttrs['className'] = SourceDom::mergeClassNames((string) ($hostAttrs['className'] ?? ''), $paint, $positionCarrier, self::BACKGROUND_IMAGE_FIGURE_HOST_CLASS, self::BACKGROUND_IMAGE_FIGURE_HOST_CLASS . '-' . $scale);
             $hostAttrs['url'] = $this->imageUrls->resolvedAssetUrl($url);
-            $hostAttrs['alt'] = $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element));
+            $hostAttrs['alt'] = $alt;
             $hostAttrs['scale'] = $scale;
+            $hostAttrs = array_merge($hostAttrs, $linkAttrs);
 
             return $this->blocks->createBlock('core/image', $hostAttrs, array(), $element);
         }
@@ -261,13 +317,18 @@ final class ImageLowering
         }
         $image = $this->blocks->createBlock('core/image', array_filter(array(
             'url'       => $this->imageUrls->resolvedAssetUrl($url),
-            'alt'       => $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element)),
+            'alt'       => $alt,
             // A painted background never contributes intrinsic size, so the
             // materialized image resolves its box from the source element.
+            // A sized one sits inside that element and fills its padding box:
+            // restating the element's own width there would apply a percentage
+            // twice, and core pairs a lone width with an inline `height:auto`
+            // that lays the photo out at its intrinsic ratio.
             'className' => $className,
-            'width'     => ! in_array(strtolower($width), array( '', 'auto' ), true) ? $width : '',
-            'height'    => ! in_array(strtolower($height), array( '', 'auto' ), true) ? $height : '',
+            'width'     => ! $sized && ! in_array(strtolower($width), array( '', 'auto' ), true) ? $width : '',
+            'height'    => ! $sized && ! in_array(strtolower($height), array( '', 'auto' ), true) ? $height : '',
             'scale'     => $sized ? $scale : '',
+            ...$linkAttrs,
         ), static fn (string $value): bool => '' !== $value), array(), $sized ? null : $element);
 
         if ( ! $sized ) {

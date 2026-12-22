@@ -79,23 +79,43 @@ final class MediaPatternContext
      */
     public function hasConditionalMinHeight(DOMElement $element, string $property = 'min-height'): bool { return array() === $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array( $property => '0' )); }
     /**
-     * Whether the source sizes the box by `aspect-ratio` or an explicit
-     * `height` at some viewport while declaring no `min-height` at any.
+     * Whether the source sizes the box by `aspect-ratio`, an explicit
+     * `height`, a percentage block padding (a ratio box) or opposite block
+     * insets at some viewport while declaring no `min-height` at any.
      */
     public function isSizedWithoutMinHeight(DOMElement $element): bool
     {
-        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'aspect-ratio', 'height', 'min-height' ));
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'aspect-ratio', 'height', 'min-height', 'padding', 'padding-top', 'padding-bottom', 'position', 'inset', 'top', 'bottom' ));
         if ( isset($values['min-height']) ) {
             return false;
         }
+        $sizes = static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true);
         foreach ( array( 'aspect-ratio', 'height' ) as $property ) {
-            foreach ( $values[$property] ?? array() as $value ) {
-                if ( ! in_array(CssValueInspector::comparable($value), array( '', 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
-                    return true;
-                }
+            if ( array() !== array_filter($values[$property] ?? array(), $sizes) ) {
+                return true;
             }
         }
-        return false;
+        $blockPadding = array_merge($values['padding-top'] ?? array(), $values['padding-bottom'] ?? array());
+        foreach ( $values['padding'] ?? array() as $padding ) {
+            $sides = CssValueInspector::expandBoxShorthand($padding);
+            array_push($blockPadding, $sides[0], $sides[2]);
+        }
+        foreach ( $blockPadding as $padding ) {
+            if ( 1 === preg_match('/^(?:\d*\.)?\d+%$/', CssValueInspector::comparable($padding)) && 0.0 < (float) $padding ) {
+                return true;
+            }
+        }
+        if ( array() === array_intersect(array( 'absolute', 'fixed' ), array_map(CssValueInspector::comparable(...), $values['position'] ?? array())) ) {
+            return false;
+        }
+        $insets = array( $values['top'] ?? array(), $values['bottom'] ?? array() );
+        foreach ( $values['inset'] ?? array() as $inset ) {
+            $sides = CssValueInspector::expandBoxShorthand($inset);
+            $insets[0][] = $sides[0];
+            $insets[1][] = $sides[2];
+        }
+
+        return array() !== array_filter($insets[0], $sizes) && array() !== array_filter($insets[1], $sizes);
     }
     /** @return array<string, string> */
     public function presentationDeclarations(DOMElement $element): array { return $this->styleResolver->resolvedPresentationDeclarations($element); }
