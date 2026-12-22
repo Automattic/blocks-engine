@@ -341,7 +341,13 @@ class CapturedDialogBlockContract
             }
         }
         function replayPanels( from, to ) { panels.forEach( function( node ) { replay( node, from, to ); } ); }
-        function expanded( value ) { if ( dropdown ) triggers.forEach( function( trigger ) { control( trigger ).setAttribute( 'aria-expanded', value ? 'true' : 'false' ); } ); }
+        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
+        // A modal's gallery thumbnails select a slide; every other control
+        // that opens a panel says whether it is open.
+        function expanded( value ) { triggers.forEach( function( trigger ) {
+            var node = control( trigger );
+            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value ? 'true' : 'false' );
+        } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
         expanded( false );
         dialog.addEventListener( 'close', function() { expanded( false ); if ( panel ) replayPanels( resting.opened, resting.closed ); } );
@@ -386,7 +392,6 @@ class CapturedDialogBlockContract
                 node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
             } );
         } );
-        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
             var index;
@@ -407,6 +412,7 @@ class CapturedDialogBlockContract
             }
             if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+            expanded( true );
             if ( binding ) {
                 var carousel = dialog.querySelector( '.blocks-engine-authored-carousel' );
                 if ( carousel ) carousel.dispatchEvent( new CustomEvent( 'blocks-engine-carousel-select', { detail: { index: index } } ) );
