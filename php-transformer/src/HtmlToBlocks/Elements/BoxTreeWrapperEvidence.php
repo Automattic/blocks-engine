@@ -700,6 +700,32 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
+    /**
+     * Whether `$root` is out of flow and it and every element inside it lie
+     * wholly before the canvas's left edge at every captured viewport, with
+     * nothing painted beyond their boxes. A left-to-right document cannot
+     * scroll there, so none of it is ever seen or hit. A missing observation
+     * for any element fails.
+     */
+    public function subtreeIsLeftOfCanvas(DOMElement $root): bool
+    {
+        if (array() === $this->viewports) return false;
+        foreach (SourceDom::subtreeElements($root) as $element) {
+            $node = $this->node($element);
+            if (null === $node) return false;
+            foreach ($this->viewports as $viewport) {
+                $observation = self::observation($node, $viewport);
+                if (null === $observation) return false;
+                $styles = $observation['used_styles'];
+                if ($element === $root && ! in_array(self::style($styles, 'position'), array('absolute', 'fixed'), true)) return false;
+                if ('none' === self::style($styles, 'display')) continue;
+                if ($observation['border_box']['x'] + $observation['border_box']['width'] > 0.0
+                    || 'none' !== self::style($styles, 'box-shadow') || ! in_array(self::style($styles, 'text-shadow'), array('none', 'normal'), true)) return false;
+            }
+        }
+        return true;
+    }
+
     /** Whether used styles take the box out of flow or leave it unrendered. */
     private static function outOfFlow(array $styles): bool
     {
