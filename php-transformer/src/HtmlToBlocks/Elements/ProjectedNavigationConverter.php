@@ -426,6 +426,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             $declarations = array_values(array_filter($declarations, static fn (string $declaration): bool => ! str_starts_with($declaration, 'color:')));
             $declarations[] = 'color:' . $glyphColor . '!important';
         }
+        // An icon-font glyph is generated text on a child the opener does not
+        // keep, so Core's own icon would stand in for it.
+        $fontGlyph = $isJumpMenu || null !== $source ? array() : $this->sourceFontGlyph($toggle);
         // A toggle carried by its own padding, border and an icon child keeps
         // that intrinsic box; the touch-target floor is for boxes with none.
         $hasIntrinsicBox = ! $isJumpMenu && $this->nativeNavigationToggleHasIntrinsicBox($toggle);
@@ -520,7 +523,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $buttonPresentation = 'button' === strtolower($toggle->tagName)
             ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color'))
             : array();
-        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . $extra . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove )), 0, 12);
+        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
         $hostDeclarations = $this->nativeNavigationToggleHostDeclarations($always, $display, $sourceDeclarations, array() !== $placement);
         $drawer = $this->collapsedContainingBlock($toggle);
@@ -606,6 +609,14 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( str_contains($extra, 'AFTER:') ) {
             $afterBody = substr($extra, strpos($extra, 'AFTER:') + 6);
             $extraRules .= $host . '>.wp-block-navigation__responsive-container-open::after{' . $afterBody . '}';
+        }
+        if ( array() !== $fontGlyph ) {
+            $open = $host . '>.wp-block-navigation__responsive-container-open';
+            $extraRules .= $open . ' svg{display:none!important}' . $open . '::before{';
+            foreach ( $fontGlyph as $property => $value ) {
+                $extraRules .= $property . ':' . $value . '!important;';
+            }
+            $extraRules = rtrim($extraRules, ';') . '}';
         }
         if ( $always ) {
             // The generic list repair exposes closed containers above Core's
@@ -878,18 +889,70 @@ final class ProjectedNavigationConverter implements ElementConverter
         $fill = CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($glyph, array( 'fill' ))['fill'] ?? '')));
         $fill = '' === $fill ? '' : $this->styleResolver->customProperties->resolveAtViewport($fill, $glyph, StyleResolver::MOBILE_REFERENCE_WIDTH);
         if ( 'currentcolor' === strtolower($fill) ) {
-            $fill = '';
-            for ( $node = $glyph; $node instanceof DOMElement; $node = $node->parentNode ) {
-                $color = CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($node, array( 'color' ))['color'] ?? '')));
-                if ( '' !== $color && ! in_array(strtolower($color), array( 'inherit', 'currentcolor' ), true) ) {
-                    $fill = $this->styleResolver->customProperties->resolveAtViewport($color, $node, StyleResolver::MOBILE_REFERENCE_WIDTH);
-                    break;
-                }
-            }
+            $fill = $this->collapsedInheritedValue($glyph, 'color');
         }
         $fill = trim($fill);
 
         return null !== CssColor::parse($fill) && ! CssValueInspector::isTransparentColor($fill) ? $fill : '';
+    }
+
+    /** An inherited property's value at the collapsed viewport, from the nearest element that states one, or ''. */
+    private function collapsedInheritedValue(DOMElement $element, string $property): string
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $value = CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($node, array( $property ))[$property] ?? '')));
+            if ( '' !== $value && ! in_array(strtolower($value), array( 'inherit', 'currentcolor' ), true) ) {
+                return trim($this->styleResolver->customProperties->resolveAtViewport($value, $node, StyleResolver::MOBILE_REFERENCE_WIDTH));
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * The one icon-font glyph a text-free toggle shows at rest at the
+     * collapsed viewport (`<i class="fa-bars">` beside a hidden close icon),
+     * as the declarations that paint it from the opener's own `::before`.
+     *
+     * @return array<string, string> Empty when the toggle draws anything else.
+     */
+    private function sourceFontGlyph(DOMElement $toggle): array
+    {
+        if ( '' !== trim($toggle->textContent) ) {
+            return array();
+        }
+        $glyph = null;
+        foreach ( $toggle->getElementsByTagName('*') as $child ) {
+            if ( in_array(strtolower($child->tagName), array( 'svg', 'img', 'picture' ), true) ) {
+                return array();
+            }
+            if ( ! $this->styleResolver->typography()->hasBeforeFontGlyph($child) ) {
+                continue;
+            }
+            for ( $node = $child; $node instanceof DOMElement && ! $node->isSameNode($toggle); $node = $node->parentNode ) {
+                if ( $node->hasAttribute('hidden') || 'none' === strtolower(CssValueInspector::withoutImportant($this->styleResolver->authorViewport->collapsed($node, array( 'display' ))['display'] ?? '')) ) {
+                    continue 2;
+                }
+            }
+            if ( null !== $glyph ) {
+                return array();
+            }
+            $glyph = $child;
+        }
+        if ( ! $glyph instanceof DOMElement ) {
+            return array();
+        }
+        $before = $this->styleResolver->beforePseudoDeclarations($glyph);
+        $painted = array(
+            'content' => $before['content'] ?? '',
+            'font-family' => $this->styleResolver->typography()->beforeFontGlyphFamily($glyph) ?? '',
+            'font-size' => $before['font-size'] ?? rtrim(rtrim(sprintf('%.3F', $this->nativeNavigationToggleFontSize($glyph)), '0'), '.') . 'px',
+        );
+        foreach ( array( 'font-weight', 'font-style', 'line-height', 'color' ) as $property ) {
+            $painted[$property] = $before[$property] ?? $this->collapsedInheritedValue($glyph, $property);
+        }
+
+        return array_filter($painted, static fn (string $value): bool => '' !== $value && ! preg_match('/[{}<>;]|var\(/i', $value));
     }
 
     /**
@@ -1821,7 +1884,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( $depth > 32 ) {
             return 16.0;
         }
-        $value = strtolower(CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->resolvedPresentationDeclarations($element)['font-size'] ?? ''))));
+        $value = strtolower(CssValueInspector::withoutImportant(trim((string) ($this->styleResolver->authorViewport->collapsed($element, array( 'font-size' ))['font-size'] ?? $this->styleResolver->resolvedPresentationDeclarations($element)['font-size'] ?? ''))));
         $parent = $element->parentNode instanceof DOMElement ? $element->parentNode : null;
         if ( 1 === preg_match('/^(\d+(?:\.\d+)?|\.\d+)(px|rem|em|%)$/', $value, $matches) ) {
             $number = (float) $matches[1];
