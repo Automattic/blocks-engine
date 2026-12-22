@@ -228,7 +228,9 @@ final class ShellExtraction
      * entities stay per-page; equivalent bindings move with their chrome.
      * Siblings after the footer move by position; siblings before it move only
      * as the unbroken run that ends at the footer, so the run stops at the
-     * first varying sibling or the main landmark.
+     * first varying sibling or the main landmark. When every route the part
+     * serves is one page at several addresses, nothing varies: the repetition
+     * says nothing about chrome, and the run would be the page's own content.
      *
      * @return array{pages:array,parts:array,runtime_declarations:array}
      */
@@ -246,6 +248,7 @@ final class ShellExtraction
             // An inline shell names the routes it serves in its placement.
             $sources = 'inline_shared_shell' === $part['placement']['kind'] ? array_values((array) ($part['placement']['source_paths'] ?? array())) : array_keys($part['provenance']['sources'] ?? array());
             $evidence = array();
+            $leadingIsChrome = self::holdsDistinctPages($pages, $sources);
             foreach ($originals as $original) {
                 if (!in_array($original['source_path'], $sources, true)) continue;
                 $markup = $original['canonical_block_markup'];
@@ -259,7 +262,7 @@ final class ShellExtraction
                         $position = (int) array_search($id, $siblings, true);
                         // Leading siblings are read nearest first. Inside the main
                         // landmark they are the page's own content.
-                        $adjacent = array('leading' => self::withinMainLandmark($nodes, $id, $markup) ? array() : array_reverse(array_slice($siblings, 0, $position)), 'trailing' => array_slice($siblings, $position + 1));
+                        $adjacent = array('leading' => !$leadingIsChrome || self::withinMainLandmark($nodes, $id, $markup) ? array() : array_reverse(array_slice($siblings, 0, $position)), 'trailing' => array_slice($siblings, $position + 1));
                         foreach ($adjacent as $side => $sideIds) foreach ($sideIds as $sidePosition => $tailId) {
                             $tail = $nodes[$tailId];
                             $range = array('offset' => $tail['offset'], 'length' => $tail['end'] - $tail['offset']);
@@ -313,6 +316,24 @@ final class ShellExtraction
             $timer?->progress('compose.site_plan.shell_extraction.footer_parts', ++$done, $total);
         }
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $declarations);
+    }
+
+    /**
+     * Whether the sources hold at least two different pages once their shells left.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param list<string> $sources
+     */
+    private static function holdsDistinctPages(array $pages, array $sources): bool
+    {
+        $first = null;
+        foreach ($pages as $page) {
+            if (!in_array($page['source_path'], $sources, true)) continue;
+            $identity = ChromeIdentity::document($page['canonical_block_markup']);
+            $first ??= $identity;
+            if ($identity !== $first) return true;
+        }
+        return false;
     }
 
     /**

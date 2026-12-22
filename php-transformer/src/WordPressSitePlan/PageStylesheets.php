@@ -33,19 +33,73 @@ final class PageStylesheets
      * owns no stylesheet. The page that authored the frame lends its own as
      * the fallback that routes without styles of their own already use. An
      * entry shell renders on every native template, so its page lends the
-     * stylesheets that dress that chrome in the same way.
+     * stylesheets that dress that chrome in the same way. Without either, the
+     * pages that share the native templates' shells lend theirs
+     * (withSharedShellFallbacks()).
      *
      * @param array<int,array<string,mixed>> $assets
      * @param array<string,mixed> $shellFrames
      * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $pages
      * @return array<int,array<string,mixed>>
      */
-    public static function withFrameFallbacks(array $assets, array $shellFrames, array $parts): array
+    public static function withFrameFallbacks(array $assets, array $shellFrames, array $parts, array $pages): array
     {
         $fallbackSources = array();
         if (isset($shellFrames['frames']['page']) && is_string($shellFrames['generic_source'])) $fallbackSources[$shellFrames['generic_source']] = true;
         foreach ($parts as $part) if ('entry_shell' === ($part['placement']['kind'] ?? null)) $fallbackSources[substr((string) $part['source_path'], 0, (int) strrpos((string) $part['source_path'], '#'))] = true;
-        if (array() !== $fallbackSources) foreach ($assets as &$asset) if ('css' === ($asset['kind'] ?? null) && array() !== array_filter($asset['scopes'] ?? array(), static fn(array $scope): bool => 'page' === ($scope['kind'] ?? null) && isset($fallbackSources[$scope['source_path'] ?? '']))) $asset['frame_fallback'] = true; unset($asset);
+        if (array() === $fallbackSources) return self::withSharedShellFallbacks($assets, $parts, $pages);
+        foreach ($assets as &$asset) if ('css' === ($asset['kind'] ?? null) && array() !== array_filter($asset['scopes'] ?? array(), static fn(array $scope): bool => 'page' === ($scope['kind'] ?? null) && isset($fallbackSources[$scope['source_path'] ?? '']))) $asset['frame_fallback'] = true; unset($asset);
+        return $assets;
+    }
+
+    /**
+     * The native templates render shells extracted from many pages, so no one
+     * page's CSS is theirs. A sheet every document links is already global,
+     * but one document without the site's chrome (a fetched fragment) keeps
+     * the site's sheets page-scoped. Lend the author sheets most of the pages
+     * sharing those shells load, and the generated support sheets of one such
+     * page: support is bundled per page, so no majority shares a resource.
+     * A sheet few of those pages load stays on its own routes.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $pages
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withSharedShellFallbacks(array $assets, array $parts, array $pages): array
+    {
+        $members = null;
+        foreach ($parts as $part) {
+            $placement = $part['placement'] ?? array();
+            if ('shared_shell' !== ($placement['kind'] ?? null) || array() === array_intersect(WordPressSitePlan::NATIVE_QUERY_TEMPLATE_SLUGS, $placement['template_slugs'] ?? array())) continue;
+            $sources = $part['provenance']['sources'] ?? array();
+            $excluded = array_fill_keys($placement['excluded_template_slugs'] ?? array(), true);
+            $sharing = array();
+            foreach ($pages as $page) if (empty($page['synthetic']) && isset($sources[$page['source_path']]) && !isset($excluded[TemplateSlugs::forPage($page)])) $sharing[$page['source_path']] = true;
+            // Prefer the pages that render every native shell together.
+            $both = null === $members ? $sharing : array_intersect_key($members, $sharing);
+            $members = array() === $both ? $members : $both;
+        }
+        if (null === $members || array() === $members) return $assets;
+        $loads = array_fill_keys(array_keys($members), 0);
+        $support = array();
+        foreach ($assets as $index => $asset) {
+            if ('css' !== ($asset['kind'] ?? null)) continue;
+            $scopes = $asset['scopes'] ?? array();
+            if (in_array('global', array_column($scopes, 'kind'), true)) continue;
+            $owners = array_intersect_key($members, array_fill_keys(array_column($scopes, 'source_path'), true));
+            if (in_array($asset['source'] ?? '', array('engine-support', 'wordpress-compat'), true)) {
+                $support[$index] = $owners;
+                continue;
+            }
+            if (2 * count($owners) <= count($members)) continue;
+            $assets[$index]['frame_fallback'] = true;
+            foreach ($owners as $source => $_) ++$loads[$source];
+        }
+        // The page loading most of the lent sheets is the most typical one.
+        $lender = array_search(max($loads), $loads, true);
+        foreach ($support as $index => $owners) if (isset($owners[$lender])) $assets[$index]['frame_fallback'] = true;
         return $assets;
     }
 

@@ -1077,7 +1077,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->formRuntimeIslandRecorder,
             $this->anchors,
             $this->runtime,
-            $this->runtimeAuthoredButton(...)
+            $this->runtimeAuthoredButton(...),
+            $this->richTextStylingHooks
         );
     }
 

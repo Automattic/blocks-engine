@@ -1545,12 +1545,20 @@ final class CommerceFallbackReporter
      * leaving it to draw a second, empty cart beside the provider's. A summary
      * outside any runtime scope anchors on itself.
      *
+     * A cart page captured while the cart was empty has no summary. Its empty
+     * message anchors the cart instead, so the page can show items at all.
+     *
      * @param array<int, array<string, mixed>> $fallbacks
      */
     public function appendCartViewFallbacks(DOMElement $body, array &$fallbacks): void
     {
         $scopes = array();
-        foreach ( $this->recognizer->cartSummaries($body, fn (DOMElement $node): bool => array() !== $this->runtimeIslands->runtimeDomSelectorsForElement($node)) as $summary ) {
+        $summaries = $this->recognizer->cartSummaries($body, fn (DOMElement $node): bool => array() !== $this->runtimeIslands->runtimeDomSelectorsForElement($node));
+        // A drawer's summary is site chrome; only a cart in the page itself
+        // means the page's own cart is already found.
+        $emptyRegions = array_filter($summaries, fn (DOMElement $summary): bool => 'site_chrome' !== $this->cartViewPlacement($summary)) ? array() : $this->recognizer->emptyCartPageRegions($body);
+        $summaries = array_merge($emptyRegions, $summaries);
+        foreach ( $summaries as $summary ) {
             if ( SourceDom::hasNonAuthoredAncestor($summary) ) {
                 continue;
             }
@@ -1590,7 +1598,9 @@ final class CommerceFallbackReporter
                 'reason'            => 'cart_view_requires_commerce_runtime',
                 'diagnostic_code'   => 'html_cart_view_fallback',
                 'kind'              => 'html_cart_view_fallback',
-                'message'           => 'A cart view (order summary with totals and a checkout control) was detected; its line items and totals come from a client-side cart, so a shop provider must supply the cart in its place.',
+                'message'           => in_array($summary, $emptyRegions, true)
+                    ? 'A cart page captured with an empty cart was detected; its line items and totals come from a client-side cart, so a shop provider must supply the cart in place of the empty message.'
+                    : 'A cart view (order summary with totals and a checkout control) was detected; its line items and totals come from a client-side cart, so a shop provider must supply the cart in its place.',
                 'source_format'     => 'html',
                 'tag'               => strtolower($scope->tagName),
                 'selector'          => SourceDom::elementSelector($scope),
