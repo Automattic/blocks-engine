@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
 use DOMText;
 
@@ -373,7 +374,7 @@ final class DesignUsageCollector
             $main = null;
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $tag = strtolower($ancestor->tagName);
-                if (in_array($tag, array('header', 'footer', 'aside', 'nav', 'form', 'a', 'button', 'label'), true)) continue 2;
+                if (in_array($tag, array('aside', 'form', 'a', 'button', 'label'), true) || in_array(ShellLandmarkPolicy::landmarkKind($tag, SourceDom::role($ancestor)), array('header', 'nav', 'footer'), true)) continue 2;
                 if ('main' === $tag) $main = $ancestor;
             }
             $mainBoxes = null === $main ? array() : ($this->capture->renderedContentBoxes($main) ?? array());
@@ -397,10 +398,13 @@ final class DesignUsageCollector
         if ('' === trim($element->textContent)) return false;
         if (in_array($tag, self::BODY_TEXT_TAGS, true)) return true;
         if ('div' !== $tag) return false;
+        // A box whose whole text is a link holds a control, not body text.
+        $prose = false;
         foreach ($element->childNodes as $child) {
             if ($child instanceof DOMElement && ! in_array(strtolower($child->tagName), self::PHRASING_TAGS, true)) return false;
+            if (! $child instanceof DOMElement || 'a' !== strtolower($child->tagName)) $prose = $prose || '' !== trim($child->textContent);
         }
-        return true;
+        return $prose;
     }
 
     /** Whether the capture observed the element `display: none` at every viewport. */
