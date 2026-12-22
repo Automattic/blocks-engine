@@ -1602,7 +1602,10 @@ final class NavigationDiscovery
                 continue;
             }
 
-            if ( in_array($tagName, array( 'a', 'li', 'ul', 'ol' ), true) || $this->hasNavigationSignal($child) || $this->isNavigationChromeElement($child) ) {
+            // Loose list items make a wrapper a submenu column only inside a
+            // menu item; elsewhere the wrapper owns its own panel layout.
+            if ( in_array($tagName, array( 'a', 'ul', 'ol' ), true) || $this->hasNavigationSignal($child) || $this->isNavigationChromeElement($child)
+                || ( 'li' === $tagName && SourceDom::hasAncestorTag($element, array( 'li' )) ) ) {
                 $hasNavigationChild = true;
                 continue;
             }
