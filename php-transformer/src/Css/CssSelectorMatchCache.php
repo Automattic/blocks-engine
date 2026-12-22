@@ -523,7 +523,7 @@ final class CssSelectorMatchCache
      */
     public function styleRuleCandidates(DOMElement $element, string $collection, array $index): array
     {
-        $key = $collection . "\0" . $this->candidateSignature($element);
+        $key = $collection . "\0" . $this->candidateSignature($element) . CssSubjectIndex::attributeValueSignature($element, $index, $this);
         if ( ! isset($this->ruleCandidates[$key]) && isset($this->ruleCandidates[$elementListKey = $collection . "\0" . $this->elementKey($element)]) ) {
             $key = $elementListKey;
         }
