@@ -267,7 +267,8 @@ final class BoxTreeWrapperEvidence
      *   the wrapper's origin, its width and at least its height, so the
      *   parent's scrollable overflow ends where it did. It is a formatting
      *   context, so no margin inside it reaches past its bottom edge, where
-     *   the wrapper's fixed height stopped it. The parent has no bottom
+     *   It is empty or a
+     *   formatting context, so has no bottom
      *   padding, which would move from under the wrapper to under the child.
      */
     public function isPassThroughFrame(DOMElement $wrapper, DOMElement $child): bool
@@ -279,6 +280,7 @@ final class BoxTreeWrapperEvidence
         $childNode = $this->node($child);
         $parentNode = $this->node($parent);
         if (null === $wrapperNode || null === $childNode || null === $parentNode) return false;
+        $empty = '' === trim($child->textContent) && array() === SourceDom::descendantElements($child) && $this->generatedBoxesAreEmpty($child);
         foreach ($this->viewports as $viewport) {
             $outer = self::observation($wrapperNode, $viewport);
             $inner = self::observation($childNode, $viewport);
@@ -290,7 +292,7 @@ final class BoxTreeWrapperEvidence
                 || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport)
                 || ! $this->isOnlyInFlowContent($wrapper, $viewport, true)) return false;
             $styles = $inner['used_styles'];
-            if ('block' === self::style($styles, 'display') && in_array(self::style($styles, 'overflow-y'), array('visible', 'clip'), true)) return false;
+            if (! $empty && 'block' === self::style($styles, 'display') && in_array(self::style($styles, 'overflow-y'), array('visible', 'clip'), true)) return false;
             if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
                 || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
                 || 'none' !== self::style($styles, 'float')) return false;

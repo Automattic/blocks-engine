@@ -43,14 +43,15 @@ if (! str_contains($result['serialized_blocks'], 'layout-shell') || 20 < $depth(
     throw new RuntimeException('A branch over the document budget must still fold into it.');
 }
 
-// The document ratio: folding one run of two around many single-child boxes
-// a shell cannot reach leaves the ratio exceeded, so it buys nothing.
+// The document ratio: folding a run of two around branches of single-child
+// boxes no shell can take leaves the ratio exceeded, so it buys nothing.
 $stuck = '';
 for ($i = 0; $i < 6; ++$i) {
-    $stuck .= '<header id="h' . $i . '"><header id="i' . $i . '"><header id="j' . $i . '"><header id="k' . $i . '"><header id="l' . $i . '"><header id="n' . $i . '"><p>Copy</p></header></header></header></header></header></header>';
+    $branch = '<p>Copy</p>';
+    for ($j = 0; $j < 7; ++$j) $branch = '<header id="bar-' . $i . '-' . $j . '">' . $branch . '</header>';
+    $stuck .= $branch;
 }
-$run = '<div id="outer"><div id="inner"><div id="x"><p>One</p></div><div id="y"><p>Two</p></div></div></div>';
-$result = $transform($stuck . $run);
+$result = $transform('<div id="outer"><div id="inner">' . $stuck . '</div></div>');
 if (4.0 >= $result['source_reports']['editability_report']['metrics']['wrapper_to_content_ratio']) {
     throw new RuntimeException('The ratio fixture must exceed the wrapper budget.');
 }
