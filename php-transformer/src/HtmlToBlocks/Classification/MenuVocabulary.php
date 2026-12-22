@@ -57,6 +57,17 @@ final class MenuVocabulary
      */
     public const MENU_TOKENS = array('nav', 'navbar', 'navigation', 'menu', 'links');
 
+    /** Words that name a control which closes the panel it sits in. */
+    public const CLOSE_WORDS = array('close', 'dismiss', 'cerrar', 'fechar', 'fermer', 'schließen', 'chiudi', 'sluiten', '×', '✕');
+
+    /** Whether an accessible name says the control closes something. */
+    public static function namesCloseAction(string $name): bool
+    {
+        $words = preg_split('/[^\p{L}\p{N}×✕]+/u', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY);
+
+        return array() !== array_intersect(false === $words ? array() : $words, self::CLOSE_WORDS);
+    }
+
     /**
      * Tokens that always indicate menu context, without conditional checks.
      *
