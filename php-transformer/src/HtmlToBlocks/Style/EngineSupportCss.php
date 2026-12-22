@@ -1106,6 +1106,13 @@ final class EngineSupportCss
             if ( str_contains($serializedBlocks, SocialSourceStyleProjector::ARTWORK_CLASS) ) {
                 $parts[] = ':root .wp-block-social-links .wp-social-link.' . SocialSourceStyleProjector::ARTWORK_CLASS . '{background:transparent}';
             }
+            if ( str_contains($serializedBlocks, SocialSourceStyleProjector::SOURCE_BOX_CLASS) ) {
+                // Core pads every link by .25em; a source link has only the
+                // padding its author gave it. One type above core's default and
+                // below every projected author rule. The class sits on the li on
+                // the front end and on the button in the editor.
+                $parts[] = ':root :where(.' . SocialSourceStyleProjector::SOURCE_BOX_CLASS . ')>a,:root button:where(.' . SocialSourceStyleProjector::SOURCE_BOX_CLASS . '){padding:0}';
+            }
             // The source cluster was an inline box, so its container's text
             // alignment placed it. core's list is a full-width flex row, which
             // packs the items at the start instead. An inline flex row resolves
