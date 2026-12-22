@@ -362,6 +362,20 @@ final class GeneratedBlockStyleProjector
                         $conditionalLinkRules[$conditions] = $width;
                     }
                 }
+            } elseif ( ! $hasAuthoredWidth && $this->sourceInlineControlFillsGridCell($sourceControl, $sourceDeclarations) ) {
+                // A grid item is block-level whatever its display says, so an
+                // inline-level control stretches to its cell as well. The
+                // wrapper keeps an automatic width and the link fills it.
+                // The label now has free space to sit in: Core's unlayered
+                // `inline-block` beats a layered author display, so restate a
+                // resting flex or grid display that aligns the label.
+                $declarations[] = 'box-sizing:border-box';
+                $declarations[] = 'width:100%';
+                $display = CssValueInspector::declared($sourceDeclarations, 'display');
+                $displays = $this->styleResolver->conditionalStyle()->authoredControlPresentation($sourceControl, array( 'display' ));
+                if ( in_array($display, array( 'inline-flex', 'inline-grid' ), true) && array( '' ) === array_keys($displays) ) {
+                    $declarations[] = 'display:' . $display;
+                }
             } elseif ( ! $hasAuthoredWidth && in_array(CssValueInspector::declared($sourceDeclarations, 'display'), array( 'flex', 'inline-flex', 'inline-block', 'inline-grid', 'inline-table' ), true) ) {
                 // fit-content already wraps a label within its container; the
                 // cap only binds a label that cannot wrap, which the uncapped
@@ -1260,6 +1274,45 @@ final class GeneratedBlockStyleProjector
         $parentDisplay = CssValueInspector::comparable((string) (SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($parent))['display'] ?? ''));
 
         return 'grid' === $parentDisplay;
+    }
+
+    /**
+     * An inline-level control whose parent is a grid that stretches it at
+     * every authored condition. The resolved style does not record
+     * `justify-items`, so alignment is read from the author rules.
+     *
+     * @param array<string, string> $sourceDeclarations
+     */
+    private function sourceInlineControlFillsGridCell(DOMElement $sourceControl, array $sourceDeclarations): bool
+    {
+        $parent = $sourceControl->parentNode;
+        if ( ! $parent instanceof DOMElement
+            || ! in_array(CssValueInspector::declared($sourceDeclarations, 'display'), array( 'inline-flex', 'inline-block', 'inline-grid', 'inline-table' ), true)
+            || in_array(CssValueInspector::declared($sourceDeclarations, 'position'), array( 'absolute', 'fixed' ), true)
+            || ! in_array(CssValueInspector::declared($this->parentControlSurfaceStyle($sourceControl), 'display'), array( 'grid', 'inline-grid' ), true) ) {
+            return false;
+        }
+        $stretching = array( 'auto', 'normal', 'stretch', 'legacy' );
+        $presentation = $this->styleResolver->conditionalStyle();
+        foreach ( $presentation->authoredControlPresentation($parent, array( 'display', 'justify-items', 'place-items' )) as $declarations ) {
+            foreach ( $declarations as $property => $value ) {
+                $tokens = CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::comparable($value));
+                if ( ! in_array(end($tokens), 'display' === $property ? array( 'grid', 'inline-grid' ) : $stretching, true) ) {
+                    return false;
+                }
+            }
+        }
+        foreach ( $presentation->authoredControlPresentation($sourceControl, array( 'justify-self', 'place-self', 'width', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end' )) as $declarations ) {
+            foreach ( $declarations as $property => $value ) {
+                $tokens = CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::comparable($value));
+                // An automatic margin takes the free space a stretch would.
+                if ( str_starts_with($property, 'margin') ? in_array('auto', $tokens, true) : ! in_array(end($tokens), $stretching, true) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function sourceControlStretchesFlex(array $sourceDeclarations): bool
