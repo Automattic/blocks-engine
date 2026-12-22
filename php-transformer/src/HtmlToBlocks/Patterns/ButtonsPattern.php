@@ -168,6 +168,7 @@ final class ButtonsPattern
         $text = 'input' === strtolower($button->tagName)
             ? HtmlSerialization::text($button->getAttribute('value'))
             : $this->buttonText($button, $buttons->richText($button), $buttons);
+        $attrs = $buttons->withLabelInset($button, $text, $attrs);
         $decorations = '' === trim($text) ? '' : $buttons->installEdgeDecorations($button, $text);
         if ( '' !== $decorations ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $decorations);
@@ -385,7 +386,7 @@ final class ButtonsPattern
         if (isset($attrs['style']['color']['background']) || array() !== CssRuleAnalyzer::declarations($resolvedPresentation, array( 'background', 'background-color' ))) {
             unset($labelAttrs['style']['color']['background']);
         }
-        $attrs = array_replace_recursive($attrs, $labelAttrs);
+        $attrs = $buttons->withLabelInset($presentationElement, $text, array_replace_recursive($attrs, $labelAttrs));
         if ( $nativeWrapper instanceof DOMElement ) {
             // The saved wrapper owns width/alignment, while descendant author
             // rules paint the link. Neither is an authored outer Group.

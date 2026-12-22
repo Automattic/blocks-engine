@@ -58,8 +58,10 @@ foreach ( array( 'link' => $link, 'button' => $button ) as $kind => $control ) {
 }
 $row = $convert('.btn{padding:6px 12px}.btn div{margin:2px 8px;padding:1px 3px}', $link('<div>Watch</div>'));
 $assert($same($row['padding'], $box('9px', '23px', '9px', '23px')), 'label margin and padding both add to the control padding', $row['padding']);
-$row = $convert('.btn{padding:.5rem .75rem}.btn span{margin:0 .5rem}', $link('<span>Watch</span>'));
-$assert($same($row['padding'], $box('.5rem', '1.25rem', '.5rem', '1.25rem')), 'an inline label adds its horizontal margin and keeps the unit', $row['padding']);
+$row = $convert('.btn{padding:.5rem .75rem}.btn div{margin:0 .5rem}', $link('<div>Watch</div>'));
+$assert($same($row['padding'], $box('.5rem', '1.25rem', '.5rem', '1.25rem')), 'the sum keeps a shared unit', $row['padding']);
+$row = $convert('.btn{padding:6px 12px}.btn span{margin:0 8px}', $link('<span>Watch</span>'));
+$assert($same($row['padding'], $box('6px', '12px', '6px', '12px')) && str_contains($row['markup'], '<mark'), 'a label box the saved label still renders is not counted twice', $row);
 $row = $convert('.btn{padding:6px 12px}.btn div{margin:0 .5rem 0 0}', $link('<div>Watch</div>'));
 $assert($same($row['padding'], $box('6px', 'calc(12px + .5rem)', '6px', '12px')), 'mixed units add through calc() on the side that has a margin', $row['padding']);
 $row = $convert('.btn{padding:6px 12px}.outer{margin:0 4px}.inner{padding:0 5px}', $link('<div class="outer"><div class="inner">Watch</div></div>'));
