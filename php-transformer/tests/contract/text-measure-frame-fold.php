@@ -45,6 +45,15 @@ foreach (array(
     }
 }
 
+// The folded title still takes its colour and family from Global Styles.
+$source = '<!doctype html><html><head><style>body,div,p{margin:0;padding:0;border:0}' . $frame . '.title{color:#000;font-family:Sans,Arial,sans-serif}</style></head><body>' . $body . '</body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))->toArray()['source_reports']['wordpress_site_plan'];
+$markup = $plan['pages'][0]['canonical_block_markup'];
+if (!preg_match('/<!-- wp:paragraph (\{[^\n]*?\}) --><p class="[^"]*\btitle\b/', $markup, $title) || !str_contains($title[1], 'be-inline-geometry-')
+    || !isset(json_decode($title[1], true)['textColor'], json_decode($title[1], true)['fontFamily'])) {
+    $fail('A folded title must keep its preset colour and family.', $markup);
+}
+
 // Anything the box cannot restate, or a rule that would stop or start
 // matching, keeps the wrappers.
 foreach (array(
