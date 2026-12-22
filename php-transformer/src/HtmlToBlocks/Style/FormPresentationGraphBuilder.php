@@ -715,9 +715,11 @@ final class FormPresentationGraphBuilder
                 // A button, or the element painting a hidden native submit, carries its caption.
                 $buttonCaption = 'control' === $role && ( 'button' === strtolower($control->tagName) || ! FormControlClassifier::isControlElement($control) );
                 if ( $buttonCaption && null !== ($labelInset = $this->labelInset($element, $matched['base'], $conditional, $analysis['rules'], $customPropertyAnalysis['rules'])) ) {
-                    $styles = array( 'padding' => $labelInset['padding'] ) + self::withoutPadding($styles);
-                    ksort($styles);
-                    $provenance = array_slice(array_merge(self::asPaddingProvenance($provenance, false), $labelInset['provenance']), 0, self::MAX_PROVENANCE);
+                    [$styles, $provenance] = $this->withCarriedTypography(
+                        self::withoutPadding($styles),
+                        self::asPaddingProvenance($provenance, false),
+                        array( 'styles' => array( 'padding' => $labelInset['padding'] ), 'provenance' => $labelInset['provenance'] )
+                    );
                     foreach ( array_keys($labelInset['conditional']) as $encoded ) $conditional[$encoded] ??= array();
                 }
                 if ( 'label' === $role || $buttonCaption ) {
