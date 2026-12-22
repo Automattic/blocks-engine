@@ -1014,7 +1014,13 @@ JS;
                             // Convert the painted owner itself: child-only conversion
                             // loses its background, including entirely empty slides.
                             $item->setAttribute('style', $styleResolver->specificityResolvedPresentationStyle($item));
-                            $slide = $tree->element($item, $slideFallbacks, true);
+                            // The track styles each slide as its own box.
+                            $item->setAttribute(ImageLowering::KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE, '');
+                            try {
+                                $slide = $tree->element($item, $slideFallbacks, true);
+                            } finally {
+                                $item->removeAttribute(ImageLowering::KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE);
+                            }
                             $children = null === $slide ? array() : array($slide);
                         } else {
                             $children = $tree->children($item, $slideFallbacks, true);

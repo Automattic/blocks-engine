@@ -23,11 +23,12 @@ foreach (array(
         $markup = (string) $result['serialized_blocks'];
         $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
         if (!preg_match('/<figure\b[^>]*class="([^"]*)"[^>]*>\s*<img\b/', $markup, $figure)
-            || !str_contains($figure[1], 'blocks-engine-background-image-' . $scale)) {
+            || 1 !== preg_match('/\bblocks-engine-background-image-(?:figure-host-)?' . $scale . '\b/', $figure[1])) {
             throw new RuntimeException($delivery . ' / ' . $label . ': author cascade must supply the lowered image scale.');
         }
-        if (!preg_match('/\b(be-inline-geometry-[a-f0-9]+)\b/', $figure[1], $carrier)
-            || !str_contains($css, '.' . $carrier[1] . '{object-position:' . $position . '}.' . $carrier[1] . '>img,.' . $carrier[1] . '>a>img{object-position:inherit}')) {
+        preg_match_all('/\bbe-inline-geometry-[a-f0-9]+\b/', $figure[1], $carriers);
+        $positioned = array_filter($carriers[0], static fn (string $carrier): bool => str_contains($css, '.' . $carrier . '{object-position:' . $position . '}.' . $carrier . '>img,.' . $carrier . '>a>img{object-position:inherit}'));
+        if (array() === $positioned) {
             throw new RuntimeException($delivery . ' / ' . $label . ': author cascade must supply the lowered image position.');
         }
     }

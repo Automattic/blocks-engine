@@ -564,6 +564,11 @@ final class RuntimeEntityCollector
             // Every placement of a listing control claims its form, including
             // a repeated control declared once on the listing.
             $owned = $this->listingControlSelectors[$form['source_path']] ?? array();
+            // A form around a declared grid cannot be a provider region of its
+            // own: replacing it would replace the grid. Fields inside the grid
+            // (a card's quantity) belong to the products.
+            $enclosedGrids = $this->gridSelectorsWithin($form);
+            array_push($owned, ...$enclosedGrids);
             $unclaimed = array_filter($form['controls'] ?? array(), static function (array $control) use ($owned): bool {
                 $selector = $control['selector'] ?? '';
                 foreach ( $owned as $owner ) {
@@ -571,7 +576,12 @@ final class RuntimeEntityCollector
                 }
                 return ! in_array($control['type'] ?? '', array('submit', 'button', 'reset'), true);
             });
-            if ( array() !== $owned && array() === $unclaimed ) unset($this->forms[$key]);
+            if ( array() !== $owned && array() === $unclaimed ) {
+                unset($this->forms[$key]);
+            } elseif ( array() !== $enclosedGrids ) {
+                $this->diagnostics[] = $this->declinedFormDeclarationDiagnostic($form, $form['source_path'], $form['selector'], 'form_encloses_product_grid', 'it encloses a product grid that a shop provider replaces');
+                unset($this->forms[$key]);
+            }
         }
         // A form the checkout view region owns is part of the client-side
         // checkout rendering, not an independent form-provider surface: the
@@ -585,6 +595,19 @@ final class RuntimeEntityCollector
                 if ( '' !== $selector && ( $selector === $checkout['selector'] || str_starts_with($selector, $checkout['selector'] . ' > ') ) ) unset($this->forms[$key]);
             }
         }
+    }
+
+    /**
+     * @param array<string,mixed> $form
+     * @return list<string> Selectors of the declared product grids inside the form.
+     */
+    private function gridSelectorsWithin(array $form): array
+    {
+        $within = array();
+        foreach ( $this->productGrids as $grid ) {
+            if ( $grid['source_path'] === $form['source_path'] && '' !== $form['selector'] && str_starts_with($grid['selector'], $form['selector'] . ' > ') ) $within[] = $grid['selector'];
+        }
+        return $within;
     }
 
     /**

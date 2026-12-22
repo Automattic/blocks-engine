@@ -19,6 +19,8 @@ final class NativeImageLeafPresentation
             'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height',
             'aspect-ratio', 'box-sizing', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis',
             'align-self', 'justify-self', 'place-self', 'order',
+            'grid-area', 'grid-row', 'grid-row-start', 'grid-row-end',
+            'grid-column', 'grid-column-start', 'grid-column-end',
             'margin', 'padding', 'border',
         ), true)
             || str_starts_with($property, 'margin-')

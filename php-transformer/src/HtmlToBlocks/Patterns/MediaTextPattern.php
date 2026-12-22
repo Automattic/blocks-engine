@@ -21,7 +21,7 @@ use DOMElement;
  * |
  * +-- exactly one pure image side? ------ no --> null
  * |
- * +-- text side out of flow (overlay)? -- yes -> null
+ * +-- one side laid over the other? ----- yes -> null
  * |
  * +-- strict media/layout gates pass? ---- no --> null
  * |
@@ -52,6 +52,14 @@ final class MediaTextPattern implements PatternRecognizerInterface
         }
 
         if ( $media->hasSourceOwnedGridGeometry($element) ) {
+            return null;
+        }
+
+        // Text laid over the image (positioned at some breakpoint, or sharing
+        // its grid cell) is one layered box, not two panes. The source layout
+        // keeps both layers in place at every width.
+        $panes = $this->strictElementChildren($element);
+        if ( null !== $panes && 2 === count($panes) && null !== $element->getElementsByTagName('img')->item(0) && $media->overlaysSiblings($element, $panes[0], $panes[1]) ) {
             return null;
         }
 

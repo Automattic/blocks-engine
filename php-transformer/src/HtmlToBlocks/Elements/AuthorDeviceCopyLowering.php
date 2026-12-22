@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutGeometryState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -15,11 +16,13 @@ use DOMElement;
  * other width's copy stale.
  *
  * Sibling copies with the same structure, text and image sources whose own
- * `display` never shows both at one width become one: the first copy stays,
- * and at the widths only the dropped copy showed, each kept element takes
- * the declarations the dropped copy resolved to there, as conditional
- * carrier rules. Copies visible at the same width are repeated content and
- * stay separate. Capture-tagged device variants are owned elsewhere.
+ * `display` never shows both at one width become one: the copy shown
+ * at rest stays (the first when both or neither are), and at the widths only
+ * the dropped copy showed, each kept element takes the declarations the
+ * dropped copy resolved to there, as conditional carrier rules. Copies visible
+ * at the same width are repeated content and stay separate. So do copies with
+ * other content between them: one block cannot hold both places in the reading
+ * order. Capture-tagged device variants are owned elsewhere.
  */
 final class AuthorDeviceCopyLowering
 {
@@ -46,8 +49,13 @@ final class AuthorDeviceCopyLowering
                 if (!$child instanceof DOMElement || $child->hasAttribute('hidden') || SourceDom::isDeviceVisibilityCarrier($child) || SourceDom::isDocumentVariantRoot($child)) continue;
                 $signature = $this->signature($child);
                 if (null === $signature) continue;
-                foreach ($copies[$signature] ?? array() as $kept) {
-                    if ($this->fold($kept, $child)) {
+                foreach ($copies[$signature] ?? array() as $index => $kept) {
+                    if (self::separated($kept, $child)) continue;
+                    // The copy shown at rest stays: the editor and the design
+                    // system read an element's resting presentation.
+                    $keepLater = !$this->showsAtRest($kept) && $this->showsAtRest($child);
+                    if ($keepLater ? $this->fold($child, $kept) : $this->fold($kept, $child)) {
+                        if ($keepLater) $copies[$signature][$index] = $child;
                         $folded = true;
                         continue 2;
                     }
@@ -80,6 +88,26 @@ final class AuthorDeviceCopyLowering
         }
 
         return '' === $text && !$media ? null : $text . "\0" . implode("\0", $parts);
+    }
+
+    /** Whether the element's own unconditional `display` draws a box. */
+    private function showsAtRest(DOMElement $element): bool
+    {
+        return 'none' !== CssValueInspector::declared($this->styleResolver->resolvedPresentationDeclarations($element), 'display');
+    }
+
+    /** Whether an element or text stands between two siblings, `$first` leading. */
+    private static function separated(DOMElement $first, DOMElement $second): bool
+    {
+        for ($node = $first->nextSibling; null !== $node && $node !== $second; $node = $node->nextSibling) {
+            if ($node instanceof DOMElement) {
+                if (!in_array(strtolower($node->tagName), array('script', 'style', 'template'), true)) return true;
+            } elseif (XML_COMMENT_NODE !== $node->nodeType && '' !== trim((string) $node->textContent)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Drop `$copy` into `$kept` when their visibility never overlaps. */

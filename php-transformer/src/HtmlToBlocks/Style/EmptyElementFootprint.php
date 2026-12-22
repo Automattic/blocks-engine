@@ -12,6 +12,8 @@ final class EmptyElementFootprint
 {
     private const VERTICAL_SPACE = array( 'height', 'min-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
 
+    private const MARGINS = array( 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block', 'margin-block-start', 'margin-block-end', 'margin-inline', 'margin-inline-start', 'margin-inline-end' );
+
     private function isOutOfFlow(array $declarations, bool $stripImportant = true): bool
     {
         $position = (string) ($declarations['position'] ?? '');
@@ -130,7 +132,7 @@ final class EmptyElementFootprint
         // flex sizing evidence still requires a childless box.
         $tableCellOnly = 0 !== SourceDom::childElementCount($element);
         $parentProperties = array( 'display', 'flex-direction' );
-        $properties = array( 'position', 'display', 'width', 'min-width', 'height', 'min-height', 'flex-basis', 'flex-grow', 'flex' );
+        $properties = array( 'position', 'display', 'width', 'min-width', 'height', 'min-height', 'flex-basis', 'flex-grow', 'flex', ...self::MARGINS );
         $parentDeclared = $declared = array();
         $conditions = array('' => array());
         foreach (array(array($parent, $parentProperties), array($element, $properties)) as $index => [$node, $wanted]) {
@@ -195,6 +197,11 @@ final class EmptyElementFootprint
                 return true;
             }
         }
+        // An auto margin along the main axis takes the row's free space, so an
+        // empty item with one is what pushes its siblings to the far edge.
+        if ( $this->hasAutoMainAxisMargin($element, $declarations, $column) ) {
+            return true;
+        }
         // Positive growth reserves free space even with a zero basis. A
         // shrink factor alone (including the default 0 1 auto) does not.
         $grow = CssValueInspector::declared($declarations, 'flex-grow');
@@ -207,6 +214,29 @@ final class EmptyElementFootprint
         return 'auto' === $flex
             || (isset($parts[0]) && is_numeric($parts[0]) && 0 < (float) $parts[0])
             || $hasSize($basis);
+    }
+
+    /** @param array<string, string> $declarations */
+    private function hasAutoMainAxisMargin(DOMElement $element, array $declarations, bool $column): bool
+    {
+        $axis = $column
+            ? array( 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end' )
+            : array( 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end' );
+        foreach ( $axis as $property ) {
+            $value = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations[$property] ?? ''), $element));
+            if ( in_array('auto', SourceDom::tokens($value), true) ) {
+                return true;
+            }
+        }
+        $margin = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations['margin'] ?? ''), $element));
+        if ( ! str_contains($margin, 'auto') ) {
+            return false;
+        }
+        $sides = CssValueInspector::expandBoxShorthand($margin);
+
+        // A longhand states its own side over the shorthand.
+        return ('auto' === $sides[ $column ? 0 : 1 ] && ! isset($declarations[ $axis[ $column ? 0 : 1 ] ]))
+            || ('auto' === $sides[ $column ? 2 : 3 ] && ! isset($declarations[ $axis[ $column ? 1 : 0 ] ]));
     }
 
     /**

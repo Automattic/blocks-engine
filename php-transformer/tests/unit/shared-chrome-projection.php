@@ -278,6 +278,38 @@ $cases['route-owned control gets a gated shared copy'] = array(
     },
 );
 
+// A control class is content-addressed, so a route keeping its own inline header
+// can carry the shared header's control without being one of the part's routes.
+// Lifting the control's rules must not gate that route out.
+$markup = '<!-- wp:group {"tagName":"header"} --><header class="wp-block-group"><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button {"className":"' . $control . '"} --><div class="wp-block-button ' . $control . '"><a class="wp-block-button__link wp-element-button">Contact</a></div><!-- /wp:button --></div><!-- /wp:buttons --></header><!-- /wp:group -->';
+$cases['shared control rules still reach the route keeping its own header'] = array(
+    'input' => array(array(
+        'kind' => 'css',
+        'content' => ':where(.' . $control . '):not(.be-c-0)>:where(.wp-block-button__link):where(:root:not(.be-rs-dddddddd) *){font-size:1.1rem}.intro{margin:0}',
+        'source_path' => 'site.css',
+        'path' => 'site.css',
+        'target_path' => 'assets/site.css',
+        'scopes' => array(array('kind' => 'global')),
+    )),
+    'options' => array(
+        array(array('slug' => 'header', 'area' => 'header', 'placement' => array('kind' => 'inline_shared_shell', 'source_paths' => array('about.html', 'privacy.html')), 'canonical_block_markup' => $markup)),
+        array(
+            $page('about.html', 'be-r-aaaaaaaa', '<!-- wp:paragraph --><p>About</p><!-- /wp:paragraph -->'),
+            $page('privacy.html', 'be-r-bbbbbbbb', '<!-- wp:paragraph --><p>Privacy</p><!-- /wp:paragraph -->'),
+            $page('contact.html', 'be-r-cccccccc', $markup),
+            $page('news.html', 'be-r-dddddddd', '<!-- wp:paragraph --><p>News</p><!-- /wp:paragraph -->'),
+        ),
+    ),
+    'actual' => $project,
+    'expected' => static function (array $projected, Closure $assert): void {
+        $css = implode("\n", array_column($projected, 'content'));
+        $assert(1 === preg_match('/:where\(:root:is\(([^)]*)\)[^{]*\{font-size:1\.1rem\}/', $css, $gate), 'The control rule keeps one route gate: ' . $css);
+        $routes = explode(',', $gate[1]);
+        sort($routes);
+        $assert(array('.be-r-aaaaaaaa', '.be-r-bbbbbbbb', '.be-r-cccccccc') === $routes, 'The gate names every route carrying the control, in the part or inline: ' . $gate[1]);
+    },
+);
+
 // A route stylesheet without a stamped route cannot be gated, so its control
 // keeps its current route ownership instead of being restated globally.
 // An editor static-state capture holds rules only for the routes it covered;

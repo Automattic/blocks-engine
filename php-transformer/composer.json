@@ -59,6 +59,7 @@
     "visual:synthetic-inline-image-percentage": "node tools/visual-parity/tests/synthetic-inline-image-percentage.mjs",
     "visual:image-transform-reference-box": "node tools/visual-parity/tests/image-transform-reference-box.mjs",
     "visual:figure-media-frame": "node tools/visual-parity/tests/figure-media-frame.mjs",
+    "visual:linked-image-mat-frame": "node tools/visual-parity/tests/linked-image-mat-frame.mjs",
     "visual:padding-ratio-media-frame": "node tools/visual-parity/tests/padding-ratio-media-frame.mjs",
     "visual:ratio-box-provider-iframe": "node tools/visual-parity/tests/ratio-box-provider-iframe.mjs",
     "visual:hidden-lone-button": "node tools/visual-parity/tests/hidden-lone-button.mjs",

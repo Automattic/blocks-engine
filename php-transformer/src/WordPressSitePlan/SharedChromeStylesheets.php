@@ -1682,6 +1682,15 @@ final class SharedChromeStylesheets
             'has_shared_navigation' => $hasSharedNavigation,
             'detached_markup' => $detachedMarkup,
         ] = self::chromeEvidence($parts, $routeClasses);
+        // A control class is content-addressed: a route that kept its own copy
+        // of the chrome inline can carry the part's control too, and loses the
+        // control's lifted rules unless their route gate names it as well.
+        foreach ($pages as $page) {
+            $class = $routeClasses[(string) ($page['source_path'] ?? '')] ?? null;
+            if (null === $class || array() === $controlRoutes) continue;
+            preg_match_all('/\bblocks-engine-control-[a-f0-9]{12}-[0-9]+\b/', (string) ($page['canonical_block_markup'] ?? ''), $controls);
+            foreach (array_intersect_key($controlRoutes, array_flip($controls[0])) as $control => $routes) $controlRoutes[$control][$class] = true;
+        }
         // A template frame still surrounds route content. Its hooks are not
         // detached chrome: keep their rules in the authored route cascade,
         // just as before shell extraction moved the frame out of the page.

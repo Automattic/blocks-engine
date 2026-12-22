@@ -618,9 +618,18 @@ final class CssSelectorMatchCache
         ++$cache->hasResultCount;
     }
 
+    private int $revision = 0;
+
+    /** Counts clear() calls: a reader that derived something from the cached document drops it when this changes. */
+    public function revision(): int
+    {
+        return $this->revision;
+    }
+
     /** Clear results and selector inputs after a source-DOM mutation. */
     public function clear(): void
     {
+        ++$this->revision;
         $this->subtreeKeys = new WeakMap();
         $this->childrenKeys = new WeakMap();
         $this->hasResults = array();

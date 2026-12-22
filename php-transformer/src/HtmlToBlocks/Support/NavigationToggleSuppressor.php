@@ -114,6 +114,8 @@ final class NavigationToggleSuppressor
             }
         }
 
+        $this->replaceCapturedMenuPanels($root, $elementsById);
+
         $previous = $this->toggleRecognizer->labelsByFor;
         try {
             $this->collectProjectedNavigationRelationshipsFrom($root, $elementsById);
@@ -123,6 +125,60 @@ final class NavigationToggleSuppressor
             // made while collecting them must not survive into conversion.
             $this->session->navigationProjectionState()->forgetModels();
             $this->navigationToggles = new SplObjectStorage();
+        }
+    }
+
+    /**
+     * An icon-only menu toggle shown at every width, whose captured panel
+     * holds nothing but links, is core/navigation with an always-on overlay.
+     * The panel's scrim, painted sheet and close button come with that
+     * overlay, so the source dialog has nothing left to add. A control named
+     * for another purpose (sharing, an account) keeps its own dropdown.
+     *
+     * @param array<string, DOMElement> $elementsById
+     */
+    private function replaceCapturedMenuPanels(DOMElement $root, array $elementsById): void
+    {
+        $state = $this->session->navigationProjectionState();
+        foreach ( iterator_to_array($root->getElementsByTagName('*')) as $control ) {
+            if ( ! $control instanceof DOMElement
+                || 'menu' !== strtolower(trim(SourceDom::attr($control, 'aria-haspopup')))
+                || ! $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
+                || '' !== trim($control->textContent ?? '')
+                || $state->hasTargetForControl($control) || $state->isSuppressed($control)
+                || NavigationDiscovery::ownsCapturedSubmenuTrigger($control)
+                || $this->isHiddenAtDefaultViewport($control) ) {
+                continue;
+            }
+            $panel = $elementsById[trim(SourceDom::attr($control, 'aria-controls'))] ?? null;
+            if ( ! $panel instanceof DOMElement || $state->isSuppressed($panel)
+                || $panel->hasAttribute(CaptureEvidence::EXISTING_PANEL) || $panel->hasAttribute('data-blocks-engine-resting')
+                || ! ( 'true' === SourceDom::attr($panel, 'data-blocks-engine-captured-menu') || $panel->hasAttribute(CaptureEvidence::DIALOG_PANEL) )
+                || 1 < count(SourceDom::tokens(SourceDom::attr($panel, 'data-blocks-engine-triggers')))
+                || 2 > $panel->getElementsByTagName('a')->length
+                || ! NavigationDiscovery::holdsOnlyMenuLinks($panel) ) {
+                continue;
+            }
+
+            $state->replaceMenuPanel($panel);
+            // Earlier reads saw the panel's chrome as content.
+            foreach ( SourceDom::subtreeElements($panel) as $element ) {
+                $this->coreNavigationRecognitions->offsetUnset($element);
+            }
+            // The control is recognized against the panel it now opens.
+            $opensMenu = null !== $this->toggleRecognizer->recognize($control)?->opener;
+            foreach ( $opensMenu ? $panel->childNodes : array() as $content ) {
+                if ( $content instanceof DOMElement && $this->convertsToCoreNavigation($content) ) {
+                    $this->recordProjectedNavigationRelationship($control, $panel, $content);
+                    break;
+                }
+            }
+            if ( ! $state->hasTargetForControl($control) ) {
+                $state->replaceMenuPanel($panel, false);
+                foreach ( SourceDom::subtreeElements($panel) as $element ) {
+                    $this->coreNavigationRecognitions->offsetUnset($element);
+                }
+            }
         }
     }
 
@@ -137,7 +193,8 @@ final class NavigationToggleSuppressor
             if ( ! $control instanceof DOMElement || $this->isCapturedDialogControl($control) || $this->isInsideNativeDisclosurePanel($control) ) {
                 continue;
             }
-            if ( null === $this->toggleRecognizer->recognize($control)?->opener ) {
+            if ( $this->session->navigationProjectionState()->hasTargetForControl($control)
+                || null === $this->toggleRecognizer->recognize($control)?->opener ) {
                 continue;
             }
             $this->toggleRecognizer->labelsByFor = new \WeakMap();
