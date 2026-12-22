@@ -1094,7 +1094,7 @@ final class ShellExtraction
                 // Absorption cleans device documents only. A matching top-level
                 // footer already passed removal and binding checks, and has no
                 // nested landmark for variant adoption to rediscover.
-                if (!$inlineShell && null !== $absorbed['common_footer']) {
+                if (!$inlineShell && !$stylesheetIds['device_scoped_styles'] && null !== $absorbed['common_footer']) {
                     $primary = CaptureEvidence::DESKTOP_DOCUMENT_CLASS;
                     // Ignore generated rule-match classes as areaClusters() does.
                     $primaryIdentity = ChromeIdentity::withoutRuleMatchClasses($absorbed['identities'][$primary]);

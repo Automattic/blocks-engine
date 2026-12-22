@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -1741,16 +1742,24 @@ final class RouteShellVariants
      * through their carrier's style attribute (`mark[style*=…]`) as well as
      * classes, and any marker a selector names is identity, not noise.
      *
-     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,markers:array<string,true>}
+     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,markers:array<string,true>,device_scoped_styles:bool}
      */
     public static function stylesheetReferencedShellIds(array $assets, array $sourcePaths): array
     {
-        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'markers' => array());
+        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'markers' => array(), 'device_scoped_styles' => false);
         if (array() === $sourcePaths) return $inventory;
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || '' === trim($asset['content']) || !StylesheetActivation::active($asset)) continue;
             if (!self::stylesheetAppliesToPages($asset, $sourcePaths)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $prelude) use (&$inventory): void {
+            $editorPreview = 'editor-static-state' === ($asset['source'] ?? '');
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$inventory, $editorPreview): void {
+                // Only the capture visibility rules can safely lose their wrappers.
+                if (!$editorPreview && (str_contains($prelude, CaptureEvidence::DESKTOP_DOCUMENT_CLASS) || str_contains($prelude, CaptureEvidence::MOBILE_DOCUMENT_CLASS))) {
+                    if (!in_array(trim($prelude), array('.' . CaptureEvidence::DESKTOP_DOCUMENT_CLASS, '.' . CaptureEvidence::MOBILE_DOCUMENT_CLASS), true)
+                        || !preg_match('/^\s*display\s*:\s*(?:none|contents)\s*(?:!important)?\s*;?\s*$/i', $body)) {
+                        $inventory['device_scoped_styles'] = true;
+                    }
+                }
                 foreach ((bool) preg_match_all('/\.(-?[_a-zA-Z][\w-]*)/', $prelude, $classes) ? $classes[1] : array() as $class) $inventory['classes'][(string) $class] = true;
                 foreach ((bool) preg_match_all(EngineMarker::pattern(), $prelude, $markers) ? $markers[0] : array() as $marker) $inventory['markers'][(string) $marker] = true;
                 foreach (self::selectorIdReferences($prelude) as $reference) {
