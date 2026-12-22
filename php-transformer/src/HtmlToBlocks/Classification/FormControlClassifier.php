@@ -182,7 +182,50 @@ final class FormControlClassifier
 
     public static function isControlElement(DOMElement $element): bool
     {
-        return in_array(strtolower($element->tagName), self::CONTROL_TAGS, true);
+        return in_array(strtolower($element->tagName), self::CONTROL_TAGS, true) || self::isSubmitLink($element);
+    }
+
+    /**
+     * Whether a link is the only way to send its form: it has no destination,
+     * reads as a submit, and its form collects data but has no button. The
+     * source submits it from script, which an import does not run.
+     */
+    public static function isSubmitLink(DOMElement $element): bool
+    {
+        if ( ! self::readsAsSubmitLink($element) ) {
+            return false;
+        }
+        $form = self::owningForm($element);
+        if ( null === $form ) {
+            return false;
+        }
+        $collectsData = false;
+        foreach ( self::CONTROL_TAGS as $tag ) {
+            foreach ( $form->getElementsByTagName($tag) as $control ) {
+                if ( self::isNativeButton($control) || 'image' === self::controlType($control) ) {
+                    return false;
+                }
+                $collectsData = $collectsData || self::isDataEntryControl($control);
+            }
+        }
+        if ( ! $collectsData ) {
+            return false;
+        }
+        foreach ( $form->getElementsByTagName('a') as $link ) {
+            if ( ! $link->isSameNode($element) && self::readsAsSubmitLink($link) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function readsAsSubmitLink(DOMElement $element): bool
+    {
+        return 'a' === strtolower($element->tagName)
+            && 1 === preg_match('/^(?:#|javascript:.*)?$/is', trim($element->getAttribute('href')))
+            && ! self::isWidgetTrigger($element)
+            && self::hasSubmitSemantics($element);
     }
 
     public static function controlType(DOMElement $control): string
@@ -197,6 +240,9 @@ final class FormControlClassifier
             return '' !== $type ? $type : 'submit';
         }
         if (in_array($tagName, array('div', 'span'), true) && 'button' === SourceDom::role($control)) return 'button';
+        if ( 'a' === $tagName && self::isSubmitLink($control) ) {
+            return 'submit';
+        }
         if ( 'select' === $tagName && $control->hasAttribute('multiple') ) {
             return 'select-multiple';
         }
@@ -689,7 +735,7 @@ final class FormControlClassifier
     {
         $tagName = strtolower($control->tagName);
         if ( 'button' !== $tagName && 'input' !== $tagName ) {
-            return false;
+            return self::isSubmitLink($control);
         }
 
         $type = self::controlType($control);
@@ -923,7 +969,7 @@ final class FormControlClassifier
             if ( 'reset' === $type ) {
                 continue;
             }
-            if ( 'button' === $tagName || ( 'input' === $tagName && in_array($type, array( 'submit', 'image', 'button' ), true) ) ) {
+            if ( 'button' === $tagName || 'a' === $tagName || ( 'input' === $tagName && in_array($type, array( 'submit', 'image', 'button' ), true) ) ) {
                 ++$actions;
                 if ( 1 < $actions ) {
                     return false;
