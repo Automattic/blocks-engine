@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 
@@ -466,6 +467,29 @@ $assert(array(array()) === $requirements(':is(.a, .b) .c'), 'a compound matching
 $assert(array(array(array('.a'))) === $requirements('.a:nth-child(2) + .c:empty'), 'sibling position and emptiness are the element\'s own');
 foreach ( array('.a:has(.b) .c', '.a .c:has(.b)', '.a .c:not(.b .c)', '.a :is(.b > .c, .d)', '.a::before .c') as $relational ) {
     $assert(null === $requirements($relational), $relational . ' reads elements its compounds do not name');
+}
+
+// What a selector targets once every negation is removed.
+foreach ( array(
+    'empty selector' => array('', ''),
+    'no negation' => array('.a > .b:hover', '.a > .b:hover'),
+    'only a negation' => array(':not(.a)', ''),
+    'text on both sides' => array('.a:not(.b) > .c', '.a > .c'),
+    'empty negation' => array('.a:not().b', '.a.b'),
+    'nested parentheses' => array('.a:not(:is(.b, :nth-child(2n + 1))) .c', '.a .c'),
+    'nested negation' => array('.a:not(.b:not(.c)).d', '.a.d'),
+    'mixed case keeps surrounding case' => array('.Aa:NOT(.B):nOt(.C) .Dd', '.Aa .Dd'),
+    'adjacent negations' => array('.a:not(.b):not(.c).d', '.a.d'),
+    'negation inside another function' => array(':is(.a:not(.b), .c)', ':is(.a, .c)'),
+    'unclosed negation' => array('.a:not(.b > .c', '.a'),
+    'unclosed nested parenthesis' => array('.a:not(:is(.b) .c', '.a'),
+    'negation opened at the end' => array('.a:not(', '.a'),
+    'name without a parenthesis' => array('.a:not .b:not', '.a:not .b:not'),
+    'unmatched closing parentheses' => array('.a):not(.b)).c', '.a)).c'),
+    'removal joins a new negation' => array(':no:not(.a)t(.b)', ':not(.b)'),
+    'multibyte text' => array('.é:not(.ü).ñ', '.é.ñ'),
+) as $case => list($selector, $expected) ) {
+    $assert($expected === CssSelectorCompoundInspector::positiveSelector($selector), "positive selector: {$case}");
 }
 
 if ( $failures > 0 ) {
