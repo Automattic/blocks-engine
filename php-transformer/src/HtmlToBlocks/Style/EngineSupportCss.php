@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
@@ -818,6 +819,10 @@ final class EngineSupportCss
         // Core's embed wrapper holds serialization whitespace, not authored text.
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::EMBED_NORMAL_WHITESPACE_CLASS) ) {
             $parts[] = ':root :where(.' . SourceBlockAttributeProjector::EMBED_NORMAL_WHITESPACE_CLASS . ' > .wp-block-embed__wrapper){white-space:normal}';
+        }
+        if ( str_contains($serializedBlocks, StandaloneBreakLowering::LINE_SPACER_CLASS) ) {
+            // Core clears every spacer; an empty line sits beside a float.
+            $parts[] = ':root :where(.' . StandaloneBreakLowering::LINE_SPACER_CLASS . '){clear:none}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             $parts[] = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '{margin:0}';

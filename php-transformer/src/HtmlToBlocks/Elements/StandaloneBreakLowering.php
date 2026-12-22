@@ -14,6 +14,9 @@ use DOMElement;
 
 final class StandaloneBreakLowering
 {
+    /** A spacer standing for the empty lines of a `<br>` run. */
+    public const LINE_SPACER_CLASS = 'blocks-engine-line-spacer';
+
     public function __construct(
         private readonly SourceBlockCreator $blocks,
         private readonly StyleResolver $styleResolver
@@ -74,7 +77,7 @@ final class StandaloneBreakLowering
         if ( null !== $fontPx && is_numeric($leading) ) $height = (float) $leading * $fontPx;
         if ( null !== $fontPx && 1 === preg_match('/^([\d.]+)%$/', $leading, $match) ) $height = (float) $match[1] * $fontPx / 100;
         if ( null !== $height && $height >= 0 ) {
-            return array($this->blocks->createBlock('core/spacer', array('height' => CssLength::format($height * $count))));
+            return array($this->blocks->createBlock('core/spacer', array('height' => CssLength::format($height * $count), 'className' => self::LINE_SPACER_CLASS)));
         }
         $blocks = array();
         // These paragraphs stand for line boxes, not source paragraph boxes.
