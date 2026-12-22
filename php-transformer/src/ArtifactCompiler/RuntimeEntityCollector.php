@@ -38,6 +38,8 @@ final class RuntimeEntityCollector
     private array $products = array();
     /** @var array<string,list<string>> */
     private array $cardPageProducts = array();
+    /** @var array<string,true> Pages whose only heading is the product of the one card linking to them. */
+    private array $cardDetailPages = array();
     /** @var array<string,array<string,mixed>> */
     private array $forms = array();
     /** @var array<string,array<string,mixed>> */
@@ -120,8 +122,10 @@ final class RuntimeEntityCollector
             }
         }
         $this->inheritCardPageProducts();
+        $fallbacks = $this->withoutUnprovenCardProducts($fallbacks);
         $this->claimPurchaseForms($fallbacks);
         $this->mergeSchemaProducts();
+        $this->claimCardDetailPages();
         $this->releaseShopOwnedForms();
         foreach ($this->products as $productSlug => &$product) {
             $product['id'] = 'product:' . hash('sha256', (string) $productSlug);
@@ -441,6 +445,45 @@ final class RuntimeEntityCollector
         // chosen canonical row's source path after identity/language merging.
         foreach ($this->cardPageProducts as $path => $claims) {
             if (empty($this->pageProducts[$path]) && 1 === count($claims)) $this->pageProducts[$path] = $claims;
+        }
+    }
+
+    /**
+     * Drop purchase findings that needed a product card and did not get one: a
+     * price and a button alone can also be a paywall. The page's only heading
+     * must be the product of the one card that links to the page.
+     *
+     * @param array<int,mixed> $fallbacks
+     * @return array<int,mixed>
+     */
+    public function withoutUnprovenCardProducts(array $fallbacks): array
+    {
+        return array_values(array_filter($fallbacks, function (mixed $fallback): bool {
+            $heading = is_array($fallback) ? ($fallback['_requires_card_product'] ?? null) : null;
+            if (!is_string($heading)) return true;
+            $sourcePath = $fallback['source'] ?? $this->entryPath;
+            $claims = $this->cardPageProducts[$sourcePath] ?? array();
+            if (1 !== count($claims) || $claims !== ($this->pageProducts[$sourcePath] ?? null)) return false;
+            $name = trim(preg_replace('/\s+/u', ' ', (string) ($this->products[$claims[0]]['name'] ?? '')) ?? '');
+            if ('' === $name || mb_strtolower($name) !== mb_strtolower($heading)) return false;
+            $this->cardDetailPages[$sourcePath] = true;
+            return true;
+        }));
+    }
+
+    /** A product whose purchase placement is on its proven detail page claims that page. */
+    private function claimCardDetailPages(): void
+    {
+        foreach (array_keys($this->cardDetailPages) as $sourcePath) {
+            $productSlug = $this->pageProducts[$sourcePath][0];
+            $product = $this->products[$productSlug] ?? null;
+            if (null === $product || isset($product['whole_page_candidate']) || $sourcePath === $this->entryPath || !isset($this->pageRoutes[$sourcePath])) continue;
+            foreach ($product['bindings'] ?? array() as $binding) {
+                if ('commerce_add_to_cart_form' !== ($binding['role'] ?? null) || $sourcePath !== ($binding['source_path'] ?? null)) continue;
+                $this->products[$productSlug]['source_path'] = $sourcePath;
+                $this->products[$productSlug]['whole_page_candidate'] = 'blocks-engine/whole-page-candidate/v1';
+                break;
+            }
         }
     }
 

@@ -49,9 +49,19 @@ final class FallbackBindingFinalizer
         $runs = array();
         foreach ( $fallbacks as &$fallback ) {
             $selectors = $fallback['binding']['_binding_control_run_selectors'] ?? null;
+            $boxes = $fallback['binding']['_binding_purchase_box_selectors'] ?? array();
+            unset($fallback['binding']['_binding_control_run_selectors'], $fallback['binding']['_binding_purchase_box_selectors']);
+            // A plain wrapper may have no block of its own, and a form cannot
+            // replace one button of a shared buttons block. Without a usable
+            // box the anchor stays as it was, on the whole row.
+            foreach ( $boxes as $box ) {
+                $boxIndex = $anchors[$box] ?? null;
+                if ( null === $boxIndex || 'core/button' === $this->blockNameAt($blocks, $boxIndex) ) continue;
+                $selectors = array($box);
+                break;
+            }
             if ( ! is_array($selectors) ) continue;
             $indexes = array_map(static fn (string $selector): ?int => $anchors[$selector] ?? null, $selectors);
-            unset($fallback['binding']['_binding_control_run_selectors']);
             if ( in_array(null, $indexes, true) ) {
                 $fallback['binding'] = array();
                 continue;
@@ -300,7 +310,7 @@ final class FallbackBindingFinalizer
                 }
                 $binding = array();
             }
-            unset($binding['_binding_provenance_id'], $binding['_binding_anchor_selector'], $binding['_binding_control_run_selectors'], $binding['_binding_control_slot_paths']);
+            unset($binding['_binding_provenance_id'], $binding['_binding_anchor_selector'], $binding['_binding_control_run_selectors'], $binding['_binding_purchase_box_selectors'], $binding['_binding_control_slot_paths']);
         };
         foreach ( $fallbacks as &$fallback ) {
             if (is_array($fallback['binding'] ?? null)) $finalize($fallback['binding']);
@@ -427,6 +437,27 @@ final class FallbackBindingFinalizer
             ++$index;
             $this->bindingProvenanceIndexes(ArrayField::array($block, 'innerBlocks'), $provenanceIndexes, $index);
         }
+    }
+
+    /**
+     * The name of the block at a pre-order index, counting named blocks only.
+     *
+     * @param array<int,array<string,mixed>> $blocks
+     */
+    private function blockNameAt(array $blocks, int $target): ?string
+    {
+        $index = 0;
+        $find = static function (array $siblings) use (&$find, &$index, $target): ?string {
+            foreach ( $siblings as $block ) {
+                if ( ! is_array($block) ) continue;
+                $name = (string) ($block['blockName'] ?? '');
+                if ( '' !== $name && $target === $index++ ) return $name;
+                $found = $find(ArrayField::array($block, 'innerBlocks'));
+                if ( null !== $found ) return $found;
+            }
+            return null;
+        };
+        return $find($blocks);
     }
 
     /**

@@ -963,7 +963,7 @@ final class ArtifactReports
     {
         return array_map(static function (mixed $finding): mixed {
             if ( ! is_array($finding) ) return $finding;
-            unset($finding['_collection_binding_declined']);
+            unset($finding['_collection_binding_declined'], $finding['_requires_card_product']);
             if ( is_array($finding['controls'] ?? null) ) {
                 foreach ( $finding['controls'] as &$control ) {
                     if ( is_array($control) ) unset($control['_unresolved_description_candidates']);
