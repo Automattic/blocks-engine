@@ -1366,7 +1366,8 @@ final class ImageLowering
     private function imageLinkAttributes(DOMElement $link, bool $positionsImage): array
     {
         // The synthetic figure is display:contents; the link still owns its
-        // source box, including spacing that core/image cannot serialize.
+        // source box, including spacing that core/image cannot serialize and
+        // the float or clear that places it.
         $inline = SourceDeclarations::inline($link);
         $boxProperties = array_keys(array_filter($inline, NativeImageLeafPresentation::isBoxProperty(...), ARRAY_FILTER_USE_KEY));
         $attrs = array(
@@ -1379,7 +1380,7 @@ final class ImageLowering
                 $this->styleResolver->inlineStyle()->inlineCustomPropertyCarrierClassName($link),
                 $this->styleResolver->inlineStyle()->inlineGeometryClassName($link, $positionsImage ? array() : array_values(array_diff(
                     array_keys($inline),
-                    array_merge(array('display'), $boxProperties)
+                    array_merge(array('display', 'float', 'clear'), $boxProperties)
                 )), $boxProperties),
                 ...$this->session->authorSelectorProjectionState()->sourceProjectionMarkersForPath($link->getNodePath() ?? '')
             ),
