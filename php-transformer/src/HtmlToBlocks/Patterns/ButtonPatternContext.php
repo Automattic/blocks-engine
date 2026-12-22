@@ -305,6 +305,24 @@ final class ButtonPatternContext
             && in_array($this->authoredDisplay($element->parentNode), array( 'grid', 'inline-grid' ), true);
     }
 
+    public function needsGridWidthPreset(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement || ! $this->isGridItem($element) ) {
+            return false;
+        }
+
+        // The responsive link rules already stretch the grid item and size
+        // the flex item. A fixed preset would override both at every width.
+        foreach ( $this->styleResolver?->conditionalStyle()->conditionalDisplayRules($parent) ?? array() as $display ) {
+            if ( in_array(CssValueInspector::comparable($display), array( 'flex', 'inline-flex' ), true) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
         return $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false;
