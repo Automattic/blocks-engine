@@ -162,7 +162,8 @@ final class FormControlMetadataBuilder
                 // below it (including a decoy input's own display:none) remain
                 // unconditional. Choice inputs and file pickers can be hidden
                 // while their visible trigger still operates them.
-                $start = null !== $step && ! in_array(FormControlClassifier::controlType($control), array('checkbox', 'radio', 'file'), true) ? $control : $wrapper;
+                $start = null !== $step && ! in_array(FormControlClassifier::controlType($control), array('checkbox', 'radio'), true)
+                    && ! FormControlClassifier::isHiddenFilePicker($control, $step) ? $control : $wrapper;
                 $hidden = ! $start instanceof DOMElement || $start->isSameNode($boundary) ? null : $this->hiddenState($start, $boundary);
                 if ( null === $hidden && null !== $step && $step->parentNode instanceof DOMElement && ! $step->parentNode->isSameNode($form) ) {
                     $hidden = $this->hiddenState($step->parentNode, $form);

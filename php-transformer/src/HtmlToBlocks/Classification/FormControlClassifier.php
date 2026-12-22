@@ -396,22 +396,42 @@ final class FormControlClassifier
      * A form can hide its file picker and open it from a label or scripted
      * trigger. Hiding on a wrapper is still evidence against a visible field.
      */
-    private static function isHiddenFilePicker(DOMElement $control): bool
+    public static function isHiddenFilePicker(DOMElement $control, ?DOMElement $step = null): bool
     {
-        if ( 'file' !== self::controlType($control)
-            || ( ! $control->hasAttribute('hidden')
-                && ! CssValueInspector::hidesBox(SourceDeclarations::inline($control))
-                && array() === SourceDom::associatedLabels($control) ) ) {
+        if ( 'input' !== strtolower($control->tagName) || 'file' !== self::controlType($control)
+            || ( null === $step && ! $control->hasAttribute('hidden') && ! CssValueInspector::hidesBox(SourceDeclarations::inline($control))
+                && false !== ( NativeControlState::payload($control)['rendered'] ?? null ) ) ) {
             return false;
         }
 
-        for ( $parent = $control->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
-            if ( $parent->hasAttribute('hidden') || SourceDom::isAriaHidden($parent)
-                || CssValueInspector::hidesBox(SourceDeclarations::inline($parent)) ) {
-                return false;
-            }
-            if ( 'form' === strtolower($parent->tagName) ) {
+        $boundary = $step ?? self::owningForm($control);
+        if ( null === $boundary || ! self::visibleWithin($control->parentNode, $boundary) ) {
+            return false;
+        }
+        foreach ( SourceDom::associatedLabels($control) as $label ) {
+            if ( self::visibleWithin($label, $boundary) ) {
                 return true;
+            }
+        }
+        foreach ( array($control->previousElementSibling, $control->nextElementSibling) as $sibling ) {
+            if ( $sibling instanceof DOMElement && 'button' === self::controlType($sibling)
+                && self::visibleWithin($sibling, $boundary) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function visibleWithin(?\DOMNode $node, DOMElement $boundary): bool
+    {
+        for ( ; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->isSameNode($boundary) ) {
+                return true;
+            }
+            if ( $node->hasAttribute('hidden') || SourceDom::isAriaHidden($node)
+                || CssValueInspector::hidesBox(SourceDeclarations::inline($node)) ) {
+                return false;
             }
         }
 

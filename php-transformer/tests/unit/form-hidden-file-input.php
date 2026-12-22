@@ -9,7 +9,8 @@ $capturedHidden = ' data-blocks-engine-capture-native-control-state=\'{"version"
 $html = '<main><form method="post"><label for="message">Message</label><input id="message" name="message">'
     . '<span role="button">Choose files</span><input type="file" name="attachments" multiple accept=".pdf,image/*" style="display:none"' . $capturedHidden . '>'
     . '<div><div><label for="photo"><svg></svg></label><label for="photo">Choose a photo</label></div><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '> </div>'
-    . '<div hidden><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
+    . '<input type="file" name="unused" style="display:none"' . $capturedHidden . '>'
+    . '<div hidden><span role="button">Inactive</span><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
     . '<input type="file" name="trap" tabindex="-1" aria-hidden="true" style="display:none"' . $capturedHidden . '>'
     . '<button type="submit">Send</button></form></main>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
@@ -31,4 +32,14 @@ if ( 'Choose a photo' !== ($byName['photo']['label'] ?? null) ) {
 $blocks = $result['source_reports']['wordpress_site_plan']['quality']['fallbacks'][0]['readable_blocks'] ?? array();
 if ( ! $blocks || str_contains(json_encode($blocks, JSON_THROW_ON_ERROR), 'authored-label') ) {
     throw new RuntimeException('Upload labels must travel with their field rather than survive as standalone controls.');
+}
+
+$wizard = '<main><form><section><input name="name"><button type="button">Next</button></section>'
+    . '<section hidden><label for="scan">Scan</label><input id="scan" name="scan" type="file" style="display:none">'
+    . '<input name="decoy" type="file" style="display:none"><button type="submit">Send</button></section></form></main>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $wizard)))->toArray();
+$controls = array_column($result['fallbacks'][0]['controls'] ?? array(), null, 'name');
+if ( false !== ($controls['scan']['workflow_step']['rendered'] ?? null) || isset($controls['scan']['hidden'])
+    || 'none' !== ($controls['decoy']['hidden']['value'] ?? null) ) {
+    throw new RuntimeException('Only an operable picker may ignore its own hiding inside a later form step.');
 }
