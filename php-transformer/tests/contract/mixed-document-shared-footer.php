@@ -25,6 +25,8 @@ $pages = array_column($plan['pages'], null, 'source_path');
 $about = $pages['about.html'];
 if (str_contains($about['canonical_block_markup'], 'Help desk') || !str_contains($about['canonical_block_markup'], 'about')) throw new RuntimeException('The plain page should keep its body and leave its footer to the template.');
 if (1 !== substr_count($templates[$about['route_template'] ?? 'page'], '"slug":"footer"')) throw new RuntimeException('The plain page template must bind the shared footer once.');
+$parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug');
+if (1 !== substr_count($parts['footer'], 'Help desk')) throw new RuntimeException('A page without device visibility styles would show both footer copies.');
 $special = $pages['special.html'];
 if (!str_contains($special['canonical_block_markup'], 'Local desk') || str_contains($templates['page-special'], '"slug":"footer"')) throw new RuntimeException('The different footer must stay on its own page without a second footer.');
 
