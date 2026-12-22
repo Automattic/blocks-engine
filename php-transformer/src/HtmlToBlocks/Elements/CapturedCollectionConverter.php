@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CollectionFilterBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use DOMElement;
 use LogicException;
 
@@ -86,6 +87,21 @@ final class CapturedCollectionConverter implements ElementConverter
         } elseif (CollectionFilterBlockGenerator::CHOICE === $local) {
             foreach (array('active', 'inactive') as $state) $config[$state]['style'] = $generator->sourceStyle($config[$state]['style'] ?? '');
             $attrs += array('tagName' => $tagName, 'label' => htmlspecialchars(trim($element->textContent ?? ''), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), 'ariaLabel' => $element->getAttribute('aria-label')) + $config;
+            unset($attrs['iconSvg'], $attrs['iconFirst'], $attrs['ariaControls']);
+            if ($element->hasAttribute('aria-controls')) $attrs['ariaControls'] = $element->getAttribute('aria-controls');
+            $copy = clone $element;
+            $icons = $copy->getElementsByTagName('svg');
+            if (1 === $icons->length && ($icon = $icons->item(0)) instanceof DOMElement) {
+                $svg = SvgSanitizer::fromElement($icon);
+                if (SourceDom::isSafeInlineSvgMarkup($svg)) {
+                    $attrs['iconSvg'] = $svg;
+                    $first = $copy->firstChild;
+                    while ($first && '' === trim($first->textContent) && !$first->isSameNode($icon)) $first = $first->nextSibling;
+                    $attrs['iconFirst'] = $first?->isSameNode($icon) ?? false;
+                    $icon->parentNode->removeChild($icon);
+                    $attrs['label'] = htmlspecialchars(trim($copy->textContent), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                }
+            }
             $activeRole = is_string($config['active']['role'] ?? null) ? $config['active']['role'] : '';
             $inactiveRole = is_string($config['inactive']['role'] ?? null) ? $config['inactive']['role'] : '';
             $role = $activeRole === $inactiveRole && in_array($activeRole, array('tab', 'button'), true) ? $activeRole : SourceDom::role($element);
@@ -106,7 +122,9 @@ final class CapturedCollectionConverter implements ElementConverter
             $html = $opening;
             $content = array($html);
         } elseif (CollectionFilterBlockGenerator::CHOICE === $local) {
-            $html = $opening . $attrs['label'] . '</' . $attrs['tagName'] . '>';
+            $icon = $attrs['iconSvg'] ?? '';
+            $label = !empty($attrs['iconFirst']) ? $icon . $attrs['label'] : $attrs['label'] . $icon;
+            $html = $opening . $label . '</' . $attrs['tagName'] . '>';
             $content = array($html);
         } else {
             $closingTag = CollectionFilterBlockGenerator::ROOT === $local ? $tagName : ($attrs['tagName'] ?? 'div');
