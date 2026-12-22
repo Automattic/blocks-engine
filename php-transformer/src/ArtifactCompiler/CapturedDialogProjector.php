@@ -1046,6 +1046,12 @@ final class CapturedDialogProjector
                 // itself, at its resting presentation, becomes the dialog.
                 $fragment = array() !== $resting ? $this->safeDialogFragment('<div>' . $this->restPanel($document, $panel, $resting, $triggers[0]) . '</div>') : $this->safeDialogFragment($html, (string) $key);
                 if (null === $fragment) continue;
+                // A control the capture saw close the source dialog is its close
+                // control whatever its label, so none is added beside it.
+                if (null !== $nativeDialogHtml && ! $fragment['has_close_control']) {
+                    $closers = (new DOMXPath(HtmlSerialization::parseFragment($nativeDialogHtml)))->query('//button[@' . CaptureEvidence::DIALOG_CLOSE . '=' . $this->xpathLiteral((string) $key) . '][not(@hidden)]');
+                    $fragment['has_close_control'] = $closers && 0 < $closers->length;
+                }
                 if (array() !== $resting && (1 !== count($fragment['nodes']) || ! $fragment['nodes'][0] instanceof DOMElement)) continue;
                 $identity = self::dialogIdentity($key . "\n" . $scopeIndex . "\n" . self::identityHtml($html));
                 $triggerIds = array();

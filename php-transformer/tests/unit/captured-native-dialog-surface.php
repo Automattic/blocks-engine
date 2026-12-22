@@ -54,6 +54,7 @@ $assert(1 === preg_match('/class="[^"]*\bnote\b/', $opening) && str_contains($op
 $assert(str_contains($opening, 'is-shown'), 'a class the source dialog has only while open still paints it', $opening);
 $assert(str_contains($styles, 'dialog::backdrop'), 'the author backdrop rule is kept', $styles);
 $assert(! str_contains($opening, 'data-blocks-engine-placement'), 'a positioned native dialog keeps the box the browser gives a dialog', $opening);
+$assert(1 === preg_match_all('/<button\b/', substr($page, (int) strpos($page, '<dialog'))) && ! str_contains($page, '>Close<'), 'no close button is added beside the one the source dialog closes with', $page);
 $assert(1 === substr_count($page, 'We reply within a day.'), 'unchanged content is kept once', $page);
 $assert(! str_contains($page, 'data-blocks-engine-capture-dialog-trigger'), 'a kept capture runtime does not also toggle the dialog', $page);
 
