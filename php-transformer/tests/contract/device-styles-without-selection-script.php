@@ -23,11 +23,11 @@ $frontendMedia = static function (string $head) use ($styles): array {
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
     WordPressSitePlan::assertValid($plan);
     $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
-    if (1 !== preg_match('/\$blocks_engine_style_sequences = (\[.*\]);$/m', $bootstrap, $match)) throw new RuntimeException('Frontend style sequence missing');
     $contents = array_column($plan['assets'], 'content', 'target_path');
     $media = array();
-    $sequences = eval('return ' . $match[1] . ';');
-    foreach ($sequences[0] as [$path, $instanceMedia, $attributes]) {
+    $routes = \Automattic\BlocksEngine\PhpTransformer\Tests\Support\BootstrapStyles::routes($bootstrap);
+    if (array() === $routes) throw new RuntimeException('Frontend style sequence missing');
+    foreach (reset($routes) as [$path, $instanceMedia, $attributes]) {
         foreach (array('desktop' => '#5f5bcd', 'mobile' => '#123456') as $device => $color) {
             if (str_contains((string) ($contents[$path] ?? ''), $color)) $media[$device] = array($instanceMedia, $attributes['data-blocks-engine-capture-device-style'] ?? null);
         }
