@@ -172,7 +172,7 @@ final class ContextTextPaint
 
     /**
      * Whether the document's elements with this element's class list differ in
-     * text colour, or in whether a state or media condition changes it. Their
+     * resting text colour, or in whether a media condition changes it. Their
      * class-list observations then disagree, and the site plan binds none of
      * them (see DesignUsageCollector::recordClassStyles()).
      */
@@ -227,7 +227,6 @@ final class ContextTextPaint
         $resolved = $this->styleResolver->customProperties->resolve($value, $element);
         return implode("\0", array(
             CssColor::hex($resolved) ?? $resolved,
-            $this->styleResolver->hasStateStyleFamily($element, 'color') ? 'state' : '',
             $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'color') ? 'conditional' : '',
         ));
     }
