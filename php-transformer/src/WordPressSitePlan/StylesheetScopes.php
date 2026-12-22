@@ -612,10 +612,14 @@ final class StylesheetScopes
         // rules from, or an earlier slot a later sheet in the sequence takes,
         // so the inventory keeps the sequence's cascade order.
         for ($g = count($groups) - 2; $g >= 0; --$g) $groups[$g]['index'] = min($groups[$g]['index'], $groups[$g + 1]['index']);
-        $allocated = array();
+        $allocated = $occurrences = array();
         foreach ($groups as $group) {
             $asset = CompiledAssets::withRewrittenTextContent($group['asset'], implode("\n", $group['rules']));
-            $path = 'assets/css/engine-support-' . ($asset['stylesheet_placement'] ?? 'after-author') . '-' . substr(hash('sha256', $group['key'] . $asset['content']), 0, 16) . '.css';
+            // An intervening rule can require the same sheet again later in
+            // the cascade. Keep its first path stable and name each repeat.
+            $stem = 'assets/css/engine-support-' . ($asset['stylesheet_placement'] ?? 'after-author') . '-' . substr(hash('sha256', $group['key'] . $asset['content']), 0, 16);
+            $occurrence = $occurrences[$stem] = ($occurrences[$stem] ?? 0) + 1;
+            $path = $stem . (1 === $occurrence ? '' : '-' . $occurrence) . '.css';
             $asset['source_path'] = $path;
             $asset['target_path'] = 'assets/' . $path;
             $asset['token'] = 'asset-' . substr(hash('sha256', $asset['target_path']), 0, 16);

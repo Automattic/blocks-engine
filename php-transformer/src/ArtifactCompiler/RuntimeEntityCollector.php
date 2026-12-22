@@ -24,6 +24,10 @@ final class RuntimeEntityCollector
     private array $productRoutes = array();
     /** @var array<string,list<string>> */
     private array $pageProducts = array();
+    /** @var array<string,true> */
+    private array $catalogActionKeys = array();
+    /** @var array<string,array<string,true>> */
+    private array $routeActionKeys = array();
     /** @var array<string,string> */
     private array $detailPages = array();
     /** @var array<string,mixed> */
@@ -237,6 +241,12 @@ final class RuntimeEntityCollector
                 $urlPath = parse_url(html_entity_decode($product['url'], ENT_QUOTES | ENT_HTML5, 'UTF-8'), PHP_URL_PATH);
                 if (is_string($urlPath) && '' !== $urlPath) {
                     $target = SchemaProductEvidence::pageRoute(rawurldecode($urlPath), $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot);
+                    if ( ! empty($product['purchase_action_key']) ) {
+                        $this->catalogActionKeys[$product['purchase_action_key']] = true;
+                        $pages = $this->compiledPages[$target] ?? array();
+                        $route = 1 === count($pages) ? $this->pageRoutes[$pages[0]] : $target;
+                        $this->routeActionKeys[$route][$product['purchase_action_key']] = true;
+                    }
                     if (1 === count($this->compiledPages[$target] ?? array())) {
                         $this->cardPageProducts[$this->compiledPages[$target][0]][] = $productSlug;
                     }
@@ -509,6 +519,7 @@ final class RuntimeEntityCollector
             if ( 'commerce_add_to_cart' !== ($fallback['form_intent'] ?? '') && ! $formlessPurchase ) continue;
             $sourcePath = $fallback['source'] ?? $this->entryPath;
             if ( 1 !== count($this->pageProducts[$sourcePath] ?? array()) ) continue;
+            if ( isset($fallback['purchase_action_key']) && ! $this->ownsPurchaseAction($sourcePath, $fallback['purchase_action_key'], $fallback['purchase_action_heading'] ?? null) ) continue;
             $selector = $fallback['selector'] ?? '';
             foreach ( $cardSelectors[$sourcePath] ?? array() as $cardSelector ) {
                 if ( $selector === $cardSelector || str_starts_with($selector, $cardSelector . ' > ') ) continue 2;
@@ -562,6 +573,28 @@ final class RuntimeEntityCollector
                 }
             }
         }
+    }
+
+    private function ownsPurchaseAction(string $path, string $key, ?string $heading): bool
+    {
+        $route = $this->pageRoutes[$path] ?? '';
+        $keys = $this->routeActionKeys[$route] ?? array();
+        // An established action can carry a flag or opaque value, but a
+        // catalog that identifies this page must agree with the button.
+        if ( null === $heading ) return ! $keys || isset($keys[$key]);
+
+        $schema = $this->pageEvidence[$path] ?? array();
+        if ( $schema && ($this->detailPages[$path] ?? null) !== $route ) return false;
+        if ( $keys || isset($this->catalogActionKeys[$key]) ) return 1 === count($keys) && isset($keys[$key]);
+
+        $slug = $this->pageProducts[$path][0];
+        $product = $this->schemaProducts[$slug] ?? array();
+        $name = ($this->slug)($product['name'] ?? '');
+        if ( empty($schema['url']) && ('' === $name || ($this->slug)($heading) !== $name) ) return false;
+        foreach ( array($product['sku'] ?? '', $slug, $name) as $identity ) {
+            if ( '' !== $identity && hash('sha256', $identity) === $key ) return true;
+        }
+        return false;
     }
 
     private function mergeSchemaProducts(): void
