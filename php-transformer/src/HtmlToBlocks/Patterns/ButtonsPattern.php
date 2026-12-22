@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializationState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
@@ -168,6 +169,7 @@ final class ButtonsPattern
         $text = 'input' === strtolower($button->tagName)
             ? HtmlSerialization::text($button->getAttribute('value'))
             : $this->buttonText($button, $buttons->richText($button), $buttons);
+        $attrs = $buttons->withLabelInset($button, $text, $attrs);
         $decorations = '' === trim($text) ? '' : $buttons->installEdgeDecorations($button, $text);
         if ( '' !== $decorations ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $decorations);
@@ -177,6 +179,12 @@ final class ButtonsPattern
         $accessibleTitle = $this->buttonAccessibleTitle($button);
         if ( '' === trim($text) && '' !== $accessibleTitle ) {
             $text = SourceDom::visuallyHiddenLabel($accessibleTitle);
+        }
+
+        // The glyph of a dialog's close control ("×") would become its
+        // accessible name: core/button saves the label only as a title.
+        if ( '' !== trim($button->getAttribute('aria-label')) && SourceDom::isNamedDialogCloseControl($button) && $this->hasMateriallyDifferentAccessibleLabel($button, $text) ) {
+            $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['aria-label'] = $accessibleTitle;
         }
 
         return $createBlock('core/button', array_filter(array_merge(
@@ -385,7 +393,7 @@ final class ButtonsPattern
         if (isset($attrs['style']['color']['background']) || array() !== CssRuleAnalyzer::declarations($resolvedPresentation, array( 'background', 'background-color' ))) {
             unset($labelAttrs['style']['color']['background']);
         }
-        $attrs = array_replace_recursive($attrs, $labelAttrs);
+        $attrs = $buttons->withLabelInset($presentationElement, $text, array_replace_recursive($attrs, $labelAttrs));
         if ( $nativeWrapper instanceof DOMElement ) {
             // The saved wrapper owns width/alignment, while descendant author
             // rules paint the link. Neither is an authored outer Group.

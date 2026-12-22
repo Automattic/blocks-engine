@@ -2158,6 +2158,47 @@ final class SourceDom
         return self::isBoundCapturedDialogControl($element, 'data-blocks-engine-closers');
     }
 
+    /**
+     * Whether a native button inside a dialog is one the dialog's view script
+     * closes from by name: an accessible label saying "close", or a `close`,
+     * `x` or `×` text. That name survives on core/button, so the control needs
+     * no capture binding of its own. Mirrors `closeControl()` in
+     * {@see \Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract}.
+     */
+    public static function isNamedDialogCloseControl(DOMElement $element): bool
+    {
+        if ( 'button' !== strtolower($element->tagName) || $element->hasAttribute('hidden') ) {
+            return false;
+        }
+        // core/button keeps one label: the aria-label, or else the title.
+        $label = trim(self::attr($element, 'aria-label'));
+        if ( '' === $label ) {
+            $label = trim(self::attr($element, 'title'));
+        }
+        if ( ! str_contains(strtolower($label), 'close') && ! in_array(strtolower(trim($element->textContent)), array( 'close', 'x', '×' ), true) ) {
+            return false;
+        }
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'dialog' === strtolower($node->tagName) || 'true' === self::attr($node, 'data-blocks-engine-captured-dialog') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a dialog the engine projected from the capture, and drives with its own view script, holds the element. */
+    public static function isInsideProjectedDialog(DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'true' === self::attr($node, 'data-blocks-engine-captured-dialog') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function isBoundCapturedDialogControl(DOMElement $element, string $binding): bool
     {
         $id = trim(self::attr($element, 'id'));

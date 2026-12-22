@@ -145,6 +145,7 @@ final class PostChrome
         $shells = array();
         $capturedComments = null;
         $microformats = array();
+        $frozenFrames = self::needsFrozenArticleFrames($pages);
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null)) continue;
             $source = $page['canonical_block_markup'];
@@ -173,7 +174,10 @@ final class PostChrome
             if (array() === $contents) {
                 // A microformat article can carry a whole document around its
                 // entry-content. Keep that frame on the single route, not in
-                // post-content where an archive query would repeat it.
+                // post-content where an archive query would repeat it. Without
+                // such an archive, leave the frame for article factoring: its
+                // peers can still prove which parts are related cards or dates.
+                if (!$frozenFrames) continue;
                 $content = ListingQueryLoops::articleBody($markupIndex);
                 if (null === $content || $this->factoringStrandsBindings($post, array($content), $declarations, $records)) continue;
                 $slice = substr($markup, $content['offset'], $content['length']);
@@ -284,6 +288,23 @@ final class PostChrome
             $templates['single'] = $template;
         }
         return array('pages' => $pages, 'templates' => $templates, 'shells' => $shells, 'microformats' => $microformats);
+    }
+
+    /**
+     * Whether microformat posts keep their own captured frame: an archive
+     * prints whole articles, or a lone one has no peer article to compare with.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     */
+    private static function needsFrozenArticleFrames(array $pages): bool
+    {
+        $articles = 0;
+        foreach ($pages as $page) {
+            if (array() === ListingQueryLoops::articleBodies(new BlockMarkupIndex((string) ($page['canonical_block_markup'] ?? '')))) continue;
+            if ('post' !== ($page['post_type'] ?? null)) return true;
+            ++$articles;
+        }
+        return $articles < 2;
     }
 
     /**

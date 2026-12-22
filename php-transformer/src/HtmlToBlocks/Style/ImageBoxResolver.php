@@ -163,6 +163,23 @@ final class ImageBoxResolver
     }
 
     /**
+     * Whether an out-of-flow image resolves its offsets and percentages against
+     * its own link. core/image keeps that link between its figure and the
+     * image, so the image is still positioned there; the figure must not take
+     * the image's position, or the link's box leaves the flow with it.
+     */
+    public function imageIsPositionedByLink(DOMElement $image): bool
+    {
+        $link = $image->parentNode;
+        if ( 'img' !== strtolower($image->tagName) || ! $link instanceof DOMElement || 'a' !== strtolower($link->tagName) ) {
+            return false;
+        }
+
+        return 'absolute' === CssValueInspector::declared(($this->structuralPresentationDeclarations)($image), 'position')
+            && in_array(CssValueInspector::declared(($this->structuralPresentationDeclarations)($link), 'position'), array( 'relative', 'absolute', 'fixed', 'sticky' ), true);
+    }
+
+    /**
      * Carry runtime-authored inline image placement on the native image leaf.
      *
      * When the image keeps its source figure, the figure block is that box,
@@ -170,15 +187,21 @@ final class ImageBoxResolver
      * carrier. A relatively positioned image (a focal-point crop that shifts
      * the image inside its clipping frame, `position:relative;top:-156px`)
      * keeps those offsets on the leaf. Without a source figure the synthetic
-     * figure takes the image's positioning instead.
+     * figure takes the image's positioning instead, unless the image's own
+     * link positions it ({@see self::imageIsPositionedByLink()}).
      */
-    public function imageLeafPlacementClassName(DOMElement $image, bool $sourceFigure = false): string
+    public function imageLeafPlacementClassName(DOMElement $image, bool $sourceFigure = false, bool $positionedByLink = false): string
     {
         $declarations = SourceDeclarations::inline($image);
         $placement = array_merge(
             array_keys(array_filter($declarations, NativeImageLeafPresentation::isPlacementProperty(...), ARRAY_FILTER_USE_KEY)),
             $this->imageLeafBackgroundProperties($image)
         );
+        if ( $positionedByLink ) {
+            // The box properties already ride their own leaf carrier.
+            $box = array_keys(array_filter($declarations, NativeImageLeafPresentation::isBoxProperty(...), ARRAY_FILTER_USE_KEY));
+            return ($this->inlineGeometry)()->className($image, array_values(array_diff($box, $placement)), $placement, array(), false, true);
+        }
         $overrides = array();
         if ( $sourceFigure ) {
             $position = CssValueInspector::declared($declarations, 'position');

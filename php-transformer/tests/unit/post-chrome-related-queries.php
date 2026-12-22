@@ -170,6 +170,19 @@ $realCarouselFiles = static function (): array {
     return $files;
 };
 
+// The same posts with fewer wrappers: the article is a native group, not part
+// of a folded chain, and must factor the same way.
+$shallowCarouselFiles = static function () use ($realCarouselFiles): array {
+    $files = $realCarouselFiles();
+    foreach ($files as &$file) $file['content'] = str_replace(
+        array('<div class="main"><div id="single_post" class="single_post hfeed"><article class="post hentry">', '</article></div></div>'),
+        array('<article class="main post hentry">', '</article>'),
+        $file['content'],
+    );
+    unset($file);
+    return $files;
+};
+
 $realCarouselCheck = static function (array $plan, array $expect, string $case, array &$failures): void {
     $posts = array_values(array_filter($plan['pages'], static fn(array $page): bool => 'post' === ($page['post_type'] ?? null)));
     $findings = array_filter($plan['diagnostics'], static fn(array $entry): bool => str_contains($entry['code'] ?? '', 'post_chrome_order_retained'));
@@ -334,6 +347,7 @@ $cases = array(
     'disjoint related thumbnails' => array(static fn(): array => $thumbsFiles(true, false), array(), array('blocks' => $thumbBlocks, 'carousel' => false), $thumbsCheck),
     'related carousel' => array(static fn(): array => $thumbsFiles(false, true), array(), array('blocks' => $thumbBlocks, 'carousel' => true), $thumbsCheck),
     'Blogger carousel' => array($realCarouselFiles, array('block_namespace' => 'ssi-example-journal'), array('dateLabels' => array('a' => 'Nov 10, 2023', 'b' => 'Nov 11, 2023', 'c' => 'Nov 12, 2023', 'd' => 'Nov 13, 2023', 'e' => 'Nov 14, 2023')), $realCarouselCheck),
+    'Blogger carousel with fewer wrappers' => array($shallowCarouselFiles, array('block_namespace' => 'ssi-example-journal'), array('dateLabels' => array('a' => 'Nov 10, 2023', 'b' => 'Nov 11, 2023', 'c' => 'Nov 12, 2023', 'd' => 'Nov 13, 2023', 'e' => 'Nov 14, 2023')), $realCarouselCheck),
     'template-owned related track CSS' => array(static fn(): array => $transportFiles(true, '.track{display:flex;list-style:none;padding:0}.track>*{flex:0 0 auto;width:33%}'), array(), array('owner' => 'template', 'declarations' => $cardDeclarations), $transportCheck),
     'page-owned listing card CSS' => array(static fn(): array => $transportFiles(false, '.cards{display:flex}.cards>*{flex:0 0 auto;width:33%}:where(.cards>:not(:last-child)){margin-bottom:24px}'), array(), array('owner' => 'page', 'declarations' => $cardDeclarations), $transportCheck),
     'term-scoped shared related query' => array($sharedQueryFiles, array(), array('postCount' => 4, 'perPage' => 2), $sharedQueryCheck),

@@ -89,7 +89,14 @@ final class PresetBlockBinding
             $this->refuseLiteralColors($attributes);
             return null;
         }
-        $observed = $this->cascade->classStyles[PresetCascade::authoredClassKey(is_string($attributes->className ?? null) ? $attributes->className : '')] ?? array();
+        $className = is_string($attributes->className ?? null) ? $attributes->className : '';
+        $observed = $this->cascade->classStyles[PresetCascade::authoredClassKey($className)] ?? array();
+        if (array() === $observed && in_array($name, array('paragraph', 'heading'), true) && str_contains($className, 'be-inline-geometry-')) {
+            // A geometry carrier states a text block's box, never its colour or
+            // family, so those are still what its authored classes render.
+            $authored = preg_replace('/(?<!\S)be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?(?!\S)/', '', $className) ?? $className;
+            $observed = array_intersect_key($this->cascade->classStyles[PresetCascade::authoredClassKey($authored)] ?? array(), array('color' => true, 'font-family' => true));
+        }
         if (!isset($attributes->style) && array() === $observed) return null;
         if (isset($attributes->style) && !$attributes->style instanceof \stdClass) return null;
 

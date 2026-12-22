@@ -47,6 +47,11 @@ final class TableClassificationPolicy
         );
     }
 
+    public function hasRows(DOMElement $table): bool
+    {
+        return array() !== $this->rowsForTable($table);
+    }
+
     /**
      * core/table saves each cell as RichText. A cell holding markup RichText
      * drops, such as a bare `<hr>`, saves differently from what was stored, so

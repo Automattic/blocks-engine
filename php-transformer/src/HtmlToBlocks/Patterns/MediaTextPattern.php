@@ -21,11 +21,13 @@ use DOMElement;
  * |
  * +-- exactly one pure image side? ------ no --> null
  * |
- * +-- text side out of flow (overlay)? -- yes -> null
+ * +-- one side laid over the other? ----- yes -> null
  * |
  * +-- strict media/layout gates pass? ---- no --> null
  * |
  * +-- flex text pane alone grows? ------- yes -> null
+ * |
+ * +-- icon beside one text element? ----- yes -> null
  * |
  * +-- convert text child once
  * |
@@ -35,6 +37,12 @@ use DOMElement;
  */
 final class MediaTextPattern implements PatternRecognizerInterface
 {
+    /**
+     * The narrowest media column of a full-width, evenly split core/media-text:
+     * half of the 600px below which the block stacks its panes.
+     */
+    private const NARROWEST_MEDIA_COLUMN = 300.0;
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock
     ) {
@@ -52,6 +60,14 @@ final class MediaTextPattern implements PatternRecognizerInterface
         }
 
         if ( $media->hasSourceOwnedGridGeometry($element) ) {
+            return null;
+        }
+
+        // Text laid over the image (positioned at some breakpoint, or sharing
+        // its grid cell) is one layered box, not two panes. The source layout
+        // keeps both layers in place at every width.
+        $panes = $this->strictElementChildren($element);
+        if ( null !== $panes && 2 === count($panes) && null !== $element->getElementsByTagName('img')->item(0) && $media->overlaysSiblings($element, $panes[0], $panes[1]) ) {
             return null;
         }
 
@@ -325,6 +341,18 @@ final class MediaTextPattern implements PatternRecognizerInterface
         // not a two-pane media/text section. Let normal group lowering retain
         // the authored row so both the image and text stay editable.
         if ( 'img' === $mediaType && $this->isCompactIconTextPair($resolution['media'], $elementChildren[ $textIndex ], $mediaStyle, $rootFontSize, $fixedSize) ) {
+            return null;
+        }
+
+        // The same lockup with a larger icon: nothing in the row splits its
+        // width, so core/media-text would only enlarge the image to a column.
+        if ( 'img' === $mediaType
+            && 'flex' === $displayType
+            && 0.0 >= $this->flexGrow($childStyles[ $textIndex ])
+            && 0.0 >= $this->flexGrow($childStyles[ $mediaIndex ])
+            && null === $this->mediaWidthFromMediaStyle($childStyles[ $mediaIndex ])
+            && $this->isNarrowImageBesideSingleText($resolution['media'], $elementChildren[ $textIndex ], $fixedSize)
+        ) {
             return null;
         }
 
@@ -689,6 +717,23 @@ final class MediaTextPattern implements PatternRecognizerInterface
             && 64 >= $width
             && ( 'auto' === $heightValue || ( null !== $height && 64 >= $height ) );
         return $compact && ( $simpleText || ( null !== $height && 64 >= $height ) );
+    }
+
+    /**
+     * Whether an image of fixed width, narrower than any media column, sits
+     * beside a heading or paragraph that is itself the row's other item. Text in
+     * its own box stays a candidate text pane.
+     *
+     * @param array{width: ?float, height: ?float}|null $fixedSize See {@see isCompactIconTextPair()}.
+     */
+    private function isNarrowImageBesideSingleText(DOMElement $media, DOMElement $text, ?array $fixedSize): bool
+    {
+        $width = null === $fixedSize ? $this->compactHtmlDimension(SourceDom::attr($media, 'width')) : $fixedSize['width'];
+        if ( null === $width || 0.0 >= $width || self::NARROWEST_MEDIA_COLUMN <= $width ) {
+            return false;
+        }
+
+        return 1 === preg_match('/^(?:h[1-6]|p|span)$/', strtolower($text->tagName));
     }
 
     private function hasCompactPortraitPresentation(string $mediaStyle): bool

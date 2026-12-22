@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ParagraphImageUnwrapping;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperCoalescer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ListStructure;
@@ -26,7 +27,8 @@ final class AuthorSelectorSemanticContext
         private readonly Closure $preservesEmptyVisualElement,
         private readonly HtmlTransformerSession $session,
         private readonly TableClassificationPolicy $tableClassificationPolicy,
-        private readonly ParagraphImageUnwrapping $paragraphImages
+        private readonly ParagraphImageUnwrapping $paragraphImages,
+        private readonly RuntimeIslandAnalyzer $runtimeIslands
     ) {}
 
     public function isStructuralListItem(DOMElement $element): bool
@@ -85,6 +87,14 @@ final class AuthorSelectorSemanticContext
     public function tableSelectorNeedsStructuralProjection(array $parsed, DOMElement $element): bool
     {
         return TableSelectorProjectionPolicy::needsStructuralProjection($parsed, $element);
+    }
+
+    /** Whether the table is saved as groups or columns, so no `<table>` is left for a selector to match. */
+    public function lowersTableElement(DOMElement $table): bool
+    {
+        return $this->tableClassificationPolicy->hasRows($table)
+            ? $this->tableClassificationPolicy->lowersToColumns($table)
+            : ! $this->runtimeIslands->shouldPreserveRowlessTable($table);
     }
 
     public function isRepresentableTable(DOMElement $table): bool

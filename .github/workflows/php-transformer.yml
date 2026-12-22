@@ -420,6 +420,12 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/absolute-fill-linked-image-browser.mjs
 
+      - name: Verify an image keeps the link stretched over it and stays selectable
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/overlaid-image-link-browser.mjs
+
       - name: Verify an inline overflow clip survives on its carrier
         working-directory: php-transformer
         env:
@@ -431,6 +437,12 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/cover-default-padding-browser.mjs
+
+      - name: Verify a ratio-box background tile keeps its crop and link
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/ratio-box-background-tile-browser.mjs
 
       - name: Verify a cover keeps a responsive source height
         working-directory: php-transformer
@@ -538,6 +550,12 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/social-links-screen-only-glyph-browser.mjs
+
+      - name: Verify native social links keep their source padding
+        working-directory: php-transformer
+        env:
+          WP_BLOCKS_DIR: ${{ runner.temp }}/wordpress/wp-includes/blocks
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/social-links-source-padding-browser.mjs
 
       - name: Verify a blockified rich-text layout item keeps its own line box
         working-directory: php-transformer
