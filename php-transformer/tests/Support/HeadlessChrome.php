@@ -74,6 +74,123 @@ final class HeadlessChrome
         return self::tmpdirPrefix() . escapeshellarg($executable) . ' --headless ' . implode(' ', self::flags());
     }
 
+    /**
+     * Return the page's DOM once an element matching $selector is in it.
+     *
+     * Use this for a page that measures after its load event: --dump-dom prints
+     * at that event, and --timeout only limits the wait for it. Here Chrome is
+     * asked over its DevTools pipe until the element exists, so $seconds of real
+     * time is an upper limit, never a delay. The page must add the element (or
+     * attribute) only when its measurements are complete.
+     *
+     * @param list<string> $flags Extra browser flags.
+     */
+    public static function domWhenPresent(string $executable, string $url, string $selector, array $flags = array(), float $seconds = 60.0): string
+    {
+        $deadline = microtime(true) + $seconds;
+        $profile = rtrim(self::tempDirectory(), '/') . '/chrome-profile-' . bin2hex(random_bytes(6));
+        mkdir($profile, 0700);
+        $log = $profile . '/stderr.log';
+        // `exec` makes the browser, not a shell, the process that is stopped below.
+        $command = 'exec env ' . self::command($executable) . ' --remote-debugging-pipe --user-data-dir=' . escapeshellarg($profile)
+            . ' ' . implode(' ', array_map('escapeshellarg', array(...$flags, $url)));
+        $process = proc_open($command, array(
+            0 => array('file', '/dev/null', 'r'),
+            1 => array('file', '/dev/null', 'w'),
+            2 => array('file', $log, 'w'),
+            3 => array('pipe', 'r'),
+            4 => array('pipe', 'w'),
+        ), $pipes);
+        if ( ! is_resource($process) ) {
+            rmdir($profile);
+            throw new \RuntimeException('Chrome did not start: ' . $executable);
+        }
+
+        $buffer = '';
+        $lastId = 0;
+        $state = 'Chrome did not answer';
+        $fail = static function (string $reason) use ($selector, $url, &$state, $log): never {
+            $stderr = trim(substr((string) file_get_contents($log), -1000));
+            throw new \RuntimeException("Missing browser measurements: {$reason} before \"{$selector}\" was in {$url} (last state: {$state})." . ('' === $stderr ? '' : "\nChrome: {$stderr}"));
+        };
+        // Send one DevTools command and return its reply, skipping events.
+        $call = static function (string $method, array $params = array(), ?string $session = null) use ($pipes, $deadline, $seconds, $fail, &$buffer, &$lastId): array {
+            $message = array('id' => ++$lastId, 'method' => $method, 'params' => (object) $params);
+            if ( null !== $session ) {
+                $message['sessionId'] = $session;
+            }
+            if ( false === @fwrite($pipes[3], json_encode($message, JSON_THROW_ON_ERROR) . "\0") ) {
+                $fail('Chrome exited');
+            }
+            while ( true ) {
+                while ( false !== ($end = strpos($buffer, "\0")) ) {
+                    $reply = json_decode(substr($buffer, 0, $end), true, 512, JSON_THROW_ON_ERROR);
+                    $buffer = substr($buffer, $end + 1);
+                    if ( ($reply['id'] ?? null) === $lastId ) {
+                        return $reply;
+                    }
+                }
+                $remaining = $deadline - microtime(true);
+                if ( $remaining <= 0 ) {
+                    $fail("the {$seconds}-second limit passed");
+                }
+                $read = array($pipes[4]);
+                $write = $except = null;
+                if ( @stream_select($read, $write, $except, (int) $remaining, (int) (fmod($remaining, 1) * 1e6)) ) {
+                    $chunk = fread($pipes[4], 65536);
+                    if ( '' === $chunk || false === $chunk ) {
+                        $fail('Chrome exited');
+                    }
+                    $buffer .= $chunk;
+                }
+            }
+        };
+
+        $expression = '(() => { const done = document.querySelector(' . json_encode($selector, JSON_THROW_ON_ERROR) . ');'
+            . ' return { state: document.URL + " is " + document.readyState, dom: done && document.documentElement.outerHTML }; })()';
+        $session = null;
+        try {
+            while ( true ) {
+                if ( null === $session ) {
+                    foreach ( $call('Target.getTargets')['result']['targetInfos'] ?? array() as $target ) {
+                        if ( 'page' === $target['type'] ) {
+                            $session = $call('Target.attachToTarget', array('targetId' => $target['targetId'], 'flatten' => true))['result']['sessionId'] ?? null;
+                            break;
+                        }
+                    }
+                }
+                if ( null !== $session ) {
+                    // A navigation can end the session during the call; attach and ask again.
+                    $reply = $call('Runtime.evaluate', array('expression' => $expression, 'returnByValue' => true), $session);
+                    $value = $reply['result']['result']['value'] ?? null;
+                    if ( is_string($value['dom'] ?? null) ) {
+                        return $value['dom'];
+                    }
+                    $state = $value['state'] ?? json_encode($reply['error'] ?? $reply['result']['exceptionDetails'] ?? $reply);
+                    if ( isset($reply['error']) ) {
+                        $session = null;
+                    }
+                }
+                if ( microtime(true) >= $deadline ) {
+                    $fail("the {$seconds}-second limit passed");
+                }
+                usleep(20000);
+            }
+        } finally {
+            // Let Chrome stop its child processes, which write to the profile;
+            // kill it only if it does not.
+            @fwrite($pipes[3], json_encode(array('id' => ++$lastId, 'method' => 'Browser.close')) . "\0");
+            fclose($pipes[3]);
+            fclose($pipes[4]);
+            for ( $attempt = 0; proc_get_status($process)['running'] && $attempt < 500; ++$attempt ) {
+                usleep(10000);
+            }
+            proc_terminate($process, 9);
+            proc_close($process);
+            shell_exec('rm -rf ' . escapeshellarg($profile));
+        }
+    }
+
     public static function tempDirectory(): string
     {
         $tmp = rtrim(sys_get_temp_dir(), '/');
