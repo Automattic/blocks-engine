@@ -37,6 +37,7 @@ final class CommerceStructureRecognizer
         'checkout' => array( 'checkout' ),
         'order' => array( 'order' ),
         'compact' => array( 'addtocart', 'add-to-cart' ),
+        'empty' => array( 'empty', 'vacío', 'vacio', 'vacía', 'vacia', 'vazio', 'vazia', 'vide', 'leer', 'vuoto', 'leeg' ),
         'close' => MenuVocabulary::CLOSE_WORDS,
     );
 
@@ -1266,6 +1267,95 @@ final class CommerceStructureRecognizer
         }
 
         return array_values($summaries);
+    }
+
+    /**
+     * The empty region of a cart page captured with nothing in the cart, one per
+     * captured device document.
+     *
+     * Such a page has no line items, totals or checkout control to recognize.
+     * Three signals together name it: the document's only `h1` is a cart title,
+     * a short text leaf says the cart is empty, and that leaf sits in an element
+     * whose class or id names a cart. Drawers, dialogs, page chrome and hidden
+     * copies are not the page's cart. The region is the largest one inside the
+     * cart element that leaves the page title in place.
+     *
+     * @return array<int, DOMElement>
+     */
+    public function emptyCartPageRegions(DOMElement $root): array
+    {
+        $titles = array();
+        foreach ( $root->getElementsByTagName('h1') as $heading ) {
+            if ( $heading instanceof DOMElement && $this->isPageContent($heading, $root) ) {
+                $titles[spl_object_id($this->capturedDocument($heading, $root))][] = $heading;
+            }
+        }
+        $titles = array_filter($titles, fn (array $headings): bool => 1 === count($headings)
+            && $this->isShortCartText($headings[0], 4) && ! self::hasCommerceWord($this->collapsedText($headings[0]), array( 'empty' )));
+        $regions = array();
+        foreach ( array() === $titles ? array() : $root->getElementsByTagName('*') as $element ) {
+            if ( ! $element instanceof DOMElement || SourceDom::childElementCount($element) > 0
+                || ! $this->isShortCartText($element, 10) || ! self::hasCommerceWord($this->collapsedText($element), array( 'empty' ))
+                || in_array(strtolower($element->tagName), array( 'a', 'button', 'option', 'script', 'style', 'template' ), true)
+                || ! $this->isPageContent($element, $root) ) {
+                continue;
+            }
+            $document = $this->capturedDocument($element, $root);
+            $id = spl_object_id($document);
+            if ( ! isset($titles[$id]) || isset($regions[$id]) ) {
+                continue;
+            }
+            $region = $element;
+            for ( $node = $element; $node instanceof DOMElement && $node !== $document; $node = $node->parentNode ) {
+                if ( 'main' === strtolower($node->tagName) || '' !== ShellLandmarkPolicy::landmarkKind($node->tagName, SourceDom::attr($node, 'role')) ) {
+                    break;
+                }
+                if ( ! SourceDom::elementContains($node, $titles[$id][0]) ) {
+                    $region = $node;
+                }
+                if ( $this->hasCommerceIdentity($node, array( 'cart', 'container' )) ) {
+                    $regions[$id] = $region;
+                }
+            }
+        }
+
+        return array_values($regions);
+    }
+
+    /** The captured document root holding the element, or the given root. */
+    private function capturedDocument(DOMElement $element, DOMElement $root): DOMElement
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) ) {
+                return $node;
+            }
+        }
+
+        return $root;
+    }
+
+    private function isShortCartText(DOMElement $element, int $maximumWords): bool
+    {
+        $text = $this->collapsedText($element);
+
+        return count(preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: array()) <= $maximumWords
+            && self::hasCommerceWord($text, array( 'cart', 'container' ));
+    }
+
+    /** Visible content of the page itself: no page chrome, dialog, aside or hidden copy. */
+    private function isPageContent(DOMElement $element, DOMElement $root): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            $role = strtolower(SourceDom::attr($node, 'role'));
+            if ( in_array(strtolower($node->tagName), array( 'header', 'footer', 'nav', 'aside', 'dialog', 'template' ), true)
+                || in_array($role, array( 'banner', 'contentinfo', 'navigation', 'complementary', 'dialog', 'alertdialog' ), true)
+                || 'true' === strtolower(SourceDom::attr($node, 'aria-modal')) || 'true' === strtolower(SourceDom::attr($node, 'aria-hidden'))
+                || $node->hasAttribute('hidden') || CssValueInspector::hidesBox(SourceDeclarations::inline($node)) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
