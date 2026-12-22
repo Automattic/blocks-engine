@@ -33,7 +33,11 @@ final class CollectionFilterBlockGenerator
         if (self::ROOT === $local) $attributes += array('tagName' => array('type' => 'string', 'default' => 'div'), 'items' => array('type' => 'array', 'default' => array()), 'initialCategory' => array('type' => 'number', 'default' => 0), 'mode' => array('type' => 'string', 'default' => 'category-and-query'), 'order' => array('type' => 'array', 'default' => array()), 'categoryOrders' => array('type' => 'array', 'default' => array()));
         if (self::CHOICES === $local) $attributes += array('tagName' => array('type' => 'string', 'default' => 'div'), 'ariaLabel' => array('type' => 'string', 'default' => ''));
         if (self::FIELD === $local) $attributes += array('inputType' => array('type' => 'string', 'default' => 'search'), 'placeholder' => array('type' => 'string', 'default' => ''), 'ariaLabel' => array('type' => 'string', 'default' => ''), 'value' => array('type' => 'string', 'default' => ''));
-        if (self::CHOICE === $local) $attributes += array('tagName' => array('type' => 'string', 'default' => 'button'), 'label' => array('type' => 'string', 'default' => ''), 'ariaLabel' => array('type' => 'string', 'default' => ''), 'role' => array('type' => 'string', 'default' => ''), 'tabIndex' => array('type' => 'number'), 'index' => array('type' => 'number', 'default' => 0), 'initial' => array('type' => 'boolean', 'default' => false), 'active' => array('type' => 'object'), 'inactive' => array('type' => 'object'));
+        if (self::CHOICE === $local) $attributes += array(
+            'ariaControls' => array('type' => 'string'),
+            'iconSvg' => array('type' => 'string'),
+            'iconFirst' => array('type' => 'boolean'),
+            'tagName' => array('type' => 'string', 'default' => 'button'), 'label' => array('type' => 'string', 'default' => ''), 'ariaLabel' => array('type' => 'string', 'default' => ''), 'role' => array('type' => 'string', 'default' => ''), 'tabIndex' => array('type' => 'number'), 'index' => array('type' => 'number', 'default' => 0), 'initial' => array('type' => 'boolean', 'default' => false), 'active' => array('type' => 'object'), 'inactive' => array('type' => 'object'));
         if (self::STATUS === $local) $attributes += array('tagName' => array('type' => 'string', 'default' => 'div'), 'template' => array('type' => 'string', 'default' => ''), 'hidesAtZero' => array('type' => 'boolean', 'default' => true), 'visibility' => array('type' => 'string', 'default' => ''), 'shell' => array('type' => 'object'), 'role' => array('type' => 'string', 'default' => ''), 'ariaLive' => array('type' => 'string', 'default' => ''), 'ariaAtomic' => array('type' => 'string', 'default' => ''));
         $editor = EditorAsset::load('collection-filter/index.js');
         $view = <<<'JS'
@@ -48,6 +52,24 @@ const choice = () => {
 // Read the owner-edited native content, including collapsed answers, while
 // excluding only zero-font aria-hidden decorations such as core's toggle glyph.
 export function refresh( root, context ) {
+    if ( context.mode === 'table-expansion' ) {
+        // Native table rows have no saved marker classes. The capture proves a prefix in table order.
+        const tables = root.querySelectorAll( 'table' );
+        const body = tables.length === 1 && tables[ 0 ].tBodies.length === 1 ? tables[ 0 ].tBodies[ 0 ] : null;
+        const button = root.querySelector( 'button[data-wp-bind--aria-expanded="' + namespace + '::state.choicePressed"]' );
+        if ( ! button ) return;
+        if ( ! body || body.rows.length !== context.items.length ) {
+            button.hidden = true;
+            return;
+        }
+        // core/table discards the original tbody ID when it saves the cells.
+        const id = button.getAttribute( 'aria-controls' );
+        if ( id && ! /\s/.test( id ) && ! body.id && ! document.getElementById( id ) ) body.id = id;
+        Array.from( body.rows ).forEach( ( row, index ) => {
+            row.hidden = ! context.items[ index ].categories.includes( context.category );
+        } );
+        return;
+    }
     const query = ( context.query || '' ).toLowerCase();
     const finite = context.mode === 'category-or-global-search';
     const globalSearch = ( finite || context.mode === 'captured-union' ) && query !== '';
@@ -133,7 +155,8 @@ store( namespace, {
         },
         choose() {
             const context = getContext( namespace );
-            context.category = context.choiceIndex;
+            context.category = context.mode === 'table-expansion' && context.category === context.choiceIndex
+                ? 0 : context.choiceIndex;
             if ( context.mode === 'captured-union' ) context.query = '';
         },
         chooseKey( event ) {
@@ -222,9 +245,11 @@ JS;
             $html['aria-label'] = $attrs['ariaLabel'] ?? '';
             if (in_array($attrs['role'] ?? '', array('tab', 'button'), true)) $html['role'] = $attrs['role'];
             if (is_int($attrs['tabIndex'] ?? null)) $html['tabindex'] = (string) $attrs['tabIndex'];
-            $html += array('aria-pressed' => !empty($attrs['initial']) ? 'true' : 'false', 'aria-selected' => $state['selected'] ?? '', 'data-state' => $state['dataState'] ?? '', 'data-wp-context' => json_encode(array('choiceIndex' => $attrs['index'], 'active' => $attrs['active'], 'inactive' => $attrs['inactive']), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'data-wp-on--click' => $store . '::actions.choose');
+            if (!empty($attrs['ariaControls'])) $html['aria-controls'] = $attrs['ariaControls'];
+            $aria = !empty($state['expansion']) ? 'aria-expanded' : 'aria-pressed';
+            $html += array($aria => !empty($attrs['initial']) ? 'true' : 'false', 'aria-selected' => $state['selected'] ?? '', 'data-state' => $state['dataState'] ?? '', 'data-wp-context' => json_encode(array('choiceIndex' => $attrs['index'], 'active' => $attrs['active'], 'inactive' => $attrs['inactive']), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'data-wp-on--click' => $store . '::actions.choose');
             if ('button' !== $tag) $html['data-wp-on--keydown'] = $store . '::actions.chooseKey';
-            $html += array('data-wp-bind--class' => $store . '::state.choiceClass', 'data-wp-bind--style' => $store . '::state.choiceStyle', 'data-wp-bind--aria-pressed' => $store . '::state.choicePressed', 'data-wp-bind--aria-selected' => $store . '::state.choiceSelected', 'data-wp-bind--data-state' => $store . '::state.choiceDataState');
+            $html += array('data-wp-bind--class' => $store . '::state.choiceClass', 'data-wp-bind--style' => $store . '::state.choiceStyle', 'data-wp-bind--' . $aria => $store . '::state.choicePressed', 'data-wp-bind--aria-selected' => $store . '::state.choiceSelected', 'data-wp-bind--data-state' => $store . '::state.choiceDataState');
             if (is_int($attrs['active']['tabIndex'] ?? null) || is_int($attrs['inactive']['tabIndex'] ?? null)) $html['data-wp-bind--tabindex'] = $store . '::state.choiceTabIndex';
             if ('button' === $tag) $html['type'] = 'button';
         } elseif (self::CHOICES === $local) {

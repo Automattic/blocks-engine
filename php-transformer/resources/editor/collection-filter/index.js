@@ -41,7 +41,9 @@
             props[ 'aria-label' ] = attrs.ariaLabel || undefined;
             if ( attrs.role ) props.role = attrs.role;
             if ( Number.isInteger( attrs.tabIndex ) ) props.tabIndex = attrs.tabIndex;
-            props[ 'aria-pressed' ] = String( !! attrs.initial );
+            if ( attrs.ariaControls ) props[ 'aria-controls' ] = attrs.ariaControls;
+            var aria = state && state.expansion ? 'aria-expanded' : 'aria-pressed';
+            props[ aria ] = String( !! attrs.initial );
             props[ 'aria-selected' ] = state && state.selected || undefined;
             props[ 'data-state' ] = state && state.dataState || undefined;
             props[ 'data-wp-context' ] = JSON.stringify( context( attrs ) );
@@ -50,7 +52,7 @@
             if ( Number.isInteger( attrs.active && attrs.active.tabIndex ) || Number.isInteger( attrs.inactive && attrs.inactive.tabIndex ) ) props[ 'data-wp-bind--tabindex' ] = store + '::state.choiceTabIndex';
             props[ 'data-wp-bind--class' ] = store + '::state.choiceClass';
             props[ 'data-wp-bind--style' ] = store + '::state.choiceStyle';
-            props[ 'data-wp-bind--aria-pressed' ] = store + '::state.choicePressed';
+            props[ 'data-wp-bind--' + aria ] = store + '::state.choicePressed';
             props[ 'data-wp-bind--aria-selected' ] = store + '::state.choiceSelected';
             props[ 'data-wp-bind--data-state' ] = store + '::state.choiceDataState';
         }
@@ -179,7 +181,9 @@
             var attrs = props.attributes;
             if ( role === 'collection-filter-field' ) return el( 'input', saveProps( attrs ) );
             if ( role === 'collection-filter-choice' ) {
-                return el( editor.RichText.Content, Object.assign( saveProps( attrs ), { tagName: attrs.tagName || 'button', value: attrs.label } ) );
+                var icon = attrs.iconSvg || '';
+                var label = attrs.iconFirst ? icon + attrs.label : attrs.label + icon;
+                return el( editor.RichText.Content, Object.assign( saveProps( attrs ), { tagName: attrs.tagName || 'button', value: label } ) );
             }
             if ( role === 'collection-filter-status' ) return statusElement( attrs, false );
             var tag = role === 'collection-filter' || role === 'collection-filter-choices' ? attrs.tagName || 'div' : 'div';

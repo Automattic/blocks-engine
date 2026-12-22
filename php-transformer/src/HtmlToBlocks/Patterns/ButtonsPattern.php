@@ -339,6 +339,8 @@ final class ButtonsPattern
             }
         }
         if ( ! $button instanceof DOMElement
+            || ( $button->hasAttribute('data-blocks-engine-collection-choice')
+                && ! empty(json_decode($button->getAttribute('data-blocks-engine-collection-choice'), true)['active']['expansion']) )
             || $buttons->isRuntimeDomTarget($button) || $buttons->isRuntimeDomTarget($element)
             || null !== $this->guardedWrappedButtonAnchor($button)
             || $this->hasUnportedRuntimeHandler($button)
