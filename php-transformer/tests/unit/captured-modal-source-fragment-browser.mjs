@@ -40,10 +40,10 @@ try {
     await page.close();
   }
 
-  // The opened overlay is a frame, not the source dialog's box: rules that
-  // size the dialog by its id leave it covering the page.
+  // The published modal is the source dialog, so rules that size it by its id
+  // do so, and the browser centers it.
   const framed = await visit('/wired/#request-dialog');
-  assert.deepEqual(await framed.locator('#request-dialog').evaluate(node => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }), [0, 0, 1280, 800], 'the overlay still covers the viewport');
+  assert.deepEqual(await framed.locator('#request-dialog').evaluate(node => { const { x, width } = node.getBoundingClientRect(); const { width: content } = getComputedStyle(node); return [content, x * 2 + width]; }), ['400px', 1280], 'the author rule sizes the modal, centered in the viewport');
   await framed.close();
 
   // The report bound only the button; the fragment still opens from links,

@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
 // A captured dialog has two snapshots of its content: at rest and opened.
 // When they differ only in evidence that shows nothing, they are one
-// content: it is kept once, directly in the one Group that is the panel. The
+// content: it is kept once, directly in the one Group that is the dialog. The
 // surviving copy needs the evidence of both, since the native control state is
 // recorded at rest and the close binding when opened.
 $failures = 0;
@@ -52,7 +52,7 @@ $content = static fn (string $close, string $textarea, string $title = 'Write to
 
 [$markup, $dialog] = $compile($content(' data-blocks-engine-node-id="n7"', $controlState), $content($binding, ''));
 $assert(1 === substr_count($markup, 'We reply within a day.') && !str_contains($markup, 'captured-dialog-'), 'content that opening does not change is kept once, without a state wrapper', $markup);
-$assert('note-dialog' === ($dialog['attrs']['anchor'] ?? null) && 'core/heading' === ($dialog['innerBlocks'][1]['blockName'] ?? null), 'the panel Group is the dialog and holds the content directly', $markup);
+$assert('dialog' === ($dialog['attrs']['metadata']['blocksEngineDialog']['tagName'] ?? null) && 'core/heading' === ($dialog['innerBlocks'][1]['blockName'] ?? null), 'the one Group is the native dialog and holds the content directly', $markup);
 $assert(str_contains($markup, 'blocksEngineTextarea') && !str_contains($markup, '/authored-textarea'), 'the one copy keeps the control state recorded at rest', $markup);
 $assert(str_contains($markup, 'data-blocks-engine-capture-dialog-close'), 'the one copy keeps the close binding recorded when opened', $markup);
 
