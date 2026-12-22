@@ -246,12 +246,13 @@ final class ProductDetailPageEvidence
         if (!$owner instanceof DOMElement) return;
         if ('form' === strtolower($owner->tagName) && !array_key_exists('hasVariant', $schema) && !isset($row['variants'])) self::fillPricedChoiceVariants($row, $schema, $owner, $source, $diagnostics, $record);
         $recognizer = new CommerceStructureRecognizer();
-        $hidden = null;
+        $hidden = $whole = null;
         for ($scope = $owner; $scope instanceof DOMElement && !in_array($scope->tagName, array('body', 'html'), true); $scope = $scope->parentNode) {
             $facts = array();
             foreach ($scope->getElementsByTagName('*') as $field) {
                 if (!in_array($field->tagName, array('p', 'div', 'span', 'ins'), true) || !$recognizer->isPriceElement($field)) continue;
                 $price = (string) ($row['sale_price'] ?? $row['regular_price'] ?? '');
+                $whole ??= CommerceStructureRecognizer::showsWholeAmount($field->textContent, $price);
                 $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, $price);
                 if (!$fact) continue;
                 // Only an affix candidate pays for the cascade: drop what the source hides.
@@ -263,6 +264,8 @@ final class ProductDetailPageEvidence
             if (1 === count($facts)) $row['price_presentation'] = reset($facts);
             break;
         }
+        $presentation = CommerceStructureRecognizer::withWholeAmount($row['price_presentation'] ?? array(), true === $whole);
+        if ($presentation) $row['price_presentation'] = $presentation;
         $known = array_column($row['images'] ?? array(), 'src');
         if (!$known && isset($row['image'])) $known[] = $row['image'];
         if (!isset($row['images']) && isset($row['image'])) {
