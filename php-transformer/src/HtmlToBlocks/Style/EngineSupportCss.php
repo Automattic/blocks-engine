@@ -174,6 +174,15 @@ final class EngineSupportCss
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
         }
+        if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
+            // An absolutely positioned item without offsets sits where its
+            // flex or grid container's alignment puts it. As an inline box the
+            // carrier is an item instead: the container aligns that empty,
+            // zero-width item, and the element starts at its edge (a centred
+            // 20px icon 10px too far along). Boxless, the element is the
+            // container's own child again, in or out of flow.
+            $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}';
+        }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so
             // an author `::before` label for the item matches both and paints
