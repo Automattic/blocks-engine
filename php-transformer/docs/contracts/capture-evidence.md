@@ -459,8 +459,10 @@ member HTML becomes one editable native block tree in first-observed order.
 Observed filter values select their exact recorded sets; empty/reset values
 restore the union. Search samples do not prove a server predicate: the shared
 collection filter runtime instead performs local normalized text search over
-editable captured content and supplies an explicit no-matching-captured-records
-state. This is not a promise to search uncaptured records.
+editable captured content. This is not a promise to search uncaptured records.
+Membership evidence does not record what the source shows when nothing matches,
+so no empty state is added: the list is then empty. Typed-search evidence that
+captured an empty state (`emptyHtml`) keeps it.
 
 Pagination is removed in favor of the complete captured list. Page probes
 prove membership, not stable page boundaries across filter/search states;

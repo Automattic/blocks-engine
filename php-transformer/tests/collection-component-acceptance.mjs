@@ -24,7 +24,6 @@ try {
  await page.getByRole('button', {name:'Reset', exact:true}).click();
  await expectRecords(all);
  await page.getByRole('searchbox').fill('no such record');
- await page.getByText('No matching captured records.', {exact:true}).waitFor({state:'visible'});
  await expectRecords([]);
  await page.getByRole('searchbox').fill('');
  await expectRecords(all);
