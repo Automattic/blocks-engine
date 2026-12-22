@@ -350,6 +350,56 @@ final class AuthorSelectorSemanticPreparer
         return false;
     }
 
+    /**
+     * Whether a subject in site chrome needs an ancestor outside that chrome
+     * to match a dropped attribute. Another page can hold the same header
+     * without that ancestor, and a marker on this page's copy alone would make
+     * them two headers.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private static function chromeContextVaries(DOMElement $element, array $parsed): bool
+    {
+        $outside = array();
+        $chrome = false;
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( in_array(strtolower($node->tagName), array( 'header', 'footer', 'nav' ), true) ) {
+                $chrome = true;
+                $outside = array();
+                continue;
+            }
+            $outside[] = $node;
+        }
+        if ( ! $chrome ) {
+            return false;
+        }
+        $compounds = $parsed['compounds'] ?? array();
+        $combinators = $parsed['combinators'] ?? array();
+        $node = $element;
+        for ( $index = count($compounds) - 2; $index >= 0; --$index ) {
+            $combinator = $combinators[$index] ?? '';
+            if ( '+' === $combinator || '~' === $combinator ) {
+                continue;
+            }
+            // The nearest match, so an outer one counts only when needed.
+            $predicate = array_replace($parsed, array( 'compounds' => array( $compounds[$index] ), 'combinators' => array() ));
+            do {
+                $node = $node->parentNode;
+            } while ( '>' !== $combinator && $node instanceof DOMElement && ! CssSelectorMatcher::matches($node, $predicate)['matches'] );
+            if ( ! $node instanceof DOMElement ) {
+                return true;
+            }
+            $dropped = array_diff(
+                CssSelectorCompoundInspector::dataAttributeNames($compounds[$index]),
+                array( CaptureEvidence::DEVICE_DOCUMENT, EngineMarker::DEVICE_SCOPE_ATTRIBUTE )
+            );
+            if ( array() !== $dropped && in_array($node, $outside, true) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
     private function discoverAuthorAttributePaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
@@ -396,11 +446,18 @@ final class AuthorSelectorSemanticPreparer
                 // published document scope carries it into the output: the
                 // live gate keeps selecting exactly these subjects.
                 $gateOnly = ! preg_match($dataAncestry, EngineMarker::withoutDeviceDocumentGate($ancestry));
-                foreach ( $this->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
-                    // The projection binds an id-carrying subject by its own
-                    // id, gated or not; the editor needs its anchor class.
+                $ancestryMatches = $this->matchingSourceElements($authorStyles, $selector, $parsed);
+                $sharesMarker = 1 < count(array_filter($ancestryMatches, static fn (DOMElement $match): bool => self::hasSafeAnchor($match->getAttribute('id'))));
+                foreach ( $ancestryMatches as $element ) {
+                    // Id-carrying subjects share one marker, gated or not. A
+                    // lone one, or one whose lowering splits its id from its
+                    // classes, keeps its id; the editor needs its anchor class.
                     if ( self::hasSafeAnchor($element->getAttribute('id')) ) {
-                        $projections->bindByOwnId($element->getNodePath() ?? '');
+                        $path = $element->getNodePath() ?? '';
+                        $projections->bindByOwnId($path);
+                        if ( $sharesMarker && '' !== $path && ! self::chromeContextVaries($element, $parsed) ) {
+                            $projections->ensureIdSubjectMarker($path, $selector);
+                        }
                     }
                     if ( $gateOnly && self::insidePublishedDeviceDocument($element) ) {
                         continue;
