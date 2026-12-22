@@ -20,23 +20,47 @@ foreach (array($button, '<div>' . $button . '</div>') as $action) {
 $card = '<article data-id="item-1"><h2><a href="/product.html">Lamp</a></h2><p>$40.00</p><button data-add-cart="item-1">Ajouter</button></article>';
 $other = str_replace(array('item-1', 'product.html', 'Lamp'), array('item-2', 'other.html', 'Chair'), $card);
 $catalog = '<main><div style="display:grid">' . $card . $other . '</div></main>';
-foreach (array(
-    'same product' => array('product.html', 'item-1', 1),
-    'copied schema' => array('other.html', 'item-2', 0),
-    'stale action' => array('product.html', 'item-2', 0),
-    'unknown action' => array('product.html', 'unknown', 0),
-) as $case => [$path, $key, $expected]) {
-    $page = str_replace('data-add-cart="lamp"', 'data-add-cart="' . $key . '"', $detail($button));
-    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $catalog, $path => $page)))->toArray();
-    $plan = $result['source_reports']['wordpress_site_plan'] ?? throw new RuntimeException('Expected the catalog to compile.');
-    $count = 0;
+$plain = static fn (string $buttons): string => '<main><div><div>Gallery</div><section><h1>Lamp</h1><p>$40.00</p>' . $buttons . '</section></div></main>';
+$buy = static fn (string $key): string => '<button data-add-cart="' . $key . '">Buy</button>';
+$drawer = '<aside id="cart-drawer"><h2>Cart</h2><div><h3>Lamp</h3><p>$40.00</p><button data-add-cart="lamp">+</button></div><p>Subtotal $40.00</p><button>Checkout</button></aside>';
+$translated = str_replace(array('Lamp', 'product.html'), array('Lampe', 'lampe.html'), $schema);
+$sku = static fn (string $html): string => str_replace('"@type":"Product"', '"@type":"Product","sku":"shared"', $html);
+$localized = static fn (string $key): string => str_replace('data-add-cart="lamp"', 'data-add-cart="' . $key . '"', $button);
+$cases = array(
+    'catalog match' => array($catalog, $detail($localized('item-1')), array('product')),
+    'copied schema' => array($catalog, str_replace('/product.html', '/other.html', $detail($localized('item-1'))), array()),
+    'stale action' => array($catalog, $detail($localized('item-2')), array()),
+    'unknown action' => array($catalog, $detail($localized('unknown')), array()),
+    'adjacent different products' => array($catalog, $detail($buy('item-1') . $buy('item-2')), array()),
+    'one route for different keys' => array(str_replace('/other.html', '/product.html', $catalog), $detail($localized('item-2')), array()),
+    'flag on established action' => array('', $schema . $plain('<button data-add-to-cart>Add to cart</button>'), array('product')),
+    'opaque established action' => array('', $schema . $plain($buy('12345')), array('product')),
+    'drawer quantity' => array('', $schema . $plain('<button data-add-cart="lamp">Add to cart</button>') . $drawer, array('product')),
+    'copied name without URL' => array('', str_replace(array(',"url":"https://example.org/product.html"', '<h1>Lamp'), array('', '<h1>Chair'), $detail($button)), array()),
+    'translated placements' => array($catalog, $sku($detail($localized('item-1'))), array('lampe', 'lampe'), array(
+        'fr.html' => str_replace(array('Lamp', '/product.html', 'item-2', '/other.html'), array('Lampe', '/lampe.html', 'item-3', '/chaise.html'), $catalog),
+        'lampe.html' => $sku($translated) . str_replace('Lamp', 'Lampe', $plain($localized('item-1'))),
+    )),
+);
+foreach ($cases as $case => $fixture) {
+    [$home, $page, $expected] = $fixture;
+    $files = array('index.html' => $home ?: '<main>Home</main>', 'product.html' => $page) + ($fixture[3] ?? array());
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
+    $plan = $result['source_reports']['wordpress_site_plan'] ?? throw new RuntimeException("$case failed to compile.");
+    $products = array();
+    $roles = array();
     foreach ($plan['runtime_declarations'] ?? array() as $declaration) {
         foreach ($declaration['payload']['entities'] ?? array() as $entity) {
             foreach ($entity['bindings'] ?? array() as $binding) {
-                if ('commerce_add_to_cart_form' === $binding['role']) ++$count;
+                $roles[] = $binding['role'];
+                if ('commerce_add_to_cart_form' === $binding['role']) {
+                    $products[] = $entity['slug'];
+                    if (str_contains($binding['search_block_markup'], '>+</button>')) throw new RuntimeException('Drawer quantity bound as purchase.');
+                }
             }
         }
     }
-    if ($expected !== $count) throw new RuntimeException("$case expected $expected purchase bindings, got $count");
+    if ($expected !== $products) throw new RuntimeException("$case unexpected bindings " . json_encode($products));
+    if ('drawer quantity' === $case && !in_array('commerce_cart', $roles, true)) throw new RuntimeException('Lost the cart drawer.');
 }
 echo "product-page-cart-action: ok\n";

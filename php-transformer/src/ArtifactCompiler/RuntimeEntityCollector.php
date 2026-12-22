@@ -24,8 +24,10 @@ final class RuntimeEntityCollector
     private array $productRoutes = array();
     /** @var array<string,list<string>> */
     private array $pageProducts = array();
-    /** @var array<string,array<string,true>> */
+    /** @var array<string,array<string,string>> */
     private array $purchaseActionRoutes = array();
+    /** @var array<string,array<string,true>> */
+    private array $routeActionKeys = array();
     /** @var array<string,string> */
     private array $detailPages = array();
     /** @var array<string,mixed> */
@@ -240,7 +242,8 @@ final class RuntimeEntityCollector
                 if (is_string($urlPath) && '' !== $urlPath) {
                     $target = SchemaProductEvidence::pageRoute(rawurldecode($urlPath), $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot);
                     if ( ! empty($product['purchase_action_key']) ) {
-                        $this->purchaseActionRoutes[$product['purchase_action_key']][$target] = true;
+                        $this->purchaseActionRoutes[$product['purchase_action_key']][$target] = $productSlug;
+                        $this->routeActionKeys[$target][$product['purchase_action_key']] = true;
                     }
                     if (1 === count($this->compiledPages[$target] ?? array())) {
                         $this->cardPageProducts[$this->compiledPages[$target][0]][] = $productSlug;
@@ -514,7 +517,7 @@ final class RuntimeEntityCollector
             if ( 'commerce_add_to_cart' !== ($fallback['form_intent'] ?? '') && ! $formlessPurchase ) continue;
             $sourcePath = $fallback['source'] ?? $this->entryPath;
             if ( 1 !== count($this->pageProducts[$sourcePath] ?? array()) ) continue;
-            if ( isset($fallback['purchase_action_key']) && ! $this->ownsPurchaseAction($sourcePath, $fallback['purchase_action_key']) ) continue;
+            if ( isset($fallback['purchase_action_key']) && ! $this->ownsPurchaseAction($sourcePath, $fallback['purchase_action_key'], $fallback['purchase_action_heading'] ?? null) ) continue;
             $selector = $fallback['selector'] ?? '';
             foreach ( $cardSelectors[$sourcePath] ?? array() as $cardSelector ) {
                 if ( $selector === $cardSelector || str_starts_with($selector, $cardSelector . ' > ') ) continue 2;
@@ -570,18 +573,27 @@ final class RuntimeEntityCollector
         }
     }
 
-    private function ownsPurchaseAction(string $path, string $key): bool
+    private function ownsPurchaseAction(string $path, string $key, ?string $heading): bool
     {
-        $route = $this->detailPages[$path] ?? null;
-        if ( '' === $key || null === $route || $route !== ($this->pageRoutes[$path] ?? null) ) return false;
+        $route = $this->pageRoutes[$path] ?? '';
+        $slug = $this->pageProducts[$path][0];
+        $schema = $this->pageEvidence[$path] ?? array();
+        if ( $schema && ($this->detailPages[$path] ?? null) !== $route ) return false;
 
-        // A listing can tie an opaque action key to a single detail URL.
-        // A copied button must not override that link, even on a self-routed page.
+        // Different language routes can identify the same product. A shared
+        // route with multiple keys does not establish which item to add.
         $routes = $this->purchaseActionRoutes[$key] ?? array();
-        if ( array() !== $routes ) return array($route) === array_keys($routes);
+        if ( isset($this->routeActionKeys[$route]) || $routes ) {
+            return isset($routes[$route]) && 1 === count($this->routeActionKeys[$route])
+                && array($slug) === array_values(array_unique($routes));
+        }
 
-        $product = $this->schemaProducts[$this->pageProducts[$path][0]] ?? array();
-        foreach ( array($product['sku'] ?? '', $product['slug'] ?? '', ($this->slug)($product['name'] ?? '')) as $identity ) {
+        // An established action needs no extra evidence from an opaque attribute.
+        if ( null === $heading ) return true;
+        $product = $this->schemaProducts[$slug] ?? array();
+        $name = ($this->slug)($product['name'] ?? '');
+        if ( empty($schema['url']) && ('' === $name || ($this->slug)($heading) !== $name) ) return false;
+        foreach ( array($product['sku'] ?? '', $slug, $name) as $identity ) {
             if ( '' !== $identity && hash('sha256', $identity) === $key ) return true;
         }
         return false;

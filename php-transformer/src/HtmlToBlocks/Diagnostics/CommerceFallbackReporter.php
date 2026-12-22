@@ -1540,10 +1540,10 @@ final class CommerceFallbackReporter
                 continue;
             }
             if ( $hasNonControl && $containsCart && array() !== $run ) {
-                // A lone action's wrapper may disappear or include a separate link.
+                // A transparent wrapper may disappear when its only child becomes a button block.
                 if ( 1 === count($run) && $control instanceof DOMElement && $control->parentNode === $run[0]
-                    && CommerceStructureRecognizer::isAddToCartButton($control)
-                    && 0 === $run[0]->getElementsByTagName('input')->length && 0 === $run[0]->getElementsByTagName('select')->length ) {
+                    && 1 === SourceDom::childElementCount($run[0]) && trim($run[0]->textContent) === trim($control->textContent)
+                    && CommerceStructureRecognizer::isAddToCartButton($control) ) {
                     $run = array($control);
                 }
                 $binding['_binding_control_run_selectors'] = array_map(
@@ -1591,19 +1591,30 @@ final class CommerceFallbackReporter
                 'presentation_graph' => $presentationGraph,
             ) + (isset($needsCard[$regionSelector]) ? array('_requires_card_product' => $headingText) : array()), $this->provenance->fallback());
             if ( $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control) ) {
-                $finding['purchase_action_key'] = self::purchaseActionKey($control);
+                $key = self::purchaseActionKey($control);
+                foreach ( $emitted as $other ) {
+                    if ( CommerceStructureRecognizer::isAddToCartButton($other) && self::purchaseActionKey($other) !== $key ) continue 2;
+                }
+                if ( null === $key ) continue;
+                if ( '' !== $key ) $finding['purchase_action_key'] = $key;
+                if ( $this->recognizer->cartControlElement($element, false, false) !== $control ) {
+                    if ( '' === $key ) continue;
+                    $heading = $pageHeading ?? $this->soleHeading($body);
+                    $finding['purchase_action_heading'] = null === $heading ? '' : self::collapsedText($heading);
+                }
             }
             $fallbacks[] = $finding;
         }
     }
 
-    private static function purchaseActionKey(DOMElement $button): string
+    private static function purchaseActionKey(DOMElement $button): ?string
     {
         $keys = array_unique(array_filter(array(
             trim($button->getAttribute('data-add-cart')),
             trim($button->getAttribute('data-add-to-cart')),
         ), 'strlen'));
-        return 1 === count($keys) ? hash('sha256', reset($keys)) : '';
+        if ( count($keys) > 1 ) return null;
+        return array() === $keys ? '' : hash('sha256', reset($keys));
     }
 
     /**

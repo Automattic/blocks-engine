@@ -653,7 +653,7 @@ final class CommerceStructureRecognizer
         }
     }
 
-    public function cartControlElement(DOMElement $card, bool $includeNavigation = false): ?DOMElement
+    public function cartControlElement(DOMElement $card, bool $includeNavigation = false, bool $includeKeys = true): ?DOMElement
     {
         foreach ( $card->getElementsByTagName('*') as $descendant ) {
             if ( ! $descendant instanceof DOMElement ) {
@@ -684,7 +684,7 @@ final class CommerceStructureRecognizer
                 continue;
             }
 
-            if ( self::isAddToCartButton($descendant) ) return $descendant;
+            if ( $includeKeys && self::isAddToCartButton($descendant) ) return $descendant;
             $haystack = $this->controlVocabulary($descendant, $includeNavigation);
 
             // A link that navigates to a cart or checkout page ("view cart") is
@@ -718,6 +718,11 @@ final class CommerceStructureRecognizer
 
     public function isCartSummaryControl(DOMElement $region, DOMElement $control): bool
     {
+        if ( self::isAddToCartButton($control) ) {
+            for ( $node = $control->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+                if ( $this->hasCommerceIdentity($node, array('cart')) && $this->isCartSummary($node, 1) ) return true;
+            }
+        }
         // A shared summary may span a sibling product with its own total.
         // The checkout control must belong to this region too.
         if ( ! $this->isCartSummary($region, 1) ) {
