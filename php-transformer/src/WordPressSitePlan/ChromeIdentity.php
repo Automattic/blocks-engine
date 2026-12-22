@@ -261,6 +261,115 @@ final class ChromeIdentity
         return array_keys($sets, (string) array_key_first($counts), true);
     }
 
+    /** A block comment or an HTML tag. */
+    private const CHROME_ELEMENT = '/<!--.*?-->|<\/?[a-zA-Z](?:"[^"]*"|\'[^\']*\'|[^\'">])*>/s';
+
+    /**
+     * Copies of one chrome, each carrying every source-tag marker any of them
+     * has on the same element.
+     *
+     * Identity ignores these markers, and a route has one only where its own
+     * selectors need it: a route that kept the authored `.site-header nav`
+     * reaches the converted menu through its `source-nav` marker, while a
+     * route that compiled that selector to a rule-match class has no marker
+     * there. The marker names the element's source tag, which is the same on
+     * every route, so whichever copy becomes the shared part can carry it. A
+     * copy whose elements do not line up with the first one's stays as it is.
+     *
+     * @param array<array-key,string> $markups
+     * @return array<array-key,string>
+     */
+    public static function sharingSourceTagMarkers(array $markups): array
+    {
+        if (2 > count($markups) || array() === array_filter($markups, static fn(string $markup): bool => str_contains($markup, 'blocks-engine-source-'))) return $markups;
+        $shape = null; $aligned = array(); $markers = array();
+        foreach ($markups as $key => $markup) {
+            preg_match_all(self::CHROME_ELEMENT, $markup, $matches);
+            $names = array_map(static fn(string $element): string => preg_match('/^<(?:!--\s*)?[^\s>]+/', $element, $name) ? $name[0] : '', $matches[0]);
+            $shape ??= $names;
+            if ($shape !== $names) continue;
+            $aligned[] = $key;
+            foreach ($matches[0] as $position => $element) {
+                if (str_contains($element, 'blocks-engine-source-')) self::collectSourceTagMarkers($element, $markers[$position]);
+            }
+        }
+        $markers = array_filter($markers);
+        if (array() === $markers) return $markups;
+        foreach ($aligned as $key) {
+            $position = -1;
+            $markups[$key] = preg_replace_callback(self::CHROME_ELEMENT, static function (array $match) use (&$position, $markers): string {
+                return isset($markers[++$position]) ? self::withSourceTagMarkers($match[0], $markers[$position]) : $match[0];
+            }, $markups[$key]) ?? $markups[$key];
+        }
+        return $markups;
+    }
+
+    /**
+     * The source-tag markers of one element, by the class list that holds
+     * them. A block comment can hold several: its own `className` and the
+     * `class` of each wrapper it folds.
+     *
+     * @param array<string,array{path:list<string>,classes:array<string,true>}>|null $markers
+     */
+    private static function collectSourceTagMarkers(string $element, ?array &$markers): void
+    {
+        $markers ??= array();
+        $collect = static function (string $value, array $path) use (&$markers): void {
+            foreach (preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+                if (!str_starts_with((string) EngineMarker::markerKind($class), 'source-')) continue;
+                $list = implode("\0", $path);
+                $markers[$list]['path'] = $path;
+                $markers[$list]['classes'][$class] = true;
+            }
+        };
+        if (!str_starts_with($element, '<!--')) {
+            $collect(HtmlTagScanner::attribute($element, 'class'), array('class'));
+            return;
+        }
+        $walk = static function (array $attrs, array $path) use (&$walk, $collect): void {
+            foreach ($attrs as $name => $value) {
+                $at = array(...$path, (string) $name);
+                if (is_array($value)) $walk($value, $at);
+                elseif (is_string($value) && in_array($name, array('className', 'class'), true)) $collect($value, $at);
+            }
+        };
+        $walk(BlockAttributes::decodeComment(substr($element, 4, -3)) ?? array(), array());
+    }
+
+    /** @param array<string,array{path:list<string>,classes:array<string,true>}> $markers */
+    private static function withSourceTagMarkers(string $element, array $markers): string
+    {
+        $with = static fn(string $value, array $classes): string => implode(' ', array_filter(array(trim($value), ...array_diff(array_keys($classes), preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()))));
+        if (!str_starts_with($element, '<!--')) {
+            $value = HtmlTagScanner::attribute($element, 'class');
+            $changed = $with($value, $markers['class']['classes'] ?? array());
+            if ($changed === trim($value)) return $element;
+            $attribute = ' class="' . htmlspecialchars($changed, ENT_QUOTES | ENT_HTML5, 'UTF-8') . '"';
+            $count = 0;
+            $rewritten = preg_replace_callback('/\sclass="[^"]*"/', static fn(): string => $attribute, $element, 1, $count) ?? $element;
+            return 0 < $count ? $rewritten : (preg_replace_callback('/^<[^\s>\/]+/', static fn(array $match): string => $match[0] . $attribute, $element) ?? $element);
+        }
+        if (!preg_match('/^(<!--\s*wp:\S+)(?:\s+(\{.*\}))?(\s*\/?-->)$/s', $element, $parts)) return $element;
+        $attrs = json_decode('' === $parts[2] ? '{}' : $parts[2]);
+        if (!is_object($attrs)) return $element;
+        $edited = false;
+        foreach ($markers as $list) {
+            $target = &$attrs;
+            foreach ($list['path'] as $name) {
+                if (is_array($target)) $target = &$target[(int) $name];
+                else {
+                    $target ??= new \stdClass();
+                    $target = &$target->{$name};
+                }
+            }
+            $value = is_string($target) ? $target : '';
+            $changed = $with($value, $list['classes']);
+            if ($changed !== trim($value)) { $target = $changed; $edited = true; }
+            unset($target);
+        }
+        return $edited ? $parts[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . ltrim($parts[3]) : $element;
+    }
+
     public static function markup(string $markup): string
     {
         $markup = self::dialogPanelStateIdentity($markup);
