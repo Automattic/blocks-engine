@@ -1093,10 +1093,6 @@ final class CapturedCollectionProjector
         }
         $root->setAttribute('data-blocks-engine-collection-root', json_encode(array('items' => $items, 'initialCategory' => $initialCategory, 'mode' => 'captured-union')));
         $target->setAttribute('data-blocks-engine-collection-target', $identity);
-        $empty = $document->createElement('div');
-        $empty->setAttribute('data-blocks-engine-collection-empty', 'true');
-        $empty->appendChild($document->createElement('p', 'No matching captured records.'));
-        $target->parentNode->insertBefore($empty, $target->nextSibling);
         return true;
     }
 
