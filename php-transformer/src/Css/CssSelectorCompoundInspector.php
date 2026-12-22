@@ -172,22 +172,20 @@ final class CssSelectorCompoundInspector
     /** The selector with every `:not(...)` removed: what it targets, not what it excludes. */
     public static function positiveSelector(string $selector): string
     {
-        $positive = '';
-        $depth = 0;
+        $lower = strtolower($selector);
         $length = strlen($selector);
-        for ($i = 0; $i < $length; ++$i) {
-            if (0 === $depth && 0 === strncasecmp(substr($selector, $i, 5), ':not(', 5)) {
-                $depth = 1;
-                $i += 4;
-                continue;
+        $positive = '';
+        $start = 0;
+        while (false !== ($not = strpos($lower, ':not(', $start))) {
+            $positive .= substr($selector, $start, $not - $start);
+            $start = $not + 5;
+            for ($depth = 1; $depth > 0; ++$start) {
+                $start += strcspn($selector, '()', $start);
+                // An unclosed negation swallows the rest of the selector.
+                if ($start >= $length) return $positive;
+                $depth += '(' === $selector[$start] ? 1 : -1;
             }
-            if ($depth > 0) {
-                if ('(' === $selector[$i]) ++$depth;
-                elseif (')' === $selector[$i]) --$depth;
-                continue;
-            }
-            $positive .= $selector[$i];
         }
-        return $positive;
+        return $positive . substr($selector, $start);
     }
 }
