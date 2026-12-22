@@ -98,7 +98,14 @@ final class WrapperCoalescer
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
-            $this->wrapperBudgetExceeded = $metrics['wrapper_to_content_ratio'] > EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            // Folding for the ratio is worth its shells only when folding every
+            // run it may fold brings the document within that budget. The
+            // policy counts a shell with content as content, not as a wrapper.
+            $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
+            $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
+            $this->wrapperBudgetExceeded = array() !== $runs
+                && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
         }
         // Folding one sibling's chain lowers their parent only when every
         // sibling can come within the budget too, so siblings share the
@@ -145,10 +152,14 @@ final class WrapperCoalescer
         $regionLeads = in_array($ancestorChain[0]['descriptor']['tagName'] ?? null, $semanticTags, true);
         $depthBudget = $hasSemanticRegion && ! $semanticRegion && ! $regionLeads ? 8 : self::MAX_NATIVE_WRAPPER_DEPTH;
         // A shell is only worth its non-core block when folding every chain
-        // below could bring this branch within the document budget.
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => ($wrapperHeight > $depthBudget
-                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)
-                && $depth - 1 + $compressedHeight <= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
+        // below could bring this branch within the budget it exceeds: the
+        // run's own, or the document's. A mixed run that stays over its own
+        // budget fully compressed keeps its Groups while the document allows.
+        $fewestLevels = $depth - 1 + $compressedHeight;
+        $foldMeets = static fn (int $budget): bool => $wrapperHeight > $budget && $fewestLevels <= $budget;
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $foldMeets($depthBudget)
+                || $foldMeets(self::MAX_NATIVE_WRAPPER_DEPTH)
+                || (count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH && $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
 
@@ -297,6 +308,25 @@ final class WrapperCoalescer
         }
 
         return $own + $height;
+    }
+
+    /**
+     * The length of every run the document ratio rule may fold: those around
+     * a non-empty conversion fragment.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     * @return list<int>
+     */
+    private function ratioFoldableRuns(array $blocks, int $depth = 1): array
+    {
+        $runs = array();
+        foreach ($blocks as $block) {
+            ['chain' => $chain, 'terminal' => $terminal] = $this->collectWrapperChain($block, $depth);
+            $folds = 2 <= count($chain) && 'core/freeform' === ($terminal['blockName'] ?? null) && array() !== ($terminal['innerBlocks'] ?? array());
+            if ($folds) $runs[] = count($chain);
+            array_push($runs, ...$this->ratioFoldableRuns(ArrayField::array($folds ? $terminal : $block, 'innerBlocks'), $depth + 1));
+        }
+        return $runs;
     }
 
     /** @param array<string,mixed> $block @return array{chain:array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}>,terminal:array<string,mixed>,boundary:?string} */

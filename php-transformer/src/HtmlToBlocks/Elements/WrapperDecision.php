@@ -1143,8 +1143,9 @@ final class WrapperDecision
                 }
                 return false;
             }, 'no_box_tree_evidence'),
-            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, &$attrs, &$detail): bool {
-                $attrs = $this->styleResolver->presentationAttributes($wrapper);
+            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, $evidence, &$sourceChild, &$attrs, &$detail): bool {
+                // A frame that only fills its parent leaves with its sizes.
+                $attrs = $sourceChild instanceof DOMElement && $evidence->isPassThroughFrame($wrapper, $sourceChild) ? array() : $this->styleResolver->presentationAttributes($wrapper);
                 $extra = array_diff(array_keys($attrs), array('className', 'anchor', 'style'));
                 if (array() === $extra) return false;
                 $detail = implode(',', $extra);
