@@ -848,7 +848,7 @@ final class CapturedDialogProjector
     }
 
     /**
-     * @param array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool, ...} $fragment
+     * @param array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool, native:bool} $fragment
      * @param array<int, DOMElement> $triggers
      * @param array<int, string> $triggerIds
      * @param array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true, hidden?:bool} $resting
@@ -902,6 +902,7 @@ final class CapturedDialogProjector
         $dialogElement->setAttribute('data-blocks-engine-captured-dialog', 'true');
         $dialogElement->setAttribute('data-blocks-engine-triggers', implode(' ', $triggerIds));
         if (is_string($fragment['class']) && '' !== $fragment['class']) $dialogElement->setAttribute('class', $fragment['class']);
+        if ($fragment['native']) $dialogElement->setAttribute('data-blocks-engine-native-dialog', 'true');
         // The dialog copies a source panel whose id another element of the
         // document still holds (the capture's own hidden copy), so it cannot
         // take that id. Author rules that name the panel by id (its width,
@@ -1065,10 +1066,25 @@ final class CapturedDialogProjector
                     }
                 }
                 $resting = $this->restingPresentation($panel);
+                // The capture's modal envelope around the source's own closed
+                // `<dialog>` is not a source panel. The projected dialog is
+                // that `<dialog>`, so the browser and the author's rules paint
+                // it, not the envelope's full-screen overlay.
+                $nativeDialogHtml = array() !== $resting ? $this->restingNativeDialog($document, $panel, $resting, $triggers[0]) : null;
+                if (null !== $nativeDialogHtml) {
+                    $resting = array();
+                    $html = $nativeDialogHtml;
+                }
                 // A panel with a resting snapshot is adopted whole: the panel
                 // itself, at its resting presentation, becomes the dialog.
                 $fragment = array() !== $resting ? $this->safeDialogFragment('<div>' . $this->restPanel($document, $panel, $resting, $triggers[0]) . '</div>') : $this->safeDialogFragment($html, (string) $key);
                 if (null === $fragment) continue;
+                // A control the capture saw close the source dialog is its close
+                // control whatever its label, so none is added beside it.
+                if (null !== $nativeDialogHtml && ! $fragment['has_close_control']) {
+                    $closers = (new DOMXPath(HtmlSerialization::parseFragment($nativeDialogHtml)))->query('//button[@' . CaptureEvidence::DIALOG_CLOSE . '=' . $this->xpathLiteral((string) $key) . '][not(@hidden)]');
+                    $fragment['has_close_control'] = $closers && 0 < $closers->length;
+                }
                 if (array() !== $resting && (1 !== count($fragment['nodes']) || ! $fragment['nodes'][0] instanceof DOMElement)) continue;
                 $identity = self::dialogIdentity($key . "\n" . $scopeIndex . "\n" . self::identityHtml($html));
                 $triggerIds = array();
@@ -1095,7 +1111,7 @@ final class CapturedDialogProjector
                 $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting, $this->modalPanelDialogId($panel, $resting, $placed), $panel);
                 // The resting panel now holds the opened snapshot as its open
                 // content, so the trigger's copy of it is spent capture evidence.
-                if (array() !== $resting) {
+                if (array() !== $resting || null !== $nativeDialogHtml) {
                     foreach ($triggers as $trigger) $trigger->removeAttribute(CaptureEvidence::DIALOG_PANEL_STATE);
                 }
                 if ($scopedPanel) {
@@ -1241,6 +1257,36 @@ final class CapturedDialogProjector
         $state['hidden'] = true === ($resting['hidden'] ?? null);
 
         return $state;
+    }
+
+    /**
+     * The source's own closed `<dialog>` when the panel is only the capture's
+     * modal envelope around it, holding both observed states of its content.
+     * Null when the panel is anything else.
+     *
+     * @param array{closed?:array{class:?string, style:?string}} $resting
+     */
+    private function restingNativeDialog(DOMDocument $document, DOMElement $panel, array $resting, DOMElement $trigger): ?string
+    {
+        if (! SourceDom::hasClass($panel, CaptureEvidence::DIALOG_CLASS) || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT)) return null;
+        $closedHtml = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting']['html'] ?? null;
+        if (! is_string($closedHtml)) return null;
+        $envelope = HtmlSerialization::parseFragment('<div data-dialog-root="true">' . $closedHtml . '</div>');
+        $root = (new DOMXPath($envelope))->query('//*[@data-dialog-root="true"]')?->item(0);
+        $native = $root instanceof DOMElement ? $this->soleElementChild($root) : null;
+        if (! $native instanceof DOMElement || 'dialog' !== strtolower($native->tagName) || $native->hasAttribute('open')) return null;
+        $content = HtmlSerialization::parseFragment($this->restPanel($document, $panel, $resting, $trigger));
+        $rest = (new DOMXPath($content))->query('//*[@id=' . $this->xpathLiteral($panel->getAttribute('id')) . ']')?->item(0);
+        if (! $rest instanceof DOMElement) return null;
+        // A closed `<dialog>` shows nothing, so the class it has while open is
+        // the only one that paints it.
+        $opened = json_decode($trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE), true)['html'] ?? null;
+        $openedClass = is_string($opened) ? $this->safeDialogFragment('<div>' . $opened . '</div>')['class'] ?? '' : '';
+        if ('' !== $openedClass) $native->setAttribute('class', $openedClass);
+        while ($native->firstChild) $native->removeChild($native->firstChild);
+        foreach ($rest->childNodes as $child) $native->appendChild($envelope->importNode($child, true));
+
+        return '<div>' . $envelope->saveHTML($native) . '</div>';
     }
 
     /**
@@ -1573,13 +1619,15 @@ final class CapturedDialogProjector
      * now, and the panel no longer carries its existing-panel snapshot, so the
      * runtime would set `hidden` on it wherever the trigger is concealed.
      * Release such triggers from the kept runtime; the dialog binds them by id.
+     * A native `<dialog>` likewise opens and closes itself: the runtime would
+     * miss its closing and hide it when its trigger is pressed again.
      */
     private function releaseRestingPanelTriggers(DOMDocument $document): void
     {
         $xpath = new DOMXPath($document);
         $runtimes = $xpath->query('//script[@' . CaptureEvidence::DISCLOSURE_RUNTIME . ']');
         if (!$runtimes || 0 === $runtimes->length) return;
-        foreach ($xpath->query('//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-resting-state]') ?: array() as $dialog) {
+        foreach ($xpath->query('//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-resting-state or @data-blocks-engine-native-dialog]') ?: array() as $dialog) {
             if (!$dialog instanceof DOMElement) continue;
             foreach (SourceDom::tokens($dialog->getAttribute('data-blocks-engine-triggers')) as $id) {
                 foreach ($xpath->query('//*[@id=' . $this->xpathLiteral($id) . ']') ?: array() as $trigger) {
@@ -2092,6 +2140,7 @@ final class CapturedDialogProjector
                 1 === preg_match('/(?:^|\s)(?:absolute|fixed|sticky)(?:\s|$)/', $sourceRoot->getAttribute('class'))
                 || in_array(CssValueInspector::declared(SourceDeclarations::inline($sourceRoot), 'position'), array( 'absolute', 'fixed', 'sticky' ), true)
             ),
+            'native' => $sourceRoot instanceof DOMElement && 'dialog' === strtolower($sourceRoot->tagName),
         );
     }
 
