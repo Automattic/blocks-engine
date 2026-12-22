@@ -623,8 +623,34 @@ final class StyleResolver implements ElementPresentationResolver
                 }
             }
         }
-        if ($paintsSpaces->count() > 0) self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
+        if ($paintsSpaces->count() > 0) {
+            self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
+            self::keepPaintedBlankLine($clone, $paintsSpaces);
+        }
         return $clone;
+    }
+
+    /**
+     * A paragraph or heading whose only content is a painted space is a blank
+     * line: the space gives it a line box, so it holds its line height between
+     * its neighbours. RichText drops that space as an empty value and the
+     * lines below move up. A no-break space keeps the line, as it does for a
+     * longer run ({@see self::keepPaintedSpaceRuns()}) and a lone break. An
+     * empty inline, a break or an image makes it more than a blank line.
+     *
+     * @param \SplObjectStorage<DOMElement, mixed> $paintsSpaces Elements whose own text keeps its spaces.
+     */
+    private static function keepPaintedBlankLine(DOMElement $root, \SplObjectStorage $paintsSpaces): void
+    {
+        if (1 !== preg_match('/^(?:p|h[1-6])$/i', $root->tagName) || 1 !== preg_match('/^ +$/', $root->textContent)) return;
+        $xpath = new \DOMXPath($root->ownerDocument);
+        if (0 < $xpath->query('.//*[not(node())]', $root)->length) return;
+        foreach ($xpath->query('.//text()[. != ""]', $root) ?: array() as $text) {
+            if ($text instanceof \DOMText && $text->parentNode instanceof DOMElement && isset($paintsSpaces[$text->parentNode])) {
+                $text->data = substr_replace($text->data, "\u{00A0}", 0, 1);
+                return;
+            }
+        }
     }
 
     /**
@@ -2991,18 +3017,29 @@ final class StyleResolver implements ElementPresentationResolver
 
     /**
      * Cascade-winning `::before` declarations at the desktop reference
-     * viewport: importance, then specificity, then source order.
+     * viewport.
      *
      * @return array<string, string> Values without their `!important` flag.
      */
     public function beforePseudoDeclarations(DOMElement $element): array
+    {
+        return $this->pseudoElementDeclarations($element, 'before');
+    }
+
+    /**
+     * Cascade-winning declarations of a pseudo-element at the desktop
+     * reference viewport: importance, then specificity, then source order.
+     *
+     * @return array<string, string> Values without their `!important` flag.
+     */
+    public function pseudoElementDeclarations(DOMElement $element, string $pseudo): array
     {
         $state = $this->session->sourceStyleResolutionState();
         $entries = array();
         $order = 0;
         foreach ($state->pseudoElementRules() as $rule) {
             ++$order;
-            if ('before' !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
+            if ($pseudo !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
             if (!empty($rule['conditions']) && !$this->cascade->conditionsApplyAtViewport($rule['conditions'], self::DESKTOP_REFERENCE_WIDTH)) continue;
             $specificity = $this->cascade->specificity((string) $rule['selector']);
             foreach ($rule['declarations'] as $property => $value) {

@@ -189,7 +189,7 @@ final class SourceShells
     private const PROJECTED_DIALOG_ID_PREFIX = 'blocks-engine-dialog-';
 
     /** Dialog bindings a captured panel adopted in place carries. */
-    private const ADOPTED_DIALOG_ATTRIBUTES = array('data-blocks-engine-captured-dialog', 'data-blocks-engine-triggers', 'data-blocks-engine-closers', 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-captured-menu');
+    private const ADOPTED_DIALOG_ATTRIBUTES = array('data-blocks-engine-captured-dialog', 'data-blocks-engine-triggers', 'data-blocks-engine-dialog-fragment', 'data-blocks-engine-closers', 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-captured-menu');
 
     /**
      * Strip the dialog bindings from each captured panel adopted in place,
@@ -216,7 +216,11 @@ final class SourceShells
                 if (!$trigger instanceof \DOMElement) continue;
                 // The trigger controls its panel by the capture key again,
                 // without the id the projection generated for its bindings.
-                if ($trigger->hasAttribute('aria-controls') && $trigger->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)) $trigger->setAttribute('aria-controls', $trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
+                if ($trigger->hasAttribute('aria-controls') && $trigger->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)) {
+                    $trigger->setAttribute('aria-controls', $trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
+                    // A modal that took its source id back is its capture envelope again.
+                    if ($panel->hasAttribute('data-blocks-engine-dialog-fragment')) $panel->setAttribute('id', $trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
+                }
                 if (str_starts_with($triggerId, self::PROJECTED_DIALOG_ID_PREFIX)) $trigger->removeAttribute('id');
             }
             foreach (self::ADOPTED_DIALOG_ATTRIBUTES as $attribute) $panel->removeAttribute($attribute);

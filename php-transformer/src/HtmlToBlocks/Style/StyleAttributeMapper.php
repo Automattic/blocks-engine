@@ -355,6 +355,15 @@ final class StyleAttributeMapper
      */
     private function blockGap(array $declarations, array &$consumed): string
     {
+        $row = trim((string) ($declarations['row-gap'] ?? ''));
+        $column = trim((string) ($declarations['column-gap'] ?? ''));
+        if ( '' === trim((string) ($declarations['gap'] ?? '')) && '' !== $row && '' !== $column && $row !== $column
+            && ! CssValueInspector::isImportant($row) && ! CssValueInspector::isImportant($column) ) {
+            // One value would stand for both axes, so state the shorthand the
+            // two longhands make, as an authored two-value `gap` is kept.
+            $consumed['row-gap'] = $consumed['column-gap'] = true;
+            return $row . ' ' . $column;
+        }
         foreach ( array( 'gap', 'row-gap', 'column-gap' ) as $name ) {
             $value = trim((string) ($declarations[ $name ] ?? ''));
             if ( '' !== $value ) {

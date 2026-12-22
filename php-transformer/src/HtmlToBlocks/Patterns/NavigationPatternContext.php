@@ -83,7 +83,7 @@ final class NavigationPatternContext
     }
 
     /** Block children lowered to spans need the same identity as inline carriers. */
-    public function labelPresentationMarkers(DOMElement $element): array
+    public function labelPresentationMarkers(DOMElement $element, DOMElement $anchor): array
     {
         $projections = $this->session->authorSelectorProjectionState();
         if (1 === preg_match('/^(?:' . NavigationItemExtractor::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $element->tagName)
@@ -101,6 +101,15 @@ final class NavigationPatternContext
             $marker = $projections->ensureSemanticMarker($element->getNodePath() ?? '');
             $this->session->generatedSupportStylesheetState()->registerRichTextPresentationalHint(
                 $marker, ':where(.' . $marker . '){display:block}'
+            );
+        } elseif ($this->ownsLabelTypography($element)) {
+            // Typography boxes share one class, so they share one default.
+            if ($this->sharesLineWithProjectedIcon($anchor)) {
+                $markers[] = self::LABEL_ICON_TEXT_CLASS;
+            }
+            $this->session->generatedSupportStylesheetState()->registerRichTextPresentationalHint(
+                self::LABEL_TYPOGRAPHY_BOX_CLASS,
+                ':where(.' . self::LABEL_TYPOGRAPHY_BOX_CLASS . ':not(.' . self::LABEL_ICON_TEXT_CLASS . ')){display:block}'
             );
         }
         // Core KSES filters label style attributes at render time. Use the
@@ -377,6 +386,9 @@ final class NavigationPatternContext
     /** Marks a block element inside a link label that paints the label text itself. */
     public const LABEL_TYPOGRAPHY_BOX_CLASS = 'blocks-engine-label-typography';
 
+    /** Marks a typography box that stays on the line of its link's projected icon. */
+    public const LABEL_ICON_TEXT_CLASS = 'blocks-engine-label-icon-text';
+
     /**
      * Marks a submenu whose source wrapper clips it to nothing at rest
      * (`height:0;overflow:hidden`). Core's single submenu list absorbs that
@@ -456,27 +468,16 @@ final class NavigationPatternContext
      */
     public function generatedPseudoContent(DOMElement $element, string $pseudo): string
     {
-        foreach ( $this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule ) {
-            if ( strtolower($pseudo) !== strtolower((string) ($rule['pseudo'] ?? '')) ) {
-                continue;
-            }
-            $content = trim((string) ($rule['declarations']['content'] ?? ''));
-            if ( '' === $content || in_array(strtolower($content), array( 'none', 'normal' ), true) ) {
-                continue;
-            }
-            if ( ! $this->session->sourceStyleResolutionState()->matches($element, (string) ($rule['selector'] ?? '')) ) {
-                continue;
-            }
-            return self::decodeCssContent($content);
-        }
+        $content = $this->styleResolver->pseudoElementDeclarations($element, $pseudo)['content'] ?? '';
 
-        return '';
+        return self::decodeCssString(trim($this->styleResolver->customProperties->resolve($content, $element)));
     }
 
-    private static function decodeCssContent(string $value): string
+    /** The text of a CSS string; anything else, such as `url()`, is not text. */
+    private static function decodeCssString(string $value): string
     {
-        if ( 1 === preg_match('/^([\'"])(.*)\1$/s', $value, $match) ) {
-            $value = $match[2];
+        if ( 1 !== preg_match('/^([\'"])(.*)\1$/s', $value, $match) ) {
+            return '';
         }
 
         return (string) preg_replace_callback(
@@ -485,7 +486,7 @@ final class NavigationPatternContext
                 $code = hexdec($match[1]);
                 return $code > 0 && $code < 0x110000 ? mb_chr($code, 'UTF-8') : '';
             },
-            $value
+            $match[2]
         );
     }
 
@@ -1361,12 +1362,26 @@ final class NavigationPatternContext
         return $marker;
     }
 
+    /**
+     * An SVG leaves the label and is painted inline ahead of it on Core's
+     * anchor, and the wrapper that placed the two side by side is gone. Block
+     * text would drop below the icon, unless the anchor itself lays them out.
+     */
+    private function sharesLineWithProjectedIcon(DOMElement $anchor): bool
+    {
+        return 0 < $anchor->getElementsByTagName('svg')->length && !$this->laysOutChildrenAsItems($anchor);
+    }
+
+    private function laysOutChildrenAsItems(DOMElement $element): bool
+    {
+        $display = (string) ($this->styleResolver->authorViewport->reference($element, array('display'))['display'] ?? '');
+        return in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($display)), array('grid', 'inline-grid', 'flex', 'inline-flex'), true);
+    }
+
     /** A grid or flex anchor whose in-flow children are several text-bearing items. */
     private function anchorLaysOutSeveralChildren(DOMElement $anchor): bool
     {
-        if ('a' !== strtolower($anchor->tagName)) return false;
-        $display = (string) ($this->styleResolver->authorViewport->reference($anchor, array('display'))['display'] ?? '');
-        if (!in_array(strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $display))), array('grid', 'inline-grid', 'flex', 'inline-flex'), true)) return false;
+        if ('a' !== strtolower($anchor->tagName) || !$this->laysOutChildrenAsItems($anchor)) return false;
         $items = 0;
         foreach ($anchor->childNodes as $child) {
             if ($child instanceof DOMElement) {

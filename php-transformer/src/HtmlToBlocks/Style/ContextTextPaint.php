@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -12,8 +13,16 @@ use DOMElement;
  */
 final class ContextTextPaint
 {
+    /** @var \WeakMap<\DOMDocument, array<string, list<DOMElement>>> Classed elements by presentation class list. */
+    private \WeakMap $elementsByClassList;
+
+    /** @var \WeakMap<\DOMDocument, array<string, bool>> Whether a class list's elements differ in text colour. */
+    private \WeakMap $variedClassLists;
+
     public function __construct(private readonly StyleResolver $styleResolver)
     {
+        $this->elementsByClassList = new \WeakMap();
+        $this->variedClassLists = new \WeakMap();
     }
 
     /**
@@ -24,7 +33,9 @@ final class ContextTextPaint
      * cannot reach it. Only the static winner moves: a property a state,
      * media condition, `!important` or conditional custom property varies
      * stays with the stylesheet, as does an element-local class recipe,
-     * which site-plan preset binding already owns.
+     * which site-plan preset binding already owns. The exception is a class
+     * list whose elements differ in colour (`.label` beside `.hero .label`):
+     * no one observation describes it, so each text block takes its own.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -72,11 +83,13 @@ final class ContextTextPaint
             return $attrs;
         }
         // Only a context selector's paint: a class recipe is the site plan's,
-        // unless the colour it reads is the instance's own (below).
+        // unless the colour it reads is the instance's own or its class list
+        // paints more than one colour (below).
         $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
         $wanted = array();
         $contextColor = '!context' === ( $origins['color'] ?? null )
-            || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) );
+            || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
+            || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
         if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
@@ -181,6 +194,67 @@ final class ContextTextPaint
         $resolver = $this->styleResolver->customProperties;
         $inContext = $resolver->resolve($value, $parent);
         return $resolver->resolve($value, $sourceElement) === $inContext && $inContext !== $resolver->resolve($value, $page);
+    }
+
+    /**
+     * Whether the document's elements with this element's class list differ in
+     * resting text colour, or in whether a media condition changes it. Their
+     * class-list observations then disagree, and the site plan binds none of
+     * them (see DesignUsageCollector::recordClassStyles()).
+     */
+    private function classListVariesInColor(DOMElement $sourceElement): bool
+    {
+        $document = $sourceElement->ownerDocument;
+        $key = $this->classListKey($sourceElement);
+        if ( null === $document || '' === $key ) {
+            return false;
+        }
+        $varied = $this->variedClassLists[$document] ?? array();
+        if ( ! isset($varied[$key]) ) {
+            $seen = array();
+            foreach ( $this->elementsWithClassList($document, $key) as $element ) {
+                $seen[$this->colorSignature($element)] = true;
+                if ( count($seen) > 1 ) {
+                    break;
+                }
+            }
+            $varied[$key] = count($seen) > 1;
+            $this->variedClassLists[$document] = $varied;
+        }
+        return $varied[$key];
+    }
+
+    /** @return list<DOMElement> */
+    private function elementsWithClassList(\DOMDocument $document, string $key): array
+    {
+        if ( ! isset($this->elementsByClassList[$document]) ) {
+            $index = array();
+            foreach ( $document->getElementsByTagName('*') as $element ) {
+                $classes = $this->classListKey($element);
+                if ( '' !== $classes ) {
+                    $index[$classes][] = $element;
+                }
+            }
+            $this->elementsByClassList[$document] = $index;
+        }
+        return $this->elementsByClassList[$document][$key] ?? array();
+    }
+
+    private function classListKey(DOMElement $element): string
+    {
+        $classes = SourceDom::tokens($this->styleResolver->presentationClassName(SourceDom::attr($element, 'class')));
+        sort($classes, SORT_STRING);
+        return implode(' ', $classes);
+    }
+
+    private function colorSignature(DOMElement $element): string
+    {
+        $value = (string) ( SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element))['color'] ?? '' );
+        $resolved = $this->styleResolver->customProperties->resolve($value, $element);
+        return implode("\0", array(
+            CssColor::hex($resolved) ?? $resolved,
+            $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'color') ? 'conditional' : '',
+        ));
     }
 
     /**
