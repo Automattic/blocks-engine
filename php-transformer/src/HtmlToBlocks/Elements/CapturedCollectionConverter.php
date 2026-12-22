@@ -95,9 +95,15 @@ final class CapturedCollectionConverter implements ElementConverter
                 $svg = SvgSanitizer::fromElement($icon);
                 if (SourceDom::isSafeInlineSvgMarkup($svg)) {
                     $attrs['iconSvg'] = $svg;
-                    $first = $copy->firstChild;
-                    while ($first && '' === trim($first->textContent) && !$first->isSameNode($icon)) $first = $first->nextSibling;
-                    $attrs['iconFirst'] = $first?->isSameNode($icon) ?? false;
+                    $attrs['iconFirst'] = true;
+                    for ($part = $icon; $part && !$part->isSameNode($copy); $part = $part->parentNode) {
+                        for ($before = $part->previousSibling; $before; $before = $before->previousSibling) {
+                            if ('' !== trim($before->textContent ?? '')) {
+                                $attrs['iconFirst'] = false;
+                                break 2;
+                            }
+                        }
+                    }
                     $icon->parentNode->removeChild($icon);
                     $attrs['label'] = htmlspecialchars(trim($copy->textContent), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
                 }

@@ -17,7 +17,11 @@ try {
     for (const variant of ['preserved', 'native', 'edited']) {
         const page = await browser.newPage();
         page.setDefaultTimeout(4000);
-        const markup = variant === 'edited' ? fixture.native.replace('</tbody>', '<tr><td>Added</td></tr></tbody>') : fixture[variant];
+        let markup = fixture[variant] ?? fixture.native;
+        if (variant === 'edited') {
+            markup = markup.replace('</tbody>', '<tr><td>Added</td></tr></tbody>')
+                .replace('<figure', '<button id="other" data-wp-bind--aria-expanded="other::state.open">Details</button><figure');
+        }
         await page.route('**/*', (route) => {
             const path = new URL(route.request().url()).pathname;
             if (path === '/') return route.fulfill({ contentType: 'text/html', body:
@@ -32,6 +36,7 @@ try {
         if (variant === 'edited') {
             await button.waitFor({ state: 'hidden' });
             assert.equal(await rows.count(), 3);
+            assert.equal(await page.locator('#other').isVisible(), true);
         } else {
             await page.locator('tbody > tr[hidden]').waitFor({ state: 'attached' });
             assert.equal(await rows.count(), 1);
@@ -39,7 +44,7 @@ try {
             for (const expanded of [true, false]) {
                 await button.click();
                 await page.locator(`#more[aria-expanded="${expanded}"]`).waitFor();
-                await page.locator("tbody > tr:nth-child(2)").waitFor({ state: expanded ? "visible" : "hidden" });
+                await page.locator('tbody > tr:nth-child(2)').waitFor({ state: expanded ? 'visible' : 'hidden' });
                 assert.equal(await rows.count(), expanded ? 2 : 1);
                 assert.equal(await button.getAttribute('class'), 'btn');
             }

@@ -6,7 +6,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedCollectionPr
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $files = require __DIR__ . '/../fixtures/collection-component.php';
-$files[0]['content'] = '<html><body><main><section><div><table><thead><tr><th>Item</th></tr></thead><tbody id="rows"></tbody></table></div><div style="display:flex"><button class="btn" aria-controls="rows" disabled aria-disabled="true" id="more" aria-expanded="false">More<svg aria-hidden="true" width="12" height="12"><path d="M0 0L6 6L12 0"/></svg></button></div></section></main></body></html>';
+$files[0]['content'] = '<html><body><main><section><div><table><thead><tr><th>Item</th></tr></thead><tbody id="rows"></tbody></table></div><div style="display:flex"><button class="btn" aria-controls="rows" disabled aria-disabled="true" id="more" aria-expanded="false"><span><svg aria-hidden="true" width="12" height="12"><path d="M0 0L6 6L12 0"/></svg></span>More</button></div></section></main></body></html>';
 $report = json_decode($files[2]['content'], true);
 $component = &$report['pages'][0]['components'][0];
 $component['selector'] = '#rows';
@@ -53,6 +53,6 @@ if (!str_contains($blocks, 'wp:table ') || !str_contains($blocks, '"mode":"table
     substr_count($blocks, '<a href="/a">Alpha</a>') !== 1 || substr_count($blocks, '<a href="/b">Beta</a>') !== 1) {
     throw new RuntimeException('Keep a native table the runtime can target with one link per row.');
 }
-if (!preg_match('/<button [^>]*class="btn"[^>]*aria-controls="rows"[^>]*>More<svg\b/', $blocks)) {
-    throw new RuntimeException('Preserve the styled control, its target and its trailing icon.');
+if (!preg_match('/<button [^>]*class="btn"[^>]*aria-controls="rows"[^>]*><svg\b.*?<\/svg>More<\/button>/', $blocks)) {
+    throw new RuntimeException('Preserve the styled control, its target and its leading icon.');
 }

@@ -56,7 +56,7 @@ export function refresh( root, context ) {
         // Native table rows have no saved marker classes. The capture proves a prefix in table order.
         const tables = root.querySelectorAll( 'table' );
         const body = tables.length === 1 && tables[ 0 ].tBodies.length === 1 ? tables[ 0 ].tBodies[ 0 ] : null;
-        const button = root.querySelector( 'button[data-wp-bind--aria-expanded]' );
+        const button = root.querySelector( 'button[data-wp-bind--aria-expanded="' + namespace + '::state.choicePressed"]' );
         if ( ! button ) return;
         if ( ! body || body.rows.length !== context.items.length ) {
             button.hidden = true;
@@ -64,7 +64,7 @@ export function refresh( root, context ) {
         }
         // core/table discards the original tbody ID when it saves the cells.
         const id = button.getAttribute( 'aria-controls' );
-        if ( id && ! body.id && ! document.getElementById( id ) ) body.id = id;
+        if ( id && ! /\s/.test( id ) && ! body.id && ! document.getElementById( id ) ) body.id = id;
         Array.from( body.rows ).forEach( ( row, index ) => {
             row.hidden = ! context.items[ index ].categories.includes( context.category );
         } );
