@@ -38,7 +38,8 @@ $plainPlan = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',
     'files' => array(
         'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><p class="card">Text</p><p class="shared">Shared paint</p></body></html>',
-        'style.css' => 'body,.shared{color:#212529;background-color:#fff;margin:0}.card{color:#212529;background-color:#fff}body:hover{color:#abcdef}',
+        // A framework's losing body colour must not resurface either.
+        'style.css' => 'body{color:rgba(0,0,0,.87)}body,.shared{color:#212529;background-color:#fff;margin:0}.card{color:#212529;background-color:#fff}body:hover{color:#abcdef}',
     ),
 ))->sourceReports['wordpress_site_plan'];
 $plainCss = '';
