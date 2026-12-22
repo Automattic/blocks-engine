@@ -36,8 +36,9 @@ $result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html'
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash   = hash('sha256', serialize($output));
 // The singular root fallback changes functions.php and its derived hashes only.
+// So do the compact stylesheet tables (#4550).
 // A toggle probe no longer leaves a list-box arm that no emitted navigation carries.
-if ('f418a7732e77b81d71d2754fe0c669eb19cb0b8d48597ac19b437fc7a8cd2282' !== $hash) {
+if ('35ae239338c883f10384c6d417736584b179a1b48d843a8db244ea8c3149ada9' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

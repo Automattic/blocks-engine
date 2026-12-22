@@ -18,6 +18,11 @@ final class CaptureProjection
         $collections = (new CapturedCollectionProjector())->project($dialogs['files']);
         $selectableSets = (new CapturedSelectableSetProjector())->project($collections['files'], $collections['consumed_selectable_bindings'] ?? array());
         $choiceGroups = (new CapturedChoiceGroupProjector())->project($selectableSets['files']);
+        // Each projector shares controls across the HTML it was given, so any of them can omit some.
+        $sharing = array_map(
+            static fn(array $input): array => CapturedInteractionReport::read($input['files'])['_reader_diagnostics'] ?? array(),
+            array($runtimeOwned, $dialogs, $collections, $selectableSets)
+        );
         $scrollStates = (new ScrollStateProjector())->project($choiceGroups['files']);
         $hrefConditions ??= RewrittenHrefSelectors::conditions($scrollStates['files'], $sourceUrl);
         $files = RewrittenHrefSelectors::project($scrollStates['files'], $hrefConditions);
@@ -25,7 +30,7 @@ final class CaptureProjection
         // Keep evidence bounded: projected files belong only in the artifact.
         // Selectable-set and choice-group counts must not inflate dialog counts.
         $report = array(
-            'diagnostics' => CapturedInteractionReport::mergeDiagnostics($runtimeOwned['diagnostics'], $dialogs['diagnostics'], $collections['diagnostics'], $selectableSets['diagnostics'], $choiceGroups['diagnostics'], $scrollStates['diagnostics']),
+            'diagnostics' => CapturedInteractionReport::mergeDiagnostics($runtimeOwned['diagnostics'], $dialogs['diagnostics'], $collections['diagnostics'], $selectableSets['diagnostics'], $choiceGroups['diagnostics'], $scrollStates['diagnostics'], ...$sharing),
             'projected_count' => $dialogs['projected_count'] + $scrollStates['projected_count'],
             'native_runtime_replacements' => array_merge(
                 $dialogs['native_runtime_replacements'] ?? array(),

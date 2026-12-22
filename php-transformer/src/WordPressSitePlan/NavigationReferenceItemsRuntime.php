@@ -134,6 +134,13 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
             || ( null !== $served && '' !== $url && '/' === $url[0] && ( 1 === strlen( $url ) || '/' !== $url[1] ) && ! str_contains( $url, '#' ) && '/' . trim( (string) parse_url( $url, PHP_URL_PATH ), '/' ) === $served );
         // An item recorded as its reference's own pre-fold entity presentation renders in either state.
         if ( $current !== ! empty( $own['current'] ) && empty( $own['entity'] ) ) {
+            // The display of a wrapper this reference flattened is no item
+            // state: its items stay hidden and shown with it in either state.
+            if ( preg_match_all( '/(?<!\S)blocks-engine-navigation-wrapper-display-[a-f0-9]{12}(?!\S)/', is_string( $own['className'] ?? null ) ? $own['className'] : '', $displays ) ) {
+                $attrs['className'] = implode( ' ', array_unique( array_merge( preg_split( '/\s+/', is_string( $attrs['className'] ?? null ) ? $attrs['className'] : '', -1, PREG_SPLIT_NO_EMPTY ), $displays[0] ) ) );
+                $block->parsed_block['attrs'] = $attrs;
+                unset( $block->attributes );
+            }
             // Captured resting and served current, the item still renders its
             // reference's design: anchor boxes, siblings and label markup are
             // styled only by that design's stylesheet, while the entity's
