@@ -13,12 +13,12 @@ $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 
         . '@media screen{@font-face{font-family:NestedEmpty;font-style:italic}}'
         . '@font-face{font-family:LocalFace;src:local("Arial")}'
         . '@font-face{font-family:RemoteFace;src:url(https://example.org/font.woff2)}'
-        . 'h1{color:red}',
+        . 'h1{letter-spacing:1px}',
 )))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'] ?? array();
 if (array() === $plan) throw new RuntimeException('Expected a materializable site plan.');
 $css = implode("\n", array_map(static fn (array $write): string => (string) ($write['payload']['data'] ?? ''), array_filter($plan['writes'] ?? array(), static fn (array $write): bool => str_ends_with($write['target_path'] ?? '', 'site.css'))));
-foreach (array('EmptyFace' => false, 'NestedEmpty' => false, 'LocalFace' => true, 'RemoteFace' => true, 'h1{color:' => true) as $needle => $expected) {
+foreach (array('EmptyFace' => false, 'NestedEmpty' => false, 'LocalFace' => true, 'RemoteFace' => true, 'h1{letter-spacing:' => true) as $needle => $expected) {
     if ($expected !== str_contains($css, $needle)) throw new RuntimeException('Unexpected font recovery output for ' . $needle . ': ' . $css);
 }
 echo "Sourceless font face tests passed\n";

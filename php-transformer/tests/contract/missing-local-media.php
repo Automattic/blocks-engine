@@ -152,7 +152,7 @@ $assert('missing_font_source' === $strictFontReason, 'Strict mode rejects missin
 $imports = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
     'index.html' => '<!doctype html><html lang="en"><head><title>Home</title><link rel="stylesheet" href="style.css"></head><body><main><h1>Bakery</h1><p>Fresh bread every morning.</p></main></body></html>',
     'style.css' => "@import 'tailwindcss';\n@import url(\"base.css\");\n@import url(https://fonts.example.test/x.css);\nbody{font-family:sans-serif;color:#222}",
-    'base.css' => 'h1{color:#722F3E}',
+    'base.css' => 'h1{letter-spacing:1px}',
 )))->toArray();
 $importPlan = $planOf($imports);
 $assert(array() !== $importPlan && 'failed' !== $imports['status'], 'A stylesheet importing a missing local file still produces a site plan.');
