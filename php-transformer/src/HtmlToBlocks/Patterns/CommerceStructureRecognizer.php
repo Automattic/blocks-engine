@@ -153,6 +153,16 @@ final class CommerceStructureRecognizer
             && ($element->hasAttribute('data-add-cart') || $element->hasAttribute('data-add-to-cart'));
     }
 
+    public static function purchaseActionKey(DOMElement $button): ?string
+    {
+        $keys = array_unique(array_filter(array(
+            trim($button->getAttribute('data-add-cart')),
+            trim($button->getAttribute('data-add-to-cart')),
+        ), 'strlen'));
+        if ( count($keys) > 1 ) return null;
+        return array() === $keys ? '' : hash('sha256', reset($keys));
+    }
+
     public static function isLabelledCartButton(DOMElement $button): bool
     {
         return self::isAddToCartButton($button) && 1 === preg_match('/\p{L}/u', $button->textContent);
@@ -661,6 +671,7 @@ final class CommerceStructureRecognizer
     public function cartControlElement(DOMElement $card, bool $includeNavigation = false, bool $includeKeys = true): ?DOMElement
     {
         $markedButton = null;
+        $ambiguous = false;
         foreach ( $card->getElementsByTagName('*') as $descendant ) {
             if ( ! $descendant instanceof DOMElement ) {
                 continue;
@@ -692,6 +703,11 @@ final class CommerceStructureRecognizer
 
             // A quantity stepper can carry the same key as the purchase button.
             if ( $includeKeys && self::isLabelledCartButton($descendant) ) {
+                $key = self::purchaseActionKey($descendant);
+                if ( null === $key || '' === $key || (null !== $markedButton
+                    && ($key !== self::purchaseActionKey($markedButton) || $this->collapsedText($descendant) !== $this->collapsedText($markedButton))) ) {
+                    $ambiguous = true;
+                }
                 $markedButton ??= $descendant;
             }
             $haystack = $this->controlVocabulary($descendant, $includeNavigation);
@@ -722,7 +738,7 @@ final class CommerceStructureRecognizer
             }
         }
 
-        return $markedButton;
+        return $ambiguous ? null : $markedButton;
     }
 
     public function isCartSummaryControl(DOMElement $region, DOMElement $control): bool

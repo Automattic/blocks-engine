@@ -1593,12 +1593,10 @@ final class CommerceFallbackReporter
                 'presentation_graph' => $presentationGraph,
             ) + (isset($needsCard[$regionSelector]) ? array('_requires_card_product' => $headingText) : array()), $this->provenance->fallback());
             if ( $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control) ) {
-                $key = self::purchaseActionKey($control);
+                $key = CommerceStructureRecognizer::purchaseActionKey($control);
                 foreach ( $emitted as $other ) {
                     if ( $other === $control || ! CommerceStructureRecognizer::isLabelledCartButton($other) ) continue;
-                    // A worded quantity stepper may share the product key.
-                    if ( $attributeOnly && self::collapsedText($other) !== self::collapsedText($control) ) continue 2;
-                    $otherKey = self::purchaseActionKey($other);
+                    $otherKey = CommerceStructureRecognizer::purchaseActionKey($other);
                     if ( '' !== $key && '' !== $otherKey && $otherKey !== $key ) continue 2;
                 }
                 if ( null === $key ) continue;
@@ -1616,16 +1614,6 @@ final class CommerceFallbackReporter
             }
             $fallbacks[] = $finding;
         }
-    }
-
-    private static function purchaseActionKey(DOMElement $button): ?string
-    {
-        $keys = array_unique(array_filter(array(
-            trim($button->getAttribute('data-add-cart')),
-            trim($button->getAttribute('data-add-to-cart')),
-        ), 'strlen'));
-        if ( count($keys) > 1 ) return null;
-        return array() === $keys ? '' : hash('sha256', reset($keys));
     }
 
     /**
@@ -1991,7 +1979,7 @@ final class CommerceFallbackReporter
                 $action = $this->recognizer->cartControlElement($child);
                 $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $action;
                 if ( $action instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($action) ) {
-                    $key = self::purchaseActionKey($action);
+                    $key = CommerceStructureRecognizer::purchaseActionKey($action);
                     if ( null !== $key && '' !== $key ) $product['purchase_action_key'] = $key;
                 }
                 $card = $this->blockForSourceSelector($blocks, SourceDom::elementSelector($child));

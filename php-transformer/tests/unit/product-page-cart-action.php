@@ -18,8 +18,9 @@ foreach (array($button, '<div>' . $button . '</div>') as $action) {
 }
 
 $card = '<article data-id="item-1"><h2><a href="/product.html">Lamp</a></h2><p>$40.00</p><button data-add-cart="item-1">Ajouter</button></article>';
-$other = str_replace(array('item-1', 'product.html', 'Lamp'), array('item-2', 'other.html', 'Chair'), $card);
-$catalog = '<main><div style="display:grid">' . $card . $other . '</div></main>';
+$grid = static fn (string $first): string => '<main><div style="display:grid">' . $first
+    . str_replace(array('item-1', 'product.html', 'Lamp'), array('item-2', 'other.html', 'Chair'), $first) . '</div></main>';
+$catalog = $grid($card);
 $plain = static fn (string $buttons): string => '<main><div><div>Gallery</div><section><h1>Lamp</h1><p>$40.00</p>' . $buttons . '</section></div></main>';
 $buy = static fn (string $key): string => '<button data-add-cart="' . $key . '">Buy</button>';
 $drawer = '<aside id="cart-drawer"><h2>Cart</h2><div><h3>Lamp</h3><p>$40.00</p><button data-add-cart="lamp">+</button></div><p>Subtotal $40.00</p><button>Checkout</button></aside>';
@@ -28,7 +29,10 @@ $sku = static fn (string $html): string => str_replace('"@type":"Product"', '"@t
 $localized = static fn (string $key): string => str_replace('data-add-cart="lamp"', 'data-add-cart="' . $key . '"', $button);
 $mini = '<div><span>Panier</span><button data-add-cart="lamp">+</button></div>';
 $stepper = '<div><button data-add-cart="lamp"><span>Diminuer</span></button><input type="number" value="1"><button data-add-cart="lamp"><span>Augmenter</span></button></div>';
+$cardWithStepper = str_replace('<button', str_replace('lamp', 'item-1', $stepper) . '<button', $card);
 $cases = array(
+    'catalog stepper' => array($grid($cardWithStepper), '<main>Home</main>', array()),
+    'wrapped secondary' => array('', $schema . $plain($buy('lamp') . '<div><button data-add-cart="lamp">Favoris</button></div>'), array('product')),
     'sticky before detail' => array('', $schema . '<div><div><span>Lamp</span>' . $button . '</div>' . $plain($button) . '</div>', array('product')),
     'worded quantity controls' => array('', $schema . $plain($stepper . $button), array()),
     'leading flag' => array('', $schema . $plain('<button data-add-to-cart>Buy it now</button>' . $buy('123')), array('product')),
@@ -77,6 +81,7 @@ foreach ($cases as $case => $fixture) {
         }
     }
     if ($expected !== $products) throw new RuntimeException("$case unexpected bindings " . json_encode($products));
+    if ('catalog stepper' === $case && in_array('commerce_controls', $roles, true)) throw new RuntimeException('Catalog quantity bound as purchase.');
     if ('drawer quantity' === $case && !in_array('commerce_cart', $roles, true)) throw new RuntimeException('Lost the cart drawer.');
 }
 echo "product-page-cart-action: ok\n";
