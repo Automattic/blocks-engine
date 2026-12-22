@@ -1423,6 +1423,15 @@ final class NavigationItemExtractor
         }
         $itemClasses = SourceDom::tokens((string) ($itemAttrs['className'] ?? ''));
         $anchorClasses = SourceDom::tokens((string) ($anchorAttrs['className'] ?? ''));
+        // Keep icon links on their existing artwork path.
+        if ( null !== $navigationContext && $item->isSameNode($anchor) && 'a' === strtolower($anchor->tagName)
+            && 'svg' !== strtolower($anchor->firstElementChild?->tagName ?? '') ) {
+            $matches = $navigationContext->directLinkPaddingClasses($anchor, $anchorClasses);
+            if ( array() !== $matches ) {
+                $itemAttrs['metadata']['blocksEngineNavigationAnchor'] = array('style' => '', 'className' => implode(' ', $matches));
+                $anchorClasses = array_diff($anchorClasses, $matches);
+            }
+        }
         if ( '' === $subjectMarker && $submenuContainer instanceof DOMElement && $this->isClassedListItemLink($item, $anchor) ) {
             // A plain linked submenu's link keeps its own classes on Core's
             // rendered link, not on the item: rules written for the link
