@@ -56,18 +56,26 @@ final class SiblingOverlay
                     return true;
                 }
             }
-            $parentDisplay = CssValueInspector::declared($this->styleResolver->authorViewport->atViewport($parent, array( 'display' ), $viewport), 'display');
-            if ( ! in_array($parentDisplay, array( 'grid', 'inline-grid' ), true) ) {
-                continue;
-            }
-            $one = $this->gridLines($first, $items[0], $viewport);
-            $two = $this->gridLines($second, $items[1], $viewport);
-            if ( self::intersects($one, $two, 'row') && self::intersects($one, $two, 'column') ) {
+            if ( $this->shareGridAreaAt($parent, $first, $second, $viewport) ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** Whether the author places both siblings in intersecting areas of their parent grid at one viewport. */
+    public function shareGridAreaAt(DOMElement $parent, DOMElement $first, DOMElement $second, float $viewport): bool
+    {
+        $style = $this->styleResolver->authorViewport;
+        if ( ! in_array(CssValueInspector::declared($style->atViewport($parent, array( 'display' ), $viewport), 'display'), array( 'grid', 'inline-grid' ), true) ) {
+            return false;
+        }
+        $placement = array_keys(self::PLACEMENT);
+        $one = $this->gridLines($first, $style->atViewport($first, $placement, $viewport), $viewport);
+        $two = $this->gridLines($second, $style->atViewport($second, $placement, $viewport), $viewport);
+
+        return self::intersects($one, $two, 'row') && self::intersects($one, $two, 'column');
     }
 
     /**
