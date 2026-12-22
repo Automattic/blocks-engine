@@ -26,11 +26,18 @@ final class CapturedInteractionBudget
     {
         $controls = $reads = $sizes = $omitted = array();
         $count = $bytes = $omittedCount = 0;
-        foreach ($shared as $component) $controls += self::collectionControl($component);
         foreach ($pages as $page) {
-            foreach (is_array($page) && is_array($page['components'] ?? null) ? $page['components'] : array() as $component) $controls += self::collectionControl($component);
+            $components = is_array($page) && is_array($page['components'] ?? null) ? $page['components'] : array();
+            foreach ($components as $component) {
+                $ref = CapturedInteractionReport::ref($component);
+                if (null === $ref) $controls += self::collectionControl($component);
+                elseif (false !== $ref && CapturedInteractionReport::resolves($ref, $shared)) $controls += self::collectionControl($shared[$ref]);
+            }
+            // Every page's own data is kept, so it counts before any component.
+            if ($components) $page['components'] = array();
+            $bytes += strlen(serialize($page));
         }
-        unset($page);
+        unset($page, $components);
         foreach ($pages as &$page) {
             if (!is_array($page) || !is_array($page['components'] ?? null)) continue;
             $kept = array();
@@ -44,7 +51,6 @@ final class CapturedInteractionBudget
                 $pageBytes += null === $ref ? strlen(serialize($component)) : ($sizes[$ref] ??= strlen(serialize($shared[$ref])));
             }
             $page['components'] = array();
-            $bytes += strlen(serialize($page));
             if (0 === $entries) continue;
             if ($entries > CapturedInteractionReport::MAX_COMPONENTS_PER_PAGE
                 || $count + $entries > CapturedInteractionReport::MAX_COMPONENTS

@@ -65,6 +65,17 @@ $report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'shar
 $read = CapturedInteractionReport::read(array(array('path' => 'interaction-states.json', 'content' => json_encode($report))));
 $same(array(1, true), array(count($read['pages'][0]['components']), strlen(serialize($read)) <= CapturedInteractionReport::MAX_EXPANDED_BYTES), 'a kept report holds each component once');
 
+// Page data is kept whatever is admitted, so a later page's data counts before an earlier page's components.
+$shared = array_merge($dialog('open'), array('label' => str_repeat('x', 6 * 1024 * 1024)));
+$report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'sharedComponents' => array('shared' => $shared), 'pages' => array(array('sourceUrl' => $url(0), 'components' => array(array('ref' => 'shared'))), array('sourceUrl' => $url(1), 'components' => array(array('ref' => 'shared'))), array('sourceUrl' => $url(2), 'note' => str_repeat('x', 5 * 1024 * 1024))));
+$read = CapturedInteractionReport::read(array(array('path' => 'interaction-states.json', 'content' => json_encode($report))));
+$same(array(array(1, 0), array('captured_interaction_report_limit_exceeded')), array(array_map('count', array_column($read['pages'], 'components')), array_column($read['_reader_diagnostics'], 'code')), 'later page data leaves less room for components');
+
+// A shared collection no page uses gives its disclosures nothing to explain.
+$report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'sharedComponents' => array('unused' => $collection), 'pages' => array(array('sourceUrl' => $url(0), 'components' => array_merge(array_fill(0, 64, $toggle), array($dialog('open'))))));
+$read = CapturedInteractionReport::read(array(array('path' => 'interaction-states.json', 'content' => json_encode($report))));
+$same(array(1, array()), array(count($read['pages'][0]['components']), $read['_reader_diagnostics']), 'an unused shared collection costs no dialog');
+
 // A malformed reference names nothing, even when shared ids look like it.
 $report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'sharedComponents' => array('' => $dialog('open'), '0' => $dialog('open')), 'pages' => array(array('sourceUrl' => $url(0), 'components' => array(array('ref' => null)))));
 $read = CapturedInteractionReport::read(array(array('path' => 'interaction-states.json', 'content' => json_encode($report))));
