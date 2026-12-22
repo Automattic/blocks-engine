@@ -1161,7 +1161,7 @@ final class NavigationItemExtractor
         $markered = SourceDom::innerHtmlWithProjectedMarkers(
             $anchor,
             static fn (DOMElement $element): array => array_merge(
-                $navigationContext->labelPresentationMarkers($live($element)),
+                $navigationContext->labelPresentationMarkers($live($element), $live($anchor)),
                 $navigationContext->ownsLabelTypography($live($element)) ? array( NavigationPatternContext::LABEL_TYPOGRAPHY_BOX_CLASS ) : array()
             ),
             $inlineStyle
