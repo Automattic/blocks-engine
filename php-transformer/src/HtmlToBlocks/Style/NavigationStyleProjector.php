@@ -464,13 +464,14 @@ final class NavigationStyleProjector
         // may have been rewritten to classes that survive in the editor.
         $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis()));
         $stylesheets = array($this->session->authorStyleAnalysis()->combinedCss());
-        if ( '' !== trim($projectedAuthorCss) ) {
+        $hasProjectedCss = '' !== trim($projectedAuthorCss);
+        if ( $hasProjectedCss ) {
             $stylesheets[] = $projectedAuthorCss;
         }
 
         $projections = array();
         foreach ( $stylesheets as $index => $stylesheet ) {
-            $projection = $this->projectEditorAnchorStylesheet($stylesheet, $ids, 0 === $index ? $uncoveredIds : $ids);
+            $projection = $this->projectEditorAnchorStylesheet($stylesheet, $ids, 0 === $index ? $uncoveredIds : $ids, 0 === $index && $hasProjectedCss);
             if ( '' !== $projection ) {
                 $projections[] = $projection;
             }
@@ -479,8 +480,13 @@ final class NavigationStyleProjector
         return trim(implode("\n", $projections));
     }
 
-    /** @param array<string, bool> $ids @param array<string, bool> $uncoveredIds */
-    private function projectEditorAnchorStylesheet(string $stylesheet, array $ids, array $uncoveredIds): string
+    /**
+     * @param array<string, bool> $ids
+     * @param array<string, bool> $uncoveredIds
+     * @param bool $skipPseudoElements Whether the projected sheet restates `::before`/`::after`
+     *        rules instead: only it knows which generated boxes must not render them.
+     */
+    private function projectEditorAnchorStylesheet(string $stylesheet, array $ids, array $uncoveredIds, bool $skipPseudoElements): string
     {
         $stateMarkers = $this->session->authorSelectorProjectionState()->attributeNegationMarkers();
 
@@ -490,10 +496,13 @@ final class NavigationStyleProjector
         $repairs = array();
         ( new CssStylesheetTransformer() )->visitStyleRules(
             $stylesheet,
-            function (string $prelude, string $body, array $conditions) use ($ids, $uncoveredIds, $stateMarkers, &$repairs): void {
+            function (string $prelude, string $body, array $conditions) use ($ids, $uncoveredIds, $skipPseudoElements, $stateMarkers, &$repairs): void {
                 $projected = array();
                 $transported = array();
                 foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+                    if ( $skipPseudoElements && 1 === preg_match('/:{1,2}(?:before|after)\s*$/i', $selector) ) {
+                        continue;
+                    }
                     // Ignore only the exact alternatives emitted by the main
                     // projection, not arbitrary :is() lists containing an id.
                     $uncovered = preg_replace_callback(

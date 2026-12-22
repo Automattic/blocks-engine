@@ -388,7 +388,7 @@ final class AuthorSelectorProjector
         }
         ++$this->selectorArmProjections;
         $diagnostics = count($context->evidence->conversionDiagnostics());
-        $arms = $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
+        $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered = $this->projectedArms[$context] ?? array();
             $remembered[$key] = $arms;
@@ -396,6 +396,70 @@ final class AuthorSelectorProjector
         }
 
         return $arms;
+    }
+
+    /**
+     * A replaced element renders no `::before`/`::after`, but the figure
+     * core/image wraps around it does, and that figure wears the image's
+     * classes and id. When a pseudo-element rule has a source image among its
+     * subjects, keep its arms off image figures, except one that is the box
+     * of a source wrapper (`<figure>`, `<picture>`) the rule can name. One
+     * constant zero-specificity guard covers them all, so the rule's other
+     * subjects keep it and the selector does not grow with the page.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutImageFigurePseudoElements(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $pseudoElement = '/:{1,2}(?:before|after)\s*$/i';
+        if ( ! str_contains($context->emittedMarkup, 'wp-block-image') || 1 !== preg_match($pseudoElement, $selector) ) {
+            return $arms;
+        }
+        $origin = (string) preg_replace(array( $pseudoElement, self::STATE_PSEUDO_CLASS_PATTERN ), '', $selector);
+        if ( 1 === preg_match('/(?:^|[\s>+~])$/', $origin) ) {
+            $origin .= '*';
+        }
+        $parsed = $context->sourceStyles->parsedSelector($origin);
+        if ( ! $parsed['supported'] ) {
+            return $arms;
+        }
+        // A universal reset (`*::before{box-sizing:…}`) draws nothing by
+        // itself: it matters only to an image some rule gives content.
+        $universal = self::hasBareUniversalSubject($parsed);
+        $matches = $this->matchingSourceElements($origin, $parsed, $context);
+        $reachesImageFigure = false;
+        foreach ( $matches as $element ) {
+            if ( in_array(strtolower($element->tagName), array( 'img', 'svg' ), true)
+                && '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '')
+                && ( ! $universal || $this->styleResolver->mayGeneratePseudoElementBox($element) ) ) {
+                $reachesImageFigure = true;
+                break;
+            }
+        }
+        if ( ! $reachesImageFigure ) {
+            return $arms;
+        }
+        $excluded = '.wp-block-image';
+        foreach ( $matches as $element ) {
+            if ( $element->getElementsByTagName('img')->length > 0 ) {
+                $excluded = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS
+                    . ':not(.' . SourceBlockAttributeProjector::GENERATED_CONTENT_IMAGE_HOST_CLASS . ')';
+                break;
+            }
+        }
+        $guard = ':not(:where(' . $excluded . '))';
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $compounds = CssSelectorMatcher::parse((string) preg_replace($pseudoElement, '', $target))['compounds'] ?? array();
+                $type = strtolower((string) (CssSelectorCompoundInspector::rightmost($compounds)['type'] ?? ''));
+                $guarded[] = in_array($type, array( '', 'figure' ), true)
+                    ? (string) preg_replace($pseudoElement, $guard . '$0', $target)
+                    : $target;
+            }
+        }
+        return $guarded;
     }
 
     /**
