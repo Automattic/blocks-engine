@@ -109,6 +109,8 @@ final class SourceBlockAttributeProjector
     public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
     /** An out-of-flow image its author stacked behind the later in-flow content of its parent. */
     public const BEHIND_CONTENT_IMAGE_FIGURE_CLASS = 'blocks-engine-behind-content-image';
+    /** A floated image with in-flow content beside it, which the editor canvas would lay over it. */
+    public const FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS = 'blocks-engine-floated-beside-content-image';
     public const SYNTHETIC_FILL_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-fill';
     /** A core/video figure that took over the source video's authored aspect-ratio box. */
     public const SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-ratio';
@@ -179,6 +181,7 @@ final class SourceBlockAttributeProjector
             self::FILL_LAYER_IMAGE_FIGURE_CLASS,
             self::COVERED_FILL_IMAGE_FIGURE_CLASS,
             self::BEHIND_CONTENT_IMAGE_FIGURE_CLASS,
+            self::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_IMAGE_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
         ),
@@ -219,6 +222,7 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withImageCoveringLayerClass($attrs, $sourceElement);
         $attrs = $this->withEditorLayerClasses($name, $attrs, $sourceElement);
         $attrs = $this->withBehindContentImageClass($name, $attrs, $sourceElement);
+        $attrs = $this->withFloatedBesideContentImageClass($name, $attrs, $sourceElement);
         if ('core/group' === $name && 'div' === $sourceTagName
             && null !== SourceDom::documentVariantRoot($sourceElement)
             && $this->isImageBackdrop($sourceElement)) {
@@ -967,6 +971,44 @@ final class SourceBlockAttributeProjector
             }
         }
         return false;
+    }
+
+    /**
+     * A float paints over the boxes of the in-flow blocks beside it, whose
+     * lines only shorten around it. Core positions every canvas block, so in
+     * the editor those boxes paint over the image and take its clicks. Mark
+     * the image so the editor stacks it above them, as core does for its own
+     * aligned blocks. A layer the source positions over the image, or an
+     * order the author gave the image, is left alone.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withFloatedBesideContentImageClass(string $name, array $attrs, DOMElement $sourceElement): array
+    {
+        if ( 'core/image' !== $name ) {
+            return $attrs;
+        }
+        $image = $this->styleResolver->authorViewport->atViewport($sourceElement, array( 'float', 'position', 'z-index' ), StyleResolver::DESKTOP_REFERENCE_WIDTH);
+        if ( ! in_array(CssValueInspector::declared($image, 'float'), array( 'left', 'right', 'inline-start', 'inline-end' ), true)
+            || ! in_array(CssValueInspector::declared($image, 'position'), array( '', 'static', 'relative' ), true)
+            || ! in_array(CssValueInspector::declared($image, 'z-index'), array( '', 'auto' ), true) ) {
+            return $attrs;
+        }
+        $beside = false;
+        for ( $sibling = $sourceElement->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling ) {
+            if ( ! $sibling instanceof DOMElement ) {
+                continue;
+            }
+            if ( in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true) ) {
+                return $attrs;
+            }
+            $beside = $beside || 'none' !== $this->declaredStructuralValue($sibling, 'display');
+        }
+        if ( $beside ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS);
+        }
+        return $attrs;
     }
 
     private function declaredPosition(DOMElement $element): string

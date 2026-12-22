@@ -275,6 +275,11 @@ final class EngineSupportCss
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS) ) {
+            // Core positions every canvas block, so the blocks beside a float
+            // cover it there. Stack the image above them, as the page paints it.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS . '.wp-block-image{position:relative!important;z-index:1}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS) ) {
             // A layout layer stacked over an image takes every click in
             // the canvas, where core gives each block `pointer-events:auto`.
