@@ -34,11 +34,13 @@ use DOMElement;
  * an element default (`h1`, `a`, `main`; see ELEMENT_DEFAULT_SELECTORS); it
  * has no `unmatched_reason`; every rule listing it
  * agrees on its matches; it matched at least one element and only uniquely
- * identified `<body>` descendants; no element it matched at one viewport is
- * observed unmatched at another; its matched selector depends on no class or
- * attribute the page's scripts or the capture's replay state write and on no
- * state beyond document structure; and no element the table cannot name
- * matches it.
+ * identified `<body>` descendants; it did not match every one of those
+ * descendants (a whole-body reset such as `.root *` must also reach the
+ * wrappers WordPress adds, which the capture never saw); no element it
+ * matched at one viewport is observed unmatched at another; its matched
+ * selector depends on no class or attribute the page's scripts or the
+ * capture's replay state write and on no state beyond document structure; and
+ * no element the table cannot name matches it.
  *
  * An element whose block carries its class on another box (images, buttons,
  * RichText format tags) never receives the class. A selector that also
@@ -329,6 +331,9 @@ final class RuleMatchSelectorCompilation
         $ids = array();
         foreach ($entry['viewports'] as $matched) $ids += $matched;
         if (array() === $ids) return null;
+        // A selector that matched the whole body is a rule about every
+        // element, including the wrappers WordPress adds around these.
+        if (array() === array_diff_key($this->bodyIds, $ids)) return null;
         $relocated = false;
         foreach ($ids as $id => $_) {
             if (! isset($this->bodyIds[$id])) return null;
