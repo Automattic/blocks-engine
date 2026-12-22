@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -34,7 +36,8 @@ final class SyntheticImageFigureFlow
     /**
      * How a synthesized image figure relates to its source line: INLINE when
      * it must be transparent to inline flow and percentage sizing, STRUT when
-     * an ordinary unlinked inline image only needs to keep its line box, and
+     * an ordinary unlinked inline image only needs to keep its line box (INLINE
+     * instead when a rule on its class positions it at some viewport), and
      * BOX for a block source image whose own box determines its placement.
      */
     public function syntheticImageFigureFlow(DOMElement $element): string
@@ -50,7 +53,32 @@ final class SyntheticImageFigureFlow
             return self::BOX;
         }
 
-        return $this->keepsLineStrut($element) ? self::STRUT : self::BOX;
+        if ( ! $this->keepsLineStrut($element) ) {
+            return self::BOX;
+        }
+
+        return $this->figureTakesOutOfFlowRule($element) ? self::INLINE : self::STRUT;
+    }
+
+    /**
+     * Whether a rule that takes the image out of flow at some viewport names
+     * the image by class, id or attribute. That identity moves to the figure,
+     * and a strut figure has no box and carries no placement to its image. A
+     * bare `img` rule still positions the image itself.
+     */
+    private function figureTakesOutOfFlowRule(DOMElement $element): bool
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->declaringRules($element, 'position') as $rule ) {
+            if ( ! in_array(strtolower($rule['value']), array( 'absolute', 'fixed' ), true) ) {
+                continue;
+            }
+            $parsed = CssSelectorMatcher::parse($rule['selector']);
+            if ( ! CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array())) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function followsInlineFlow(DOMElement $element): bool
