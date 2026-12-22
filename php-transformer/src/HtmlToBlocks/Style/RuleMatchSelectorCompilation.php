@@ -378,10 +378,16 @@ final class RuleMatchSelectorCompilation
      */
     public static function isCompiledSelector(string $selector): bool
     {
+        return null !== self::compiledClassName($selector);
+    }
+
+    public static function compiledClassName(string $selector): ?string
+    {
         $class = preg_quote(self::CLASS_PREFIX, '/') . '[0-9a-f]+';
-        if (1 !== preg_match('/^(?:\.(' . $class . ')(?:\.\1)*|:where\(\.(' . $class . ')\))(.*)$/sD', trim($selector), $match)) return false;
-        $name = preg_quote('' !== $match[1] ? $match[1] : $match[2], '/');
-        return 1 === preg_match('/^(?::not\(#?' . $name . '\))*(?::[a-z-]+)*(?:::?[a-z-]+)?$/D', $match[3]);
+        if (1 !== preg_match('/^(?:\.(' . $class . ')(?:\.\1)*|:where\(\.(' . $class . ')\))(.*)$/sD', trim($selector), $match)) return null;
+        $class = '' !== $match[1] ? $match[1] : $match[2];
+        $name = preg_quote($class, '/');
+        return 1 === preg_match('/^(?::not\(#?' . $name . '\))*(?::[a-z-]+)*(?:::?[a-z-]+)?$/D', $match[3]) ? $class : null;
     }
 
     private function className(string $matched): string
