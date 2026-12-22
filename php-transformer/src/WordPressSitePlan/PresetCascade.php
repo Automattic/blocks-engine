@@ -352,6 +352,9 @@ final class PresetCascade
     private static function stateSubjectApplies(array $subject, array $tokens): bool
     {
         if (isset($subject['compound']) && !self::stateSubjectMatches($subject['compound'], $tokens)) return false;
+        // A type is always required, also in a selector the matcher cannot
+        // read (`a:link:where(.box a)`), whose other tokens are alternatives.
+        foreach ($subject['tokens'] as $token) if (str_starts_with($token, 'tag:') && !isset($tokens[$token])) return false;
         // The tokens of a link block hold its wrapper's className as well as
         // the link's own classes: a wrapper class the rule's parent requires
         // and the block lacks means the rule styles another control's link.
