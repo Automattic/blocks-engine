@@ -230,6 +230,15 @@ $overflowHtml = <<<'HTML'
 </nav></wix-dropdown-menu></header><main><p>Body</p></main></body></html>
 HTML;
 
+// The same overflow menu on a page whose footer navigation links to a captured
+// modal by its fragment. The capture wired that link to the modal's panel.
+$requestDialog = '<dialog id="request-dialog" aria-label="Request"><p>Tell us more.</p></dialog>';
+$requestState = array('html' => $requestDialog, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog');
+$requestResting = $requestState + array('hidden' => true);
+$clickOpenerHtml = str_replace('</main>', '</main><footer><nav aria-label="Footer"><a href="/about">About</a>'
+    . '<a href="#request-dialog" data-blocks-engine-capture-dialog-trigger="request-panel" aria-controls="request-panel" aria-expanded="false" aria-haspopup="dialog" data-blocks-engine-capture-dialog-panel-state="' . htmlspecialchars(json_encode($requestState, JSON_THROW_ON_ERROR), ENT_QUOTES) . '">Request a call</a></nav>'
+    . '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden="" id="request-panel" data-blocks-engine-capture-dialog-panel="request-panel" data-blocks-engine-capture-existing-panel="' . htmlspecialchars(json_encode(array('resting' => $requestResting, 'opened' => $requestResting), JSON_THROW_ON_ERROR), ENT_QUOTES) . '">' . $requestDialog . '</div></footer>', $overflowHtml);
+
 // Real capture shape: the candidate opener was rejected at the ancestor limit,
 // so there is no verified trigger binding to drive restoration or interaction.
 $unverifiedHtml = <<<'HTML'
@@ -488,6 +497,17 @@ $panelCases = array(
         $assert(str_contains($overflowMarkup, 'id="comp-lb7a1wvz__more__"') && str_contains($overflowMarkup, 'role="button" tabindex="0"'), 'More retains a focusable control within the bound list item', $overflowMarkup);
         $assert(str_contains($overflowDialog[4] ?? '', '"url":"/contact"') && str_contains($overflowDialog[4] ?? '', '"url":"/team"'), 'both overflow destinations belong to the adopted panel', $overflowMarkup);
         $browserDropdown['overflowPanel'] = $projector->project($files)['files'][0]['content'];
+    }),
+    array('modal opened from a navigation link', $indexFiles($clickOpenerHtml), $indexOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
+        // Core renders a navigation as a list and a link's anchor on its item.
+        $rendered = render_core_dialogs((string) preg_replace_callback('/<!-- (\/)?wp:navigation(-link)?(?: (\{.*?\}))? \/?-->/', static function (array $match): string {
+            if ('' !== $match[1]) return '</ul></nav>';
+            $attrs = json_decode($match[3] ?? '{}', true, 512, JSON_THROW_ON_ERROR);
+            if ('' === $match[2]) return '<nav class="' . ($attrs['className'] ?? '') . '"><ul>';
+            return '<li' . (isset($attrs['anchor']) ? ' id="' . $attrs['anchor'] . '"' : '') . '><a href="' . $attrs['url'] . '">' . $attrs['label'] . '</a></li>';
+        }, (string) ($result['serialized_blocks'] ?? '')));
+        $assert(1 === preg_match('/<li id="([^"]+)"><a href="#request-dialog">/', $rendered, $item) && str_contains($rendered, 'data-blocks-engine-triggers="' . $item[1] . '"'), 'the modal is bound to the navigation item that holds its link', $rendered);
+        $browserDropdown['clickOpener'] = $rendered;
     }),
     array('unverified dropdown snapshot', $indexFiles($unverifiedHtml), $indexOptions, static function (array $result, array $files) use ($assert, $projector): void {
         $unverifiedProjection = $projector->project($files);

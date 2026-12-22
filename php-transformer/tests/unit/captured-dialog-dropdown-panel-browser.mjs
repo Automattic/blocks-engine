@@ -75,6 +75,45 @@ const state = page => page.evaluate(() => {
   await page.close();
 }
 
+// Both bind their panel to a list item. The capture observed a modal behind the
+// navigation link, so it opens by click only; the overflow menu opens on hover.
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  // Without a doctype, quirks mode limits a bare `:hover` to links.
+  await page.setContent(`<!doctype html><style>${fixture.css}ul{margin:0}.I6KBLC{visibility:hidden;height:0}.I6KBLC.ZV7oTb{height:auto}</style>${fixture.clickOpener}<script>${fixture.script}</script>`);
+  const link = page.getByRole('link', { name: 'Request a call' });
+  const modal = page.locator('#request-panel');
+  // The runtime dismisses in a timeout, so give any opener time to run.
+  const settle = () => page.waitForTimeout(50);
+  // Forced: a modal opened by the hover would cover the link and stall it.
+  await link.hover({ force: true });
+  await settle();
+  check(await modal.isVisible(), false, 'click opener: hover does not open the modal');
+  await page.mouse.move(1400, 850);
+  await link.focus();
+  await settle();
+  check(await modal.isVisible(), false, 'click opener: focus does not open the modal');
+  for (const [name, open] of [['click', () => link.click()], ['Enter', () => page.keyboard.press('Enter')]]) {
+    await open();
+    check(await modal.isVisible(), true, `click opener: ${name} opens the modal`);
+    await page.keyboard.press('Escape');
+    await settle();
+    check([await modal.isVisible(), await link.evaluate(node => node === document.activeElement)], [false, true], `click opener: Escape closes the modal after ${name} and returns focus`);
+  }
+  const panel = page.locator('#comp-lb7a1wvzdropWrapper');
+  const more = page.getByRole('button', { name: 'المزيد' });
+  await more.hover();
+  check(await panel.isVisible(), true, 'overflow menu: hover still opens it');
+  await panel.getByRole('link', { name: 'Team' }).hover();
+  await settle();
+  check(await panel.isVisible(), true, 'overflow menu: it stays open while the pointer is in the panel');
+  await page.mouse.move(1400, 850);
+  await panel.waitFor({ state: 'hidden' });
+  await more.focus();
+  check(await panel.isVisible(), true, 'overflow menu: focus still opens it');
+  await page.close();
+}
+
 // A panel adopted at its authored rest whose source closed rule targets a
 // descendant captured open (#8255). The capture runtime hid a closed panel
 // whenever its trigger was rendered, and left authored CSS in charge only

@@ -59,10 +59,11 @@ class CapturedDialogBlockContract
      * The closed/opened presentation of a dropdown adopted in place from an
      * existing source panel: the `class` and `style` the panel rests with
      * (authored CSS decides whether it shows while closed) and the ones the
-     * source gave it open. Capture-only class tokens are dropped. A malformed
-     * state yields no rows.
+     * source gave it open. Capture-only class tokens are dropped. `modal` is
+     * kept when the capture observed a modal rather than a dropdown. A
+     * malformed state yields no rows.
      *
-     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}}
+     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true}
      */
     public static function restingState(mixed $state): array
     {
@@ -80,6 +81,7 @@ class CapturedDialogBlockContract
                 $out[$side][$name] = '' === $value ? null : $value;
             }
         }
+        if (true === ($state['modal'] ?? null)) $out['modal'] = true;
         return $out;
     }
 
@@ -287,7 +289,8 @@ class CapturedDialogBlockContract
         // the source gave it open, as the capture runtime did.
         var resting = JSON.parse( dialog.getAttribute( 'data-blocks-engine-resting-state' ) || 'null' );
         var panel = resting && resting.closed && resting.opened ? dialog : null;
-        function isOverflowTrigger( trigger ) { return panel && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
+        // A captured modal opens by click only, even from a navigation item.
+        function isOverflowTrigger( trigger ) { return panel && true !== resting.modal && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
         // Core navigation repeats the source wrapper classes and anchor on its
         // inner list. Each copy is subject to the same authored closed rule.
         var panels = panel ? [ panel ] : [];
@@ -353,7 +356,7 @@ class CapturedDialogBlockContract
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
             expanded( true );
         }
-        // A resting dropdown bound to a list item is an overflow menu. Keep
+        // A resting non-modal panel bound to a list item is an overflow menu. Keep
         // it open while the pointer or keyboard focus is in either surface.
         if ( dropdown && panel ) triggers.forEach( function( trigger ) {
             if ( ! isOverflowTrigger( trigger ) ) return;
