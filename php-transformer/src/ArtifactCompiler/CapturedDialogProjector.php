@@ -843,7 +843,7 @@ final class CapturedDialogProjector
      * @param array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool} $fragment
      * @param array<int, DOMElement> $triggers
      * @param array<int, string> $triggerIds
-     * @param array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, hidden?:bool} $resting
+     * @param array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true, hidden?:bool} $resting
      */
     private function appendProjectedDialog(DOMDocument $document, array $fragment, array $triggers, array $triggerIds, string $identity, bool $dropdown, ?DOMElement $sourcePlace = null, bool $scopedPanel = false, array $resting = array()): DOMElement
     {
@@ -866,7 +866,7 @@ final class CapturedDialogProjector
             $dialogElement->setAttribute('data-blocks-engine-presentation', 'dropdown');
             $dialogElement->setAttribute('data-blocks-engine-placement', 'in-place');
             $dialogElement->setAttribute('data-blocks-engine-resting', ! empty($resting['hidden']) ? 'hidden' : 'authored');
-            $dialogElement->setAttribute('data-blocks-engine-resting-state', json_encode(array('closed' => $resting['closed'] ?? null, 'opened' => $resting['opened'] ?? null), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            $dialogElement->setAttribute('data-blocks-engine-resting-state', json_encode(array_diff_key($resting, array('hidden' => true)), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $ancestorState = $this->triggerAncestorState($triggers);
             if (array() !== $ancestorState) $dialogElement->setAttribute('data-blocks-engine-ancestor-state', json_encode($ancestorState, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $sourcePlace->parentNode?->replaceChild($dialogElement, $sourcePlace);
@@ -1186,7 +1186,7 @@ final class CapturedDialogProjector
      * opens; the snapshot only decides how it presents while closed. Without
      * an opened snapshot, the exported panel (captured open) stands for it.
      *
-     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, hidden?:bool}
+     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true, hidden?:bool}
      */
     private function restingPresentation(DOMElement $panel): array
     {
@@ -1198,10 +1198,11 @@ final class CapturedDialogProjector
         // opened by the capture runtime as a viewport overlay. Its content
         // (a fixed drawer without insets, say) is laid out against that
         // overlay, so the adopted panel opens with the same geometry.
-        if ('true' === strtolower(trim($panel->getAttribute('aria-modal'))) && ! SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) && ! $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) && is_array($opened)) {
+        $modal = 'true' === strtolower(trim($panel->getAttribute('aria-modal'))) && ! SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) && ! $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT);
+        if ($modal) {
             $opened['style'] = trim(rtrim(trim((string) ($opened['style'] ?? '')), ';') . ';' . self::MODAL_OVERLAY_STYLE, ';');
         }
-        $state = CapturedDialogBlockGenerator::restingState(array('closed' => $resting, 'opened' => $opened));
+        $state = CapturedDialogBlockGenerator::restingState(array('closed' => $resting, 'opened' => $opened, 'modal' => $modal));
         if (array() === $state) return array();
         $state['hidden'] = true === ($resting['hidden'] ?? null);
 
