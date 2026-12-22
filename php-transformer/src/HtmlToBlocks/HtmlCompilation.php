@@ -236,6 +236,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private readonly ImageDimensionResolver $imageDimensions;
     private readonly Elements\ImageLowering $imageLowering;
     private ?Elements\FillLayerImageLowering $fillLayerImages = null;
+    private ?Elements\OverlaidImageLinkLowering $overlaidImageLinks = null;
     private readonly EmptyElementFootprint $emptyElementFootprint;
 
     private readonly SourceBlockAttributeProjector $sourceBlockAttributeProjector;
@@ -626,6 +627,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         ));
         $imageFrames = new Elements\PositionedImageFrameLowering($this->imageLowering, $this->session, $this->runtimeIslands, $this->sourceElementDescription, $this->styleResolver);
         $this->fillLayerImages = new Elements\FillLayerImageLowering($this->imageLowering, $this->session, $this->runtimeIslands, $this->sourceElementDescription, $this->styleResolver);
+        $this->overlaidImageLinks = new Elements\OverlaidImageLinkLowering($this->blockFactory, $linkWrapperPropagator, $this->session, $this->styleResolver, $this->emptyElementFootprint, $this->runtimeIslands, $this->sourceElementDescription);
         $inlineContentConverter = new InlineContentElementConverter($this->sourceElementClassifier, $this, $this->richTextMaterializer, new InlineContentElementContext(
             $this,
             $this->runtimeIslands,
@@ -1803,7 +1805,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             }
         }
 
-        return $blocks;
+        return $preserveLinkContainers ? $blocks : ($this->overlaidImageLinks?->fold($parent, $blocks) ?? $blocks);
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */

@@ -944,7 +944,7 @@ final class EngineSupportCss
                 . "\n" . ':root .blocks-engine-layout-table-cell .blocks-engine-synthetic-image-figure-inline{display:contents;margin:0}'
                 . "\n" . '.blocks-engine-layout-table-cell :where(.blocks-engine-synthetic-image-figure-inline) img{display:inline;max-width:none;vertical-align:baseline}';
         }
-        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS) ) {
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS) || str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
             // One shared rule per site, independent of the number of cards.
             // The card's own author position wins (zero specificity), and the
             // hitbox exists only on the front end so the editor keeps every
