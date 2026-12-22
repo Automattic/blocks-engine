@@ -8,7 +8,9 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 $capturedHidden = ' data-blocks-engine-capture-native-control-state=\'{"version":1,"kind":"file","rendered":false}\'';
 $html = '<main><form method="post"><label for="message">Message</label><input id="message" name="message">'
     . '<span role="button">Choose files</span><input type="file" name="attachments" multiple accept=".pdf,image/*" style="display:none"' . $capturedHidden . '>'
-    . '<div><div><label for="photo"><svg></svg></label><label for="photo">Choose a photo</label></div><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '> </div>'
+    . '<div><div><label for="photo"><svg aria-hidden="true"><title>Plus</title></svg></label><!-- icon --><label for="photo">Choose a photo</label></div><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '> </div>'
+    . '<div><label for="proof"><span aria-hidden="true">+</span></label><label for="proof">Add proof</label>'
+    . '<input type="file" id="proof" name="proof"' . $capturedHidden . '><p>Use a clear scan</p></div>'
     . '<input type="file" name="unused" style="display:none"' . $capturedHidden . '>'
     . '<div hidden><span role="button">Inactive</span><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
     . '<input type="file" name="trap" tabindex="-1" aria-hidden="true" style="display:none"' . $capturedHidden . '>'
@@ -17,7 +19,7 @@ $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 
 $declaration = current(array_filter($result['source_reports']['wordpress_site_plan']['runtime_declarations'] ?? array(), static fn (array $d): bool => 'forms' === ($d['type'] ?? null)));
 $files = array_filter($declaration['payload']['entities'][0]['controls'] ?? array(), static fn (array $control): bool => 'file' === ($control['type'] ?? null));
 $byName = array_column($files, null, 'name');
-if ( array('attachments', 'photo') !== array_keys($byName) ) {
+if ( array('attachments', 'photo', 'proof') !== array_keys($byName) ) {
     throw new RuntimeException('Only the file pickers with active triggers reach the form contract.');
 }
 if ( isset($byName['attachments']['hidden']) || isset($byName['photo']['hidden'])
@@ -25,12 +27,13 @@ if ( isset($byName['attachments']['hidden']) || isset($byName['photo']['hidden']
     throw new RuntimeException('File pickers reach the provider without hidden suppression and retain authored upload constraints.');
 }
 
-if ( 'Choose a photo' !== ($byName['photo']['label'] ?? null) ) {
+if ( 'Choose a photo' !== ($byName['photo']['label'] ?? null) || 'Add proof' !== ($byName['proof']['label'] ?? null) ) {
     throw new RuntimeException('An icon-only trigger must not hide the file picker caption.');
 }
 
 $blocks = $result['source_reports']['wordpress_site_plan']['quality']['fallbacks'][0]['readable_blocks'] ?? array();
-if ( ! $blocks || str_contains(json_encode($blocks, JSON_THROW_ON_ERROR), 'authored-label') ) {
+$readable = json_encode($blocks, JSON_THROW_ON_ERROR);
+if ( ! str_contains($readable, 'Use a clear scan') || str_contains($readable, 'authored-label') ) {
     throw new RuntimeException('Upload labels must travel with their field rather than survive as standalone controls.');
 }
 
