@@ -33,8 +33,12 @@ final class ButtonLabelInset
     /** The margin collapses out through a control that does not contain it. */
     private const LEAKS = 'leaks';
     private const SIDES = array( 'top', 'right', 'bottom', 'left' );
+    /** Sizes that follow the label, so they shrink when its spacing goes. */
+    private const CONTENT_SIZES = array( '', 'auto', 'max-content', 'min-content', 'fit-content' );
     private const ITEM_CONTAINERS = array( 'flex', 'inline-flex', 'grid', 'inline-grid' );
-    private const BLOCK_LEVEL = array( 'block', 'inline-block', 'flow-root', 'list-item', 'flex', 'inline-flex', 'grid', 'inline-grid' );
+    /** Displays that contain the margins of their first and last block. */
+    private const FORMATTING_ROOTS = array( 'inline-block', 'flow-root', ...self::ITEM_CONTAINERS );
+    private const BLOCK_LEVEL = array( 'block', 'list-item', ...self::FORMATTING_ROOTS );
     private const BLOCK_TAGS = array( 'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'header', 'footer', 'main' );
 
     /**
@@ -54,20 +58,20 @@ final class ButtonLabelInset
         if ( null === $total ) return null;
         $display = self::keyword($outer, 'display');
         // Margins of the first and last block collapse through a plain block.
-        $contains = $native || in_array($display, array( 'inline-block', 'flow-root', ...self::ITEM_CONTAINERS ), true);
+        $contains = $native || in_array($display, self::FORMATTING_ROOTS, true);
         $itemContainer = in_array($display, self::ITEM_CONTAINERS, true);
         // A fixed content box already holds the label's spacing.
         $contentBox = 'content-box' === self::keyword($outer, 'box-sizing', $native ? 'border-box' : 'content-box');
         $skip = array();
-        if ( $contentBox && ! in_array(self::keyword($outer, 'height'), array( '', 'auto' ), true) ) $skip = array( 0, 2 );
-        if ( $contentBox && ! in_array(self::keyword($outer, 'width'), array( '', 'auto' ), true) ) array_push($skip, 1, 3);
+        if ( $contentBox && ! in_array(self::keyword($outer, 'height'), self::CONTENT_SIZES, true) ) $skip = array( 0, 2 );
+        if ( $contentBox && ! in_array(self::keyword($outer, 'width'), self::CONTENT_SIZES, true) ) array_push($skip, 1, 3);
 
         $adds = false;
         // Per vertical side, the outer margin the next box's margin collapses
         // with; null when something separates the two.
         $openMargins = array();
         foreach ( array( 0, 2 ) as $side ) {
-            $openMargins[$side] = $contains || ! self::isZero($total[$side]) ? null : self::LEAKS;
+            $openMargins[$side] = $contains || ! CssValueInspector::isZeroLength($total[$side]) ? null : self::LEAKS;
         }
         foreach ( $boxes as $box ) {
             $declarations = $box['declarations'];
@@ -83,6 +87,8 @@ final class ButtonLabelInset
             $margin = self::sides($declarations, 'margin', array( '0', '0', '0', '0' ));
             $padding = self::sides($declarations, 'padding', array( '0', '0', '0', '0' ));
             if ( null === $margin || null === $padding ) return null;
+            // An inline-level box's own margins never collapse.
+            if ( str_starts_with($display, 'inline-') ) $openMargins = array( 0 => null, 2 => null );
             foreach ( self::SIDES as $side => $unused ) {
                 $vertical = 0 === $side % 2;
                 // Inline boxes do not move their line vertically.
@@ -91,23 +97,23 @@ final class ButtonLabelInset
                 if ( $vertical && null !== $openMargins[$side] ) {
                     if ( self::LEAKS === $openMargins[$side] || $margin[$side] === $openMargins[$side] ) {
                         $spacing[0] = '0';
-                    } elseif ( ! self::isZero($openMargins[$side]) && ! self::isZero($margin[$side]) ) {
+                    } elseif ( ! CssValueInspector::isZeroLength($openMargins[$side]) && ! CssValueInspector::isZeroLength($margin[$side]) ) {
                         // The larger of two unequal lengths wins; leave that to the source.
                         return null;
                     }
                 }
                 foreach ( $spacing as $length ) {
-                    if ( self::isZero($length) ) continue;
+                    if ( CssValueInspector::isZeroLength($length) ) continue;
                     $total[$side] = self::sum($total[$side], $length);
                     $adds = true;
                 }
             }
-            $isolates = $itemContainer || in_array($display, array( 'inline-block', 'flow-root', ...self::ITEM_CONTAINERS ), true);
+            $isolates = $itemContainer || in_array($display, self::FORMATTING_ROOTS, true);
             $itemContainer = in_array($display, self::ITEM_CONTAINERS, true);
             foreach ( array( 0, 2 ) as $side ) {
-                if ( $isolates || ! self::isZero($padding[$side]) ) {
+                if ( $isolates || ! CssValueInspector::isZeroLength($padding[$side]) ) {
                     $openMargins[$side] = null;
-                } elseif ( null === $openMargins[$side] || self::isZero($openMargins[$side]) ) {
+                } elseif ( null === $openMargins[$side] || CssValueInspector::isZeroLength($openMargins[$side]) ) {
                     $openMargins[$side] = $margin[$side];
                 }
             }
@@ -149,7 +155,7 @@ final class ButtonLabelInset
             foreach ( $sidesOf as $index => $side ) {
                 $length = strtolower($expanded[$index]);
                 if ( 'margin' === $family && 'auto' === $length ) $length = '0';
-                if ( ! self::isZero($length) && ! self::isLength($length) ) return null;
+                if ( ! CssValueInspector::isZeroLength($length) && ! self::isLength($length) ) return null;
                 $sides[$side] = $length;
             }
         }
@@ -164,14 +170,9 @@ final class ButtonLabelInset
             || ( 1 === preg_match('/^(?:calc|min|max|clamp)\([^{}<>;]+\)$/', $value) && ! str_contains($value, '%') && ! preg_match('/(?:^|[\s(,*])-/', $value) );
     }
 
-    private static function isZero(string $value): bool
-    {
-        return 1 === preg_match('/^(?:0+\.?0*|\.0+)(?:[a-z]+|%)?$/', $value);
-    }
-
     private static function sum(string $left, string $right): string
     {
-        if ( self::isZero($left) ) return $right;
+        if ( CssValueInspector::isZeroLength($left) ) return $right;
         if ( preg_match('/^([\d.]+)([a-z]+)$/', $left, $a) && preg_match('/^([\d.]+)([a-z]+)$/', $right, $b) && $a[2] === $b[2] ) {
             return substr(CssLength::format((float) $a[1] + (float) $b[1]), 0, -2) . $a[2];
         }

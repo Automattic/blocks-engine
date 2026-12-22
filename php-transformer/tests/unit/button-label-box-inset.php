@@ -82,6 +82,8 @@ $row = $convert('.btn{padding:6px 12px}.btn div{margin:0 auto}', $link('<div>Wat
 $assert($same($row['padding'], $box('6px', '12px', '6px', '12px')), 'auto margins add nothing', $row['padding']);
 $row = $convert('.btn{padding:6px 12px;width:200px;box-sizing:content-box}.btn div{margin:0 8px}', $link('<div>Watch</div>'));
 $assert($same($row['padding'], $box('6px', '12px', '6px', '12px')), 'a fixed content-box width already contains the label margin', $row['padding']);
+$row = $convert('.btn{padding:6px 12px;width:fit-content}.btn div{margin:0 8px}', $link('<div>Watch</div>'));
+$assert($same($row['padding'], $box('6px', '20px', '6px', '20px')), 'a content-sized width still needs the label margin', $row['padding']);
 
 // Form submit: the presentation graph reports the same sum.
 $submit = static function (string $css, string $label = '<div>Send</div>'): array {

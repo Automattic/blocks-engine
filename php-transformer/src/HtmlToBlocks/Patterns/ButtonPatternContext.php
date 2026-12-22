@@ -440,7 +440,7 @@ final class ButtonPatternContext
     {
         $boxes = array();
         $spaced = false;
-        for ( $element = $control; count($boxes) < 16; $element = $child ) {
+        for ( $element = $control; ; $element = $child ) {
             $child = null;
             foreach ( $element->childNodes as $node ) {
                 if ( XML_COMMENT_NODE === $node->nodeType || ( XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? '') ) ) {
