@@ -198,6 +198,23 @@ $wiredDropdownFiles = static function (string $panelClass, string $ancestorJson,
 
 $wiredOptions = array('site' => array('name' => 'Wired Site', 'slug' => 'wired-site')) + array('entrypoint' => 'website/index.html');
 
+// A phone menu in the page flow whose links lead to sections of the same page.
+// Its closed state is a class on the panel; on wide screens it rests visible.
+$sectionLinksState = array('style' => null, 'class' => 'nav data-blocks-engine-capture-dropdown', 'hidden' => false);
+$sectionLinksHtml = '<!doctype html><html lang="en"><head><style>body{margin:0}.menu-toggle{display:none}section{height:1500px}'
+    . '@media(max-width:650px){.menu-toggle{display:block}.nav{display:none}.nav.open{display:grid}.nav a{padding:12px}}</style></head><body><header><a class="brand" href="/">Brand</a>'
+    . '<button class="menu-toggle" type="button" aria-controls="primary-navigation" aria-expanded="false" aria-haspopup="menu" data-blocks-engine-capture-disclosure-label="Menu" data-blocks-engine-capture-dialog-trigger="primary-navigation">Menu</button>'
+    . '<nav class="nav open data-blocks-engine-capture-dropdown" id="primary-navigation" aria-label="Main navigation" hidden data-blocks-engine-capture-observed-placement="true" data-blocks-engine-capture-dialog-panel="primary-navigation" data-blocks-engine-capture-existing-panel="'
+    . htmlspecialchars(json_encode(array('resting' => $sectionLinksState, 'opened' => array('style' => null, 'class' => 'nav open data-blocks-engine-capture-dropdown')), JSON_THROW_ON_ERROR), ENT_QUOTES) . '">'
+    . '<a href="#about">About</a><a href="/#services">Services</a><a href="#more">More</a><a href="#">Bare</a><a href="#missing">Missing</a><a href="/news">News</a><a id="ask" href="#ask-dialog">Ask</a><a id="more" href="#top">Top</a></nav></header>'
+    . '<main><section id="about"><h1>About</h1></section><section id="services"><h2>Services</h2></section></main></body></html>';
+$sectionLinksPanel = '<nav class="nav open" id="primary-navigation" aria-label="Main navigation"><a href="#about">About</a></nav>';
+$sectionLinksFiles = $captureFiles($sectionLinksHtml, array(
+    'status' => 'captured',
+    'trigger' => array('selector' => 'body > header > button', 'tag' => 'button', 'label' => 'Menu', 'ariaHaspopup' => '', 'dataBindings' => array()),
+    'dialog' => array('selector' => '#primary-navigation', 'tag' => 'nav', 'presentation' => 'dropdown', 'html' => $sectionLinksPanel, 'htmlBytes' => strlen($sectionLinksPanel), 'htmlTruncated' => false),
+));
+
 $unsafeAncestor = static function (string $name) use ($ancestorState): array {
     $unsafe = $ancestorState;
     $unsafe[0]['opened'][$name] = 'sample';
@@ -457,6 +474,11 @@ $panelCases = array(
         $inPlace = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert(1 === preg_match('/<header[^>]*>.*<dialog[^>]*data-blocks-engine-placement="in-place".*<\/dialog>.*<\/header>/s', $inPlace), 'a dropdown at its observed source place stays inside its source parent', $inPlace);
         $browserDropdown['inPlace'] = $inPlace;
+    }),
+    array('section links in a dropdown', $sectionLinksFiles, array('entrypoint' => 'website/index.html'), static function (array $result, array $files) use ($assert, $projector, &$browserDropdown): void {
+        $projected = (string) $projector->project($files)['files'][0]['content'];
+        $assert(1 === preg_match('/<nav class="nav" [^>]*data-blocks-engine-presentation="dropdown"[^>]*data-blocks-engine-resting="authored"/', $projected), 'the phone menu is adopted in place at its authored rest', $projected);
+        $browserDropdown['sectionLinks'] = $projected;
     }),
     array('wired modal', $wiredDropdownFiles('data-blocks-engine-capture-dialog', '[]'), $wiredOptions, static function (array $result, array $files) use ($assert): void {
         $wiredModal = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
