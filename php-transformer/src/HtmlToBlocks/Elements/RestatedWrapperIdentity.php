@@ -103,6 +103,10 @@ final class RestatedWrapperIdentity
         if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
+        // An ordinary inline style goes where the wrapper's classes go; the
+        // fold's declaration proof reads it as the wrapper's strongest rule.
+        if ('style' === $name && $childTakesClass && null !== self::provableInlineDeclarations($wrapper)) return array(self::DROP, $name);
+        if ('lang' === $name && $this->languageIsInherited($wrapper)) return array(self::DROP, $name);
         if (! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-') || str_starts_with($name, 'data-wp-')) {
             return array(self::KEEP, $name);
         }
@@ -111,6 +115,44 @@ final class RestatedWrapperIdentity
         if (array('css') === $readers) return array(self::PROJECT, $name);
         if (array_key_exists($name, $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'))) return array(self::MOVE, $name);
         return array(self::KEEP, $name . ':' . implode('+', $readers));
+    }
+
+    /**
+     * The wrapper's inline declarations when {@see RestatedWrapperFold} can
+     * prove them one by one like the declarations of a rule on the wrapper:
+     * ordinary properties with literal values. Null when there are none, when
+     * one sets or reads a custom property (what the value resolves to depends
+     * on where it lands; the custom-property proofs of this class decide
+     * those), when one is `!important` or repeated, or when the capture
+     * replays a per-device style on the wrapper.
+     *
+     * @return array<string, string>|null
+     */
+    public static function provableInlineDeclarations(DOMElement $wrapper): ?array
+    {
+        if ($wrapper->hasAttribute(CaptureEvidence::DEVICE_INLINE)) return null;
+        $declarations = self::declarations($wrapper);
+        if (null === $declarations || array() === $declarations) return null;
+        foreach ($declarations as $property => $value) {
+            if (str_starts_with((string) $property, '--') || 1 === preg_match('/\b(?:var|env|attr)\(/i', $value)) return null;
+        }
+        return $declarations;
+    }
+
+    /**
+     * Whether the wrapper's `lang` restates the language it inherits, so its
+     * content keeps that language without it. A CSS or runtime attribute
+     * selector reading the attribute keeps it; `:lang()` reads the language,
+     * which does not change.
+     */
+    private function languageIsInherited(DOMElement $wrapper): bool
+    {
+        $language = $wrapper->getAttribute('lang');
+        for ($ancestor = $wrapper->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            if (! $ancestor->hasAttribute('lang')) continue;
+            return 0 === strcasecmp($language, $ancestor->getAttribute('lang')) && array() === $this->attributeSelectorReaders('lang', $language);
+        }
+        return false;
     }
 
     /**
@@ -324,6 +366,16 @@ final class RestatedWrapperIdentity
     /** @return list<string> What reads a `data-*` attribute carrying `$value`, of `css`, `runtime_selector` and `script`; empty when nothing does. */
     private function dataAttributeReaders(string $name, string $value): array
     {
+        $readers = $this->attributeSelectorReaders($name, $value);
+        $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
+        $key = (string) preg_replace_callback('/-([a-z])/', static fn (array $match): string => strtoupper($match[1]), substr($name, 5));
+        if ('' !== $script && (false !== stripos($script, $name) || ('' !== $key && str_contains($script, $key)))) $readers[] = 'script';
+        return $readers;
+    }
+
+    /** @return list<string> Whose attribute selectors read `$name` carrying `$value`, of `css` and `runtime_selector`. */
+    private function attributeSelectorReaders(string $name, string $value): array
+    {
         $readers = array();
         $pattern = '/\[\s*' . preg_quote($name, '/') . '\s*[\]~|^$*=]/i';
         if (self::cssReadsAttribute($this->session->authorStyleAnalysis()->combinedCss(), $name, $value)) $readers[] = 'css';
@@ -332,9 +384,6 @@ final class RestatedWrapperIdentity
             $readers[] = 'runtime_selector';
             break;
         }
-        $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
-        $key = (string) preg_replace_callback('/-([a-z])/', static fn (array $match): string => strtoupper($match[1]), substr($name, 5));
-        if ('' !== $script && (false !== stripos($script, $name) || ('' !== $key && str_contains($script, $key)))) $readers[] = 'script';
         return $readers;
     }
 

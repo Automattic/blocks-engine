@@ -2466,8 +2466,14 @@ final class NavigationPatternContext
 
     /**
      * The recovered rule outranks the menu's own breakpoint rules on Core's
-     * anchors, so a value the links inherit differently under a screen media
+     * anchors, so a value the links take differently under a screen media
      * condition must be restated under that condition too.
+     *
+     * Every stack is read on its own: a rule under another condition does not
+     * hide this one's value for the widths that rule leaves alone. The
+     * variants keep the source's cascade order per property, so where stacks
+     * overlap the same one wins. A stack that resolves to the resting value
+     * needs restating only once an earlier variant could cover it.
      *
      * @param list<DOMElement> $anchors
      * @param array<int, string> $properties
@@ -2475,38 +2481,38 @@ final class NavigationPatternContext
      */
     private function inheritedNavigationPresentationVariants(array $anchors, DOMElement $navigation, array $properties): array
     {
-        $stacks = array();
-        foreach ( $anchors as $anchor ) {
-            for ( $node = $anchor; $node instanceof DOMElement; $node = $node->parentNode ) {
-                foreach ( $this->styleResolver->typography()->screenMediaConditionsDeclaring($node, $properties) as $conditions ) {
-                    $stacks[ serialize($conditions) ] = $conditions;
-                }
-                if ( $node->isSameNode($navigation) ) {
-                    break;
-                }
-            }
-        }
+        $typography = $this->styleResolver->typography();
+        $analyzer = $this->styleResolver->stylesheetRuleAnalyzer();
         $variants = array();
-        foreach ( $stacks as $conditions ) {
-            $declarations = array();
-            foreach ( $properties as $property ) {
-                $values = $resting = array();
-                foreach ( $anchors as $anchor ) {
-                    $values[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
-                    $resting[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property);
-                }
-                $values = array_unique($values);
-                if ( 1 === count($values) && '' !== $values[0] && array( $values[0] ) !== array_unique($resting) ) {
-                    $declarations[ $property ] = $this->navigationProjectionValue($values[0]);
-                }
+        foreach ( $properties as $property ) {
+            $stacks = array();
+            $resting = array();
+            foreach ( $anchors as $anchor ) {
+                $stacks += $typography->screenMediaConditionsInCascadeOrder($anchor, $navigation, $property);
+                $resting[] = $typography->authoredInheritedPropertyWinner($anchor, $property);
             }
-            $declarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($declarations);
-            if ( array() !== $declarations ) {
-                $variants[] = array( 'conditions' => $conditions, 'declarations' => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) );
+            $resting = array_unique($resting);
+            $position = -1;
+            foreach ( $stacks as $conditions ) {
+                $values = array_unique(array_map(static fn (DOMElement $anchor): string => $typography->conditionedInheritedPropertyOrigin($anchor, $property, $conditions)['value'], $anchors));
+                if ( 1 !== count($values) || '' === $values[0] || ( -1 === $position && $values === $resting ) ) {
+                    continue;
+                }
+                $declarations = $analyzer->safeVisualDeclarations(array( $property => $this->navigationProjectionValue($values[0]) ));
+                if ( array() === $declarations ) {
+                    continue;
+                }
+                // Share a rule with other properties unless that would move
+                // this declaration before the property's previous variant.
+                do {
+                    ++$position;
+                } while ( isset($variants[ $position ]) && $variants[ $position ]['conditions'] !== $conditions );
+                $variants[ $position ]['conditions'] = $conditions;
+                $variants[ $position ]['declarations'] = ( $variants[ $position ]['declarations'] ?? array() ) + $declarations;
             }
         }
 
-        return $variants;
+        return array_map(static fn (array $variant): array => array( 'conditions' => $variant['conditions'], 'declarations' => $analyzer->cssDeclarationString($variant['declarations']) ), $variants);
     }
 
     /** @var list<array{path: string, source: string, classes: array<int, string>, declarations: string, variants: list<array{conditions: list<string>, declarations: string}>}> */

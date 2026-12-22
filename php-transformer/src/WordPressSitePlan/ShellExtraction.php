@@ -1508,7 +1508,9 @@ final class ShellExtraction
      *
      * Rule-match classes are left out of the key
      * ({@see ChromeIdentity::withoutRuleMatchClasses()}); the part is taken
-     * from a candidate with the cluster's most common set of them.
+     * from a candidate with the cluster's most common set of them, and
+     * carries the source-tag markers of every candidate
+     * ({@see ChromeIdentity::sharingSourceTagMarkers()}).
      *
      * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $applicable @param array<int,true> $unremovable
      * @return array{0:array<int,array<int,array<string,mixed>>>,1:array<int,string>,2:array<string,array<string,mixed>>,3:array<int,string>}
@@ -1531,6 +1533,13 @@ final class ShellExtraction
             $clusters[hash('sha256', $area . "\0" . $clusterIdentities[$index])]['indexes'][] = $index;
         }
         foreach ($clusters as &$cluster) {
+            // The part serves the whole cluster, including routes that select
+            // its elements through markers only their own copy carries.
+            foreach (array('template_part_markup', 'inline_template_part_markup') as $field) {
+                $copies = array();
+                foreach ($cluster['indexes'] as $index) if (is_string($candidates[$index][0][$field] ?? null)) $copies[$index] = $candidates[$index][0][$field];
+                foreach (ChromeIdentity::sharingSourceTagMarkers($copies) as $index => $markup) $candidates[$index][0][$field] = $markup;
+            }
             $common = ChromeIdentity::commonRuleMatchCopies(array_map(static fn(int $index): string => (string) ($candidates[$index][0]['markup'] ?? ''), array_combine($cluster['indexes'], $cluster['indexes'])));
             foreach ($common as $index) {
                 $candidate = $candidates[$index][0];

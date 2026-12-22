@@ -358,7 +358,13 @@ final class LinkWrapperPropagator
             'linkDestination' => 'custom',
             'linkTarget'      => (string) ($linkAttrs['target'] ?? ''),
             'rel'             => (string) ($linkAttrs['rel'] ?? ''),
+            'linkClass'       => (string) ($linkAttrs['linkClass'] ?? ''),
         ), static fn (string $value): bool => '' !== trim($value));
+        // The image becomes the link's whole content, so an unnamed image
+        // carries the name the caller resolved for the source link.
+        if ( '' === trim((string) ($attrs['alt'] ?? '')) && '' !== trim((string) ($linkAttrs['imageAlt'] ?? '')) ) {
+            $imageLink['alt'] = (string) $linkAttrs['imageAlt'];
+        }
 
         // The image had no immediate source link. The synthesized anchor must
         // carry navigation without introducing Core's inline-block line box.
