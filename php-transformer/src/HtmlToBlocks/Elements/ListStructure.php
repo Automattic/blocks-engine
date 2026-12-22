@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
 use DOMElement;
@@ -19,10 +20,16 @@ use DOMText;
  */
 final class ListStructure
 {
-    /** @param (Closure(): HtmlTransformerSession)|null $session The transform session, read once a document is bound. */
+    private const ICON_MAX_WIDTH_PX = 64.0;
+
+    /**
+     * @param (Closure(): HtmlTransformerSession)|null $session The transform session, read once a document is bound.
+     * @param (Closure(DOMElement, list<string>): array<string, list<string>>)|null $declaredValues Author values of properties at any viewport.
+     */
     public function __construct(
         private readonly SourceElementClassifier $sourceElementClassifier,
-        private readonly ?Closure $session = null
+        private readonly ?Closure $session = null,
+        private readonly ?Closure $declaredValues = null
     ) {
     }
 
@@ -238,12 +245,16 @@ final class ListStructure
                 $content->removeChild($nestedList);
             }
 
+            $hasInlineImages = $this->flowsImagesWithText($child, $content);
             foreach ( $content->getElementsByTagName('*') as $descendant ) {
                 if ( ! $descendant instanceof DOMElement ) {
                     continue;
                 }
 
                 $tagName = strtolower($descendant->tagName);
+                if ( 'img' === $tagName && $hasInlineImages ) {
+                    continue;
+                }
                 if ( 'a' !== $tagName && 'br' !== $tagName && ! $this->sourceElementClassifier->isInlineContentElement($tagName) ) {
                     return true;
                 }
@@ -251,6 +262,60 @@ final class ListStructure
         }
 
         return false;
+    }
+
+    /**
+     * Whether an item's images are icons in its line of text. RichText holds
+     * those as image objects, so they are the item's content. A larger image,
+     * one of unknown size, one the author lays out as its own box, or an item
+     * that lays out its children stays structure.
+     */
+    private function flowsImagesWithText(DOMElement $item, DOMElement $content): bool
+    {
+        if ( null === $this->session || null === $this->declaredValues || '' === trim($content->textContent ?? '') || ! SourceDom::carriesOnlyRichTextInlineImages($content) ) {
+            return false;
+        }
+        foreach ( ($this->declaredValues)($item, array( 'display' ))['display'] ?? array() as $display ) {
+            if ( ! in_array(CssValueInspector::comparable($display), array( '', 'block', 'list-item', 'inline', 'inline-block', 'none' ), true) ) {
+                return false;
+            }
+        }
+        $inLine = array(
+            'display'  => array( '', 'inline', 'inline-block', 'none' ),
+            'float'    => array( '', 'none' ),
+            'position' => array( '', 'static', 'relative' ),
+        );
+        foreach ( $item->getElementsByTagName('img') as $image ) {
+            if ( ! $this->isIconSized($image) ) {
+                return false;
+            }
+            for ( $node = $image; $node instanceof DOMElement && ! $node->isSameNode($item); $node = $node->parentNode ) {
+                foreach ( ($this->declaredValues)($node, array_keys($inLine)) as $property => $values ) {
+                    if ( array() !== array_diff(array_map(CssValueInspector::comparable(...), $values), $inLine[ $property ]) ) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /** Whether the captured box, or the declared width without one, is at icon scale. */
+    private function isIconSized(DOMElement $image): bool
+    {
+        $widths = array_column(($this->session)()->boxTreeWrapperEvidence()->renderedBoxes($image) ?? array(), 'width');
+        if ( array() === $widths ) {
+            $declared = ($this->declaredValues)($image, array( 'width' ))['width'] ?? array( SourceDom::attr($image, 'width') );
+            foreach ( $declared as $width ) {
+                if ( 1 !== preg_match('/^\d+(?:\.\d+)?(?:px)?$/', CssValueInspector::comparable($width)) ) {
+                    return false;
+                }
+                $widths[] = (float) $width;
+            }
+        }
+
+        return max($widths) <= self::ICON_MAX_WIDTH_PX;
     }
 
     public function isStructuralListItem(DOMElement $item): bool

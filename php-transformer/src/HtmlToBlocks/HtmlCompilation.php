@@ -356,7 +356,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     )
     {
         $this->sourceElementClassifier = new SourceElementClassifier();
-        $listStructure = new ListStructure($this->sourceElementClassifier, fn (): HtmlTransformerSession => $this->session);
+        $listStructure = new ListStructure(
+            $this->sourceElementClassifier,
+            fn (): HtmlTransformerSession => $this->session,
+            $this->authorDeclaredValuesAtAnyViewport(...)
+        );
         $commercePattern = $this->createCommercePattern();
         $this->sourceElementDescription = new SourceElementDescription($this->sourceElementClassifier, $commercePattern);
         $this->session = new HtmlTransformerSession($this->runtime, $this->sourceElementDescription);
@@ -1013,6 +1017,15 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             new Elements\TransparentUnknownElementConverter($this->renderNeutral, $this->session, $this->generatedComponents, $flowContainerConverter, $this, $this->blockFactory),
             new Elements\CustomElementRuntimeConverter($this->session, $this->styleResolver, $this->sourceElementDescription, $this->runtimeIslands, $this->renderNeutral, $this->generatedComponents, $this),
         ));
+    }
+
+    /**
+     * @param list<string> $properties
+     * @return array<string, list<string>>
+     */
+    private function authorDeclaredValuesAtAnyViewport(DOMElement $element, array $properties): array
+    {
+        return $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $properties);
     }
 
     /** Collaborator surface for {@see StyleResolver}. */
