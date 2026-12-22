@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocab
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertScaffoldingSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -1423,6 +1424,15 @@ final class NavigationItemExtractor
         }
         $itemClasses = SourceDom::tokens((string) ($itemAttrs['className'] ?? ''));
         $anchorClasses = SourceDom::tokens((string) ($anchorAttrs['className'] ?? ''));
+        // A direct link has no source list item. Its captured selectors
+        // must still style the link when Core adds an li around it.
+        if ( $item->isSameNode($anchor) && 'a' === strtolower($anchor->tagName) ) {
+            $matches = array_filter($anchorClasses, static fn(string $class): bool => str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX));
+            if ( array() !== $matches ) {
+                $itemAttrs['metadata']['blocksEngineNavigationAnchor'] = array('style' => '', 'className' => implode(' ', $matches));
+                $anchorClasses = array_diff($anchorClasses, $matches);
+            }
+        }
         if ( '' === $subjectMarker && $submenuContainer instanceof DOMElement && $this->isClassedListItemLink($item, $anchor) ) {
             // A plain linked submenu's link keeps its own classes on Core's
             // rendered link, not on the item: rules written for the link
