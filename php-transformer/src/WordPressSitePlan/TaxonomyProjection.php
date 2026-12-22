@@ -364,6 +364,9 @@ final class TaxonomyProjection
         $sections = array();
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null) || !empty($page['synthetic'])) continue;
+            // An entry nested below its listing sits in a folder of its own
+            // (an id), which groups nothing.
+            if (in_array(ContentDecisions::LISTING_ANCESTOR, array_column($page['content_decision']['evidence'] ?? array(), 'source'), true)) continue;
             $parent = ArtifactPath::directory($page['route']['path']);
             // Calendar permalink parents are core date archives, not categories.
             if (preg_match('~^/[0-9]{4}(?:/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?)?$~', $parent)) continue;
