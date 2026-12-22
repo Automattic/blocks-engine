@@ -394,7 +394,7 @@ final class AuthorStylesheetMaterialization
                 $this->projectsOnlyMatchedAuthorRules,
                 $this->nativeDocumentContext
             ),
-            '' === $media ? array() : array( '@media ' . $media )
+            '' === $media || 'all' === strtolower($media) ? array() : array( '@media ' . $media )
         );
         $nativeSelectors = $bindings->nativeSelectors();
         if ( $recordBindings ) {
