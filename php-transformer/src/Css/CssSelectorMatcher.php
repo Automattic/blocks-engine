@@ -1610,6 +1610,16 @@ final class CssSelectorMatcher
         } else {
             $actual = $element->getAttribute($attribute['name']);
         }
+        return self::attributeValueMatches($attribute, $actual);
+    }
+
+    /**
+     * Whether a parsed attribute condition holds for an attribute whose value is `$actual`.
+     *
+     * @param array{name: string, operator: string|null, value: string|null, flag: string|null} $attribute
+     */
+    public static function attributeValueMatches(array $attribute, string $actual): bool
+    {
         if ( null === $attribute['operator'] ) {
             return true;
         }
