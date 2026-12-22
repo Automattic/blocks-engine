@@ -606,7 +606,14 @@ final class AuthorStylesheetProjector
                 . (array() === $lowered ? '' : $this->projectStyleRule(implode(',', $lowered), $body, $context, $inConditional, $ancestors, $outerConditions));
         }
         $body = $this->withoutConsumedCoverBackgroundImages($prelude, $body, $context);
-        $body = $this->withoutContainerOwnedLinkColor($prelude, $body, $context, $inConditional || array() !== $outerConditions || array() !== $ancestors);
+        $yielded = $this->containerOwnedLinkColorSplit($prelude, $body, $context, $inConditional || array() !== $outerConditions || array() !== $ancestors);
+        if ( null !== $yielded ) {
+            $css = '';
+            foreach ( $yielded as [$yieldedPrelude, $yieldedBody] ) {
+                $css .= $this->projectStyleRule($yieldedPrelude, $yieldedBody, $context, $inConditional, $ancestors, $outerConditions);
+            }
+            return $css;
+        }
         if ( '' === trim($body) ) {
             return '';
         }
@@ -723,45 +730,69 @@ final class AuthorStylesheetProjector
     /**
      * A container block that owns its links' colour as its link colour control
      * ({@see ContainerLinkColorOwnership}) paints them through core's elements
-     * support, at the same specificity as the author rule it came from. When
-     * every subject of every arm is such a link, owned at this very value, the
-     * rule yields its colour so an editor's link colour wins. Conditional,
-     * pseudo-element, unmatched and mixed-subject rules keep it.
+     * support, at the same specificity as the author rule it came from. A
+     * selector whose every subject is such a link, owned at this very value,
+     * yields the rule's colour so an editor's link colour wins. The rule
+     * splits in place: the other declarations keep the authored prelude, and
+     * the colour follows for the selectors that do not yield it. Conditional,
+     * state, pseudo-element, unmatched and mixed-subject selectors keep it.
+     * Null when no selector yields.
+     *
+     * @return list<array{0: string, 1: string}>|null
      */
-    private function withoutContainerOwnedLinkColor(string $prelude, string $body, AuthorStylesheetProjectionContext $context, bool $conditional): string
+    private function containerOwnedLinkColorSplit(string $prelude, string $body, AuthorStylesheetProjectionContext $context, bool $conditional): ?array
     {
         if ( $conditional || str_contains($body, '{') ) {
-            return $body;
+            return null;
         }
-        $declarations = SourceDeclarations::verbatim($body);
-        if ( ! isset($declarations['color']) ) {
-            return $body;
+        $color = (string) ( SourceDeclarations::verbatim($body)['color'] ?? '' );
+        $value = CssValueInspector::withoutImportant(trim($color));
+        if ( '' === $value || CssValueInspector::isImportant($color) ) {
+            return null;
         }
-        $value = CssValueInspector::withoutImportant(trim((string) ($declarations['color'] ?? '')));
-        if ( '' === $value || CssValueInspector::isImportant((string) ($declarations['color'] ?? '')) ) {
-            return $body;
+        $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
+        $painting = array_filter($selectors, fn (string $selector): bool => ! $this->paintsOnlyOwnedLinks($selector, $value, $context));
+        if ( count($painting) === count($selectors) ) {
+            return null;
         }
-        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
-            if ( str_contains($selector, '::') || preg_match('/:(?:before|after|first-line|first-letter)\b/i', $selector)
-                || preg_match(AuthorSelectorProjector::STATE_PSEUDO_CLASS_PATTERN, $selector) ) {
-                return $body;
+        $kept = array();
+        $colors = array();
+        foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
+            if ( '' === trim($declaration) ) {
+                continue;
             }
-            $subjects = $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context);
-            if ( array() === $subjects ) {
-                return $body;
-            }
-            foreach ( $subjects as $element ) {
-                if ( $value !== $context->selectorProjections->containerOwnedLinkColor($element->getNodePath() ?? '') ) {
-                    return $body;
-                }
+            if ( isset(SourceDeclarations::verbatim($declaration)['color']) ) {
+                $colors[] = $declaration;
+            } else {
+                $kept[] = $declaration;
             }
         }
-        $kept = array_filter(
-            CssValueSplitter::splitTopLevel($body, array( ';' )),
-            static fn (string $declaration): bool => '' !== trim($declaration) && ! isset(SourceDeclarations::verbatim($declaration)['color'])
-        );
+        $rules = array();
+        if ( array() !== $kept ) {
+            $rules[] = array( $prelude, implode(';', $kept) );
+        }
+        if ( array() !== $painting ) {
+            $rules[] = array( implode(',', $painting), implode(';', $colors) );
+        }
 
-        return implode(';', $kept);
+        return $rules;
+    }
+
+    /** Whether every element a resting selector matches is a link whose block owns its colour at `$value`. */
+    private function paintsOnlyOwnedLinks(string $selector, string $value, AuthorStylesheetProjectionContext $context): bool
+    {
+        if ( str_contains($selector, '::') || preg_match('/:(?:before|after|first-line|first-letter)\b/i', $selector)
+            || preg_match(AuthorSelectorProjector::STATE_PSEUDO_CLASS_PATTERN, $selector) ) {
+            return false;
+        }
+        $subjects = $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context);
+        foreach ( $subjects as $element ) {
+            if ( $value !== $context->selectorProjections->containerOwnedLinkColor($element->getNodePath() ?? '') ) {
+                return false;
+            }
+        }
+
+        return array() !== $subjects;
     }
 
     private function targetsRuntimeCommentForm(string $selector, AuthorStylesheetProjectionContext $context): bool

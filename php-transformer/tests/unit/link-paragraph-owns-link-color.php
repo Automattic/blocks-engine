@@ -151,6 +151,39 @@ if ( ! preg_match('/\.links a\{color:#eee\}|navigation-link-color[^{]*\{[^}]*col
     $failures[] = 'the menu links keep their own colour #eee';
 }
 
+// 5. A rule shared with other text yields the colour for the owned link only,
+// and a stylesheet linked with media="all" is as unconditional as one without.
+$shared = 'body{color:#212121}.more{color:#7f5d68;font-weight:600}.dark{background:#201820}'
+    . '.dark .more,.dark .tag{color:#f0c7d2;letter-spacing:1px}.dark .more:hover{color:#fff5e9}';
+$page = '<main><section class="dark"><div><h2>Title</h2><a class="more" href="/a">See all</a></div><p class="tag">Label</p></section></main>';
+foreach ( array( 'no media' => '', 'media="all"' => ' media="all"', 'media="ALL"' => ' media="ALL"', 'media="screen"' => ' media="screen"' ) as $case => $media ) {
+    $compiled = (new ArtifactCompiler())->compile(array( 'entrypoint' => 'index.html', 'files' => array(
+        'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="s.css"' . $media . '></head><body>' . $page . '</body></html>',
+        's.css' => $shared,
+    ) ))->toArray();
+    $sheet = '';
+    foreach ( ($compiled['assets'] ?? array()) as $asset ) {
+        if ( str_ends_with((string) ($asset['path'] ?? ''), '.css') ) {
+            $sheet .= (string) ($asset['content'] ?? '');
+        }
+    }
+    preg_match_all('/([^{}]*)\{([^{}]*)\}/', $sheet, $found, PREG_SET_ORDER);
+    $colors = static fn (string $class, string $color): array => array_filter($found, static fn (array $rule): bool =>
+        str_contains($rule[2], 'color:' . $color) && str_contains($rule[1], $class));
+    if ( ('media="screen"' === $case) === (array() === $colors('.more', '#f0c7d2')) ) {
+        $failures[] = "$case: the resting link colour yields exactly when its stylesheet always applies: $sheet";
+    }
+    if ( array() === $colors('.more:hover', '#fff5e9') ) {
+        $failures[] = "$case: the link keeps its hover colour: $sheet";
+    }
+    if ( ! preg_match('/\.more[^{}]*\{[^}]*letter-spacing:1px/', $sheet) ) {
+        $failures[] = "$case: the link keeps the shared rule's other declarations: $sheet";
+    }
+    if ( array() === $colors('.dark', '#f0c7d2') ) {
+        $failures[] = "$case: the label sharing the rule keeps its colour: $sheet";
+    }
+}
+
 if ( array() !== $failures ) {
     fwrite(STDERR, "FAIL link-paragraph-owns-link-color\n- " . implode("\n- ", $failures) . "\n");
     exit(1);
