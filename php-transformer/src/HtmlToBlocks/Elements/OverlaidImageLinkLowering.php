@@ -39,6 +39,12 @@ final class OverlaidImageLinkLowering
         'grid-area', 'grid-column', 'grid-row', 'min-width', 'min-height',
     );
 
+    /** Paint the stretched area cannot take over from the link's box. */
+    private const BOX_PAINT_PROPERTIES = array('box-shadow', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-color', 'border-width');
+
+    /** Effects an empty link shows nothing of, but the image inside it would. */
+    private const EFFECT_PROPERTIES = array('opacity', 'filter', 'transform', 'translate', 'scale', 'rotate', 'mix-blend-mode', 'clip-path');
+
     private const UNSTRETCHED = array('center', 'start', 'flex-start', 'end', 'flex-end');
 
     public function __construct(
@@ -144,23 +150,50 @@ final class OverlaidImageLinkLowering
         ) {
             return false;
         }
-        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($link, self::COVER_PROPERTIES);
-        foreach ( $declared as $values ) {
-            if ( 1 < count(array_unique(array_map(self::value(...), $values))) ) {
+        $styles = $this->session->sourceStyleResolutionState();
+        foreach ( $styles->matchingRules($link, 'conditional') as $rule ) {
+            if ( array() !== array_intersect_key(ArrayField::array($rule, 'declarations'), array_flip(self::COVER_PROPERTIES)) ) {
                 return false;
             }
         }
-        if ( 'absolute' !== self::value($declared['position'][0] ?? '')
-            || 'none' === self::value($declared['display'][0] ?? '')
-            || 'hidden' === self::value($declared['visibility'][0] ?? '')
-            || 'none' === self::value($declared['pointer-events'][0] ?? '')
+        $resolved = array_map(self::value(...), $this->styleResolver->authorViewport->reference($link, self::COVER_PROPERTIES));
+        if ( 'absolute' !== ($resolved['position'] ?? '')
+            || 'none' === ($resolved['display'] ?? '')
+            || 'hidden' === ($resolved['visibility'] ?? '')
+            || 'none' === ($resolved['pointer-events'] ?? '')
         ) {
             return false;
         }
-        $styles = $this->session->sourceStyleResolutionState();
+        if ( array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($link, self::EFFECT_PROPERTIES) ) {
+            return false;
+        }
         return ! $this->footprint->hasVisibleEmptyVisualPaint($this->styleResolver->structuralPresentationDeclarations($link), $link)
             && ! $this->footprint->subtreeHasPaintedPseudo($link, $styles->pseudoElementRules())
-            && array() === $styles->matchingRules($link, 'state-families');
+            && null !== $this->statePaintsBackground($link);
+    }
+
+    /**
+     * Whether an interaction state (`a:hover{background:…}`) paints the link's
+     * background, which the stretched area then shows in its place. Null when
+     * a state shows anything else of the empty link, or would of the image.
+     */
+    private function statePaintsBackground(DOMElement $link): ?bool
+    {
+        $paints = false;
+        $styles = $this->session->sourceStyleResolutionState();
+        foreach ( $styles->revealStateRules() as $rule ) {
+            $declarations = ArrayField::array($rule, 'declarations');
+            if ( '' === (string) ($rule['state'] ?? '') || ! $styles->matches($link, (string) ($rule['base_selector'] ?? '')) ) {
+                continue;
+            }
+            if ( array() !== array_intersect_key($declarations, array_flip(self::EFFECT_PROPERTIES))
+                || $this->footprint->hasVisibleEmptyVisualPaint(array_intersect_key($declarations, array_flip(self::BOX_PAINT_PROPERTIES)), $link)
+            ) {
+                return null;
+            }
+            $paints = $paints || $this->footprint->hasVisibleEmptyVisualPaint(array_diff_key($declarations, array_flip(self::BOX_PAINT_PROPERTIES), array( 'outline' => true )), $link);
+        }
+        return $paints;
     }
 
     /**
@@ -187,12 +220,16 @@ final class OverlaidImageLinkLowering
             return null;
         }
         $box = 'display:block!important;';
-        foreach ( $conditional->authorDeclaredValuesAtAnyViewport($image, array( 'width', 'height' )) as $axis => $values ) {
-            $values = array_unique(array_map(self::value(...), $values));
-            if ( ! str_contains(implode(' ', $values), '%') ) {
+        $imageBox = $this->styleResolver->imageBox();
+        foreach ( array( 'width', 'height' ) as $axis ) {
+            if ( $imageBox->imageAxisVariesByViewport($image, $axis) ) {
+                return null;
+            }
+            $size = self::value($this->styleResolver->authorViewport->reference($image, array( $axis ))[$axis] ?? '');
+            if ( ! str_contains($size, '%') ) {
                 continue;
             }
-            if ( array( '100%' ) !== array_values($values) ) {
+            if ( '100%' !== $size ) {
                 return null;
             }
             $box .= $axis . ':100%!important;';
@@ -202,13 +239,20 @@ final class OverlaidImageLinkLowering
 
     private function carrier(string $box, DOMElement $link): string
     {
-        $layer = self::value($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($link, array( 'z-index' ))['z-index'][0] ?? '');
-        $layer = 1 === preg_match('/^-?\d+$/', $layer) ? $layer : '';
+        $layer = self::value($this->styleResolver->authorViewport->reference($link, array( 'z-index' ))['z-index'] ?? '');
+        $area = 1 === preg_match('/^-?\d+$/', $layer) ? 'z-index:' . $layer . ';' : '';
+        if ( true === $this->statePaintsBackground($link) ) {
+            // The source link painted its background over the image. The
+            // stretched area shows it there; clipped to the link's text, of
+            // which there is none, the link's own box no longer does.
+            $box .= '-webkit-background-clip:text!important;background-clip:text!important;';
+            $area .= 'background:inherit;-webkit-background-clip:border-box;background-clip:border-box;';
+        }
         $geometry = $this->session->layoutGeometryState();
-        $carrier = $geometry->allocateCarrier("overlaid-image-link\n" . $box . "\n" . $layer);
+        $carrier = $geometry->allocateCarrier("overlaid-image-link\n" . $box . "\n" . $area);
         // The stretched area is pinned to the box the source link covered.
         $geometry->registerRule($carrier, ':root figure.' . $carrier . '>a{' . $box . 'position:static!important;margin:0!important;padding:0!important;border:0!important}'
-            . ('' === $layer ? '' : ':root figure.' . $carrier . '>a::after{z-index:' . $layer . '}'));
+            . ('' === $area ? '' : ':root figure.' . $carrier . '>a::after{' . $area . '}'));
         return $carrier;
     }
 
