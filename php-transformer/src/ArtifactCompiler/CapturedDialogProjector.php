@@ -144,10 +144,10 @@ final class CapturedDialogProjector
                                 if (in_array(strtolower($node->tagName), array('script', 'style', 'iframe', 'source', 'video', 'audio'), true)) {
                                     $node->parentNode?->removeChild($node);
                                 } elseif ('img' === strtolower($node->tagName)) {
-                                    $path = array() !== $own ? $own[$ownIndex++] ?? null : $paths[$used] ?? null;
-                                    if (null === $path) $node->parentNode?->removeChild($node);
-                                    else $node->setAttribute('src', $path);
-                                    if (array() === $own && null !== $path) ++$used;
+                                    $imagePath = array() !== $own ? $own[$ownIndex++] ?? null : $paths[$used] ?? null;
+                                    if (null === $imagePath) $node->parentNode?->removeChild($node);
+                                    else $node->setAttribute('src', $imagePath);
+                                    if (array() === $own && null !== $imagePath) ++$used;
                                 }
                             }
                             $body = $snapshot->getElementsByTagName('body')->item(0);
