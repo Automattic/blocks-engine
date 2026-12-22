@@ -1693,6 +1693,7 @@
     "tests/unit/product-listing-repeated-control.php": 0.13,
     "tests/unit/product-listing-responsive-controls.php": 0.2,
     "tests/unit/product-listing-small-catalog.php": 3.67,
+    "tests/unit/product-listing-wrapping-form.php": 0.6,
     "tests/unit/product-page-add-to-cart-binding.php": 0.53,
     "tests/unit/product-page-cart-add-form.php": 1.5,
     "tests/unit/product-page-detail-grid.php": 0.23,
