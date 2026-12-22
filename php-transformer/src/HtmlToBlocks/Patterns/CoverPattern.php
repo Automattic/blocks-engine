@@ -36,6 +36,8 @@ final class CoverPattern implements PatternRecognizerInterface
     use PatternGateHelpersTrait;
 
     public const CONSUMED_BACKGROUND_CLASS = 'blocks-engine-cover-consumed-background';
+    /** A hero painted by its inline style: only the padding its author declared applies. */
+    public const SOURCE_PADDING_CLASS = 'blocks-engine-cover-source-padding';
     /** A column hero: the inner container and wrapper group fill it to project main-axis alignment. */
     public const FILL_CLASS = 'blocks-engine-cover-fill';
     /** A flex/grid hero with an authored gap: the wrapper group lays out its children with that gap. */
@@ -189,9 +191,8 @@ final class CoverPattern implements PatternRecognizerInterface
         // classes the wrapper keeps, so it must stop painting under the cover
         // image; an inline background is dropped with the inline style.
         $inlineDeclarations = $this->styleResolver->declarations(SourceDom::attr($element, 'style'));
-        if ( ! isset($inlineDeclarations['background']) && ! isset($inlineDeclarations['background-image']) ) {
-            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONSUMED_BACKGROUND_CLASS);
-        }
+        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' '
+            . (isset($inlineDeclarations['background']) || isset($inlineDeclarations['background-image']) ? self::SOURCE_PADDING_CLASS : self::CONSUMED_BACKGROUND_CLASS));
         $this->removeConsumedDimensions($attrs);
         $declarations = $this->layoutDeclarations($element, $style, $presentationDeclarations);
         $display = CssValueInspector::declared($declarations, 'display');
