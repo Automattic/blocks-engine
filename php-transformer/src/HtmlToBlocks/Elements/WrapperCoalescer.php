@@ -879,11 +879,14 @@ final class WrapperCoalescer
     }
 
     /**
-     * The static text colour the child's own class recipe paints, when the
-     * fold changes the class list the site plan would bind it by, else ''.
-     * The merged list (`.rel.copy`) can paint another colour elsewhere, so
-     * no one class-list observation describes it; the block then names the
-     * colour itself. A colour that varies by state or media stays in CSS.
+     * The static text colour a class recipe paints the folded block with,
+     * when the fold changes the class list the site plan would bind it by,
+     * else ''. The child's own recipe paints it, or, when the child declares
+     * no colour, the wrapper's, which the child inherited. The merged list
+     * (`.rel.copy`) can paint another colour elsewhere, or appear nowhere in
+     * the source, so no class-list observation describes it; the block then
+     * names the colour itself. A colour that varies by state or media stays
+     * in CSS.
      *
      * @param array<string, mixed> $childAttrs
      */
@@ -891,9 +894,12 @@ final class WrapperCoalescer
     {
         if (! in_array($childName, array('core/group', 'core/paragraph', 'core/heading'), true)
             || isset($childAttrs['textColor']) || isset($childAttrs['style']['color']['text'])
-            || array() === array_diff(SourceDom::classNames($wrapper), SourceDom::classNames($child))
             || $this->styleResolver->hasStateStyleFamily($child, 'color')) return '';
-        $color = $this->styleResolver->classRecipeTextColor($child);
+        $inherits = ! isset(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($child))['color']);
+        [$painted, $folded] = $inherits ? array($wrapper, $child) : array($child, $wrapper);
+        if (array() === array_diff(SourceDom::classNames($folded), SourceDom::classNames($painted))
+            || ($inherits && ($this->styleResolver->hasStateStyleFamily($wrapper, 'color') || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($child, 'color')))) return '';
+        $color = $this->styleResolver->classRecipeTextColor($painted);
         if ('' === $color) return '';
         $mapped = $this->styleResolver->styleAttributeMapper()->map(array('color' => $color), static fn (string $value): string => $value);
         return (string) ($mapped['style']['color']['text'] ?? '');

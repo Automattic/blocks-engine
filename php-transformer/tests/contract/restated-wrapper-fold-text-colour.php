@@ -70,4 +70,39 @@ foreach (array(
     }
 }
 
+// A wrapper that colours a paragraph only by inheritance hands that colour to
+// the paragraph it folds into: the wrapper's group would have named it.
+$inherited = static function (string $rule = '', string $child = 'class="lead"'): array {
+    $css = 'body{margin:0;color:#212121}h2{color:#212121}.copy{color:#614b54;max-width:59ch}.lead{margin:0}' . $rule;
+    $html = '<html><head><link rel="stylesheet" href="s.css"></head><body><main data-blocks-engine-node-id="m"><section class="card" data-blocks-engine-node-id="s">'
+        . '<h2 data-blocks-engine-node-id="h">Title</h2><div class="copy" data-blocks-engine-node-id="w"><p ' . $child . ' data-blocks-engine-node-id="c">Body copy here.</p></div></section></main></body></html>';
+    $box = array('box' => array(0, 60, 520, 24));
+    $nodes = array('m' => array('box' => array(0, 0, 1440, 100)), 's' => array('box' => array(0, 0, 1440, 100)), 'h' => array('box' => array(0, 0, 1440, 40)), 'w' => $box, 'c' => $box);
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+        array('path' => 'index.html', 'kind' => 'html', 'content' => $html),
+        array('path' => 's.css', 'kind' => 'css', 'content' => $css),
+        box_tree_fixture_sidecar('index.html', $html, $nodes),
+    )))->toArray()['source_reports']['wordpress_site_plan'];
+    $markup = (string) $plan['pages'][0]['canonical_block_markup'];
+    rwftc_assert(1 === preg_match('/<!-- wp:paragraph (\{.*?\}) -->/', $markup, $match) && ! str_contains($markup, '<div class="wp-block-group copy'), "the wrapper should fold into its paragraph: $markup");
+    $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    $slug = $attrs['textColor'] ?? '';
+    foreach ($plan['theme']['design_system']['palette'] ?? array() as $entry) if ($slug === $entry['slug']) return array(strtolower($entry['color']), $attrs);
+    return array($attrs['style']['color']['text'] ?? $slug, $attrs);
+};
+foreach (array('a classed paragraph' => 'class="lead"', 'a bare paragraph' => '') as $case => $child) {
+    [$color, $attrs] = $inherited('', $child);
+    rwftc_assert('#614b54' === $color, "$case should name the colour it inherited from its folded wrapper: " . json_encode($attrs));
+}
+[$color, $attrs] = $inherited('p{color:#0a7d33}');
+rwftc_assert('#614b54' !== $color, "the paragraph's own colour should win over its wrapper's: " . json_encode($attrs));
+foreach (array(
+    'a hover colour on the wrapper' => '.copy:hover{color:#0000ff}',
+    'a responsive colour on the wrapper' => '@media(max-width:600px){.copy{color:#0000ff}}',
+    'a responsive colour on the paragraph' => '@media(max-width:600px){.lead{color:#0000ff}}',
+) as $case => $rule) {
+    [$color, $attrs] = $inherited($rule);
+    rwftc_assert('' === $color, "$case should stay in the stylesheet: " . json_encode($attrs));
+}
+
 echo "restated-wrapper-fold-text-colour: ok\n";
