@@ -110,15 +110,106 @@ final class CommerceStructureRecognizer
      * an element the structure classifier already flags as grid_like. A lone
      * purchase-form card on a single-schema-product page is a detail layout,
      * not a listing (blocks-engine#6351).
+     * A row whose columns each wrap one card is the grid, whatever its own
+     * class says, and none of those columns is.
      */
     public function isProductGridContainer(DOMElement $element): bool
     {
         $tagName = strtolower($element->tagName);
-        if ( ! in_array($tagName, array( 'ul', 'ol' ), true) && ! $this->isGridLike($element) ) {
-            return false;
+        if ( ! in_array($tagName, array( 'ul', 'ol' ), true) ) {
+            if ( ! $this->isGridLike($element) ) {
+                return array() !== $this->singleCardColumns($element);
+            }
+            if ( $element->parentNode instanceof DOMElement && $this->isSingleCardColumn($element) ) {
+                if ( in_array(strtolower($element->parentNode->tagName), array( 'ul', 'ol' ), true) ) {
+                    return false;
+                }
+                foreach ( $this->singleCardColumns($element->parentNode) as $column ) {
+                    if ( $element->isSameNode($column) ) {
+                        return false;
+                    }
+                }
+            }
         }
 
         return ! $this->isSingleProductDetailContainer($element);
+    }
+
+    /**
+     * The columns of one kind an element repeats, each around one product
+     * card. A single column is no repetition. A product loop replaces all the
+     * grid holds, so any other content beside the columns (a category heading,
+     * a note, a banner, a column of several products) leaves each of them a
+     * grid of its own.
+     *
+     * @return list<DOMElement>
+     */
+    private function singleCardColumns(DOMElement $row): array
+    {
+        if ( in_array(strtolower($row->tagName), array( 'html', 'body' ), true) ) {
+            return array();
+        }
+        $columns = array();
+        $kind = null;
+        foreach ( $row->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) {
+                if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                    return array();
+                }
+                continue;
+            }
+            $childKind = $this->gridClassKind($child);
+            if ( null !== $childKind && ( null === $kind || $kind === $childKind ) && $this->isSingleCardColumn($child) ) {
+                $kind = $childKind;
+                $columns[] = $child;
+            } elseif ( $this->rendersContent($child) ) {
+                return array();
+            }
+        }
+
+        return count($columns) > 1 ? $columns : array();
+    }
+
+    /** Whether an element shows text, media or a control, unlike an empty script target. */
+    private function rendersContent(DOMElement $element): bool
+    {
+        $tagName = strtolower($element->tagName);
+        if ( in_array($tagName, array( 'script', 'style', 'template', 'noscript' ), true) ) {
+            return false;
+        }
+        if ( in_array($tagName, array( 'img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'object', 'embed', 'input', 'select', 'textarea', 'button', 'hr' ), true) ) {
+            return true;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ? $this->rendersContent($child) : XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an element only wraps one product card, and nothing but its class
+     * suggests a grid. A list or a declared grid display is a grid of its own.
+     */
+    private function isSingleCardColumn(DOMElement $element): bool
+    {
+        if ( in_array(strtolower($element->tagName), array( 'ul', 'ol' ), true) || $this->declaresGrid($element) || null === $this->gridClassKind($element) ) {
+            return false;
+        }
+        $card = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( null !== $card ) {
+                    return false;
+                }
+                $card = $child;
+            } elseif ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return false;
+            }
+        }
+
+        return null !== $card && null !== $this->productCardData($card) && null !== $this->productCardData($element);
     }
 
     /** A lone card containing the schema product's purchase action is a detail layout. */
@@ -904,15 +995,9 @@ final class CommerceStructureRecognizer
         if ( in_array(strtolower($element->tagName), array( 'html', 'body' ), true) ) {
             return false;
         }
-        // A marker the engine put on a source element (a captured collection's
-        // items carry `blocks-engine-collection-item-…`) is not an author class.
-        $className = strtolower(implode(' ', array_filter(
-            SourceDom::classNames($element),
-            static fn (string $class): bool => ! str_starts_with($class, 'blocks-engine-')
-        )));
-        $declarations = SourceDeclarations::inline($element);
-        if (!preg_match('/(?:^|[\s_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[\s_-])/', $className)
-            && 'grid' !== CssValueInspector::declared($declarations, 'display') && !isset($declarations['grid-template-columns'])) return false;
+        if ( null === $this->gridClassKind($element) && ! $this->declaresGrid($element) ) {
+            return false;
+        }
 
         // A document wrapper around a real grid is not itself another grid.
         if ( $element->parentNode instanceof DOMElement && 'body' === strtolower($element->parentNode->tagName) ) {
@@ -924,6 +1009,29 @@ final class CommerceStructureRecognizer
         }
 
         return true;
+    }
+
+    /**
+     * The tag and the class tokens that suggest a grid, or null without any.
+     * A marker the engine put on a source element (a captured collection's
+     * items carry `blocks-engine-collection-item-…`) is not an author class.
+     */
+    private function gridClassKind(DOMElement $element): ?string
+    {
+        $tokens = preg_grep(
+            '/(?:^|[_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[_-])/',
+            array_filter(
+                array_map('strtolower', SourceDom::classNames($element)),
+                static fn (string $class): bool => ! str_starts_with($class, 'blocks-engine-')
+            )
+        );
+        return array() === $tokens || false === $tokens ? null : strtolower($element->tagName) . ' ' . implode(' ', $tokens);
+    }
+
+    private function declaresGrid(DOMElement $element): bool
+    {
+        $declarations = SourceDeclarations::inline($element);
+        return 'grid' === CssValueInspector::declared($declarations, 'display') || isset($declarations['grid-template-columns']);
     }
 
     /**

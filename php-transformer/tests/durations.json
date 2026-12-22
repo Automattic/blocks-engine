@@ -1688,6 +1688,7 @@
     "tests/unit/product-detail-card-precedence.php": 0.2,
     "tests/unit/product-detail-page-evidence.php": 1.53,
     "tests/unit/product-grid-recognition.php": 1.7,
+    "tests/unit/product-grid-single-card-columns.php": 0.5,
     "tests/unit/product-listing-control-ownership.php": 0.23,
     "tests/unit/product-listing-filter-form.php": 0.5,
     "tests/unit/product-listing-implicit-label.php": 0.73,
