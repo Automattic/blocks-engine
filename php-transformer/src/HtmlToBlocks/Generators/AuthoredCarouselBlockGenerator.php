@@ -312,6 +312,13 @@ const syncSrcSwap = ( root, context ) => {
     } );
 };
 
+// A source list that clipped its own slides still does so as the track, which
+// leaves the viewport nothing to scroll. Page the box that holds the overflow.
+const scrollerOf = ( viewport ) => {
+    const track = viewport.querySelector( '.blocks-engine-authored-carousel__track' );
+    return track && track.scrollWidth > track.clientWidth && 'visible' !== window.getComputedStyle( track ).overflowX ? track : viewport;
+};
+
 const show = ( requested, reveal = true ) => {
     const context = getContext();
     const { ref } = getElement();
@@ -337,7 +344,7 @@ const show = ( requested, reveal = true ) => {
     const viewport = root.querySelector( '.blocks-engine-authored-carousel__viewport' );
     const slide = slidesOf( root )[ context.index ];
     if ( viewport && slide ) {
-        viewport.scrollTo( {
+        scrollerOf( viewport ).scrollTo( {
             left: slide.offsetLeft,
             behavior: window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 'auto' : 'smooth',
         } );
@@ -983,6 +990,7 @@ JS;
                 $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
+        $pagingOffsets = $this->withoutSharedPagingOffset($items, $styleResolver);
         $trackShareWidths = $this->withoutTrackShareWidths($items, $styleResolver);
         try {
             foreach ( $items as $sourceItem ) {
@@ -1044,6 +1052,7 @@ JS;
             }
         } finally {
             $this->restoreInlineStyles($trackShareWidths);
+            $this->restoreInlineStyles($pagingOffsets);
         }
 
         [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
@@ -3399,6 +3408,35 @@ JS;
             }
             $snapshot[] = array('element' => $item, 'style' => $item->getAttribute('style'));
             unset($declarations['width']);
+            $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+        }
+        return $snapshot;
+    }
+
+    /**
+     * A slider that pages by moving its slides rather than their track leaves
+     * the same horizontal translation inline on every slide: the page it was
+     * captured on, measured at the capture width. The carousel owns paging, so
+     * that offset is runtime state, not slide geometry. Offsets that differ
+     * between slides place each slide and stay, as does a percentage below
+     * 100%, which shifts a slide within its own slot.
+     *
+     * @param array<int, DOMElement> $items
+     * @return array<int, array{element: DOMElement, style: ?string}> Snapshot for restoreInlineStyles().
+     */
+    private function withoutSharedPagingOffset(array $items, StyleResolver $styleResolver): array
+    {
+        $transforms = array_unique(array_map(static fn (DOMElement $item): string => CssValueInspector::declared(SourceDeclarations::inline($item), 'transform'), $items));
+        if ( 1 !== count($transforms)
+            || 1 !== preg_match('/^translate(?:3d|x)?\(\s*-?(?:\d+(?:\.\d+)?px|\d{3,}(?:\.\d+)?%)(?:\s*,\s*-?0(?:\.0+)?(?:px)?){0,2}\s*\)$/D', trim(reset($transforms)))
+        ) {
+            return array();
+        }
+        $snapshot = array();
+        foreach ( $items as $item ) {
+            $snapshot[] = array('element' => $item, 'style' => $item->getAttribute('style'));
+            $declarations = SourceDeclarations::inline($item);
+            unset($declarations['transform']);
             $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
         return $snapshot;
