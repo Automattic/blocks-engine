@@ -18,7 +18,7 @@ final class CapturedDialogRuntime
 add_filter( 'render_block_core/group', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     $shell = $block['attrs']['metadata']['blocksEngineDialog'] ?? null;
     if ( ! is_array( $shell ) || ! is_array( $shell['attributes'] ?? null ) ) return $content;
-    $bindings = array( 'id', __ANCESTOR_UNVERIFIED__, 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-triggers', 'data-blocks-engine-closers', 'data-blocks-engine-gallery-selection', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state' );
+    $bindings = array( 'id', __ANCESTOR_UNVERIFIED__, 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-triggers', 'data-blocks-engine-dialog-fragment', 'data-blocks-engine-closers', 'data-blocks-engine-gallery-selection', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state' );
     if ( true === ( $shell['adopt'] ?? null ) ) {
         // An adopted source panel is the dialog: its bindings join the panel's
         // own opening tag. The Group is that panel, or a shell around it that
