@@ -856,6 +856,14 @@ final class DesignUsageCollector
             foreach ($classPadding as $property => $observation) if ('' === $observation) $resting[$property] = '';
         }
         $origins = $this->resolver->classRecipeOrigins($element);
+        // A `font` shorthand kept whole for its fluid size or token sets the
+        // family without a longhand; its provenance is the shorthand's.
+        $fontShorthand = $this->resolver->typography()->restingFontShorthand($element);
+        if (null !== $fontShorthand && isset($origins['font'])) {
+            $family = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($fontShorthand, $element), true)['font-family'] ?? '';
+            $resting['font-family'] = CssValueInspector::isImportant($declarations['font'] ?? '') ? '!important' : self::familyObservation($family);
+            $origins['font-family'] = $origins['font'];
+        }
         $paddingOrigins = $this->paddingObservations($origins, $fontPx);
         foreach ($resting as $property => $observation) {
             $origin = match ($property) {
