@@ -9,6 +9,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  */
 final class CssRuleAnalyzer
 {
+    private const LEGACY_GAP_NAMES = array( 'grid-gap' => 'gap', 'grid-row-gap' => 'row-gap', 'grid-column-gap' => 'column-gap' );
+
     private ?CssRuleTreeCache $ruleTrees = null;
 
     /** @return array<string, true> Id selectors, independent of declaration values. */
@@ -160,7 +162,7 @@ final class CssRuleAnalyzer
                 ++$index;
                 continue;
             }
-            $entry['declarations'] = array_values(array_filter($entry['declarations'], static fn (array $declaration): bool => in_array('*', $properties, true) || in_array($declaration['name'], $properties, true) || (in_array('--*', $properties, true) && str_starts_with($declaration['name'], '--'))));
+            $entry['declarations'] = self::named($entry['declarations'], $properties);
             if ( array() === $entry['declarations'] ) {
                 ++$index;
                 continue;
@@ -273,15 +275,40 @@ final class CssRuleAnalyzer
         if ( ! self::isComplete($body) ) {
             return array();
         }
-        $all = in_array('*', $properties, true);
-        $custom = in_array('--*', $properties, true);
         $declarations = array();
-        foreach ( self::declarationList($body) as [ 'name' => $name, 'value' => $value ] ) {
-            if ( '' !== $value && ( $all || in_array($name, $properties, true) || ( $custom && str_starts_with($name, '--') ) ) ) {
+        foreach ( self::named(self::declarationList($body), $properties) as [ 'name' => $name, 'value' => $value ] ) {
+            if ( '' !== $value ) {
                 $declarations[] = array( 'name' => $name, 'value' => preg_replace('/\s+/', ' ', $value) ?? $value );
             }
         }
         return $declarations;
+    }
+
+    /**
+     * The declarations a property list selects, in source order. CSS parses
+     * the legacy `grid-*gap` names as aliases, so a list that names only the
+     * modern property selects both spellings under that name.
+     *
+     * @param list<array{name: string, value: string}> $declarations
+     * @param list<string> $properties
+     * @return list<array{name: string, value: string}>
+     */
+    private static function named(array $declarations, array $properties): array
+    {
+        if ( in_array('*', $properties, true) ) {
+            return $declarations;
+        }
+        $custom = in_array('--*', $properties, true);
+        $named = array();
+        foreach ( $declarations as $declaration ) {
+            if ( ! in_array($declaration['name'], $properties, true) ) {
+                $declaration['name'] = self::LEGACY_GAP_NAMES[$declaration['name']] ?? $declaration['name'];
+            }
+            if ( in_array($declaration['name'], $properties, true) || ( $custom && str_starts_with($declaration['name'], '--') ) ) {
+                $named[] = $declaration;
+            }
+        }
+        return $named;
     }
 
     private static function isComplete(string $css): bool

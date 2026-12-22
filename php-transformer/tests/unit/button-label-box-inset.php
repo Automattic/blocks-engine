@@ -51,6 +51,18 @@ $same = static function (?array $actual, array $expected): bool {
 $link = static fn (string $label): string => '<a class="btn" href="/watch">' . $label . '</a>';
 $button = static fn (string $label): string => '<button class="btn" type="button">' . $label . '</button>';
 
+// The folded box also aligned its text: the link restates that alignment.
+$table = '.btn{display:table;width:153px;height:42px}.btn div{display:table-cell;vertical-align:middle}';
+foreach ( array(
+    'a centered cell'         => array( $table . '.btn div{text-align:center}', '~\){text-align:center!important;display:grid;align-content:center}~' ),
+    'a middle cell'           => array( $table, '~\){display:grid;align-content:center}~' ),
+    'a cell above breakpoint' => array( $table . '@media(min-width:700px){.btn div{text-align:center}}', '~@media \(min-width:700px\)\{[^{}]*label-align[^{}]*\{text-align:center!important~' ),
+) as $case => $expected ) {
+    $row = $convert($expected[0], $link('<div>Watch</div>'));
+    $assert(1 === preg_match($expected[1], $row['css']), "{$case} keeps its label position", $row['css']);
+}
+$assert(! str_contains($convert('.btn div{padding:2px}', $link('<div>Watch</div>'))['css'], 'label-align'), 'an unaligned label adds no alignment rule');
+
 // One value at every width: the padding control owns it.
 foreach ( array( 'link' => $link, 'button' => $button ) as $kind => $control ) {
     $row = $convert('.btn{padding:6px 12px}.btn div{margin:0 8px}', $control('<div>Watch</div>'));

@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -65,6 +66,11 @@ final class PresetThemeStyles
 
     /** The emitted link element text colour: a concrete colour or a CSS-wide keyword such as `inherit`. */
     private ?string $linkColorDefault = null;
+
+    /** @var array<string,string> Emitted heading element text colours, as hex keyed by level (`h2`). */
+    private array $headingColorDefaults = array();
+    /** Colours author rules give a heading level at a bare `h2` rule's weight, as hex; null for any other value. @var array<string,list<?string>> */
+    private array $headingColorRules = array();
 
     /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool}> */
     private array $fontRules = array();
@@ -156,6 +162,24 @@ final class PresetThemeStyles
     }
 
     /**
+     * Records the colours stated for a heading level at the weight of a bare
+     * `h2` rule, in any condition: one that differs from the element default
+     * would show where a matching rule yields.
+     */
+    public function indexHeadingColors(string $prelude, string $body): void
+    {
+        $color = PresetValues::declared(PresetValues::declarationPairs($body), 'color');
+        if (null === $color && !str_contains($body, '{')) return;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+            if (1 !== preg_match('/^(h[1-6])(?![\w-])/i', PresetCascade::subjectCompound(trim($selector)), $level)) continue;
+            $parsed = CssSelectorMatcher::parse(trim($selector));
+            $weight = ($parsed['supported'] ?? false) ? CssSelectorMatcher::specificityCounts($parsed) : null;
+            if (null !== $weight && 0 < $weight['ids'] + $weight['classes'] + $weight['types'] - 1) continue;
+            $this->headingColorRules[strtolower($level[1])][] = null === $color || str_contains($body, '{') ? null : CssColor::hex($this->values->resolve($color));
+        }
+    }
+
+    /**
      * Only the theme that will be written may own body paint and inherited
      * font defaults. Before projection, binding conservatively keeps them.
      *
@@ -182,6 +206,12 @@ final class PresetThemeStyles
         if (is_string($link)) {
             $link = strtolower(trim($palette[str_replace('var:preset|color|', '', $link)] ?? $link));
             if (in_array($link, self::CSS_WIDE_KEYWORDS, true) || null !== CssColor::hex($link)) $this->linkColorDefault = $link;
+        }
+        $this->headingColorDefaults = array();
+        foreach (array('h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $level) {
+            $color = $styles['elements'][$level]['color']['text'] ?? $styles['elements']['heading']['color']['text'] ?? null;
+            $hex = is_string($color) ? CssColor::hex($palette[str_replace('var:preset|color|', '', $color)] ?? $color) : null;
+            if (null !== $hex && array() === array_diff(array_map(static fn(?string $value): string => $value ?? '', $this->headingColorRules[$level] ?? array()), array($hex))) $this->headingColorDefaults[$level] = $hex;
         }
         foreach (array('body', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $tag) {
             $value = 'body' === $tag ? ($styles['typography']['fontFamily'] ?? null)
@@ -222,7 +252,7 @@ final class PresetThemeStyles
                     break;
                 }
             }
-            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
+            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->hasHeadingColorArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
@@ -237,20 +267,26 @@ final class PresetThemeStyles
                 // winning when the user edits styles.color rather than a preset.
                 // Never lift route/state/conditional selectors or a shorthand reset.
                 // A `background` shorthand is that paint only when it is the
-                // rule's sole background declaration and resolves to one colour
-                // (CssColor::hex rejects images, gradients and layer lists), so
-                // dropping it cannot reset or reveal another background longhand.
+                // rule's sole background declaration and paints one colour and
+                // no image, so dropping it cannot reset another background
+                // longhand. One that says more than the colour (`none`, a
+                // position) keeps clearing an earlier rule's image.
                 if ('body' === $tag) {
                     $declarations = PresetValues::declarationPairs($kept);
                     $hasReset = null !== PresetValues::declared($declarations, 'all');
                     $backgrounds = count(array_filter($declarations, static fn(array $pair): bool => str_starts_with($pair[0], 'background')));
-                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds): bool {
+                    $imageless = false;
+                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds, &$imageless): bool {
                         [$property, $literal] = $pair;
                         $expected = 'background' === $property && 1 === $backgrounds ? ($this->bodyColorDefaults['background-color'] ?? null) : ($this->bodyColorDefaults[$property] ?? null);
                         if ($hasReset || null === $expected || ('background-color' === $property && null !== PresetValues::declared($declarations, 'background'))) return true;
+                        if ('background' === $property && array(array('background-image', 'none')) === ($this->backgroundWithoutColor($literal, $expected)['longhands'] ?? null)) {
+                            $imageless = true;
+                            return false;
+                        }
                         return CssColor::hex($this->values->resolve($literal)) !== CssColor::hex($expected);
                     }));
-                    if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
+                    if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($imageless ? array(...$retained, array('background-image', 'none')) : $retained);
                 }
                 // A bare link rule's colour is the link element default
                 // (ThemeJsonProjection states it as `elements.link`). Global
@@ -265,6 +301,17 @@ final class PresetThemeStyles
                         if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
                     }
                 }
+                // A bare heading rule's colour is likewise the heading element
+                // default, which Global Styles prints as a bare `h2` rule.
+                if (null !== ($default = $this->headingColorDefaults[self::headingArm($selector)] ?? null)) {
+                    // The whole colour goes, with any fallback the winning
+                    // declaration overrides.
+                    $declarations = PresetValues::declarationPairs($kept);
+                    $colors = array_column(array_filter($declarations, static fn(array $pair): bool => 'color' === $pair[0]), 1);
+                    if (array() !== $colors && 1 !== preg_match('/!\s*important/i', implode(' ', $colors)) && null === PresetValues::declared($declarations, 'all') && CssColor::hex($this->values->resolve(end($colors))) === $default) {
+                        $kept = PresetValues::declarationText(array_values(array_filter($declarations, static fn(array $pair): bool => 'color' !== $pair[0])));
+                    }
+                }
                 // A raised document's own canvas font differs from the default.
                 if (isset($this->fontDefaults[$tag]) && !('body' === $tag && array() === $ancestors && isset($raised['body']['font-family']))) {
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($this->expandDefaultFontShorthand($tag, $kept)), static fn(array $pair): bool => 'font-family' !== $pair[0])));
@@ -273,7 +320,7 @@ final class PresetThemeStyles
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
-                } elseif (!str_contains($subject = PresetCascade::subjectCompound($selector), '::') && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
+                } elseif (!CssStylesheetTransformer::namesPseudoElement($subject = PresetCascade::subjectCompound($selector)) && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
                     && $this->rendersDefaultFont('body', $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
                     // other author font can sit between its elements and
@@ -360,8 +407,8 @@ final class PresetThemeStyles
         $restated = $retained = array();
         foreach ($declarations as $pair) {
             [$property, $literal] = $pair;
-            // A background shorthand that also paints an image keeps the
-            // image on the body as longhands, which leave its colour to
+            // A background shorthand that says more than a colour keeps the
+            // rest on the body as longhands, which leave its colour to
             // Global Styles; the colour still applies to other elements.
             $split = 'background' === $property && 1 === $backgrounds && !isset($raised['body']['background']) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && isset($this->bodyColorDefaults['background-color']) ? $this->backgroundWithoutColor($literal, $this->bodyColorDefaults['background-color']) : null;
             if (null !== $split) {
@@ -385,11 +432,13 @@ final class PresetThemeStyles
     }
 
     /**
-     * A single-layer `background` shorthand that paints `$color` under an
-     * image, split into that colour and the longhands that restate the rest
-     * of the shorthand (omitted parts at their initial values), which leave
-     * `background-color` alone. Null when the colour differs, there is no
-     * image, or a token is not one the split can place.
+     * A single-layer `background` shorthand that says more than `$color`,
+     * split into that colour and the longhands that restate the rest of the
+     * shorthand (omitted parts at their initial values), which leave
+     * `background-color` alone. Without an image only `background-image:none`
+     * is left to restate: placing no image paints nothing. Null when the
+     * colour differs, it is all there is, or a token is not one the split
+     * can place.
      *
      * @return array{color:string,longhands:list<array{0:string,1:string}>}|null
      */
@@ -403,7 +452,7 @@ final class PresetThemeStyles
         foreach (array_merge(CssValueSplitter::splitTopLevelWhitespace($segments[0]), isset($segments[1]) ? array('/', ...CssValueSplitter::splitTopLevelWhitespace($segments[1])) : array()) as $token) {
             $part = match (true) {
                 '/' === $token => null,
-                1 === preg_match('/^(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|(?:-webkit-)?image-set)\(/i', $token) => 'image',
+                1 === preg_match('/^none$|^(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|(?:-webkit-)?image-set)\(/i', $token) => 'image',
                 1 === preg_match('/^(?:repeat-[xy]|repeat|space|round|no-repeat)$/i', $token) => 'repeat',
                 1 === preg_match('/^(?:scroll|fixed|local)$/i', $token) => 'attachment',
                 1 === preg_match('/^(?:border|padding|content)-box$/i', $token) => 'box',
@@ -416,7 +465,11 @@ final class PresetThemeStyles
             elseif ('color' === $part) $parts['color'] = $token;
             else $parts[$part][] = $token;
         }
-        if (null === $parts['color'] || 1 !== count($parts['image']) || count($parts['box']) > 2 || count($parts['attachment']) > 1) return null;
+        if (null === $parts['color'] || $parts['color'] === trim($value) || count($parts['image']) > 1 || count($parts['box']) > 2 || count($parts['attachment']) > 1) return null;
+        if ('none' === strtolower($parts['image'][0] ?? 'none')) {
+            // `background-clip` also clips the colour, so keep that whole.
+            return array() === $parts['box'] ? array('color' => $parts['color'], 'longhands' => array(array('background-image', 'none'))) : null;
+        }
         return array('color' => $parts['color'], 'longhands' => array(
             array('background-image', $parts['image'][0]),
             array('background-position', implode(' ', $parts['position']) ?: '0% 0%'),
@@ -504,6 +557,21 @@ final class PresetThemeStyles
         if (null === $this->linkColorDefault) return false;
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) if ($this->isLinkArm($selector)) return true;
         return false;
+    }
+
+    /** Whether a selector list has a bare heading arm whose level has an emitted colour. */
+    private function hasHeadingColorArm(string $prelude): bool
+    {
+        if (array() === $this->headingColorDefaults) return false;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) if (isset($this->headingColorDefaults[self::headingArm($selector)])) return true;
+        return false;
+    }
+
+    /** The level a bare heading arm selects, read through its route gate, or an empty string. */
+    private static function headingArm(string $selector): string
+    {
+        $selector = strtolower(trim(DocumentRootContext::routeGate($selector)['selector'] ?? $selector));
+        return 1 === preg_match('/^h[1-6]$/', $selector) ? $selector : '';
     }
 
     /**
@@ -828,7 +896,7 @@ final class PresetThemeStyles
             if ($rule['inherits'] || (null !== $rule['value'] && $this->rendersDefaultTypeface('body', $rule['value']))) continue;
             $subject = PresetCascade::subjectCompound($rule['selector']);
             // A button's link holds its label's inline text, never blocks.
-            if (str_contains($subject, '::') || 1 === preg_match('/\.wp-block-button__link(?![\w-])/', $subject) || self::selectsDocumentRoot($subject)) continue;
+            if (CssStylesheetTransformer::namesPseudoElement($subject) || 1 === preg_match('/\.wp-block-button__link(?![\w-])/', $subject) || self::selectsDocumentRoot($subject)) continue;
             if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $match) && in_array(strtolower($match[1]), array_merge(array('html', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'), self::FONT_RESET_TAGS), true)) continue;
             return true;
         }

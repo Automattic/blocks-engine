@@ -49,6 +49,12 @@ $assert(str_contains($css, 'letter-spacing:.2em') && str_contains($css, 'text-tr
 [$css] = $compile('.banner{color:#e8e2d8;background:#101010;font-family:var(--mono)}.card .kicker{font-family:var(--mono)}main{font-family:Georgia,serif}');
 $assert(array() !== $unconditionalFonts($css, 'kicker'), 'A context rule keeps the root font when another author font can be inherited');
 
+// Generated content holds no blocks, in either pseudo-element spelling.
+foreach (array(':after', '::after') as $pseudo) {
+    [$css] = $compile('.card .kicker{font-family:var(--mono)}.banner' . $pseudo . '{content:"x";font-family:Icons}');
+    $assert(array() === $unconditionalFonts($css, 'kicker'), "An icon font on $pseudo does not keep the class font: " . json_encode($unconditionalFonts($css, 'kicker')));
+}
+
 // A page wrapper around all body content (a builder canvas) sets the font
 // every text run renders; body only has a reset family. The wrapper's font is
 // the root Global Styles font, and its class yields it even though other

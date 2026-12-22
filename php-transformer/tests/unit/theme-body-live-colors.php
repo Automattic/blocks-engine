@@ -94,6 +94,14 @@ $shorthandCss = static function (string $bodyRule): array {
 if (!isset($shorthandTheme['styles']['color']['background'])) throw new RuntimeException('A colour-only body background shorthand needs a Global Styles owner');
 if (isset($shorthandBody['background']) || isset($shorthandBody['background-color'])) throw new RuntimeException('A colour-only body background shorthand must yield to matching Global Styles');
 if ('hidden' !== ($shorthandBody['overflow-x'] ?? null)) throw new RuntimeException('Body declarations without a Global Styles owner must stay in the stylesheet');
+// A shorthand that names no image paints only its colour, whatever it says
+// about placing one: `none`, repeat, attachment and position have no effect.
+foreach (array('#faf5ec none repeat scroll top left', 'var(--chalk) no-repeat fixed 0 0 / cover') as $imageless) {
+    [$imagelessTheme, $imagelessBody] = $shorthandCss('background:' . $imageless . ';color:var(--text-dark)');
+    if (!isset($imagelessTheme['styles']['color']['background'])) throw new RuntimeException('An imageless body background shorthand needs a Global Styles owner: ' . $imageless);
+    if (isset($imagelessBody['background'])) throw new RuntimeException('An imageless body background shorthand must yield to matching Global Styles: ' . $imageless);
+    if ('none' !== ($imagelessBody['background-image'] ?? null)) throw new RuntimeException('An imageless body background shorthand still clears an earlier image: ' . $imageless);
+}
 foreach (array('linear-gradient(#faf5ec,#3b2e22)', 'url(paper.png) var(--chalk)', 'var(--chalk) url(paper.png) repeat-x') as $layered) {
     [, $layeredBody] = $shorthandCss('background:' . $layered . ';color:var(--text-dark)');
     if (!isset($layeredBody['background'])) throw new RuntimeException('A body background with an image or gradient must stay source-owned: ' . $layered);

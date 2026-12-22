@@ -26,6 +26,16 @@ final class CssPropertyName
     }
 
     /**
+     * True for a legacy browser hack: a name marked with a leading character
+     * no property name starts with (`_height`, `*zoom`). Browsers drop the
+     * declaration, so it says nothing about what renders.
+     */
+    public static function isIgnoredHack(string $name): bool
+    {
+        return 1 === preg_match('/^[_*]/', $name);
+    }
+
+    /**
      * The name without its vendor prefix (`-webkit-`, `-moz-`, `-ms-`,
      * `-o-`): `-moz-tab-size` gives `tab-size`. A browser that knows the
      * prefixed name treats it as an alias of that property; one that does not

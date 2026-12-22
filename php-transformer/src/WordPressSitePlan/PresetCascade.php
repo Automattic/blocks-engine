@@ -34,7 +34,7 @@ final class PresetCascade
     private const KNOWN_ATTRIBUTES = 'attrs:known';
     private const STATE_PSEUDO = '/:(?:hover|focus-visible|focus-within|focus|active)\b/i';
 
-    /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool}>> `!important` rules per property family. */
+    /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool,values:list<string>}>> `!important` rules per property family, with the values they declare. */
     private array $importantRules = array();
     /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool}>> Style-text readers by property family. */
     private array $styleTextRules = array();
@@ -156,30 +156,59 @@ final class PresetCascade
             if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
             if ($staysInline) continue;
             $reason = 'important';
-            foreach ($this->importantRules[$family] ?? array() as $rule) {
-                // Binding adds only single-class preset rules. An `!important`
-                // rule that outranks them wins over the bound value exactly as
-                // it won over the inline literal, wherever it applies.
-                if (array() !== $addedClasses && $rule['outranks_preset_class']) continue;
-                $tags = array_values(array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'tag:')));
-                if (array() !== $tags && array() === array_intersect_key(array_flip($tags), $tokens)) continue;
-                if (array() !== $rule['tokens'] && array() === array_intersect_key(array_flip($rule['tokens']), $tokens)) continue;
-                // A compound subject (`.a.b`) applies only where every one of
-                // its classes stands; sharing one class is not enough.
-                $classes = array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'class:'));
-                if (array() !== array_diff_key(array_flip($classes), $finalClasses)) continue;
-                if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
-                if (isset($tokens[self::KNOWN_ATTRIBUTES])) {
-                    foreach ($rule['attributes'] as [$name, $value]) {
-                        if (in_array($name, array('class', 'style'), true)) continue;
-                        if (!isset($tokens['attr:' . $name . (null === $value ? '' : '=' . $value)])) continue 2;
-                    }
-                }
-                return false;
-            }
+            foreach ($this->reachingImportantRules($family, $tokens, $addedClasses) as $_) return false;
         }
         $reason = null;
         return true;
+    }
+
+    /**
+     * The values of the `!important` rules that keep a preset class off an
+     * element with these tokens (see safe()), without the flag.
+     *
+     * @param array<string,true> $tokens
+     * @param list<string> $addedClasses
+     * @return list<string>
+     */
+    public function importantValues(string $property, array $tokens, array $addedClasses): array
+    {
+        $values = array();
+        foreach (self::families($property) as $family) {
+            foreach ($this->reachingImportantRules($family, $tokens, $addedClasses) as $rule) array_push($values, ...$rule['values']);
+        }
+        return $values;
+    }
+
+    /**
+     * @param array<string,true> $tokens
+     * @param list<string> $addedClasses
+     * @return \Generator<int,array<string,mixed>>
+     */
+    private function reachingImportantRules(string $family, array $tokens, array $addedClasses): \Generator
+    {
+        $finalClasses = $tokens;
+        foreach ($addedClasses as $class) $finalClasses['class:' . $class] = true;
+        foreach ($this->importantRules[$family] ?? array() as $rule) {
+            // Binding adds only single-class preset rules. An `!important`
+            // rule that outranks them wins over the bound value exactly as
+            // it won over the inline literal, wherever it applies.
+            if (array() !== $addedClasses && $rule['outranks_preset_class']) continue;
+            $tags = array_values(array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'tag:')));
+            if (array() !== $tags && array() === array_intersect_key(array_flip($tags), $tokens)) continue;
+            if (array() !== $rule['tokens'] && array() === array_intersect_key(array_flip($rule['tokens']), $tokens)) continue;
+            // A compound subject (`.a.b`) applies only where every one of
+            // its classes stands; sharing one class is not enough.
+            $classes = array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'class:'));
+            if (array() !== array_diff_key(array_flip($classes), $finalClasses)) continue;
+            if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
+            if (isset($tokens[self::KNOWN_ATTRIBUTES])) {
+                foreach ($rule['attributes'] as [$name, $value]) {
+                    if (in_array($name, array('class', 'style'), true)) continue;
+                    if (!isset($tokens['attr:' . $name . (null === $value ? '' : '=' . $value)])) continue 2;
+                }
+            }
+            yield $rule;
+        }
     }
 
     /**
@@ -256,7 +285,7 @@ final class PresetCascade
                     if (2 !== count($parts)) continue;
                     foreach (self::families(strtolower(trim($parts[0]))) as $family) {
                         $declared[$family] = true;
-                        if (1 === preg_match('/!\s*important\s*$/i', $parts[1])) $important[$family] = true;
+                        if (PresetValues::isImportant($parts[1])) $important[$family][] = PresetValues::withoutImportant($parts[1]);
                     }
                 }
             }
@@ -295,7 +324,7 @@ final class PresetCascade
             $subject = self::subjectTokens($selector);
             if (null === $subject) continue;
             $rule = $subject + array('attributes' => self::subjectAttributes($selector), 'outranks_preset_class' => self::outranksPresetClass($selector));
-            foreach ($important as $family => $_) $this->importantRules[$family][] = $rule;
+            foreach ($important as $family => $values) $this->importantRules[$family][] = $rule + array('values' => $values);
         }
     }
 

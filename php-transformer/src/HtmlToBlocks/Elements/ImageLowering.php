@@ -245,6 +245,26 @@ final class ImageLowering
                 break;
             }
         }
+        // A fixed background is sized and positioned against the viewport and
+        // stays put while its box scrolls; an image filling the box can do
+        // neither. Core's group background can, and keeps the photo
+        // replaceable. It holds one image and no link or alternative text, so
+        // a photo with any of those stays an image.
+        $attachment = $this->fixedAttachment($element, $style);
+        if ( null !== $attachment && null === $link && 1 === count($layers)
+            && '' === $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element)) ) {
+            $attrs = $this->styleResolver->presentationAttributes($element);
+            $attrs['style']['background'] = array_filter(array(
+                'backgroundImage'      => array( 'url' => $this->imageUrls->resolvedAssetUrl($url) ),
+                'backgroundRepeat'     => self::backgroundRepeat($declarations),
+                'backgroundSize'       => $declarations['background-size'] ?? 'auto',
+                'backgroundPosition'   => $declarations['background-position'] ?? '',
+                'backgroundAttachment' => $attachment,
+            ), static fn ($value): bool => '' !== $value);
+
+            return $this->blocks->createBlock('core/group', $attrs, array(), $element);
+        }
+
         // Layered backgrounds list one size and position per layer; the image
         // takes its own layer's values (the list repeats when it is shorter).
         if ( null !== $urlLayer ) {
@@ -359,6 +379,59 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], $stack);
         }
         return $this->blocks->createBlock('core/group', $attrs, array( $image ), $element);
+    }
+
+    /**
+     * How a host fixes its background to the viewport: 'fixed' when it does
+     * at every width, '' when a media rule decides (the author stylesheet
+     * keeps matching the host, and an inline value would override it), or
+     * null when the background always scrolls.
+     */
+    private function fixedAttachment(DOMElement $element, string $style): ?string
+    {
+        $covers = new CoverStyleResolver();
+        $inline = SourceDeclarations::inline($element);
+        $inlineOwns = isset($inline['background']) || isset($inline['background-attachment']);
+        $conditional = array_filter(
+            $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'background-attachment')->conditional(),
+            // An inline declaration, or a shorthand's reset, beats every
+            // rule that is not important.
+            static fn (string $value, string $queries): bool => '' !== $queries && ( ! $inlineOwns || CssValueInspector::isImportant($value) ),
+            ARRAY_FILTER_USE_BOTH
+        );
+        $fixed = $covers->hasFixedBackgroundAttachment($style);
+        if ( array() === $conditional ) {
+            return $fixed ? 'fixed' : null;
+        }
+        foreach ( $conditional as $value ) {
+            $fixed = $fixed || 'fixed' === CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+        }
+
+        return $fixed ? '' : null;
+    }
+
+    /**
+     * The background repeat an ordered declaration list sets, from its
+     * longhand or a later `background` shorthand.
+     *
+     * @param array<string, string> $declarations
+     */
+    private static function backgroundRepeat(array $declarations): string
+    {
+        $repeat = 'repeat';
+        foreach ( $declarations as $property => $value ) {
+            if ( 'background-repeat' === $property ) {
+                $repeat = CssValueInspector::withoutImportant($value);
+            } elseif ( 'background' === $property ) {
+                $tokens = array_intersect(
+                    CssValueSplitter::splitTopLevelWhitespace(strtolower(CssValueInspector::withoutImportant($value))),
+                    array( 'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'round', 'space' )
+                );
+                $repeat = array() !== $tokens ? implode(' ', $tokens) : 'repeat';
+            }
+        }
+
+        return $repeat;
     }
 
     /**
@@ -868,6 +941,9 @@ final class ImageLowering
                 $height = $this->cssPixelValue($fixedSize['height']);
             }
         }
+        if ( '100%' === $width && $foldedFrameFigure instanceof DOMElement && $this->imageDimensions->fillsShrinkToFitFrame($image, $foldedFrameFigure) ) {
+            $width = 'auto';
+        }
         if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $foldedFrameFigure) ) {
             // The folded frame derives height from its ratio. The source's
             // percentage height referred to the wrapper we no longer emit.
@@ -1290,7 +1366,8 @@ final class ImageLowering
     private function imageLinkAttributes(DOMElement $link, bool $positionsImage): array
     {
         // The synthetic figure is display:contents; the link still owns its
-        // source box, including spacing that core/image cannot serialize.
+        // source box, including spacing that core/image cannot serialize and
+        // the float or clear that places it.
         $inline = SourceDeclarations::inline($link);
         $boxProperties = array_keys(array_filter($inline, NativeImageLeafPresentation::isBoxProperty(...), ARRAY_FILTER_USE_KEY));
         $attrs = array(
@@ -1303,7 +1380,7 @@ final class ImageLowering
                 $this->styleResolver->inlineStyle()->inlineCustomPropertyCarrierClassName($link),
                 $this->styleResolver->inlineStyle()->inlineGeometryClassName($link, $positionsImage ? array() : array_values(array_diff(
                     array_keys($inline),
-                    array_merge(array('display'), $boxProperties)
+                    array_merge(array('display', 'float', 'clear'), $boxProperties)
                 )), $boxProperties),
                 ...$this->session->authorSelectorProjectionState()->sourceProjectionMarkersForPath($link->getNodePath() ?? '')
             ),

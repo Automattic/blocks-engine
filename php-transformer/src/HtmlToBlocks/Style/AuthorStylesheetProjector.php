@@ -2849,9 +2849,53 @@ final class AuthorStylesheetProjector
 
         return array(
             'body' => implode(';', $retained),
-            'rules' => array() === $guarded ? '' : implode(',', $guarded) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($display) . '}',
+            'rules' => ( array() === $guarded ? '' : implode(',', $guarded) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($display) . '}' )
+                . $this->boxlessFigureVisibilityRule($prelude, $declarations['display'], $figures, $context),
             'owned' => $display,
         );
+    }
+
+    /**
+     * Hide the box-less figure of an image the author hides at some viewport.
+     * The image bridge restates an inline display at the weight of any rule
+     * that reaches the image, so an unrelated `#main img{max-width:100%}`
+     * outranks the author's `display:none` on the leaf. The figure takes part
+     * in no such restatement: `none` hides it, and any other display on the
+     * same image keeps it transparent, at the weight the author gave each.
+     *
+     * @param list<string> $figures
+     */
+    private function boxlessFigureVisibilityRule(string $prelude, string $display, array $figures, AuthorStylesheetProjectionContext $context): string
+    {
+        $hides = 'none' === CssValueInspector::comparable($display);
+        // An inlined SVG root may carry the figure's classes and is the image box.
+        $guard = ':is(.' . implode(',.', $figures) . ').wp-block-image' . ( $hides ? '' : ':where(:not(svg))' );
+        $arms = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] || ! self::canMatchSyntheticImageFigure($selector) || $this->subjectStaysOnImage($selector, $context) ) {
+                continue;
+            }
+            foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
+                $displays = 'img' === strtolower($element->tagName)
+                    ? $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
+                    : array();
+                if ( ! in_array('none', array_map(CssValueInspector::comparable(...), $displays), true) ) {
+                    continue;
+                }
+                // Two classes outrank the engine's `:root .figure` transparency.
+                foreach ( CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($selector, $context, false, false, true)) ?? array() as $arm ) {
+                    $arms[] = rtrim($arm) . $guard;
+                }
+                break;
+            }
+        }
+        if ( array() === $arms ) {
+            return '';
+        }
+
+        return implode(',', array_unique($arms)) . '{display:' . ( $hides ? 'none' : 'contents' )
+            . ( 1 === preg_match('/!\s*important\s*$/i', $display) ? '!important' : '' ) . '}';
     }
 
     /**
