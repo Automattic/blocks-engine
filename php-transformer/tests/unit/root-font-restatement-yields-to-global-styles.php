@@ -83,7 +83,7 @@ $assert(array() !== $unconditionalFonts($css, 'canvas'), 'A wrapper class also u
 // A utility class restating the body font on page wrappers yields it although
 // the site has other class fonts: every element carrying it would inherit the
 // same font. One element inside another font keeps it for all of them.
-$utility = static function (string $aboutExtra = '') use ($assert): array {
+$utility = static function (string $aboutExtra = '', ?string &$css = null) use ($assert): array {
     $page = static fn(string $content): string => '<!doctype html><html><head><link rel="stylesheet" href="site.css"></head><body>' . $content . '</body></html>';
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
         'site.css' => 'body{font-family:Jost,sans-serif;margin:0}.font-sans{font-family:Jost,sans-serif}.font-serif{font-family:Georgia,serif}.home{color:#222}',
@@ -99,7 +99,13 @@ $utility = static function (string $aboutExtra = '') use ($assert): array {
 };
 $pinned = $utility();
 $assert(array() === $pinned, 'A class that only restates the inherited body font yields it to Global Styles: ' . json_encode($pinned));
-$pinned = $utility('<div class="font-serif"><p class="font-sans">Set back to the body font.</p></div>');
-$assert(array() !== $pinned, 'A class that sets the body font inside another font keeps it');
+// Inside another font the class is what sets the body font (a badge in a
+// display heading): the rule stays there, and the wrappers still yield it.
+$pinned = $utility('<h2 class="font-serif"><span class="badge font-sans">1</span> Choose a style</h2>', $css);
+$assert(array() === $pinned, 'A class also used inside another font still yields it on the wrappers: ' . json_encode($pinned));
+$assert(1 === preg_match('/\.font-sans[^{},]*:where\([^{}]*\.font-serif \*\)[^{}]*\{font-family:/', $css), 'The class keeps the body font inside the other font: ' . $css);
+// Another font no class sets has no selector to keep the rule for.
+$pinned = $utility('<div style="font-family:Georgia,serif"><p class="font-sans">Set back to the body font.</p></div>');
+$assert(array() !== $pinned, 'A class set back inside a font without a class keeps its font everywhere');
 
 echo "Root font restatement yields to Global Styles passed\n";
