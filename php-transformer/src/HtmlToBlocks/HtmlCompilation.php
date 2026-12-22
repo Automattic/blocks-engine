@@ -1076,7 +1076,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->anchors,
             $this->runtime,
             $this->runtimeAuthoredButton(...),
-            $this->richTextMaterializer
+            $this->richTextStylingHooks
         );
     }
 

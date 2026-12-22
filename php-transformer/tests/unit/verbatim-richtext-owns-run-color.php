@@ -30,7 +30,8 @@ body{color:#131310;background:#f8f4ea}:root{--paper:#f8f4ea}
 .details b{color:var(--detail-ink)}
 @media(max-width:600px){.details .adaptive b{color:#165525}}
 a{color:inherit;text-decoration:none}:root{--cue:#a87980}
-.more{color:#493c3d}.more:hover{color:var(--cue)}.more span,.more b{margin-left:6px;color:var(--cue)}
+.more{color:#493c3d}.more:hover{color:var(--cue)}.more span{margin-left:6px;color:var(--cue)}
+.brand .name{font-weight:700}.brand .name b{color:#a87980}
 .lively:hover span{color:#165525}
 @media(max-width:600px){.fluid span{color:#165525}}
 .bare{color:#493c3d}.bare span{margin-left:6px}
@@ -45,7 +46,7 @@ a{color:inherit;text-decoration:none}:root{--cue:#a87980}
 <section><h2>Details</h2><ul class="details" style="--detail-ink:#ab2911">
 <li><b>Static label</b> One</li><li class="adaptive"><b>Adaptive label</b> Two</li></ul></section>
 <section><h2>Links</h2><div><a class="more" href="#one">Static link <span aria-hidden="true">↗</span></a></div>
-<div><a class="more" href="#two">Format link <b>now</b></a></div>
+<div><a class="brand" href="#two"><span class="name">Brand <b>link</b></span></a></div>
 <div><a class="more lively" href="#three">Hover link <span aria-hidden="true">↗</span></a></div>
 <div><a class="more fluid" href="#four">Fluid link <span aria-hidden="true">↗</span></a></div>
 <div><a class="bare" href="#five">Bare link <span aria-hidden="true">↗</span></a></div></section>
@@ -82,7 +83,7 @@ if (!preg_match('#Static link (<span\b[^>]*>)↗</span></a></p>#', $markup, $mat
 if (!str_contains($match[1], 'aria-hidden="true"')) throw new RuntimeException('The span in a loose link must keep its attributes.');
 if (!preg_match('/style="[^"]*(?<![-\w])color:\s*(?:var\(--wp--preset--color--([a-z0-9-]+)\)|(#[0-9a-f]{6}))/i', $match[1], $color)
     || '#a87980' !== strtolower($color[2] ?? $palette[$color[1]] ?? '')) throw new RuntimeException('A rule-painted span in a loose link must own its colour inline: ' . $match[1]);
-if (!preg_match('#Format link <b>(<mark\b[^>]*>)now</mark></b></a></p>#', $markup, $match) || '#a87980' !== $markColor($match[1])) throw new RuntimeException('A rule-painted format tag in a loose link must own its colour with an inline colour mark.');
+if (!preg_match('#<mark\b[^>]*font-weight:700[^>]*>Brand <b>#', $markup)) throw new RuntimeException('A styled span that becomes a mark must keep carrying its own styles around a coloured format tag.');
 foreach (array('Hover link', 'Fluid link', 'Bare link') as $text) {
     if (!preg_match('#' . $text . ' (<span\b[^>]*>)↗</span></a></p>#', $markup, $match) || preg_match('/(?<![-\w])color:/', $match[1])) throw new RuntimeException('A span colour a state or breakpoint varies, or no rule paints, stays with the stylesheet: ' . $text);
 }

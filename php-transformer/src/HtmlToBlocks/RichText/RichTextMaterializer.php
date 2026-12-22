@@ -478,13 +478,11 @@ final class RichTextMaterializer implements RichTextMaterialization
      * keeps no style either: its colour stays with its class rule, as in
      * paragraph RichText. With `$ownElementColor`, the colour an author rule
      * paints on the element itself (a caption, which has no colour support of
-     * its own) moves to a mark around its content the same way. `$serialized` is
-     * a detached copy of `$element` already prepared for saving
-     * ({@see StyleResolver::richTextSerializationSource()}).
+     * its own) moves to a mark around its content the same way.
      */
-    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false, ?DOMElement $serialized = null): string
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string
     {
-        $copy = $serialized ?? $element->cloneNode(true);
+        $copy = $element->cloneNode(true);
         if ( ! $copy instanceof DOMElement ) {
             return $includeElement ? SourceDom::outerHtml($element) : SourceDom::innerHtml($element);
         }
@@ -499,12 +497,6 @@ final class RichTextMaterializer implements RichTextMaterialization
             $target = $targets[$index] ?? null;
             if ( ! $source instanceof DOMElement || ! $target instanceof DOMElement
                 || in_array(strtolower($source->tagName), array( 'svg', 'a' ), true) || SourceDom::hasAncestorTag($source, array( 'svg' )) ) {
-                continue;
-            }
-            // A text-only span that carries its semantic marker becomes a
-            // native colour mark when RichText is normalized
-            // ({@see RichTextStylingHookNormalizer}).
-            if ( 'span' === strtolower($source->tagName) && 0 === $source->childElementCount && SourceDom::hasClass($target, 'blocks-engine-role-semantic') ) {
                 continue;
             }
             $color = $this->ownedTextColor($source);
@@ -554,9 +546,18 @@ final class RichTextMaterializer implements RichTextMaterialization
                 continue;
             }
             $target = $targets[$index] ?? null;
-            if ( $target instanceof DOMElement && null !== ( $color = $this->ownedTextColor($element) ) ) {
-                $this->colorTarget($target, $color);
+            if ( $target instanceof DOMElement ) {
+                $this->carryRunColor($element, $target);
             }
+        }
+    }
+
+    /** Gives a copied text run the colour an author rule paints on its source. */
+    public function carryRunColor(DOMElement $source, DOMElement $target): void
+    {
+        $color = $this->ownedTextColor($source);
+        if ( null !== $color ) {
+            $this->colorTarget($target, $color);
         }
     }
 

@@ -142,6 +142,22 @@ final class RichTextStylingHookNormalizer
         return false;
     }
 
+    /**
+     * A span that cannot move onto a `<mark>` (`aria-hidden` would be lost)
+     * owns its rule colour in its own style. Every other span gets its colour
+     * from {@see normalize()}. `$copy` is the serialization copy of `$source`.
+     */
+    public function carryKeptSpanColors(DOMElement $source, DOMElement $copy): void
+    {
+        $targets = iterator_to_array($copy->getElementsByTagName('span'));
+        foreach ( $source->getElementsByTagName('span') as $index => $span ) {
+            $target = $targets[$index] ?? null;
+            if ( $target instanceof DOMElement && ! $this->isStylingHookSpan($span) ) {
+                $this->richTextMaterializer->carryRunColor($span, $target);
+            }
+        }
+    }
+
     private function isRichTextInlineStylingHookElement(DOMElement $element): bool
     {
         $tagName = strtolower($element->tagName);

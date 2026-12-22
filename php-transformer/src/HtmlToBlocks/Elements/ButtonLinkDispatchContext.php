@@ -6,7 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextStylingHookNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -31,20 +31,23 @@ final class ButtonLinkDispatchContext
         private readonly ?ButtonLinkLeftovers $leftovers = null,
         private readonly Runtime $runtime = new Runtime(),
         private readonly ?\Closure $runtimeAuthoredButton = null,
-        private readonly ?RichTextMaterialization $richTextMaterializer = null
+        private readonly ?RichTextStylingHookNormalizer $richTextStylingHooks = null
     ) {
     }
 
     /**
-     * The anchor's markup as paragraph RichText {@see StyleResolver::richTextSerializationSource()}.
-     * Text a rule paints inside the link owns that colour inline, as other
-     * RichText does; the link's own colour belongs to its host paragraph.
+     * The anchor's markup as paragraph RichText {@see StyleResolver::richTextSerializationSource()},
+     * with {@see RichTextStylingHookNormalizer::carryKeptSpanColors()} applied.
      */
     public function richTextOuterHtml(DOMElement $element): string
     {
-        $serialized = $this->presentationResolver instanceof StyleResolver ? $this->presentationResolver->richTextSerializationSource($element, true) : null;
+        if ( ! $this->presentationResolver instanceof StyleResolver ) {
+            return SourceDom::outerHtml($element);
+        }
+        $copy = $this->presentationResolver->richTextSerializationSource($element, true);
+        $this->richTextStylingHooks?->carryKeptSpanColors($element, $copy);
 
-        return $this->richTextMaterializer?->markupWithOwnedTextColors($element, true, false, $serialized) ?? SourceDom::outerHtml($serialized ?? $element);
+        return SourceDom::outerHtml($copy);
     }
 
     public function isRuntimeDomTarget(DOMElement $element): bool
