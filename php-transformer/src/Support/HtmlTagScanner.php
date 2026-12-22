@@ -10,6 +10,13 @@ namespace Automattic\BlocksEngine\PhpTransformer\Support;
  */
 final class HtmlTagScanner
 {
+    /**
+     * Elements whose content holds no tags. RCDATA also hides tag examples.
+     * Scripting-enabled noscript is raw text, as in the destination that
+     * executes materialized scripts.
+     */
+    private const RAW_TEXT_ELEMENTS = array('script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript');
+
     /** @var array<string,array<string,array>>|null */
     private static ?array $documents = null;
 
@@ -141,9 +148,7 @@ final class HtmlTagScanner
             if ('body' === $tagName) $inHead = false;
             $content = '';
             if ('plaintext' === $tagName) break;
-            // RCDATA also hides tag examples. Scripting-enabled noscript is raw
-            // text, as in the destination that executes materialized scripts.
-            if (in_array($tagName, array('script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript'), true)) {
+            if (in_array($tagName, self::RAW_TEXT_ELEMENTS, true)) {
                 $close = self::closingTag($html, $offset, $tagName);
                 if (null === $close) break;
                 $content = substr($html, $offset, $close['offset'] - $offset);
@@ -166,6 +171,17 @@ final class HtmlTagScanner
         }
         if (null !== $key) self::$documents[$key] = $all;
         return $tags;
+    }
+
+    /**
+     * The offset after a tag whose attributes start at $attributeStart, and
+     * after the end tag of a raw text element; null when either never ends.
+     */
+    public static function elementEnd(string $html, int $attributeStart, string $tagName): ?int
+    {
+        $end = self::tagEnd($html, $attributeStart);
+        if (null === $end) return null;
+        return in_array($tagName, self::RAW_TEXT_ELEMENTS, true) ? self::closingTag($html, $end + 1, $tagName)['end_offset'] ?? null : $end + 1;
     }
 
     private static function tagEnd(string $html, int $offset): ?int

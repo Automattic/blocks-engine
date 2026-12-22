@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\InlineBodyStyle;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
+use Automattic\BlocksEngine\PhpTransformer\Support\OmittedDocumentTags;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 
 /**
@@ -152,6 +153,7 @@ final class ArtifactNormalizer
         // it rather than rescanning every source document for inline payloads.
         if ($expandInlineFiles) {
             $rawFiles = (new HtmlFragmentIncludes())->expand($rawFiles, $entrypoints, $limits, fn(array $file, string $path): array => $this->payload($file, $path), $declaredReports, $diagnostics);
+            $rawFiles = $this->withOmittedDocumentTags($rawFiles, $declaredReports);
             $rawFiles = CaptureWidthGatedFontVariants::complete($rawFiles, fn(array $file, string $path): string => $this->payload($file, $path)['content']);
             $rawFiles = CaptureDeviceStyleDefaults::complete($rawFiles, fn(array $file, string $path): string => $this->payload($file, $path)['content']);
             $rawFiles = $this->sourceFilesBeforeGeneratedExpansions(
@@ -264,8 +266,7 @@ final class ArtifactNormalizer
             $intakePath = $path;
             $path = self::dedupePath($path, $seenPaths);
             $seenPaths[$path] = true;
-            $mimeType = $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
-            $kind = 'image/svg+xml' === $mimeType ? 'asset' : $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $payload['content'], $mimeType);
+            [$kind, $mimeType] = $this->kindAndMimeType($file, $path, $payload['content']);
             if ( 'css' === $kind && ! $capturedReport && ! $payload['binary'] ) {
                 $payload['content'] = MediaCondition::withoutAlwaysMetConditions($payload['content']);
                 $payload['bytes'] = strlen($payload['content']);
@@ -730,6 +731,31 @@ final class ArtifactNormalizer
     }
 
     /**
+     * Every later reader sees the document a browser builds from the page.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @param array<string, true> $declaredReports
+     * @return array<int, array<string, mixed>>
+     */
+    private function withOmittedDocumentTags(array $files, array $declaredReports): array
+    {
+        foreach ( $files as $index => $file ) {
+            $path = ArtifactPath::safeRelativePath((string) ($file['path'] ?? ''));
+            // The content only tells blocks from other assets, so none is read yet.
+            if ( isset($declaredReports[$path]) || 'html' !== $this->kindAndMimeType($file, $path, '')[0] ) {
+                continue;
+            }
+            $content = $this->payload($file, $path)['content'];
+            $written = OmittedDocumentTags::written($content);
+            if ( $written !== $content ) {
+                $files[$index] = self::withTextPayload($file, $written);
+            }
+        }
+
+        return $files;
+    }
+
+    /**
      * @param array<int, array<string, mixed>> $files
      * @return array<int, array<string, mixed>>
      */
@@ -1119,6 +1145,18 @@ final class ArtifactNormalizer
             $byte = ord($match[0]);
             return (string) mb_chr($byte < 0xA0 ? self::WINDOWS_1252_C1[$byte - 0x80] : $byte, 'UTF-8');
         }, $bytes);
+    }
+
+    /**
+     * @param array<string, mixed> $file
+     * @return array{0: string, 1: string}
+     */
+    private function kindAndMimeType(array $file, string $path, string $content): array
+    {
+        $mimeType = $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
+        $kind = 'image/svg+xml' === $mimeType ? 'asset' : $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $content, $mimeType);
+
+        return array($kind, $mimeType);
     }
 
     private function kind(string $kind, string $path, string $content, string $mimeType): string
