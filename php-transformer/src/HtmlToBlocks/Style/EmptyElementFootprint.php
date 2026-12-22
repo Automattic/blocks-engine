@@ -251,6 +251,55 @@ final class EmptyElementFootprint
         return 'none' !== CssValueInspector::comparable((string) $clear);
     }
 
+    /**
+     * Whether a table without rows still moves or paints anything. With
+     * collapsed borders it has neither border nor padding, so only its height
+     * and its effect on the margins around it count; an item of a flex or grid container also takes a gap
+     * or a cell.
+     */
+    public function rowlessTableOccupiesSpace(DOMElement $table): bool
+    {
+        $conditional = $this->styleResolver->conditionalStyle();
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($table);
+        if ( 'none' === CssValueInspector::declared($declarations, 'display')
+            && array( 'none' ) === array_values(array_unique(array_map(CssValueInspector::comparable(...), $conditional->authorDeclaredValuesAtAnyViewport($table, array( 'display' ))['display'] ?? array( 'none' ))))
+        ) {
+            return false;
+        }
+
+        $box = array( 'height', 'min-height' );
+        $paint = array( 'outline', 'box-shadow' );
+        if ( 'collapse' !== CssValueInspector::declared($declarations, 'border-collapse') ) {
+            $box = self::VERTICAL_SPACE;
+            $paint = array_merge($paint, array( 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-color', 'border-width' ));
+        }
+        if ( $this->hasPositiveLength($declarations, $box, $table)
+            || $this->hasVisibleEmptyVisualPaint(array_intersect_key($declarations, array_flip($paint)), $table)
+            || $this->hasFlowClear($table)
+            || $this->subtreeHasPaintedPseudo($table, $this->sourceStyles->pseudoElementRules())
+            || ( ! $this->isOutOfFlow($declarations) && $this->sourceMargins->emptyTableSpacesFlow($table) )
+        ) {
+            return true;
+        }
+
+        // A box or margin stated for some viewports only, or an item slot at any of them.
+        foreach ( $this->sourceStyles->matchingRules($table, 'conditional') as $rule ) {
+            foreach ( array_intersect_key($rule['declarations'], array_flip(array_merge($box, $paint, self::MARGINS))) as $value ) {
+                if ( $this->cssValueIsNonZero((string) $value) ) {
+                    return true;
+                }
+            }
+        }
+        $parent = $table->parentNode;
+        foreach ( $parent instanceof DOMElement && ! $this->isOutOfFlow($declarations) ? $conditional->authorDeclaredValuesAtAnyViewport($parent, array( 'display' ))['display'] ?? array() : array() as $display ) {
+            if ( in_array(CssValueInspector::comparable($display), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function hasRenderableEmptyBlockBox(DOMElement $element): bool
     {
         $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
