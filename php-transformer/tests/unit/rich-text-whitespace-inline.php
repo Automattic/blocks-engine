@@ -101,4 +101,23 @@ if (str_contains($markup, "\u{00A0}") || str_contains($markup, '&nbsp;')) {
     fwrite(STDERR, "FAIL: a collapsible run must not gain no-break spaces\n{$markup}\n");
     exit(1);
 }
+// A paragraph or heading holding one painted space is a blank line: RichText
+// must not empty it, or the lines below move up. A collapsed space, and a
+// block with other content, stay as they were.
+foreach (array(
+    'pre-wrap span' => array('<p><span class="keep"> </span></p>', true),
+    'pre-wrap paragraph' => array('<p class="keep"> </p>', true),
+    'pre heading' => array('<h2 style="white-space:pre"> </h2>', true),
+    'collapsed paragraph' => array('<p> </p>', false),
+    'collapsed span' => array('<p><span> </span></p>', false),
+    'pre-line paragraph' => array('<p style="white-space:pre-line"> </p>', false),
+    'empty paragraph' => array('<p class="keep"></p>', false),
+    'one space beside a word' => array('<p class="keep">word </p>', false),
+) as $label => [$block, $kept]) {
+    $markup = (string) (new HtmlTransformer())->transform('<!doctype html><html><head><style>.keep{white-space:pre-wrap}</style></head><body><main><p>Above</p>' . $block . '<p>Below</p></main></body></html>')->toArray()['serialized_blocks'];
+    if ($kept !== str_contains(html_entity_decode($markup, ENT_QUOTES | ENT_HTML5, 'UTF-8'), "\u{00A0}")) {
+        fwrite(STDERR, "FAIL: {$label}: " . ($kept ? 'a painted blank line must keep its line box' : 'must not gain a no-break space') . "\n{$markup}\n");
+        exit(1);
+    }
+}
 echo "rich-text-whitespace-inline: passed\n";
