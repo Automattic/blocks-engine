@@ -37,7 +37,7 @@ foreach ($enqueues as $enqueue) {
     }
     if ('frontend' === ($asset['stylesheet_target'] ?? 'both') || !\Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation::active($asset)) continue;
     // Trunk's one-row-per-occurrence presentation registry.
-    $legacy[] = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($enqueue['scope']), 'template_part_slugs' => array(), 'media' => $asset['source_media'] ?? $enqueue['media'], 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn($value): bool => null !== $value);
+    $legacy[] = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => substr($asset['content_hash'], 0, 12), 'scopes' => array($enqueue['scope']), 'template_part_slugs' => array(), 'media' => $asset['source_media'] ?? $enqueue['media'], 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn($value): bool => null !== $value);
 }
 $normalize = static function (array $rows): array {
     foreach ($rows as &$row) { $row['fallback'] = !empty($row['fallback']); ksort($row); }
@@ -54,7 +54,7 @@ foreach ($legacyAttributes as $handle => $attributes) {
     $check($actual === $attributes, 'Stylesheet attributes changed');
     if (array('rel' => 'stylesheet') === $attributes) $check(!isset($blocks_engine_stylesheet_attributes[$handle]), 'Default handles must be omitted');
 }
-$check(count($blocks_engine_presentation_styles) === count(array_unique(array_column($legacy, 'target_path'))), 'One presentation entry per file');
+$check(count($blocks_engine_presentation_files) === count(array_unique(array_column($legacy, 'target_path'))), 'One presentation entry per file');
 $check(count($blocks_engine_stylesheet_attribute_bodies) === count(array_unique($blocks_engine_stylesheet_attribute_bodies, SORT_REGULAR)), 'Attribute bodies must be unique');
 $check(count($blocks_engine_document_attribute_bodies) === count(array_unique($blocks_engine_document_attribute_bodies, SORT_REGULAR)), 'Document attribute bodies must be unique');
 foreach ($blocks_engine_document_rows as $row) $check($blocks_engine_document_roots[$row['identity']] === $row, 'Document registry replay changed');
