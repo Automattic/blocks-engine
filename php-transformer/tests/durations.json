@@ -1684,6 +1684,7 @@
     "tests/unit/print-media-not-viewport-variant.php": 0.23,
     "tests/unit/product-card-link-slug.php": 0.17,
     "tests/unit/product-card-quantity-form.php": 0.97,
+    "tests/unit/product-card-title-link-name.php": 2,
     "tests/unit/product-detail-card-precedence.php": 0.2,
     "tests/unit/product-detail-page-evidence.php": 1.53,
     "tests/unit/product-grid-recognition.php": 1.7,
