@@ -16,9 +16,14 @@ $cases = array(
     // A Group carries an id as its anchor; only attributes it cannot carry
     // need the generated shell.
     'id-row' => array('attributes' => ' id="keep"', 'control' => '<label for="other">Other</label><input id="other" name="other">', 'group' => true),
+    // A tab stop that stands in for the wrapper's own control goes: the
+    // lowered control takes the focus. Any other tab stop keeps the shell.
+    'focus-proxy' => array('attributes' => '', 'source' => ' tabindex="0"', 'control' => '<select id="topic" name="topic" tabindex="-1"><option>Sales</option><option>Support</option></select>', 'group' => true),
+    'focus-stop' => array('attributes' => ' tabindex="0"', 'control' => '<select id="team" name="team"><option>North</option><option>South</option></select>', 'group' => false),
 );
-$html = '<html><body><form method="post">';
-foreach ($cases as $class => $case) $html .= '<div class="' . $class . '"' . $case['attributes'] . '>' . $case['control'] . '</div>';
+// The focus reset tests another tabindex value, so it does not observe a tab stop.
+$html = '<html><head><style>[tabindex="-1"]:focus{outline:0!important}</style></head><body><form method="post">';
+foreach ($cases as $class => $case) $html .= '<div class="' . $class . '"' . ($case['source'] ?? $case['attributes']) . '>' . $case['control'] . '</div>';
 $html .= '<div class="outer"><div class="inner"><label for="nested">Nested</label><input id="nested" name="nested"></div></div>';
 $html .= '<label for="phone">Phone</label><div class="phone-root"><div class="phone-frame"><button type="button" aria-label="Select a country code" aria-haspopup="listbox">+1</button><input id="phone" name="phone" type="tel"></div></div>';
 $html .= '<label class="agree" for="agree"><input id="agree" type="checkbox" name="agree" required> I agree</label>';
@@ -56,6 +61,7 @@ foreach ($cases as $class => $case) {
     if ($case['group']) {
         $assert(!str_contains(json_encode($block), 'layout-shell'), $class . ' contains no layout-shell.');
         $assert(str_contains($block['innerContent'][0] ?? '', $class), $class . ' survives in readable wrapper markup.');
+        $assert(!str_contains(json_encode($block), 'tabindex'), $class . ' keeps no tab stop beside its control.');
         $assert(!isset($block['innerBlocks'][0]['_form_field_box']), $class . ' does not duplicate the consumed field box.');
         if (isset($case['rendered'])) {
             $assert($case['rendered'] === array_intersect_key($block['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? array(), $case['rendered']), $class . ' renders its source attribute from runtime metadata.');
