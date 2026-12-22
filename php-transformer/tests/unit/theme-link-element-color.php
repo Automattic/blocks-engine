@@ -73,6 +73,15 @@ foreach (array('one state' => 'a:link{color:#772f3b}', 'two colours' => 'a:link{
     if (array() === $pinned($colors, '.wp-element-button')) throw new RuntimeException("states, $case: the state rule stays as authored, got " . json_encode($colors));
 }
 
+// The restated rule names the rules it keeps its colour for, a hover state and
+// a box's own links among them. It styles links only, so the box around them
+// keeps its text colour as a block setting.
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><link rel="stylesheet" href="style.css"><main><h1>Title</h1><p>Text <a href="/x">link</a></p></main><aside><div class="box"><h2>Links</h2><ul><li><a href="/y">More</a></li></ul></div></aside>',
+    'style.css' => 'body{background:#eee;color:#574f47}a:link{color:#000}a:visited{color:#000}a:hover{color:#83776b}.box{color:#574f47;padding:4px}.box a:link{color:#000}',
+)))->sourceReports['wordpress_site_plan'];
+if (1 !== preg_match('/<!-- wp:group \{[^>]*"className":"box"[^>]*"textColor":/', stripslashes((string) json_encode($plan)))) throw new RuntimeException('states: a box around links keeps its text colour control');
+
 // A link that becomes a button block on one route splits the bare rule into
 // complementary route-gated arms (`:where(:root:is(.be-r-…)) a:not(…)` and
 // `:where(:root:not(.be-r-…)) a`). Together they still state the link
