@@ -24,6 +24,13 @@ final class CapturedDialogProjector
 {
     use \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDocumentScopes;
 
+    /**
+     * Evidence one snapshot of a panel can hold without the other, and that
+     * says nothing about how the panel looks: a node's number, a control's
+     * recorded value, and the binding of a control that closes the dialog.
+     */
+    private const ONE_COPY_EVIDENCE = array('data-blocks-engine-node-id', CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
+
     private const MAX_STATES_PER_PAGE = 8;
     // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
     private const MAX_DIALOG_STATES_PER_PAGE = 16;
@@ -1241,12 +1248,59 @@ final class CapturedDialogProjector
                 }
             }
             $this->carryNativeControlState($closedContent, $openedContent);
-            $copy->appendChild($closedContent);
-            $copy->appendChild($openedContent);
+            if ($this->mergeCaptureEvidence($closedContent, $openedContent, false)) {
+                // Opening changed nothing the page shows:
+                // one copy is both states, and needs no state wrapper.
+                $this->mergeCaptureEvidence($closedContent, $openedContent, true);
+                while ($closedContent->firstChild) $copy->appendChild($closedContent->firstChild);
+            } else {
+                $copy->appendChild($closedContent);
+                $copy->appendChild($openedContent);
+            }
         }
         foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $copy->removeAttribute($attribute);
 
         return (string) $document->saveHTML($copy);
+    }
+
+    /**
+     * Whether two copies of one panel's content are the same source markup:
+     * equal elements, text and attributes. Evidence that shows no visible
+     * difference (ONE_COPY_EVIDENCE) may be on one copy only, but where both
+     * record it, it must agree. With `$apply`, the resting copy also takes
+     * the evidence only the opened copy has.
+     */
+    private function mergeCaptureEvidence(DOMElement $resting, DOMElement $opened, bool $apply): bool
+    {
+        $restingChildren = $this->contentNodes($resting);
+        $openedChildren = $this->contentNodes($opened);
+        if (count($restingChildren) !== count($openedChildren)) return false;
+        foreach ($restingChildren as $index => $child) {
+            $other = $openedChildren[$index];
+            if (! $child instanceof DOMElement || ! $other instanceof DOMElement) {
+                if ($child->nodeType !== $other->nodeType || $child->textContent !== $other->textContent) return false;
+                continue;
+            }
+            if ($child->tagName !== $other->tagName) return false;
+            foreach (array(array($child, $other), array($other, $child)) as [$from, $to]) {
+                foreach ($from->attributes as $attribute) {
+                    if (in_array($attribute->name, self::ONE_COPY_EVIDENCE, true) && ! $to->hasAttribute($attribute->name)) continue;
+                    if (! $to->hasAttribute($attribute->name) || $to->getAttribute($attribute->name) !== $attribute->value) return false;
+                }
+            }
+            if ($apply) {
+                foreach ($other->attributes as $attribute) $child->setAttribute($attribute->name, $attribute->value);
+            }
+            if (! $this->mergeCaptureEvidence($child, $other, $apply)) return false;
+        }
+
+        return true;
+    }
+
+    /** @return list<DOMNode> */
+    private function contentNodes(DOMElement $element): array
+    {
+        return array_values(array_filter(iterator_to_array($element->childNodes), static fn (DOMNode $node): bool => XML_COMMENT_NODE !== $node->nodeType));
     }
 
     /**
