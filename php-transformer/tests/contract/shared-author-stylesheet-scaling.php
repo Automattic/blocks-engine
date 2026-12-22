@@ -328,7 +328,7 @@ $assert(str_contains($routed['stylesheet'], $marker) && 2 === count($routed['sco
 // Real constant-arm variants, a dropped control override, and page-only
 // image bridge rules. Identical span routes must share one positive rule.
 $routeCss = 'html .sample{background-color:#123456}:root .sample{border-top-width:3px}'
-    . '@media(min-width:1px){button{padding:7px}.sample{color:red}.only{margin:9px}img{width:41px}}';
+    . '@media(min-width:200px){button{padding:7px}.sample{color:red}.only{margin:9px}img{width:41px}}';
 for ($i = 0; $i < 100; ++$i) $routeCss .= '.cascade-tail-' . $i . '{color:#123456;padding:2px;border-top-width:1px;background-color:#fff}';
 $routeBodies = array(
     '<button class="sample only">Probe</button>',
@@ -364,9 +364,9 @@ $droppedOverride = false;
 $conditionalImage = false;
 $transformer->visitStyleRules($routeText, static function (string $prelude, string $body, array $context) use (&$droppedOverride, &$conditionalImage, $classes): void {
     if (str_contains($body, 'padding:7px')) {
-        $droppedOverride = in_array('@media(min-width:1px)', $context, true);
+        $droppedOverride = in_array('@media(min-width:200px)', $context, true);
     }
-    if (str_contains($prelude, '.wp-block-image')) $conditionalImage = in_array('@media(min-width:1px)', $context, true);
+    if (str_contains($prelude, '.wp-block-image')) $conditionalImage = in_array('@media(min-width:200px)', $context, true);
 });
 $assert($droppedOverride, 'the inert dropped override retains its original conditional position');
 $assert($conditionalImage, 'page-only image rules retain their at-rule context');

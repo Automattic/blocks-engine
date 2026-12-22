@@ -8,18 +8,21 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // (`.story-header .intro`). Class-list observations see only the class
 // recipe, so the context colour needs the block's native colour support, or
 // it stays in the stylesheet where no block control reaches it. A colour that
-// changes with a breakpoint or a state stays with the stylesheet. A classed
+// changes with a breakpoint or a state stays with the stylesheet, but a minimum
+// width every viewport meets (`.deck`) is no breakpoint. A classed
 // paragraph's contextual font is owned the same way, as a font preset.
 $html = '<!doctype html><html><head><style>
 body{color:#131310;background:#f8f4ea;font-family:Arial,sans-serif}
 .story-header .intro{font-size:1.125rem;color:#534d42}
 .story-header .kicker{color:#534d42}
+@media(min-width:1px){.base .deck{color:#534d42}}
 .responsive .lede{color:#534d42}
 @media(max-width:600px){.responsive .lede{color:#ab2911}}
 .stateful .note{color:#534d42}.stateful .note:hover{color:#ab2911}
 .serif-copy .byline{font-family:Georgia,serif}
 </style></head><body><main>
 <header class="story-header"><div><h3 class="kicker">Kicker copy</h3><p class="intro">Intro copy</p></div></header>
+<div class="base"><p class="deck">Base copy</p></div>
 <div class="responsive"><p class="lede">Responsive copy</p></div>
 <div class="stateful"><p class="note">Stateful copy</p></div>
 <div class="serif-copy"><p class="byline">Byline copy</p></div>
@@ -38,7 +41,7 @@ $block = static function (string $type, string $text) use ($markup): array {
     if (!preg_match('/<!-- wp:' . $type . ' (\{[^<]*\}) --><' . $tag . '\b([^>]*)>' . $text . '<\//', $markup, $match)) throw new RuntimeException('Block stays native: ' . $text);
     return array(json_decode($match[1], true, 512, JSON_THROW_ON_ERROR), $match[2]);
 };
-foreach (array(array('paragraph', 'Intro copy'), array('heading', 'Kicker copy')) as [$type, $text]) {
+foreach (array(array('paragraph', 'Intro copy'), array('paragraph', 'Base copy'), array('heading', 'Kicker copy')) as [$type, $text]) {
     [$attrs, $tag] = $block($type, $text);
     $value = $palette[$attrs['textColor'] ?? ''] ?? $attrs['style']['color']['text'] ?? '';
     if ('#534d42' !== strtolower((string) $value)) throw new RuntimeException('A classed ' . $type . ' painted by a context rule must own that colour natively: ' . $text);
