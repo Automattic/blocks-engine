@@ -89,6 +89,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
  * - elements with the block's class list render different values, when
  *   binding a class-driven value or resolving a non-plain literal. A plain
  *   inline colour is block-local evidence, independent of those observations.
+ *   A paragraph or heading whose class list differs only between documents
+ *   takes the text colour its own document agrees on.
  */
 final class PresetBinding
 {
@@ -225,10 +227,12 @@ final class PresetBinding
     {
         if (!str_contains($markup, '<!-- wp:')) return $markup;
         $this->values->selectRoot(null === $source ? array() : array($source));
+        $this->cascade->selectDocument($source);
         try {
             return $this->bindMarkup($markup);
         } finally {
             $this->values->selectRoot();
+            $this->cascade->selectDocument(null);
         }
     }
 
@@ -252,10 +256,12 @@ final class PresetBinding
     public function bindBlockTree(array $blocks, ?string $source = null): array
     {
         $this->values->selectRoot(null === $source ? array() : array($source));
+        $this->cascade->selectDocument($source);
         try {
             return $this->bindTree($blocks);
         } finally {
             $this->values->selectRoot();
+            $this->cascade->selectDocument(null);
         }
     }
 
