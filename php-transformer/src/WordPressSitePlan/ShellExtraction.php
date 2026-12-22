@@ -1914,7 +1914,10 @@ final class ShellExtraction
             $groups[RouteShellVariants::frameIdentity($frame)][] = $index;
         }
         $generic = null;
-        foreach ($groups as $indexes) if (null === $generic || count($indexes) > count($generic)) $generic = $indexes;
+        // A header written after the content is that route's own order: a new
+        // page takes such a frame only when no page leads with its header.
+        $leadsWithHeader = static fn(array $indexes): bool => array() === array_filter($areas, static fn(string $area, string $slug): bool => 'header' === $area && str_contains($split[$indexes[0]]['closing'], '"slug":"' . $slug . '"'), ARRAY_FILTER_USE_BOTH);
+        foreach ($groups as $indexes) if (null === $generic || array($leadsWithHeader($indexes), count($indexes)) > array($leadsWithHeader($generic), count($generic))) $generic = $indexes;
         $genericSource = null !== $generic ? (string) $pages[$generic[0]]['source_path'] : null;
         $generic = null !== $generic ? $split[$generic[0]] : null;
         $postGroups = array();
@@ -2481,6 +2484,15 @@ final class ShellExtraction
             if (isset($positions['header'], $positions['footer']) && $positions['header'] + 1 === $positions['footer'] && null !== ($gap = self::nestedHeaderGap($nodes, $refs['header'], $siblings[$positions['header']]))) {
                 [$siblings, $from, $to] = $gap;
                 break;
+            }
+            // A header written after the content sits directly before the footer:
+            // the gap is then every block before it, when they hold the page.
+            if (isset($positions['header'], $positions['footer']) && 0 < $positions['header'] && $positions['header'] + 1 === $positions['footer']) {
+                $leading = array_slice($siblings, 0, $positions['header']);
+                if (self::nodesHoldPageHeading($markup, $nodes, $leading) || ShellCandidateDiscovery::nodesHoldMain($markup, $nodes, $leading)) {
+                    [$from, $to] = array(0, $positions['header'] - 1);
+                    break;
+                }
             }
             if (null === $parent || count($refs) > 1) return null;
             $parent = $nodes[$parent]['parent'];
