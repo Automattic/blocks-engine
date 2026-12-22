@@ -175,6 +175,19 @@ final class EngineSupportCss
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
         }
+        if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
+            // An absolutely positioned item without offsets sits where its
+            // flex or grid container's alignment puts it. As an inline box the
+            // carrier is an item instead: the container aligns that empty,
+            // zero-width item, and the element starts at its edge (a centred
+            // 20px icon 10px too far along). Boxless, the element is the
+            // container's own child again, in or out of flow.
+            $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}'
+                // In the editor canvas the carrier is the RichText root, which
+                // needs a box to take focus. That box repeats the container's
+                // layout and alignment, so the element keeps its position.
+                . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . ')[contenteditable="true"]{display:inherit;flex-direction:inherit;justify-content:inherit;justify-items:inherit;align-content:inherit;align-items:inherit}';
+        }
         if (str_contains($serializedBlocks, BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS)) {
             // The author's own generated content separates these items, or
             // nothing does; Core's character and its margins are not theirs.

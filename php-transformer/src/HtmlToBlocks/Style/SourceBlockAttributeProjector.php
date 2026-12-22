@@ -38,6 +38,8 @@ final class SourceBlockAttributeProjector
     public const SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS = 'blocks-engine-synthetic-anchor-block-display';
     /** A synthetic paragraph whose RichText root element was an inline flex/grid item the parent blockified. */
     public const SYNTHETIC_BLOCKIFIED_ITEM_CLASS = 'blocks-engine-synthetic-blockified-item';
+    /** A synthetic paragraph whose RichText root element a flex/grid parent places out of flow; it adds no item of its own. */
+    public const SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS = 'blocks-engine-synthetic-out-of-flow-item';
     /** RichText content wrapped in a link propagated from an enclosing card anchor. */
     public const PROPAGATED_LINK_CLASS = 'blocks-engine-propagated-link';
     public const PROPAGATED_LINK_COLOR_CLASS = 'blocks-engine-propagated-link-color';
@@ -141,6 +143,7 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS,
             self::SYNTHETIC_BLOCKIFIED_ITEM_CLASS,
+            self::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
             self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
