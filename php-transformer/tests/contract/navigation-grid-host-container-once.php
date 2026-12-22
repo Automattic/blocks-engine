@@ -56,6 +56,11 @@ $centeredSource = '<style>
 </nav></footer>';
 [$centeredCss, $centeredMarkup] = $materialize($centeredSource);
 
+// A content list elsewhere on the page shares the menu's grid class. The menu
+// was not built from it, so its links are still laid out once.
+$peerSource = str_replace('<footer>', '<ul class="links notes"><li>Wool</li><li>Felt</li></ul><footer>', $source);
+[$peerCss, $peerMarkup] = $materialize($peerSource);
+
 // Core's navigation and flex-layout rules for this surface.
 $core = '.is-layout-flex{display:flex;flex-wrap:wrap;align-items:center}'
     . '.wp-block-navigation{position:relative;--navigation-layout-direction:row;--navigation-layout-wrap:wrap;--navigation-layout-justify:flex-start;--navigation-layout-align:center}'
@@ -91,6 +96,11 @@ try {
     }
     if ($expected !== $actual) {
         throw new RuntimeException('The links grid must be laid out once (nav|grid|tracks|items|labels): expected ' . $expected . ', got ' . $actual);
+    }
+    $expected = $measure('<!doctype html><html><head><style>body{margin:0}</style></head><body>' . $peerSource, 'nav.links');
+    $actual = $measure('<!doctype html><html><head><style>body{margin:0}' . $core . '</style><style>' . $peerCss . '</style></head><body>' . $peerMarkup, 'ul.wp-block-navigation__container');
+    if ($expected !== $actual) {
+        throw new RuntimeException('A content list sharing the grid class must not double the menu grid (nav|grid|tracks|items|labels): expected ' . $expected . ', got ' . $actual);
     }
     $expected = $measure('<!doctype html><html><head><style>body{margin:0}</style></head><body>' . $centeredSource, 'nav.links');
     $actual = $measure('<!doctype html><html><head><style>body{margin:0}' . $core . '</style><style>' . $centeredCss . '</style></head><body>' . $centeredMarkup, 'ul.wp-block-navigation__container');
