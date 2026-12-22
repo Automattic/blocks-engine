@@ -286,7 +286,7 @@ final class FormControlMetadataBuilder
             // When the label element is missing or empty, the control's name
             // comes from its aria-labelledby targets, so their copy is claimed too.
             if ( ! $labelElement instanceof DOMElement || '' === $this->labelText($labelElement) ) {
-                array_push($claimedLabels, ...$this->labelledByElements($node));
+                array_push($claimedLabels, ...FormControlLabel::labelledByElements($node));
             }
             array_push($inferredLabels, ...($this->precedingLabel($node)['nodes'] ?? array()));
             $description = $this->describeControl($node, $labelElement);
@@ -303,6 +303,12 @@ final class FormControlMetadataBuilder
             $groupLabel = FormControlLabel::choiceGroupLabel($group);
             if ( $groupLabel instanceof DOMElement && '' !== trim($groupLabel->textContent) && strlen(trim($groupLabel->textContent)) <= 200 ) {
                 $claimedLabels[] = $groupLabel;
+            }
+            // The topology carries the same bounded name as the group's label.
+            $captions = FormControlLabel::choiceFieldsetCaptions($group);
+            $caption = preg_replace('/\s+/', ' ', trim(implode(' ', array_map(static fn (DOMElement $element): string => $element->textContent, $captions))));
+            if ( is_string($caption) && strlen($caption) <= 200 ) {
+                array_push($claimedLabels, ...$captions);
             }
         }
 
@@ -932,7 +938,7 @@ final class FormControlMetadataBuilder
             || in_array(FormControlClassifier::controlType($control), array('button', 'submit', 'reset', 'image', 'hidden'), true)
             || ! FormControlClassifier::hasFormAncestor($control)
             || '' !== trim(SourceDom::attr($control, 'aria-label')) || $this->labelElement($control) instanceof DOMElement
-            || array() !== $this->labelledByElements($control) ) {
+            || array() !== FormControlLabel::labelledByElements($control) ) {
             return null;
         }
 
@@ -973,27 +979,9 @@ final class FormControlMetadataBuilder
 
     private function labelledByText(DOMElement $control): string
     {
-        $parts = array_filter(array_map(fn (DOMElement $target): string => $this->labelText($target), $this->labelledByElements($control)), static fn (string $part): bool => '' !== $part);
+        $parts = array_filter(array_map(fn (DOMElement $target): string => $this->labelText($target), FormControlLabel::labelledByElements($control)), static fn (string $part): bool => '' !== $part);
 
         return trim(implode(' ', $parts));
-    }
-
-    /** @return array<int, DOMElement> The elements a control's aria-labelledby names. */
-    private function labelledByElements(DOMElement $control): array
-    {
-        $document = $control->ownerDocument;
-        if ( ! $document instanceof \DOMDocument ) {
-            return array();
-        }
-        $targets = array();
-        foreach ( SourceDom::tokens(SourceDom::attr($control, 'aria-labelledby')) as $id ) {
-            $target = '' === $id ? null : $document->getElementById($id);
-            if ( $target instanceof DOMElement ) {
-                $targets[] = $target;
-            }
-        }
-
-        return $targets;
     }
 
     /**
