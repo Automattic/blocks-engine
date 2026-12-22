@@ -38,7 +38,9 @@ $attributes = $breadcrumbs[0]['attrs'] ?? array();
 $assert('>' === ($attributes['separator'] ?? ''), 'The separator the source paints between items maps to the block attribute.');
 $assert('#666' === ($attributes['style']['color']['link'] ?? ''), 'The trail link color maps to the block link color.');
 $assert('#f3f1ec' === ($attributes['style']['color']['background'] ?? ''), 'The trail surface maps to the block background.');
-$assert('12px' === ($attributes['style']['spacing']['padding']['top'] ?? '') && '16px' === ($attributes['style']['spacing']['padding']['right'] ?? ''), 'The trail box padding maps to the block padding.');
+// The list's padding rule addresses Core's <ol>; on the block as well it
+// would inset the trail twice.
+$assert(!isset($attributes['style']['spacing']) && 1 === preg_match('/\.wp-block-breadcrumbs ol[^{]*\{[^}]*padding:/', stripcslashes((string) json_encode($plan))), 'The trail box padding is painted once, on the rendered list.');
 $assert(!isset($attributes['ref']) && !isset($attributes['showHomeItem']), 'The home item and the entity reference stay on core defaults, with no per-route identity.');
 $newsBlocks = array_values(array_filter((new Runtime())->parseBlocks($newsMarkup), static fn(array $block): bool => 'core/breadcrumbs' === ($block['blockName'] ?? '')));
 $withoutTrail = static function (array $attrs): array { unset($attrs["metadata"]); return $attrs; };

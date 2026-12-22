@@ -468,27 +468,16 @@ final class NavigationPatternContext
      */
     public function generatedPseudoContent(DOMElement $element, string $pseudo): string
     {
-        foreach ( $this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule ) {
-            if ( strtolower($pseudo) !== strtolower((string) ($rule['pseudo'] ?? '')) ) {
-                continue;
-            }
-            $content = trim((string) ($rule['declarations']['content'] ?? ''));
-            if ( '' === $content || in_array(strtolower($content), array( 'none', 'normal' ), true) ) {
-                continue;
-            }
-            if ( ! $this->session->sourceStyleResolutionState()->matches($element, (string) ($rule['selector'] ?? '')) ) {
-                continue;
-            }
-            return self::decodeCssContent($content);
-        }
+        $content = $this->styleResolver->pseudoElementDeclarations($element, $pseudo)['content'] ?? '';
 
-        return '';
+        return self::decodeCssString(trim($this->styleResolver->customProperties->resolve($content, $element)));
     }
 
-    private static function decodeCssContent(string $value): string
+    /** The text of a CSS string; anything else, such as `url()`, is not text. */
+    private static function decodeCssString(string $value): string
     {
-        if ( 1 === preg_match('/^([\'"])(.*)\1$/s', $value, $match) ) {
-            $value = $match[2];
+        if ( 1 !== preg_match('/^([\'"])(.*)\1$/s', $value, $match) ) {
+            return '';
         }
 
         return (string) preg_replace_callback(
@@ -497,7 +486,7 @@ final class NavigationPatternContext
                 $code = hexdec($match[1]);
                 return $code > 0 && $code < 0x110000 ? mb_chr($code, 'UTF-8') : '';
             },
-            $value
+            $match[2]
         );
     }
 
