@@ -269,6 +269,31 @@ class CapturedDialogBlockContract
         var text = ( control.textContent || '' ).trim().toLowerCase();
         return label.indexOf( 'close' ) > -1 || [ 'close', 'x', '\u00d7' ].indexOf( text ) > -1 ? control : null;
     }
+    // A modal that names its source fragment opens for it: on arrival, when
+    // the hash changes, and from a same-page link no trigger binds. It rests
+    // hidden, so the browser has nothing to scroll to. If another rendered
+    // element holds the id, the fragment is an ordinary jump to that element.
+    var modals = [];
+    function rendered( node ) {
+        var style = getComputedStyle( node );
+        if ( 'none' === style.display || 'hidden' === style.visibility ) return false;
+        var rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+    function openFragment( hash ) {
+        var name = hash.slice( 1 );
+        try { name = decodeURIComponent( name ); } catch ( error ) {}
+        if ( ! name ) return false;
+        var named = modals.filter( function( modal ) { return modal.name === name; } );
+        if ( ! named.length || named.some( function( modal ) { return modal.dialog.hasAttribute( 'open' ); } ) ) return false;
+        var target = document.getElementById( name );
+        if ( target && rendered( target ) ) return false;
+        // Device documents each hold a copy: open the one whose trigger shows.
+        var modal = named.find( function( item ) { return item.triggers.some( shown ); } ) || named[ 0 ];
+        modal.open( modal.triggers.find( shown ) || modal.triggers[ 0 ] );
+        return true;
+    }
+    function shown( trigger ) { return rendered( control( trigger ) ); }
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
         var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
@@ -307,14 +332,7 @@ class CapturedDialogBlockContract
         // that was captured open. Trigger visibility follows breakpoints and
         // revealed drawers, so it is observed rather than read once.
         if ( panel ) {
-            var rendered = function( trigger ) {
-                var node = control( trigger );
-                var style = getComputedStyle( node );
-                if ( 'none' === style.display || 'hidden' === style.visibility ) return false;
-                var rect = node.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0;
-            };
-            var settle = function() { dialog.toggleAttribute( 'data-blocks-engine-trigger-rendered', triggers.some( rendered ) ); };
+            var settle = function() { dialog.toggleAttribute( 'data-blocks-engine-trigger-rendered', triggers.some( shown ) ); };
             settle();
             window.addEventListener( 'resize', settle );
             if ( window.ResizeObserver ) {
@@ -353,6 +371,12 @@ class CapturedDialogBlockContract
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
             expanded( true );
         }
+        function openModal( trigger ) {
+            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+        }
+        var fragment = dialog.getAttribute( 'data-blocks-engine-dialog-fragment' );
+        if ( fragment ) modals.push( { name: fragment, dialog: dialog, triggers: triggers, open: dropdown ? openDropdown : openModal } );
         // A resting dropdown bound to a list item is an overflow menu. Keep
         // it open while the pointer or keyboard focus is in either surface.
         if ( dropdown && panel ) triggers.forEach( function( trigger ) {
@@ -387,8 +411,7 @@ class CapturedDialogBlockContract
                 else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }
-            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
-            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+            openModal( trigger );
             if ( binding ) {
                 var carousel = dialog.querySelector( '.blocks-engine-authored-carousel' );
                 if ( carousel ) carousel.dispatchEvent( new CustomEvent( 'blocks-engine-carousel-select', { detail: { index: index } } ) );
@@ -398,7 +421,16 @@ class CapturedDialogBlockContract
         // clicks are not given a meaning the capture did not observe.
         dialog.addEventListener( 'click', function( event ) { if ( ( ! dropdown && event.target === dialog ) || closeControl( event.target, dialog ) ) close(); } );
     }
-    function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount ); }
+    function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount );
+        if ( ! modals.length ) return;
+        openFragment( location.hash );
+        window.addEventListener( 'hashchange', function() { openFragment( location.hash ); } );
+        document.addEventListener( 'click', function( event ) {
+            var link = event.target.closest && event.target.closest( 'a[href*="#"]' );
+            if ( ! link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || ( link.target && '_self' !== link.target ) ) return;
+            if ( link.origin === location.origin && link.pathname === location.pathname && link.search === location.search && openFragment( link.hash ) ) event.preventDefault();
+        } );
+    }
     if ( 'loading' === document.readyState ) document.addEventListener( 'DOMContentLoaded', mountAll ); else mountAll();
 } )();
 JS;
