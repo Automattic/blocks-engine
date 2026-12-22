@@ -307,7 +307,7 @@ final class TableAttributesBuilder
         return ! $this->styleResolver->captionRendersBelow($caption);
     }
 
-    /** `width`, `height` and `bgcolor` are hints, not inline styles: keep the entire selector at zero specificity. */
+    /** `width`, `height`, `bgcolor` and `align` are hints, not inline styles: keep the entire selector at zero specificity. */
     private function registerTablePresentationalHints(DOMElement $table): void
     {
         $rules = array();
@@ -354,6 +354,10 @@ final class TableAttributesBuilder
             if ( null !== $rowBackground ) {
                 $rules[$rowSelector][] = $rowBackground;
             }
+            $rowAlign = $this->alignHint($row);
+            if ( null !== $rowAlign ) {
+                $rules[$rowSelector][] = $rowAlign;
+            }
             $column = 0;
             $cellIndex = 0;
             foreach ( $row->childNodes as $cell ) {
@@ -379,6 +383,10 @@ final class TableAttributesBuilder
                 if ( null !== $cellBackground ) {
                     $rules[$cellSelector][] = $cellBackground;
                 }
+                $cellAlign = $this->alignHint($cell);
+                if ( null !== $cellAlign ) {
+                    $rules[$cellSelector][] = $cellAlign;
+                }
                 for ( $i = 0; $i < $colspan; ++$i ) {
                     $occupied[$section][$column++] = $rowIndex + $rowspan - 1;
                 }
@@ -401,6 +409,16 @@ final class TableAttributesBuilder
     {
         $color = CssColor::legacy($element->getAttribute('bgcolor'));
         return null === $color ? null : 'background-color:' . $color;
+    }
+
+    /** Null where author CSS aligns the element: the hint layer can outrank a layered author rule. */
+    private function alignHint(DOMElement $element): ?string
+    {
+        if ( array() !== $this->styleResolver->authorDeclaredPropertyValues($element, array( 'text-align' )) ) {
+            return null;
+        }
+        $align = strtolower(trim($element->getAttribute('align')));
+        return in_array($align, array( 'left', 'center', 'right', 'justify' ), true) ? 'text-align:' . $align : null;
     }
 
     private static function widthHint(DOMElement $element): ?string
