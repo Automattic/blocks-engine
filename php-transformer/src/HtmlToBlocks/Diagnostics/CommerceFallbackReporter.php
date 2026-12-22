@@ -1351,6 +1351,33 @@ final class CommerceFallbackReporter
         return null;
     }
 
+    /**
+     * The element that shows a purchase region's quantity as text between its
+     * two stepper buttons (`<button>−</button><span>1</span><button>+</button>`),
+     * as script-driven stores draw it: the region has no input of its own, and
+     * exactly one such row.
+     */
+    private static function quantityReadout(DOMElement $region, DOMElement $cartControl): ?DOMElement
+    {
+        foreach ( $region->getElementsByTagName('input') as $input ) {
+            if ( ! in_array(FormControlClassifier::controlType($input), array('radio', 'checkbox', 'hidden'), true) ) return null;
+        }
+        $readout = null;
+        foreach ( $region->getElementsByTagName('*') as $element ) {
+            $before = $element->previousElementSibling;
+            $after = $element->nextElementSibling;
+            if ( 0 !== $element->childElementCount || 1 !== preg_match('/^\s*\d{1,4}\s*$/D', $element->textContent) || FormControlClassifier::isControlElement($element)
+                || ! $before instanceof DOMElement || ! $after instanceof DOMElement || 3 !== SourceDom::childElementCount($element->parentNode)
+                || 'button' !== strtolower($before->tagName) || 'button' !== strtolower($after->tagName)
+                || $before->isSameNode($cartControl) || $after->isSameNode($cartControl) ) {
+                continue;
+            }
+            if ( null !== $readout ) return null;
+            $readout = $element;
+        }
+        return $readout;
+    }
+
     /** Selector of a region's first quantity control (number input, `quantity`/`qty` field or spinbutton). */
     private function firstQuantityControlSelector(DOMElement $region): string
     {
@@ -1555,7 +1582,8 @@ final class CommerceFallbackReporter
             }
             // Share the form builders and their source-order enumeration. The
             // recognized cart control may be a non-native role=button element.
-            $additionalControls = null !== $control ? array($control) : array();
+            $readout = null === $control ? null : self::quantityReadout($element, $control);
+            $additionalControls = array_values(array_filter(array($control, $readout)));
             $emitted = array();
             $controls = $this->metadataBuilder->controls($element, $additionalControls, null, $emitted);
             // Without a form owner no control submits, so its type attribute
@@ -1565,6 +1593,18 @@ final class CommerceFallbackReporter
             $purchaseAction = null === $control ? false : array_search($control, $emitted, true);
             if ( is_int($purchaseAction) && isset($controls[$purchaseAction]) ) {
                 $controls[$purchaseAction]['purchase_action'] = true;
+            }
+            // The readout holds the quantity a number input would.
+            $quantity = null === $readout ? false : array_search($readout, $emitted, true);
+            if ( is_int($quantity) && isset($controls[$quantity]) ) {
+                $controls[$quantity] = array('type' => 'number', 'value' => trim($readout->textContent)) + $controls[$quantity];
+                // Text directly before the stepper is its visible caption.
+                $caption = $readout->parentNode instanceof DOMElement ? $readout->parentNode->previousElementSibling : null;
+                $captionText = null === $caption || 0 !== $caption->childElementCount || FormControlClassifier::isControlElement($caption) ? '' : self::collapsedText($caption);
+                if ( '' !== $captionText && strlen($captionText) <= 40 && ! preg_match('/^h[1-6]$/i', $caption->tagName) ) {
+                    $controls[$quantity]['label'] = $captionText;
+                    unset($controls[$quantity]['label_visible']);
+                }
             }
             $presentationGraph = (new FormPresentationGraphBuilder(
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
