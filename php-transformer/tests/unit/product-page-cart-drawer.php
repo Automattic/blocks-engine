@@ -14,6 +14,8 @@ foreach (array(
     'shared anchor' => array('<aside id="cart-drawer"><div>' . $header . '</div><div>' . $summary . '</div></aside>', array('commerce_cart')),
     'nested checkout' => array('<aside id="cart-drawer">' . $header . '<div><h3>Order</h3>' . $summary . '</div></aside>', array('commerce_cart')),
     'shared boundary' => array('<main>' . $product . $drawer . '</main>', array('commerce_add_to_cart_form', 'commerce_cart')),
+    'localized product' => array('<main>' . str_replace('Add to cart', 'In den Warenkorb', $product) . $drawer . '</main>', array('commerce_add_to_cart_form', 'commerce_cart')),
+    'drawer note' => array('<aside id="cart-drawer"><div><h2>Cart</h2><button>Add order note to cart</button></div><div>' . $summary . '</div></aside>', array('commerce_cart')),
     'declined cart' => array('<div id="app"><header>Shop</header><main>' . $product . '</main>' . $drawer . '</div><script>document.getElementById("app").classList.add("ready");</script>', array('commerce_add_to_cart_form')),
 ) as $case => [$contents, $expected]) {
     $html = $schema . $contents;

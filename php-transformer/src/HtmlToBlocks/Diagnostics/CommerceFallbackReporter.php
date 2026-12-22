@@ -1368,10 +1368,8 @@ final class CommerceFallbackReporter
             if ( null === $control || $control->hasAttribute('form') || SourceDom::hasNonAuthoredAncestor($control) || $this->insideChromeOrForm($control) ) {
                 continue;
             }
-            // Cart and checkout labels alone describe the drawer. A broad
-            // summary can also contain a product's own add or buy action.
             foreach ( $summaries as $summary ) {
-                if ( SourceDom::elementContains($summary, $control) && ! $this->recognizer->hasExplicitPurchaseAction($control) ) {
+                if ( SourceDom::elementContains($summary, $control) && $this->recognizer->isCartSummaryControl($element, $control) ) {
                     continue 2;
                 }
             }

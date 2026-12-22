@@ -704,9 +704,18 @@ final class CommerceStructureRecognizer
         return null;
     }
 
-    public function hasExplicitPurchaseAction(DOMElement $control): bool
+    public function isCartSummaryControl(DOMElement $region, DOMElement $control): bool
     {
-        return self::hasCommerceWord($this->controlVocabulary($control, false), array('add', 'buy', 'compact'));
+        // A shared summary may also span a sibling product. Only the cart
+        // region has its own total, even when both display a price.
+        if ( ! $this->hasCartTotals($region, 1) ) {
+            return false;
+        }
+
+        // A buy box can show an order total too. Inside a named cart,
+        // actions such as adding an order note belong to the cart.
+        return $this->hasCommerceIdentity($region, array('cart'))
+            || ! self::hasCommerceWord($this->controlVocabulary($control, false), array('add', 'buy', 'compact'));
     }
 
     private function controlVocabulary(DOMElement $control, bool $includeNavigation): string
