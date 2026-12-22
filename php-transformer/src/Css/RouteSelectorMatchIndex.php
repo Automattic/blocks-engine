@@ -43,7 +43,17 @@ final class RouteSelectorMatchIndex
     private array $selectors = array();
     private array $hits = array();
     private array $cascadeArms = array();
+    /**
+     * Arm to route to its matched ordinals, packed four bytes each: a set per
+     * arm and route costs ten times that on sites with many routes.
+     *
+     * @var array<string, array<string, ?string>>
+     */
     private array $cascadeMatches = array();
+    /** The route whose sets are unpacked; callers read one route's arms together. */
+    private ?string $unpackedOwner = null;
+    /** @var array<string, array<int|string, true>|null> Arm to the unpacked route's set. */
+    private array $unpacked = array();
     private int $resolutions = 0;
     /** @var array<string, array<string, true>> Classes self-closing dynamic blocks render, per route. */
     private array $dynamicClasses = array();
@@ -207,11 +217,28 @@ final class RouteSelectorMatchIndex
     public function matchedElements(string $arm, string $owner): ?array
     {
         $owner = $this->representatives[$owner] ?? $owner;
+        if ( $owner !== $this->unpackedOwner ) {
+            $this->unpackedOwner = $owner;
+            $this->unpacked = array();
+        }
+        if ( array_key_exists($arm, $this->unpacked) ) {
+            return $this->unpacked[$arm];
+        }
         if ( ! array_key_exists($arm, $this->cascadeMatches) || ! array_key_exists($owner, $this->cascadeMatches[$arm]) ) {
             ++$this->resolutions;
-            $this->cascadeMatches[$arm][$owner] = $this->computeMatchedElements($arm, $owner);
+            $ordinals = $this->computeMatchedOrdinals($arm, $owner);
+            $this->cascadeMatches[$arm][$owner] = null === $ordinals ? null : pack('V*', ...$ordinals);
         }
-        return $this->cascadeMatches[$arm][$owner];
+        $packed = $this->cascadeMatches[$arm][$owner];
+        if ( null === $packed ) {
+            return $this->unpacked[$arm] = null;
+        }
+        $ordinals = '' === $packed ? array() : unpack('V*', $packed);
+        $pseudo = $this->cascadeArms[$arm][1];
+        if ( null !== $pseudo ) {
+            $ordinals = array_map(static fn (int $ordinal): string => $ordinal . $pseudo, $ordinals);
+        }
+        return $this->unpacked[$arm] = array_fill_keys($ordinals, true);
     }
 
     /**
@@ -247,8 +274,8 @@ final class RouteSelectorMatchIndex
         }
     }
 
-    /** @return array<int|string, true>|null */
-    private function computeMatchedElements(string $arm, string $owner): ?array
+    /** @return list<int>|null */
+    private function computeMatchedOrdinals(string $arm, string $owner): ?array
     {
         if ( ! isset($this->ownerRanges[$owner]) ) {
             return null;
@@ -271,7 +298,7 @@ final class RouteSelectorMatchIndex
             }
             $this->cascadeArms[$arm] = array($parsed, $pseudo);
         }
-        [$parsed, $pseudo] = $this->cascadeArms[$arm];
+        [$parsed] = $this->cascadeArms[$arm];
         if ( ! $parsed['supported'] ) {
             return null;
         }
@@ -283,8 +310,7 @@ final class RouteSelectorMatchIndex
                 ? $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id])
                 : $this->sharing->matches->matches($this->elements[$id], $arm, $parsed, true, $this->sharedAncestry[$id] ?? null, $this->cache, $this->sharedSubjects[$id] ?? null);
             if ( $match['matches'] ) {
-                $ordinal = $id - $start;
-                $matched[ null === $pseudo ? $ordinal : $ordinal . $pseudo ] = true;
+                $matched[] = $id - $start;
             }
         }
         return $matched;
