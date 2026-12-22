@@ -253,12 +253,20 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( 'font' === strtolower($targetInline->tagName) ) {
                 $targetInline->removeAttribute('size');
             }
-            if ( array() === $inline ) {
+            $existing = SourceDeclarations::inline($targetInline);
+            // So is whether a text metric only restates the inherited one.
+            $restated = array_diff_key(array_intersect_key($existing, self::TEXT_METRIC_INITIALS), $projected);
+            if ( array() === $inline && array() === $restated ) {
                 continue;
             }
 
-            $existing = SourceDeclarations::inline($targetInline);
-            $targetInline->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($inline, $existing)));
+            $existing = array_diff_key($existing, $restated);
+            $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($inline, $existing));
+            if ( '' === $style ) {
+                $targetInline->removeAttribute('style');
+            } else {
+                $targetInline->setAttribute('style', $style);
+            }
         }
 
         // Comments are authoring metadata that Gutenberg would expose as visible RichText.
@@ -339,6 +347,106 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return $changed ? SourceDom::innerHtml($body) : $content;
+    }
+
+    /** Inherited properties that change glyph advances, with their initial values. */
+    public const TEXT_METRIC_INITIALS = array(
+        'font-feature-settings' => 'normal',
+        'font-kerning' => 'auto',
+        'font-stretch' => 'normal',
+        'font-variant' => 'normal',
+        'font-variant-caps' => 'normal',
+        'font-variant-ligatures' => 'normal',
+        'font-variant-numeric' => 'normal',
+        'font-variation-settings' => 'normal',
+        'word-spacing' => 'normal',
+    );
+
+    /**
+     * Text metrics the element's own `style` attribute sets. RichText rebuilds
+     * that attribute, so a metric it leaves out falls back to the inherited
+     * one and every glyph after it moves (`font-kerning: normal` in a line
+     * whose container turns kerning off). A metric set by a class rule stays
+     * with the retained class. One that only restates the inherited value,
+     * as pasted markup often does, changes nothing and is not carried.
+     *
+     * @param array<string, string> $resolved The element's resolved cascade.
+     * @return array<string, string>
+     */
+    private function inlineTextMetricDeclarations(DOMElement $element, array $resolved): array
+    {
+        $own = array_intersect_key($resolved, self::TEXT_METRIC_INITIALS, SourceDeclarations::inline($element));
+        if ( array() === $own ) {
+            return array();
+        }
+        $declaredValues = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($own));
+        foreach ( $own as $property => $value ) {
+            if ( count($declaredValues[$property] ?? array()) > 1 ) {
+                // A rule sets it too: without the inline value the retained
+                // class would apply its own.
+                continue;
+            }
+            $inherited = '';
+            for ( $ancestor = $element->parentNode; '' === $inherited && $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+                $declared = $this->styleResolver->authorViewport->reference($ancestor, array( $property ))[$property] ?? '';
+                $inherited = self::comparableTextMetric($property, $declared);
+            }
+            if ( in_array(self::comparableTextMetric($property, $value), array( '', '' === $inherited ? self::TEXT_METRIC_INITIALS[$property] : $inherited ), true) ) {
+                unset($own[$property]);
+            }
+        }
+
+        return $own;
+    }
+
+    /** A declared text metric for comparison; '' when it takes the inherited value. */
+    private static function comparableTextMetric(string $property, string $value): string
+    {
+        $value = CssValueInspector::comparable($value);
+        return match (true) {
+            in_array($value, array( 'inherit', 'unset' ), true) => '',
+            'initial' === $value,
+            'word-spacing' === $property && CssValueInspector::isZeroLength($value) => self::TEXT_METRIC_INITIALS[$property],
+            default => $value,
+        };
+    }
+
+    /**
+     * `white-space` also sets `text-wrap-mode`, so restating a rule's
+     * `white-space` inline would override an author `text-wrap: nowrap` rule
+     * on the same run and let its line wrap. Carry only how it treats spaces;
+     * the rules on the retained class keep deciding whether it wraps. An
+     * inline `white-space` beats those rules in the source too and stays.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private function withoutRestatedWrapMode(DOMElement $element, array $declarations): array
+    {
+        $inline = SourceDeclarations::inline($element);
+        if ( ! isset($declarations['white-space']) || isset($inline['white-space'])
+            || ! in_array(strtolower($element->tagName), array( 'span', 'font', 'mark' ), true) ) {
+            return $declarations;
+        }
+        if ( ! isset($inline['white-space-collapse']) ) {
+            if ( array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'text-wrap', 'text-wrap-mode' )) ) {
+                return $declarations;
+            }
+            $collapse = match ( CssValueInspector::comparable($declarations['white-space']) ) {
+                'normal', 'nowrap' => 'collapse',
+                'pre', 'pre-wrap' => 'preserve',
+                'pre-line' => 'preserve-breaks',
+                'break-spaces' => 'break-spaces',
+                default => '',
+            };
+            if ( '' === $collapse ) {
+                return $declarations;
+            }
+            $declarations['white-space-collapse'] = $collapse;
+        }
+        unset($declarations['white-space']);
+
+        return $declarations;
     }
 
     /** @return array<string, string> */
@@ -430,7 +538,8 @@ final class RichTextMaterializer implements RichTextMaterialization
             $declarations['color'] = 'transparent';
         }
 
-        $declarations = array_intersect_key($declarations, $allowed);
+        $declarations = array_intersect_key($declarations, $allowed) + $this->inlineTextMetricDeclarations($element, $declarations);
+        $declarations = $this->withoutRestatedWrapMode($element, $declarations);
         // Core gives [style*="border-color"] a solid border. Preserve CSS's
         // initial none when only a color was authored; prepend it so any
         // authored per-side borders still override the default.

@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
@@ -2302,7 +2303,8 @@ final class WrapperDecision
      * May a styling-hook span that wraps a block's whole RichText content be
      * hoisted onto the block (`fold`, its classes and declarations restated
      * there)? A list item with block content keeps its topology, and a span
-     * whose identity must stay on the saved carrier is kept (`preserve`).
+     * whose identity must stay on the saved carrier is kept (`preserve`), as is
+     * one with a text metric no block support can hold (`font-kerning`).
      * Formerly inlined in {@see RichTextStylingHookNormalizer::hoistContentWrappingSpans()}.
      *
      * @param array<string, string> $declarations
@@ -2313,6 +2315,7 @@ final class WrapperDecision
         return self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'rich_text_safe_identity', $hasSafeIdentity),
             array(self::STAGE_IDENTITY, 'rich_text_marker_declaration', fn (): bool => isset($declarations['--blocks-engine-richtext-marker'])),
+            array(self::STAGE_RESTATEMENT, 'text_metric_without_block_support', static fn (): bool => array() !== array_intersect_key($declarations, RichTextMaterializer::TEXT_METRIC_INITIALS)),
         ), WrapperDisposition::preserve(...))
             ?? WrapperDisposition::fold('content_wrapping_span_hoisted', self::STAGE_RESTATEMENT);
     }
@@ -2391,6 +2394,7 @@ final class WrapperDecision
                 'list_item_has_block_content' => self::STAGE_RESTATEMENT,
                 'rich_text_safe_identity' => self::STAGE_IDENTITY,
                 'rich_text_marker_declaration' => self::STAGE_IDENTITY,
+                'text_metric_without_block_support' => self::STAGE_RESTATEMENT,
                 'content_wrapping_span_hoisted' => self::STAGE_RESTATEMENT,
             ),
         );
