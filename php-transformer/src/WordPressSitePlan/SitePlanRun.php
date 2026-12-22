@@ -942,6 +942,8 @@ final class SitePlanRun
             if ($commerceTrail) {
                 foreach ($commerceTrail as &$crumb) {
                     if (is_string($crumb['route'] ?? null)) $crumb['route'] = $this->links->reference($crumb['route'], $page['source_path']) ?? $crumb['route'];
+                    if (is_string($crumb['route'] ?? null) && is_string($crumb['fragment'] ?? null)) $crumb['route'] .= '#' . $crumb['fragment'];
+                    unset($crumb['fragment']);
                 }
                 unset($crumb);
                 $page['metadata']['commerce_breadcrumb_trail'] = $commerceTrail;
