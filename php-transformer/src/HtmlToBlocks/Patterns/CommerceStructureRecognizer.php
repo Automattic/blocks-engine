@@ -137,9 +137,10 @@ final class CommerceStructureRecognizer
 
     /**
      * The columns of one kind an element repeats, each around one product
-     * card. A single column is no repetition. Other content between the
-     * columns (a category heading), or one of the same kind holding several
-     * products, makes each of them a grid of its own.
+     * card. A single column is no repetition. A product loop replaces all the
+     * grid holds, so any other content beside the columns (a category heading,
+     * a note, a banner, a column of several products) leaves each of them a
+     * grid of its own.
      *
      * @return list<DOMElement>
      */
@@ -150,32 +151,41 @@ final class CommerceStructureRecognizer
         }
         $columns = array();
         $kind = null;
-        $separated = false;
         foreach ( $row->childNodes as $child ) {
             if ( ! $child instanceof DOMElement ) {
+                if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                    return array();
+                }
                 continue;
             }
             $childKind = $this->gridClassKind($child);
-            if ( null !== $childKind && ( null === $kind || $kind === $childKind ) ) {
-                if ( $this->isSingleCardColumn($child) ) {
-                    if ( $separated ) {
-                        return array();
-                    }
-                    $kind = $childKind;
-                    $columns[] = $child;
-                    continue;
-                }
-                if ( ! $this->withinProductCardBudget($child) || $this->containsMultipleProducts($child) ) {
-                    return array();
-                }
-                if ( $kind === $childKind ) {
-                    continue;
-                }
+            if ( null !== $childKind && ( null === $kind || $kind === $childKind ) && $this->isSingleCardColumn($child) ) {
+                $kind = $childKind;
+                $columns[] = $child;
+            } elseif ( $this->rendersContent($child) ) {
+                return array();
             }
-            $separated = $separated || ( array() !== $columns && '' !== trim($child->textContent) );
         }
 
         return count($columns) > 1 ? $columns : array();
+    }
+
+    /** Whether an element shows text, media or a control, unlike an empty script target. */
+    private function rendersContent(DOMElement $element): bool
+    {
+        $tagName = strtolower($element->tagName);
+        if ( in_array($tagName, array( 'script', 'style', 'template', 'noscript' ), true) ) {
+            return false;
+        }
+        if ( in_array($tagName, array( 'img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'object', 'embed', 'input', 'select', 'textarea', 'button', 'hr' ), true) ) {
+            return true;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ? $this->rendersContent($child) : XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

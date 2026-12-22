@@ -55,6 +55,13 @@ $assert(array(array('alpha', 'beta'), array('gamma', 'delta')) === $products($ro
 $headed = $declared('<div class="row"><h2>New</h2>' . $alpha . '<h2>Sale</h2>' . $beta . '</div>');
 $assert(array(array('alpha'), array('beta')) === $products($headed), 'Separately headed grids stay separate: ' . json_encode($products($headed)));
 
+// A product loop replaces everything in its grid, so a row that shows anything
+// beside its columns is not the grid.
+foreach (array('<h2>Our range</h2>%s', '%s<p>Prices exclude tax</p>', '%s<div class="col"><img src="delta.svg" alt=""></div>') as $layout) {
+    $beside = $products($declared('<div class="row">' . sprintf($layout, $alpha . $beta) . '</div>'));
+    $assert(array(array('alpha'), array('beta')) === $beside, 'Content beside the columns stays out of a grid: ' . $layout . ' ' . json_encode($beside));
+}
+
 // A sibling of the same kind that holds several products shows they are grids.
 $cell = static fn (string $html): string => str_replace('list-gallery-item', 'cell', $html);
 $mixed = $products($declared('<div class="page">' . $alpha . $beta . '<div class="list-gallery-item">' . $cell($gamma) . $cell($column('Delta', '$40.00', '2 In Stock')) . '</div></div>'));
