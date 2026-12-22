@@ -120,11 +120,12 @@ final class CapturedDialogConverter implements ElementConverter
      * `absolute` from its own author rules) drew its own box: the source panel
      * was not a `<dialog>`, so it had no user agent padding, border, auto
      * margins, insets or size caps. Mark it so the block stylesheet drops that
-     * geometry and the source rules alone place the panel.
+     * geometry and the source rules alone place the panel. A panel that was a
+     * native `<dialog>` in the source keeps that box, as it had it there.
      */
     private function modalPlacement(DOMElement $element): string
     {
-        if ( 'dialog' !== strtolower($element->tagName) || '' !== SourceDom::attr($element, 'data-blocks-engine-presentation') ) {
+        if ( 'dialog' !== strtolower($element->tagName) || '' !== SourceDom::attr($element, 'data-blocks-engine-presentation') || 'true' === SourceDom::attr($element, 'data-blocks-engine-native-dialog') ) {
             return '';
         }
 
