@@ -5,6 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 
 $selectors = array();
@@ -74,4 +75,41 @@ foreach (array('*', ':after') as $subject) {
 if ($selectors[0] !== $selectors[1]) {
     fwrite(STDERR, "Reset selector must not grow with element count\n");
     exit(1);
+}
+// A gated class rule stays live too, whether or not its elements carry ids:
+// its arms never grow with the elements, and only its own document matches.
+foreach (array(true, false) as $hasIds) {
+    $classRules = array();
+    foreach (array(4, 40) as $count) {
+        $html = '<!doctype html><html><head><style>:where([data-blocks-engine-capture-device-document="tablet"]) .item{letter-spacing:7px}</style></head><body>';
+        foreach (array('desktop', 'tablet', 'mobile') as $device) {
+            $html .= '<div data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope=""><main>';
+            for ($i = 1; $i <= $count; ++$i) {
+                $html .= '<p' . ($hasIds ? ' id="' . $device . '-' . $i . '"' : '') . ' class="item">' . $device . ' item ' . $i . '</p>';
+            }
+            $html .= '</main></div>';
+        }
+        $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html . '</body></html>')))->toArray()['source_reports']['wordpress_site_plan'];
+        $css = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) $asset['content'] : '', $plan['assets']));
+        $rules = array();
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body) use (&$rules): void {
+            if (str_contains($body, 'letter-spacing:7px')) $rules[] = trim($selector);
+        });
+        $classRules[] = $rules;
+        $document = new DOMDocument();
+        @$document->loadHTML('<html><body>' . DeviceGateRender::markup((string) $plan['pages'][0]['canonical_block_markup']) . '</body></html>');
+        $cascade = new StaticCssCascade($document, $css);
+        $reached = array('desktop' => 0, 'tablet' => 0, 'mobile' => 0);
+        foreach ($document->getElementsByTagName('p') as $item) {
+            if ('7px' === ($cascade->resolve($item, array('letter-spacing'), array())['letter-spacing'] ?? '')) ++$reached[strtok($item->textContent, ' ')];
+        }
+        if (array('desktop' => 0, 'tablet' => $count, 'mobile' => 0) !== $reached) {
+            fwrite(STDERR, 'Gated class rule must reach every tablet item and no other: ' . json_encode($reached) . "\n");
+            exit(1);
+        }
+    }
+    if (array() === $classRules[0] || $classRules[0] !== $classRules[1]) {
+        fwrite(STDERR, 'Gated class rule must not grow with element count: ' . substr((string) json_encode($classRules), 0, 600) . "\n");
+        exit(1);
+    }
 }

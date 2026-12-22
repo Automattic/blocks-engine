@@ -4,6 +4,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
+use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RuntimeAttributesRuntime;
 
@@ -118,6 +120,15 @@ $assert(str_contains($GLOBALS['deviceDocumentRenderFilter']($documents['index.ht
 // Rules scoped to one document still name the gate the groups render.
 $css = implode("\n", array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? ''))));
 $assert(str_contains($css, '[data-blocks-engine-capture-device-document="mobile"]'), 'The device visibility sheet still gates the documents.');
-$assert(str_contains($css, ':where([data-be-d="mobile"])') && str_contains($css, ':where([data-be-d="desktop"])'), 'Rules scoped to one device document keep their gate: the groups carry it.');
+foreach ($plan['pages'] as $routePage) {
+    $dom = new DOMDocument();
+    @$dom->loadHTML('<html><body>' . DeviceGateRender::markup((string) $routePage['canonical_block_markup']) . '</body></html>');
+    $cascade = new StaticCssCascade($dom, $css);
+    $sizes = array();
+    foreach ((new DOMXPath($dom))->query('//p[contains(concat(" ", @class, " "), " lede ")]') as $lede) {
+        $sizes[] = $cascade->resolve($lede, array('font-size'), array())['font-size'] ?? '';
+    }
+    $assert(array('18px', '14px') === $sizes, $routePage['source_path'] . ' rules scoped to one device document reach that document only: the groups carry the gate. Got: ' . json_encode($sizes));
+}
 
 echo "device-document-core-groups: ok\n";
