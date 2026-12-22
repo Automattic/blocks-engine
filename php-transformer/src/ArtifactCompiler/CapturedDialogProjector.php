@@ -848,6 +848,9 @@ final class CapturedDialogProjector
         // document holds it, so links that name the modal keep their target.
         $ownsModalId = '' !== $modalId && ! $this->documentHoldsId($document, $modalId, $envelope);
         if ($ownsModalId) $dialogId = $modalId;
+        // The overlay is not the source dialog's box. With the dialog's id it
+        // would also take the size and offset author rules give that id.
+        if ($ownsModalId && isset($resting['opened'])) $resting['opened']['style'] = trim((string) $resting['opened']['style'] . ';' . self::MODAL_OVERLAY_BOX_STYLE, ';');
         // A panel adopted with its resting presentation becomes the dialog
         // itself, in its source place: the sanitized panel, at rest, carries
         // the dialog bindings. No element is added around it, so its parent,
@@ -866,9 +869,6 @@ final class CapturedDialogProjector
             $dialogElement->setAttribute('data-blocks-engine-presentation', 'dropdown');
             $dialogElement->setAttribute('data-blocks-engine-placement', 'in-place');
             $dialogElement->setAttribute('data-blocks-engine-resting', ! empty($resting['hidden']) ? 'hidden' : 'authored');
-            // The overlay is not the source dialog's box. With the dialog's id it
-            // would also take the size and offset author rules give that id.
-            if ($ownsModalId && isset($resting['opened'])) $resting['opened']['style'] = trim((string) $resting['opened']['style'] . ';' . self::MODAL_OVERLAY_BOX_STYLE, ';');
             $dialogElement->setAttribute('data-blocks-engine-resting-state', json_encode(array('closed' => $resting['closed'] ?? null, 'opened' => $resting['opened'] ?? null), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $ancestorState = $this->triggerAncestorState($triggers);
             if (array() !== $ancestorState) $dialogElement->setAttribute('data-blocks-engine-ancestor-state', json_encode($ancestorState, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));

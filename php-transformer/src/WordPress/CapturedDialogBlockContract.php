@@ -371,12 +371,6 @@ class CapturedDialogBlockContract
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
             expanded( true );
         }
-        function openModal( trigger ) {
-            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
-            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
-        }
-        var fragment = dialog.getAttribute( 'data-blocks-engine-dialog-fragment' );
-        if ( fragment ) modals.push( { name: fragment, dialog: dialog, triggers: triggers, open: dropdown ? openDropdown : openModal } );
         // A resting dropdown bound to a list item is an overflow menu. Keep
         // it open while the pointer or keyboard focus is in either surface.
         if ( dropdown && panel ) triggers.forEach( function( trigger ) {
@@ -392,6 +386,12 @@ class CapturedDialogBlockContract
                 node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
             } );
         } );
+        function openModal( trigger ) {
+            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+        }
+        var fragment = dialog.getAttribute( 'data-blocks-engine-dialog-fragment' );
+        if ( fragment ) modals.push( { name: fragment, dialog: dialog, triggers: triggers, open: dropdown ? openDropdown : openModal } );
         var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
