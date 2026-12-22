@@ -83,6 +83,43 @@ final class ContentDecisions
         return array_keys($linked);
     }
 
+    /**
+     * The listing each entry belongs to when entries sit more than one segment
+     * below it (`/journal/entry/<id>/<slug>`). Such an entry's own folder was
+     * never captured and proves nothing, so its listing is the nearest
+     * captured ancestor, provided that page or one of its numbered views links
+     * at least two entries below it that carry publication evidence.
+     *
+     * @param array<int,array<string,mixed>> $documents
+     * @param array<int,string> $routes
+     * @param array<int,array<int,array<string,string>>> $evidenceByIndex
+     * @param array<string,bool> $listings Listings already proven by their direct children.
+     * @param array<int,array<string,mixed>|null> $declaredByIndex
+     * @return array<int,string> document index => listing route
+     */
+    private static function ancestorListings(array $documents, array $routes, array $evidenceByIndex, array $listings, array $declaredByIndex): array
+    {
+        $indexByRoute = array_flip($routes);
+        $below = array();
+        foreach ($evidenceByIndex as $index => $evidence) {
+            if (array() === $evidence || !empty($documents[$index]['entrypoint']) || isset($indexByRoute[PageRoute::parent($routes[$index])])) continue;
+            $captured = array_filter(PageRoute::ancestors($routes[$index]), static fn(string $ancestor): bool => isset($indexByRoute[$ancestor]));
+            $ancestor = end($captured);
+            if (false === $ancestor || TaxonomyProjection::isTermRoute($ancestor) || isset($declaredByIndex[$indexByRoute[$ancestor]]['term_archive'])) continue;
+            $below[$ancestor][] = $index;
+        }
+        $parents = array();
+        foreach ($below as $ancestor => $indexes) {
+            if (count($indexes) < 2) continue;
+            $linked = array();
+            foreach ($routes as $index => $route) if ($ancestor === $route || $ancestor === PageRoute::paginationParent($route)) $linked += array_flip(self::documentLinkedRoutes($documents[$index], $route));
+            $entries = array_filter($indexes, static fn(int $index): bool => isset($linked[$routes[$index]]));
+            if (count($entries) < 2) continue;
+            foreach ($entries as $index) if (!isset($listings[PageRoute::parent($routes[$index])])) $parents[$index] = $ancestor;
+        }
+        return $parents;
+    }
+
     /** Route path one href resolves to from the page at $route, or null when it names none. */
     private static function hrefRoute(string $href, string $route): ?string
     {
@@ -346,6 +383,8 @@ final class ContentDecisions
                 $listings[$parent] = true;
             }
         }
+        $listingParents = self::ancestorListings($documents, $routes, $evidenceByIndex, $listings, $declaredByIndex);
+        foreach ($listingParents as $listingRoute) $listings[$listingRoute] = true;
         $metaOnlyPosts = array();
         $inferredPostCount = 0;
         $datedPostCount = 0;
@@ -382,7 +421,7 @@ final class ContentDecisions
             }
             $evidence = $evidenceByIndex[$index];
             $route = $routes[$index];
-            $parent = PageRoute::parent($route);
+            $parent = $listingParents[$index] ?? PageRoute::parent($route);
             if (isset($listings[$route])) {
                 $evidence = array();
             } elseif (!isset($listings[$parent])) {
