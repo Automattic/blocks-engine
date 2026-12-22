@@ -536,6 +536,8 @@ final class AuthorSelectorProjector
         $anchorAncestor = $this->projectParagraphAnchorAncestorSelector($selector, $parsed, $context);
         if (null !== $anchorAncestor) $arms[] = $anchorAncestor;
 
+        array_push($arms, ...$this->projectParagraphCarrierSiblingSelectors($selector, $parsed, $context));
+
         [$navigationArms, $matches] = $this->projectNavigationSubjects($selector, $parsed, $matches, $context);
         array_push($arms, ...$navigationArms);
         if ( array() === $matches ) {
@@ -2548,6 +2550,74 @@ final class AuthorSelectorProjector
             if ($this->matchesEmittedMarkup($target, $context)) $arms[] = $target;
         }
         return array() === $arms ? null : implode(',', $arms);
+    }
+
+    /**
+     * Follow a sibling combinator (`.more + p`, `p ~ .more`) across a synthetic
+     * paragraph. A loose inline element lowered into its own paragraph is that
+     * paragraph's child, so the paragraph takes its place among the source
+     * siblings. Each arm reads the carrier in place of the element it holds, at
+     * the authored specificity: `:where(carrier):has(>.more) + p`.
+     *
+     * For `+` the element must also be the outermost one on that side of its
+     * carrier; otherwise its source neighbour is inside the carrier with it.
+     *
+     * @param array<string, mixed> $parsed
+     * @return list<string>
+     */
+    private function projectParagraphCarrierSiblingSelectors(string $selector, array $parsed, AuthorStylesheetProjectionContext $context): array
+    {
+        $combinators = array_map(static fn (mixed $combinator): string => trim((string) $combinator), $parsed['combinators'] ?? array());
+        if ( array() === array_intersect($combinators, array( '+', '~' ))
+            || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
+            return array();
+        }
+        $spans = CssSelectorTokenizer::tokenize($selector)['compound_spans'];
+        if ( count($spans) !== count($parsed['compounds']) ) {
+            return array();
+        }
+
+        $variants = array( array() );
+        foreach ( $spans as $index => $span ) {
+            $before = $combinators[$index - 1] ?? '';
+            $after = $combinators[$index] ?? '';
+            $precedesSibling = in_array($after, array( '+', '~' ), true);
+            $compound = $parsed['compounds'][$index];
+            // A compound naming no type, class, id or attribute matches the
+            // carrier itself, so the authored arm already follows it.
+            if ( ( ! $precedesSibling && ! in_array($before, array( '+', '~' ), true) )
+                || ( null === ($compound['type'] ?? null) && array() === $compound['classes'] && array() === $compound['ids'] && array() === $compound['attributes'] ) ) {
+                continue;
+            }
+            $split = self::splitChildIndexedPseudoClasses(substr($selector, $span['start'], $span['end'] - $span['start']));
+            if ( null === $split ) {
+                continue;
+            }
+            [ $subject, $position ] = $split;
+            $subject .= ( '+' === $before ? ':where(:first-child)' : '' ) . ( '+' === $after ? ':where(:last-child)' : '' );
+            $carrier = ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ')' . $position
+                . ( $precedesSibling ? ':has(>' . $subject . ')' : '>' . $subject );
+            foreach ( $variants as $variant ) {
+                $variants[] = $variant + array( $span['start'] => array( 'end' => $span['end'], 'value' => $carrier ) );
+            }
+            if ( count($variants) > 8 ) {
+                break;
+            }
+        }
+
+        $arms = array();
+        foreach ( array_slice($variants, 1) as $replacements ) {
+            $projected = $this->replaceSelectorSpans($selector, $replacements);
+            $projectedParsed = CssSelectorMatcher::parse($projected);
+            if ( ! $projectedParsed['supported'] ) {
+                continue;
+            }
+            $projected = $this->rewriteSourceTagTypes($projected, $projectedParsed, $context, self::sourceResolvedSiblingExclusion($parsed));
+            if ( $this->matchesEmittedMarkup($projected, $context) ) {
+                $arms[] = $projected;
+            }
+        }
+        return $arms;
     }
 
     /** @param array<string, mixed> $parsed */
