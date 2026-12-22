@@ -28,7 +28,7 @@ WordPressSitePlan::assertValid($plan);
 
 $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
 $contents = array_column($plan['assets'], 'content', 'target_path');
-$sequences = BootstrapStyles::registry($bootstrap, 'blocks_engine_style_sequences');
+$sequences = BootstrapStyles::routes($bootstrap);
 if (array() === $sequences) throw new RuntimeException('Expected routed front-end stylesheet sequences');
 foreach ($sequences as $index => $sequence) {
     $media = array();

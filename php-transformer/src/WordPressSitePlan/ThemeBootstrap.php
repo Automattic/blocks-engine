@@ -24,6 +24,10 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
  */
 final class ThemeBootstrap
 {
+    /** Every stylesheet handle this bootstrap enqueues starts with it. */
+    private const HANDLE_PREFIX = 'blocks-engine-';
+    private const INSTANCE_HANDLE_PREFIX = self::HANDLE_PREFIX . 'instance-';
+
     public const EDITOR_CORE_IMAGE_INTERACTION_CSS = ':root .block-editor-block-list__block.wp-block-image img{pointer-events:auto!important}';
 
     public const EDITOR_POST_TITLE_INTERACTION_CSS = ':root .editor-post-title{position:relative;z-index:100000;pointer-events:auto!important}';
@@ -286,16 +290,24 @@ PHP;
      */
     private static function routeStylesheetTable(array $routes): array
     {
-        $sequences = $indices = $matches = array();
+        $sequences = $indices = $matches = $files = array();
         foreach ($routes as $route) {
-            $key = serialize($route['styles']);
-            if (!isset($indices[$key])) { $indices[$key] = count($sequences); $sequences[] = $route['styles']; }
+            // A style is its file's number, with its media unless it is `all`.
+            $styles = array();
+            foreach ($route['styles'] as [$path, $media]) {
+                $file = $files[$path] ??= count($files);
+                $styles[] = in_array($media, array('', 'all'), true) ? $file : array($file, $media);
+            }
+            $key = serialize($styles);
+            if (!isset($indices[$key])) { $indices[$key] = count($sequences); $sequences[] = $styles; }
             // Handles belong to occurrences, not resources: never intern them
             // into a sequence shared by different source documents.
-            $matches[] = '    if ( ' . $route['condition'] . ' ) $blocks_engine_style_routes[] = [' . $indices[$key] . ',' . BootstrapData::literal($route['handles']) . '];';
+            $handles = array_map(static fn(string $handle): string => substr($handle, strlen(self::INSTANCE_HANDLE_PREFIX)), $route['handles']);
+            $matches[] = '    if ( ' . $route['condition'] . ' ) $blocks_engine_style_routes[] = [' . $indices[$key] . ',' . BootstrapData::literal(implode(' ', $handles)) . '];';
         }
         return array(
             'selection' => array_merge(array(
+                '    $blocks_engine_style_files = ' . BootstrapData::literal(array_map('strval', array_keys($files))) . ';',
                 '    $blocks_engine_style_sequences = ' . BootstrapData::literal($sequences) . ';',
                 '    $blocks_engine_style_routes = [];',
             ), $matches, array(
@@ -303,7 +315,8 @@ PHP;
             )),
             'enqueue' => array(
                 '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
-                '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) wp_enqueue_style( $handles[$position], get_theme_file_uri( $style[0] ), array(), null, \'\' !== $style[1] ? $style[1] : \'all\' );',
+                '        $handles = explode( \' \', $handles );',
+                '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) wp_enqueue_style( \'' . self::INSTANCE_HANDLE_PREFIX . '\' . $handles[$position], get_theme_file_uri( $blocks_engine_style_files[ is_array( $style ) ? $style[0] : $style ] ), array(), null, is_array( $style ) ? $style[1] : \'all\' );',
                 '    }',
             ),
         );
@@ -472,7 +485,7 @@ PHP;
                 if (null === $routePosition) $routePosition = count($lines);
                 $key = $routeKeys[$enqueue['route']] ?? $enqueue['route'];
                 $routeRows[$key]['condition'] = null === $sharedTag ? $enqueue['condition'] : str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $enqueue['condition']);
-                $routeRows[$key]['styles'][] = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media'], $stylesheetAttributes[$enqueue['handle']] ?? array());
+                $routeRows[$key]['styles'][] = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media']);
                 $routeRows[$key]['handles'][] = $enqueue['handle'];
                 continue;
             }
@@ -595,11 +608,32 @@ PHP;
                 }
                 $replay[] = $entry;
             }
+            // Consecutive entries that differ only by file and handle (one
+            // document's sheets) are one run; it lists file, handle, file, …
+            $runs = $slugSets = array();
+            foreach ($replay as $entry) {
+                $entry += array(3 => '', 4 => false, 5 => array());
+                $slugs = array_search($entry[5], $slugSets, true);
+                if (false === $slugs) { $slugs = count($slugSets); $slugSets[] = $entry[5]; }
+                $context = array($entry[1], $slugs, $entry[3], $entry[4]);
+                $style = array($entry[0], substr($entry[2], strlen(self::HANDLE_PREFIX)));
+                $last = array_key_last($runs);
+                if (null !== $last && array_slice($runs[$last], 1) === $context) array_push($runs[$last][0], ...$style);
+                else $runs[] = array($style, ...$context);
+            }
+            // The enqueue's version is the whole content hash: editor evidence
+            // identifies each generated sheet by that hash in its URL.
+            $files = array_map(static fn(array $file): array => array($file['target_path'], $file['content_hash'], ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0)), $files);
             $lines[] = BootstrapData::table('blocks_engine_presentation_scopes', $scopes);
-            $lines[] = BootstrapData::table('blocks_engine_presentation_styles', $files);
-            $lines[] = '$blocks_engine_presentation_replay = ' . BootstrapData::literal($replay) . ';';
+            $lines[] = '$blocks_engine_presentation_files = ' . BootstrapData::literal($files) . ';';
+            $lines[] = '$blocks_engine_presentation_slugs = ' . BootstrapData::literal($slugSets) . ';';
+            $lines[] = '$blocks_engine_presentation_replay = ' . BootstrapData::literal($runs) . ';';
             $lines[] = '$blocks_engine_presentation_sequence = array();';
-            $lines[] = 'foreach ( $blocks_engine_presentation_replay as $entry ) foreach ( (array) $entry[1] as $scope ) { $style = $blocks_engine_presentation_styles[ $entry[0] ]; $style[\'scopes\'] = array( $blocks_engine_presentation_scopes[ $scope ] ); $style[\'handle\'] = $entry[2]; $style[\'media\'] = $entry[3] ?? \'\'; $style[\'fallback\'] = $entry[4] ?? false; $style[\'template_part_slugs\'] = $entry[5] ?? array(); $blocks_engine_presentation_sequence[] = $style; }';
+            // functions.php runs in the global scope: only $entry, $style and
+            // $scope are borrowed there.
+            $lines[] = 'foreach ( $blocks_engine_presentation_replay as $entry ) foreach ( array_chunk( $entry[0], 2 ) as $style ) foreach ( (array) $entry[1] as $scope ) {';
+            $lines[] = "    \$blocks_engine_presentation_sequence[] = array( 'target_path' => \$blocks_engine_presentation_files[ \$style[0] ][0], 'content_hash' => \$blocks_engine_presentation_files[ \$style[0] ][1], 'author_css' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 1 ), 'editor_only' => (bool) ( \$blocks_engine_presentation_files[ \$style[0] ][2] & 2 ), 'scopes' => array( \$blocks_engine_presentation_scopes[ \$scope ] ), 'handle' => '" . self::HANDLE_PREFIX . "' . \$style[1], 'media' => \$entry[3], 'fallback' => \$entry[4], 'template_part_slugs' => \$blocks_engine_presentation_slugs[ \$entry[2] ] );";
+            $lines[] = '}';
             $lines[] = "\$blocks_engine_presentation_matches = static function ( array \$style, ?WP_Post \$post, bool \$site_editor ): bool {";
             $lines[] = "    \$matches = \$site_editor; if ( ! \$matches && \$post instanceof WP_Post ) foreach ( \$style['scopes'] as \$scope ) {";
             $lines[] = "        if ( 'wp_template_part' === \$post->post_type && in_array( basename( (string) \$post->post_name ), \$style['template_part_slugs'], true ) ) { \$matches = true; break; }";
@@ -1115,7 +1149,7 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
                 $delivered = $byTarget[$asset[RouteStylesheetDeliveries::FIELD][$source] ?? ''] ?? null;
                 $instanceAsset = null === $delivered ? $asset : array_replace($asset, array_intersect_key($delivered, array_flip(array('source_path', 'target_path', 'token', 'reconciliation_identity', 'content', 'content_hash', 'size_bytes'))));
                 $media = self::defaultDeviceStylesheetMedia($occurrence);
-                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $media, 'default_device_media' => $media !== $occurrence['media'], 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
+                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $media, 'default_device_media' => $media !== $occurrence['media'], 'handle' => self::INSTANCE_HANDLE_PREFIX . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
             }
             // A global resource without document instances already loads on
             // every view, so lending it as a frame fallback would load it twice.

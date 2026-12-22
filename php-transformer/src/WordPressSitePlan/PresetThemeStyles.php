@@ -20,6 +20,9 @@ final class PresetThemeStyles
     /** A class rule-match compilation puts on the elements a selector matched (ten hash digits, extended on collision). */
     private const COMPILED_CLASS = '/^be-m-[0-9a-f]{10}(?:[0-9a-f]{6}){0,9}$/D';
 
+    /** A class restating a dropped device copy on an element kept for both copies. */
+    private const DEVICE_COPY_CARRIER = '/^' . EngineMarker::DEVICE_COPY_CLASS_PREFIX . '[0-9a-f]{16}$/D';
+
     /**
      * A route-variant gate (RouteStylesheetDeliveries): `:where()` listing
      * the root, with or without its descendants, by route or route-set class.
@@ -625,7 +628,7 @@ final class PresetThemeStyles
      * Whether a subject compound requires a class the documents render on
      * some element (or on `<body>`) but never on a heading (`.font-logo` on a brand span). Classes inside functional pseudo-classes (`:not()`, `:is()`)
      * and attribute selectors are not required. A class the markup never shows may still be
-     * published later, so it proves nothing.
+     * published later, so it proves nothing, unless the compiler generated it for given elements.
      */
     private function classNeverOnHeading(string $subject): bool
     {
@@ -636,6 +639,9 @@ final class PresetThemeStyles
             // selector matched: when no document renders it (their blocks
             // dropped it), it reaches nothing, and is never published later.
             if (1 === preg_match(self::COMPILED_CLASS, $class) && !isset($this->renderedClasses['all'][$class])) return true;
+            // A device-copy carrier is likewise only on kept elements. A
+            // navigation box holds it in block attributes, not in the markup.
+            if (1 === preg_match(self::DEVICE_COPY_CARRIER, $class) && !isset($this->renderedClasses['headings'][$class])) return true;
         }
         return false;
     }

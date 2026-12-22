@@ -1038,6 +1038,7 @@ final class CapturedCollectionProjector
         foreach ($evidence['states'] ?? array() as $state) {
             if (($state['id'] ?? null) === ($component['initial'] ?? 'initial')) $initialMembers = $state['members'];
         }
+        $chosen = $this->capturedChosenButton($controls, $initialMembers);
         foreach ($controls as $control) {
             $node = $control['node'];
             $node->removeAttribute(CaptureEvidence::UNSUPPORTED);
@@ -1056,7 +1057,7 @@ final class CapturedCollectionProjector
                 if ($button !== $node && '' === $button->textContent) return false;
                 $index = $category++;
                 $state = array('class' => $button->getAttribute('class'), 'style' => $button->getAttribute('style'));
-                $initial = 0 === $initialCategory && $isSelect && $selectedValue === $value['value'];
+                $initial = 0 === $initialCategory && ($isSelect ? $selectedValue === $value['value'] : $node === $chosen);
                 if ($initial) $initialCategory = $index;
                 $button->setAttribute('data-blocks-engine-collection-choice', json_encode(array('index' => $index, 'initial' => $initial, 'active' => $state, 'inactive' => $state)));
                 // An observed empty/reset value restores the complete captured union.
@@ -1097,6 +1098,26 @@ final class CapturedCollectionProjector
         $empty->appendChild($document->createElement('p', 'No matching captured records.'));
         $target->parentNode->insertBefore($empty, $target->nextSibling);
         return true;
+    }
+
+    /**
+     * The one button the source marks chosen on load. Its click must show the
+     * members shown on load: a pressed on/off toggle shows others when clicked.
+     */
+    private function capturedChosenButton(array $controls, ?array $initialMembers): ?DOMElement
+    {
+        if (null === $initialMembers) return null;
+        $chosen = array();
+        foreach ($controls as $control) {
+            $node = $control['node'];
+            if (($control['search'] ?? false) || 'select' === strtolower($node->tagName)) continue;
+            if ('true' === $node->getAttribute('aria-pressed') || 'true' === $node->getAttribute('aria-selected')) $chosen[] = $control;
+        }
+        if (1 !== count($chosen) || 1 !== count($chosen[0]['values'])) return null;
+        $members = $chosen[0]['values'][0]['keys'];
+        sort($members);
+        sort($initialMembers);
+        return $members === $initialMembers ? $chosen[0]['node'] : null;
     }
 
     /** Prefer captured native selection; an explicitly unselected control keeps the union. */

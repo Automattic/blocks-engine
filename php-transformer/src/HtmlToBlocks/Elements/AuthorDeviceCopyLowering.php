@@ -3,10 +3,12 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationLinkDeviceCopies;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutGeometryState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -23,13 +25,21 @@ use DOMElement;
  * at the same width are repeated content and stay separate. So do copies with
  * other content between them: one block cannot hold both places in the reading
  * order. Capture-tagged device variants are owned elsewhere.
+ *
+ * Inside a `<nav>`, copies of one link become one too, even when their wrappers
+ * differ ({@see NavigationLinkDeviceCopies}). There the copy hidden at rest
+ * stays when only its boxes can carry both presentations, and both stay when
+ * neither copy's can. Whole menus are left to navigation.
  */
 final class AuthorDeviceCopyLowering
 {
+    private readonly NavigationLinkDeviceCopies $navigationLinks;
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly LayoutGeometryState $geometry
     ) {
+        $this->navigationLinks = new NavigationLinkDeviceCopies($styleResolver->conditionalStyle());
     }
 
     /** Whether any copy was dropped. */
@@ -48,13 +58,20 @@ final class AuthorDeviceCopyLowering
             foreach (iterator_to_array($parent->childNodes) as $child) {
                 if (!$child instanceof DOMElement || $child->hasAttribute('hidden') || SourceDom::isDeviceVisibilityCarrier($child) || SourceDom::isDocumentVariantRoot($child)) continue;
                 $signature = $this->signature($child);
+                $isLink = null === $signature;
+                $signature ??= $this->navigationLinks->signature($child);
                 if (null === $signature) continue;
                 foreach ($copies[$signature] ?? array() as $index => $kept) {
                     if (self::separated($kept, $child)) continue;
                     // The copy shown at rest stays: the editor and the design
                     // system read an element's resting presentation.
                     $keepLater = !$this->showsAtRest($kept) && $this->showsAtRest($child);
-                    if ($keepLater ? $this->fold($child, $kept) : $this->fold($kept, $child)) {
+                    $folds = $keepLater ? $this->fold($child, $kept, $isLink) : $this->fold($kept, $child, $isLink);
+                    if (!$folds && $isLink) {
+                        $keepLater = !$keepLater;
+                        $folds = $keepLater ? $this->fold($child, $kept, true) : $this->fold($kept, $child, true);
+                    }
+                    if ($folds) {
                         if ($keepLater) $copies[$signature][$index] = $child;
                         $folded = true;
                         continue 2;
@@ -70,7 +87,8 @@ final class AuthorDeviceCopyLowering
     /**
      * Structure, text and image sources, or null for a copy with neither text
      * nor media. Copies holding links are menus and chrome, which navigation
-     * and global shell normalization own.
+     * and global shell normalization own; a single navigation link has its own
+     * signature.
      */
     private function signature(DOMElement $element): ?string
     {
@@ -111,13 +129,20 @@ final class AuthorDeviceCopyLowering
     }
 
     /** Drop `$copy` into `$kept` when their visibility never overlaps. */
-    private function fold(DOMElement $kept, DOMElement $copy): bool
+    private function fold(DOMElement $kept, DOMElement $copy, bool $isLink): bool
     {
         $conditional = $this->styleResolver->conditionalStyle();
-        $pairs = array_map(null, array_merge(array($kept), iterator_to_array($kept->getElementsByTagName('*'))), array_merge(array($copy), iterator_to_array($copy->getElementsByTagName('*'))));
+        $pairs = $isLink ? $this->navigationLinks->pairs($kept, $copy) : array_map(
+            static fn (DOMElement $keptElement, DOMElement $copyElement): array => array($keptElement, $copyElement, '', false),
+            array_merge(array($kept), iterator_to_array($kept->getElementsByTagName('*'))),
+            array_merge(array($copy), iterator_to_array($copy->getElementsByTagName('*')))
+        );
+        if (null === $pairs) return false;
         $widths = array(StyleResolver::MOBILE_REFERENCE_WIDTH);
-        foreach (array_merge(...$pairs) as $element) {
-            array_push($widths, ...$conditional->propertyViewportWidths($element, array_keys($conditional->authorDeclaredValuesAtAnyViewport($element, null))));
+        foreach ($pairs as [$keptElement, $copyElement]) {
+            foreach (array_filter(array($keptElement, $copyElement)) as $element) {
+                array_push($widths, ...$conditional->propertyViewportWidths($element, array_keys($conditional->authorDeclaredValuesAtAnyViewport($element, null))));
+            }
         }
         $widths = array_values(array_unique($widths, SORT_REGULAR));
         sort($widths, SORT_NUMERIC);
@@ -132,35 +157,87 @@ final class AuthorDeviceCopyLowering
             $keptShows = $keptShows || $keptVisible;
             $copyShows = $copyShows || $copyVisible;
             if (!$copyVisible) continue;
-            foreach ($pairs as $path => [$keptElement, $copyElement]) {
+            foreach ($pairs as $path => [$keptElement, $copyElement, $display]) {
                 // A declaration only the kept copy makes is reverted to what
                 // the dropped copy had without it.
                 $keptDeclarations = $conditional->resolvedDeclarationsAtWidth($keptElement, $width);
                 $declarations = array_diff_assoc(
-                    $conditional->resolvedDeclarationsAtWidth($copyElement, $width) + array_fill_keys(array_keys($keptDeclarations), 'revert'),
+                    (null === $copyElement ? array('display' => $display) : $conditional->resolvedDeclarationsAtWidth($copyElement, $width))
+                        + array_fill_keys(array_keys($keptDeclarations), 'revert'),
                     $keptDeclarations
                 );
                 if (array() !== $declarations) $restated[$path][$index] = $declarations;
             }
         }
         if (!$keptShows || !$copyShows) return false;
+        if ($isLink && !$this->restatesSafely($pairs, $restated)) return false;
 
         foreach ($restated as $path => $byWidth) {
+            $element = $pairs[$path][0];
             $css = '';
             foreach ($this->ranges($widths, $byWidth) as [$query, $declarations]) {
-                $body = implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . preg_replace('/\s*!important\s*$/i', '', $value) . '!important', array_keys($declarations), $declarations));
-                $css .= ('' === $query ? '' : '@media ' . $query . '{') . ".\0{" . $body . '}' . ('' === $query ? '' : '}');
+                $rules = ".\0{" . self::important($declarations) . '}';
+                if ($isLink && 'a' === strtolower($element->tagName)) $rules .= self::bareLinkContentRule($declarations);
+                $css .= ('' === $query ? '' : '@media ' . $query . '{') . $rules . ('' === $query ? '' : '}');
             }
             if ('' === $css) continue;
             // Source classes pass into className; generated geometry carriers do not.
-            $carrier = 'be-device-copy-' . substr(hash('sha256', $css), 0, 16);
+            $carrier = EngineMarker::DEVICE_COPY_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
             $this->geometry->registerRule($carrier, str_replace("\0", $carrier, $css));
-            $element = $pairs[$path][0];
             $element->setAttribute('class', SourceDom::mergeClassNames($element->getAttribute('class'), $carrier));
         }
         $copy->parentNode?->removeChild($copy);
+        if ($isLink) $this->navigationLinks->dropNestedEmptyBoxes($kept);
 
         return true;
+    }
+
+    /** @param array<string, string> $declarations */
+    private static function important(array $declarations): string
+    {
+        return implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . preg_replace('/\s*!important\s*$/i', '', $value) . '!important', array_keys($declarations), $declarations));
+    }
+
+    /**
+     * Whether a link's restated presentation renders and leaves its states
+     * working. The carrier outranks every normal rule, so it must not restate a
+     * property a shared `:hover` rule changes, and a state or generated box
+     * only one copy has cannot be restated at all. A label element author
+     * styles never address loses its class when the label is reduced.
+     *
+     * @param list<array{0: DOMElement, 1: ?DOMElement, 2: string, 3: bool}> $pairs
+     * @param array<int, array<int, array<string, string>>> $restated
+     */
+    private function restatesSafely(array $pairs, array $restated): bool
+    {
+        $conditional = $this->styleResolver->conditionalStyle();
+        foreach ($pairs as $path => [$keptElement, $copyElement, , $isLabel]) {
+            $states = $conditional->stateAndPseudoElementDeclarations($keptElement);
+            if ($states !== (null === $copyElement ? array() : $conditional->stateAndPseudoElementDeclarations($copyElement))) return false;
+            if (!isset($restated[$path])) continue;
+            if ($isLabel && !$this->navigationLinks->isStyled($keptElement)) return false;
+            if (array() !== array_intersect_key(array_merge(...array_values($restated[$path])), array_merge(...array_values($states)))) return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * A bare link's class lands on the navigation item, while the kept copy's
+     * padding, background and text styles also reach the link inside it. The
+     * item paints the restated box, so the link gives those up.
+     *
+     * @param array<string, string> $declarations
+     */
+    private static function bareLinkContentRule(array $declarations): string
+    {
+        $content = array();
+        foreach (array_keys($declarations) as $property) {
+            if (1 === preg_match('/^(?:padding|background)/', $property)) $content[$property] = 'initial';
+            elseif (1 === preg_match('/^(?:color|font|letter-spacing|line-height|text-|white-space|word-)/', $property)) $content[$property] = 'inherit';
+        }
+
+        return array() === $content ? '' : ".wp-block-navigation-item.\0>.wp-block-navigation-item__content{" . self::important($content) . '}';
     }
 
     /**

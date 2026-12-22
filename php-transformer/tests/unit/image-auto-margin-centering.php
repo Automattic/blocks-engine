@@ -83,11 +83,8 @@ if ('' !== $chrome) {
             foreach (array('source', 'output') as $page) {
                 file_put_contents($dir . '/frame.html', '<!doctype html><body style="margin:0"><script>addEventListener("message",e=>{document.body.dataset.boxes=e.data})</script>'
                     . '<iframe src="' . $page . '.html" style="width:' . $width . 'px;height:900px;border:0"></iframe></body>');
-                $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-                    . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
-                    . ' --window-size=1000,1000 --dump-dom --virtual-time-budget=2000 '
-                    . escapeshellarg('file://' . $dir . '/frame.html') . ' 2>/dev/null');
-                preg_match('/data-boxes="([^"]+)"/', (string) $output, $match);
+                $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $dir . '/frame.html', 'body[data-boxes]', array('--window-size=1000,1000'));
+                preg_match('/data-boxes="([^"]+)"/', $output, $match);
                 $boxes[$page] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
             }
             if (!is_array($boxes['source']) || !is_array($boxes['output']) || 3 !== count($boxes['source']) || 3 !== count($boxes['output'])) {

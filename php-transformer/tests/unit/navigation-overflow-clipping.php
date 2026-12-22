@@ -82,10 +82,10 @@ window.onload = () => {
             .elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
             .some(element => anchor.contains(element)));
     };
-    const poll = attempt => {
+    const poll = () => {
         if (!frames.every(frame => frame.contentWindow.innerWidth === frame.clientWidth
             && links(frame).length === 5 && links(frame).every(link => link.getBoundingClientRect().height > 0))) {
-            if (attempt < 250) setTimeout(() => poll(attempt + 1), 20);
+            setTimeout(poll, 20);
             return;
         }
         const report = document.createElement('pre');
@@ -96,7 +96,7 @@ window.onload = () => {
         })));
         document.body.append(report);
     };
-    poll(0);
+    poll();
 };
 </script>
 HTML;
@@ -113,7 +113,7 @@ try {
         }
     }
     file_put_contents($dir . '/measure.html', $page . $measure);
-    $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --hide-scrollbars --timeout=10000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
+    $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $dir . '/measure.html', '#navigation', array('--allow-file-access-from-files', '--hide-scrollbars'));
     if (!preg_match('/<pre id="navigation">(.*?)<\/pre>/', $output, $match)) {
         throw new RuntimeException('Missing browser navigation measurements.');
     }

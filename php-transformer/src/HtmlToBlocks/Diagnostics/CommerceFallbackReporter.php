@@ -1120,8 +1120,16 @@ final class CommerceFallbackReporter
      */
     public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false): void
     {
+        $summaries = $this->recognizer->cartSummaries($body, fn (DOMElement $node): bool => array() !== $this->runtimeIslands->runtimeDomSelectorsForElement($node));
         $this->appendPurchaseFormFallbacks($body, $fallbacks, $hasSingleProduct);
-        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut);
+        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $summaries, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut);
+        $this->appendGridControlFallbacks($body, $fallbacks);
+        $this->appendCartViewFallbacks($body, $fallbacks, $summaries);
+    }
+
+    /** @param array<int, array<string, mixed>> $fallbacks */
+    private function appendGridControlFallbacks(DOMElement $body, array &$fallbacks): void
+    {
         $emitted = 0;
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) {
@@ -1329,8 +1337,9 @@ final class CommerceFallbackReporter
      * join and product-grid card guards, not inferred from the control alone.
      *
      * @param array<int, array<string, mixed>> $fallbacks
+     * @param list<DOMElement> $summaries
      */
-    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct, bool $singleProductSoldOut = false): void
+    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, array $summaries, bool $hasSingleProduct, bool $singleProductSoldOut = false): void
     {
         $regions = array();
         $optionRegions = array();
@@ -1358,6 +1367,11 @@ final class CommerceFallbackReporter
             }
             if ( null === $control || $control->hasAttribute('form') || SourceDom::hasNonAuthoredAncestor($control) || $this->insideChromeOrForm($control) ) {
                 continue;
+            }
+            foreach ( $summaries as $summary ) {
+                if ( SourceDom::elementContains($summary, $control) && $this->recognizer->isCartSummaryControl($element, $control) ) {
+                    continue 2;
+                }
             }
             $hasOptions = false;
             foreach ( $element->getElementsByTagName('*') as $input ) {
@@ -1549,11 +1563,11 @@ final class CommerceFallbackReporter
      * message anchors the cart instead, so the page can show items at all.
      *
      * @param array<int, array<string, mixed>> $fallbacks
+     * @param list<DOMElement> $summaries
      */
-    public function appendCartViewFallbacks(DOMElement $body, array &$fallbacks): void
+    private function appendCartViewFallbacks(DOMElement $body, array &$fallbacks, array $summaries): void
     {
         $scopes = array();
-        $summaries = $this->recognizer->cartSummaries($body, fn (DOMElement $node): bool => array() !== $this->runtimeIslands->runtimeDomSelectorsForElement($node));
         // A drawer's summary is site chrome; only a cart in the page itself
         // means the page's own cart is already found.
         $emptyRegions = array_filter($summaries, fn (DOMElement $summary): bool => 'site_chrome' !== $this->cartViewPlacement($summary)) ? array() : $this->recognizer->emptyCartPageRegions($body);
