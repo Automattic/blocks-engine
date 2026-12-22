@@ -191,11 +191,117 @@ for (const [name, markup, placement] of [['in-place', fixture.inPlace, 'static']
   const page = await load(fixture.modal);
   await page.locator('.wp-block-button button').click();
   const opened = await state(page);
-  check([opened.open, opened.modal, opened.closeButtons, opened.expanded], [true, true, 1, null], 'modal: an unobserved or modal presentation keeps showModal and the generated Close control');
+  check([opened.open, opened.modal, opened.closeButtons, opened.expanded], [true, true, 1, 'true'], 'modal: an unobserved or modal presentation keeps showModal and the generated Close control, and its opener says it is open');
   await page.locator('#behind').click({ timeout: 500 }).then(() => assert.fail('modal must make the page inert'), () => checks++);
   await page.locator('dialog [data-blocks-engine-dialog-close]').click();
   await page.waitForTimeout(50);
   check((await state(page)).open, false, 'modal: the generated Close control closes it');
+  await page.close();
+}
+
+// A drawer its source script slid in from beyond the viewport edge opens on
+// screen, by tap and by keyboard, and closes again.
+{
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await page.setContent(`<style>${fixture.css}</style>${fixture.parkedDrawer}<script>${fixture.script}</script>`);
+  const opener = page.getByRole('button', { name: 'Open menu' });
+  const drawer = () => page.evaluate(() => {
+    const dialog = document.querySelector('dialog[data-blocks-engine-triggers]');
+    const { left, right } = dialog.getBoundingClientRect();
+    const link = dialog.querySelector('a').getBoundingClientRect();
+    return { open: dialog.open, span: [left, right], linkHit: document.elementFromPoint(link.left + link.width / 2, link.top + link.height / 2)?.textContent.trim() ?? null };
+  });
+  const shown = { open: true, span: [90, 390], linkHit: 'Alpha' };
+  check([(await drawer()).open, await opener.getAttribute('aria-expanded')], [false, 'false'], 'parked drawer: rests closed');
+  await opener.tap();
+  check(await drawer(), shown, 'parked drawer: a tap opens it inside the viewport');
+  check(await page.locator('[aria-expanded]').first().getAttribute('aria-expanded'), 'true', 'parked drawer: the opener says it is open');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(50);
+  check([(await drawer()).open, await opener.getAttribute('aria-expanded'), await opener.evaluate(node => node === document.activeElement)], [false, 'false', true], 'parked drawer: Escape closes it and returns focus');
+  await page.keyboard.press('Enter');
+  check(await drawer(), shown, 'parked drawer: Enter opens it again');
+  await page.getByRole('button', { name: 'Close' }).tap();
+  check((await drawer()).open, false, 'parked drawer: the Close control closes it');
+  await page.close();
+}
+
+// Following a link to a place in this page dismisses the open panel, as
+// core/navigation's overlay does. Served from a URL, so that links resolve.
+async function visit(markup, viewport = { width: 390, height: 844 }) {
+  const page = await browser.newPage({ viewport });
+  await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Other page</title>' }));
+  await page.route('https://example.test/', route => route.fulfill({ contentType: 'text/html', body: markup }));
+  await page.goto('https://example.test/');
+  return page;
+}
+{
+  // Another captured dialog, opened by a link inside the menu.
+  const ask = '<dialog id="ask-dialog" data-blocks-engine-triggers="ask"><p>Ask us</p></dialog>';
+  const markup = fixture.sectionLinks.replace('</head>', () => `<style>${fixture.css}</style></head>`).replace('</body>', () => `${ask}<script>${fixture.script}</script></body>`);
+  const menu = page => page.evaluate(() => {
+    const nav = document.querySelector('#primary-navigation');
+    return { open: nav.hasAttribute('open'), className: nav.className, style: nav.getAttribute('style'), visible: nav.checkVisibility(), expanded: document.querySelector('.menu-toggle').getAttribute('aria-expanded') };
+  });
+  const opened = { open: true, className: 'nav open', style: null, visible: true, expanded: 'true' };
+  const closed = { open: false, className: 'nav', style: null, visible: false, expanded: 'false' };
+  const arrived = (page, id) => page.evaluate(id => [location.hash, Math.abs(Math.round(document.getElementById(id).getBoundingClientRect().top))], id);
+  const page = await visit(markup);
+  const toggle = page.getByRole('button', { name: 'Menu' });
+  const link = name => page.getByRole('navigation').getByRole('link', { name, exact: true });
+
+  for (const [name, id, follow] of [['Services', 'services', () => link('Services').click()], ['About', 'about', () => link('About').press('Enter')], ['About', 'about', () => link('About').click()]]) {
+    await toggle.click();
+    check(await menu(page), opened, `section links: the toggle opens the menu before ${name}`);
+    await follow();
+    await page.waitForTimeout(50);
+    check(await menu(page), closed, `section links: following ${name} closes the menu at its resting state`);
+    check(await arrived(page, id), [`#${id}`, 0], `section links: following ${name} updates the address and scrolls to the section`);
+    check(await toggle.evaluate(node => node === document.activeElement), false, `section links: following ${name} leaves focus with the section, not the toggle`);
+  }
+
+  await page.evaluate(() => scrollTo(0, 0));
+  await toggle.click();
+  for (const key of ['ctrlKey', 'metaKey', 'shiftKey']) {
+    // Dispatched, so that no other tab or window opens.
+    await link('Services').evaluate((node, key) => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, [key]: true })), key);
+    check(await menu(page), opened, `section links: a click with ${key} keeps the menu open`);
+  }
+  await link('Services').click({ button: 'middle' });
+  check(await menu(page), opened, 'section links: a middle click keeps the menu open');
+  await link('Services').evaluate(node => { node.addEventListener('click', event => event.preventDefault(), { once: true }); node.click(); });
+  check(await menu(page), opened, 'section links: a cancelled click keeps the menu open');
+  for (const name of ['More', 'Bare', 'Missing']) {
+    await link(name).click();
+    check(await menu(page), opened, `section links: ${name} leads nowhere outside the menu and keeps it open`);
+  }
+  await link('Ask').click();
+  check([await page.locator('#ask-dialog').evaluate(node => node.open), await menu(page)], [true, opened], 'section links: a link that opens another captured dialog keeps the menu open');
+  await page.locator('#ask-dialog').evaluate(node => node.close());
+  await link('Top').click();
+  check([await menu(page), await page.evaluate(() => scrollY)], [closed, 0], 'section links: a link to the top of the page closes the menu');
+  await toggle.click();
+  await link('News').click();
+  await page.waitForURL('https://example.test/news');
+  check(await page.title(), 'Other page', 'section links: a link to another page still navigates');
+  await page.close();
+
+  const wide = await visit(markup, { width: 1200, height: 844 });
+  await wide.evaluate(() => { document.querySelector('#primary-navigation').addEventListener('close', () => { document.body.dataset.closed = 'yes'; }); });
+  await wide.getByRole('link', { name: 'Services', exact: true }).click();
+  check([await arrived(wide, 'services'), await menu(wide), await wide.evaluate(() => document.body.dataset.closed ?? null)], [['#services', 0], { ...closed, visible: true }, null], 'section links: a menu resting in the page at desktop is unaffected');
+  await wide.close();
+}
+{
+  // A modal makes the page inert, so the place its link names is unreachable
+  // until it closes.
+  const page = await visit(`<!doctype html><style>${fixture.css}</style>${fixture.modal.replace('"/one"', '"#place"')}<h2 id="place" style="margin:1500px 0">Place</h2><script>${fixture.script}</script>`);
+  await page.locator('.wp-block-button button').click();
+  check((await state(page)).modal, true, 'modal section link: the modal is open');
+  await page.locator('dialog').getByRole('link', { name: 'One' }).click();
+  await page.waitForTimeout(50);
+  const after = await state(page);
+  check([after.open, after.focus, await page.evaluate(() => [location.hash, Math.round(document.getElementById('place').getBoundingClientRect().top)])], [false, false, ['#place', 0]], 'modal section link: following it closes the modal and shows the section');
   await page.close();
 }
 

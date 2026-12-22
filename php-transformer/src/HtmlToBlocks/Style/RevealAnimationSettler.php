@@ -5,7 +5,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -173,8 +172,9 @@ final class RevealAnimationSettler
 
     /**
      * Replay state already travels with the markup; no parallel driver registry
-     * is needed. Exact attribute selectors also cover targets without IDs and
-     * preserve undriven matches of the same authored selector.
+     * is needed. Records that bind the same animation share one selector, so
+     * the exclusion grows with neither the entrance count nor the record size,
+     * and undriven matches of the same authored selector are preserved.
      *
      * @return array<string, list<string>>
      */
@@ -194,16 +194,61 @@ final class RevealAnimationSettler
             if ( ! is_array($state) || ! is_array($state['attributes'] ?? null) || ! is_array($state['threshold'] ?? null) || ! is_array($state['cssAnimations'] ?? null) ) {
                 continue;
             }
-            $selector = '[' . CaptureEvidence::VIEWPORT_ENTRANCE . '=' . CssIdent::escape($value) . ']';
+            // The page serves the record as captured, or re-encoded by the
+            // render filter when it projects the poses. PHP escapes slashes and
+            // non-ASCII names that the capture writes literally.
+            $records = array( $value );
+            if ( array() !== $state['attributes'] ) {
+                $records[] = (string) json_encode($state);
+            }
             foreach ( $state['cssAnimations'] as $binding ) {
                 $name = $binding['name'] ?? null;
-                if ( is_string($name) && '' !== $name ) {
-                    $bindings[$name][] = $selector;
+                if ( ! is_string($name) || '' === $name ) {
+                    continue;
+                }
+                foreach ( $records as $record ) {
+                    $selector = $this->bindingSelector($record, $name);
+                    if ( '' !== $selector ) {
+                        $bindings[$name][$selector] = true;
+                    }
                 }
             }
         }
 
-        return $bindings;
+        return array_map('array_keys', $bindings);
+    }
+
+    /**
+     * Select every replayable record that binds an animation name, by the JSON
+     * members the record spells it with. JSON escapes a quote inside a string,
+     * so these fragments match members only, never text quoted in a pose. The
+     * closing quote keeps a name from matching a longer one. The container
+     * members keep out records the replay rejects. In the evidence, only
+     * `cssAnimations` entries have a string `name`.
+     */
+    private function bindingSelector(string $record, string $name): string
+    {
+        $fragments = array();
+        foreach ( array( 'attributes', 'threshold', 'cssAnimations' ) as $member ) {
+            if ( 1 !== preg_match('/"' . $member . '"\s*:\s*[\[{]/', $record, $match) ) {
+                return '';
+            }
+            $fragments[] = $match[0];
+        }
+        preg_match_all('/"name"\s*:\s*("(?:[^"\\\\]|\\\\.)*+")/', $record, $members, PREG_SET_ORDER);
+        foreach ( $members as [ $member, $encodedName ] ) {
+            if ( $name === json_decode($encodedName) ) {
+                $fragments[] = $member;
+
+                return implode('', array_map(
+                    static fn (string $fragment): string => '[' . CaptureEvidence::VIEWPORT_ENTRANCE . "*='"
+                        . strtr($fragment, array( '\\' => '\\\\', "'" => "\\'", '<' => '\\3c ', "\n" => '\\a ', "\r" => '\\d ' )) . "']",
+                    $fragments
+                ));
+            }
+        }
+
+        return '';
     }
 
     /**

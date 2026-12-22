@@ -30,6 +30,19 @@ final class PresetThemeStyles
     /** CSS-wide keywords a link element colour may state instead of a colour. */
     private const CSS_WIDE_KEYWORDS = array('inherit', 'initial', 'revert', 'revert-layer', 'unset');
 
+    /**
+     * Longhands a `font` shorthand resets without stating them, with their
+     * initial values (`font-variant: normal` covers its own longhands).
+     */
+    private const SHORTHAND_RESETS = array(
+        'font-stretch' => 'normal',
+        'font-size-adjust' => 'none',
+        'font-kerning' => 'auto',
+        'font-optical-sizing' => 'auto',
+        'font-feature-settings' => 'normal',
+        'font-variation-settings' => 'normal',
+    );
+
     /** FONT_RESET_TAGS that block markup always serializes (form controls render server-side). */
     private const OWN_FONT_PHRASING_TAGS = array('code', 'kbd', 'samp', 'pre');
 
@@ -52,6 +65,8 @@ final class PresetThemeStyles
 
     /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool}> */
     private array $fontRules = array();
+    /** @var array<string,true> SHORTHAND_RESETS properties some author rule or inline style sets. */
+    private array $declaredShorthandResets = array();
     /** @var array<string,true>|null OWN_FONT_PHRASING_TAGS the documents render; null when unknown. */
     private ?array $renderedOwnFontTags = null;
     /**
@@ -83,6 +98,7 @@ final class PresetThemeStyles
         if (null !== $markups) {
             $this->renderedOwnFontTags = array();
             foreach ($markups as $markup) {
+                $this->indexShorthandResets($markup);
                 if (preg_match_all('/<(' . implode('|', self::OWN_FONT_PHRASING_TAGS) . ')\b/i', $markup, $tags)) {
                     foreach ($tags[1] as $tag) $this->renderedOwnFontTags[strtolower($tag)] = true;
                 }
@@ -106,9 +122,18 @@ final class PresetThemeStyles
         $this->rootFontWrapperClasses = self::rootFontWrapperClasses($usageBySource);
     }
 
+    /** Records which SHORTHAND_RESETS properties a rule body or markup sets. */
+    private function indexShorthandResets(string $text): void
+    {
+        foreach (self::SHORTHAND_RESETS as $property => $_) {
+            if (false !== stripos($text, $property)) $this->declaredShorthandResets[$property] = true;
+        }
+    }
+
     /** @param list<string> $ancestors */
     public function indexFonts(string $prelude, string $body, array $ancestors): void
     {
+        $this->indexShorthandResets($body);
         $font = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
         $shorthand = PresetValues::declared(PresetValues::declarationPairs($body), 'font');
         if (null !== $font || null !== $shorthand || str_contains($body, '{')) {
@@ -182,12 +207,17 @@ final class PresetThemeStyles
             }
             $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
             if (str_contains($body, '{')) return $prelude;
-            // A lone `font` shorthand restating the root font yields its
-            // family like the longhand, from its expanded longhands.
+            // A lone `font` shorthand restating the root font or a heading
+            // element font yields its family like the longhand, from its
+            // expanded longhands.
             $longhands = $body;
-            if (null === $value && null !== ($family = self::shorthandFamily($body)) && $this->rendersDefaultFont('body', $family)) {
-                $longhands = $this->expandDefaultFontShorthand('body', $body);
-                $value = $family;
+            if (null === $value && null !== ($family = self::shorthandFamily($body))) {
+                foreach (array_keys($this->fontDefaults) as $target) {
+                    if (!$this->rendersDefaultFont($target, $family)) continue;
+                    $longhands = $this->expandDefaultFontShorthand($target, $body);
+                    $value = $family;
+                    break;
+                }
             }
             if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
             $rawValue = $value ?? '';
@@ -261,7 +291,10 @@ final class PresetThemeStyles
                         $kept = 'font-family:' . $rawValue;
                         $selector .= ':where(' . implode(',', $keepers) . ')';
                     }
-                } elseif (null !== ($ownClass = $this->soleClassArm(trim($selector)))) {
+                } elseif (null !== ($ownClass = $this->soleClassArm(trim($selector)))
+                    // A rule proven to style no heading has nothing to yield:
+                    // keep its shorthand, or its compiled selector, whole.
+                    && !(($longhands !== $body || 1 === preg_match(self::COMPILED_CLASS, $ownClass)) && $this->classNeverOnHeading('.' . $ownClass))) {
                     $excluded = array();
                     foreach ($this->fontDefaults as $target => $font) {
                         if ('body' !== $target && $this->rendersDefaultFont($target, $rawValue) && !$this->hasCompetingFont($target, $ownClass)) $excluded[] = $target;
@@ -275,6 +308,8 @@ final class PresetThemeStyles
                 }
                 $rules[] = array('prelude' => $selector, 'body' => $kept);
             }
+            // No arm yielded the shorthand's family: leave the rule as it was.
+            if ($longhands !== $body && array() === array_filter($rules, static fn(array $rule): bool => $rule['body'] !== $body)) return $prelude;
             return array_merge(...array_map(fn(array $rule): array => $this->yieldBodyRestatement($rule['prelude'], $rule['body'], $raised), $rules));
         });
     }
@@ -401,7 +436,10 @@ final class PresetThemeStyles
      * every element it selects carries the class or stands for it. A builder
      * scoping utilities under the document (`.x .cls` with `x` on `<body>`,
      * or `html`/`:root`/`body .cls`) and a repeated class restating that
-     * scope's specificity (`.cls.cls`) select the same elements.
+     * scope's specificity (`.cls.cls`) select the same elements. So does a
+     * compiled match class with the `:not()` shims of its own name that
+     * restate the weight of the types and ids it replaced
+     * (`.hero h1` as `.be-m-<hash>:not(be-m-<hash>)`).
      */
     private function soleClassArm(string $selector): ?string
     {
@@ -412,7 +450,7 @@ final class PresetThemeStyles
             $selector = substr($selector, strlen($scope[0]));
         }
         $roles = '(?:' . implode('|', EngineMarker::ROLE_KINDS) . ')';
-        $class = '\.([a-zA-Z_][a-zA-Z0-9_-]*)(?:\.\1(?![\w-]))*(?::not\(:where\(\.blocks-engine-role-' . $roles . '(?:\s*,\s*\.blocks-engine-role-' . $roles . ')*\)\))?';
+        $class = '\.([a-zA-Z_][a-zA-Z0-9_-]*)(?:\.\1(?![\w-]))*(?::not\(#?(?=be-m-[0-9a-f]+\))\1\))*(?::not\(:where\(\.blocks-engine-role-' . $roles . '(?:\s*,\s*\.blocks-engine-role-' . $roles . ')*\)\))?';
         $twin = ':where\(\.blocks-engine-role-' . $roles . '\.' . EngineMarker::SUBJECT_BASE_CLASS . '\.' . EngineMarker::SUBJECT_CLASS_PREFIX . '[0-9a-f]+\)(?::not\(\.be-c-\d+\))*';
         $gate = '(?:' . self::ROUTE_GATE . ')';
         if (1 === preg_match('/^' . $class . $gate . '?$/', $selector, $match)) return $match[1];
@@ -436,6 +474,10 @@ final class PresetThemeStyles
                 $expanded[] = $pair;
                 continue;
             }
+            // The shorthand also resets longhands it cannot state. That shows
+            // only where some rule sets one (`body{font-feature-settings:…}`).
+            $important = str_ends_with($longhands['font-family'], ' !important') ? ' !important' : '';
+            foreach (array_intersect_key(self::SHORTHAND_RESETS, $this->declaredShorthandResets) as $property => $initial) $longhands[$property] = $initial . $important;
             foreach ($longhands as $property => $value) $expanded[] = array($property, $value);
         }
         return $expanded === $declarations ? $body : PresetValues::declarationText($expanded);

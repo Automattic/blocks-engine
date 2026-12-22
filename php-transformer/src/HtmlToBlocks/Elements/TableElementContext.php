@@ -22,6 +22,7 @@ final class TableElementContext
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $mediaLayoutTableColumnsBlock
      * @param Closure(DOMElement): array<string, mixed>                                                       $tableAttributes
      * @param Closure(DOMElement): bool                                                                       $cellsRoundTripRichText
+     * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $rowlessTableBlock
      */
     public function __construct(
         private readonly TableClassificationPolicy $classificationPolicy,
@@ -29,7 +30,8 @@ final class TableElementContext
         private readonly Closure $singleColumnLayoutTableGroupBlock,
         private readonly Closure $mediaLayoutTableColumnsBlock,
         private readonly Closure $tableAttributes,
-        private readonly Closure $cellsRoundTripRichText
+        private readonly Closure $cellsRoundTripRichText,
+        private readonly Closure $rowlessTableBlock
     ) {
     }
 
@@ -79,4 +81,12 @@ final class TableElementContext
         return ($this->cellsRoundTripRichText)($element);
     }
 
+    /**
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return array<string, mixed>|null
+     */
+    public function rowlessTableBlock(DOMElement $element, array &$fallbacks): ?array
+    {
+        return ($this->rowlessTableBlock)($element, $fallbacks);
+    }
 }

@@ -271,6 +271,21 @@ class CapturedDialogBlockContract
         var text = ( control.textContent || '' ).trim().toLowerCase();
         return label.indexOf( 'close' ) > -1 || [ 'close', 'x', '\u00d7' ].indexOf( text ) > -1 ? control : null;
     }
+    // A plain activation of a link to a place in this page, outside the panel.
+    // The panel would cover that place, so following the link dismisses it, as
+    // core/navigation's overlay does. An empty or unmatched fragment is often a
+    // script's control, and a link within the panel leaves the visitor in it.
+    function leavesPanel( event, dialog ) {
+        if ( event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ) return false;
+        var link = event.target.closest && event.target.closest( 'a[href]' );
+        if ( ! link || ! link.hash || link.hasAttribute( 'download' ) || ( link.target && '_self' !== link.target ) ) return false;
+        if ( link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search ) return false;
+        var fragment;
+        try { fragment = decodeURIComponent( link.hash.slice( 1 ) ); } catch ( error ) { return false; }
+        var name = CSS.escape( fragment );
+        var places = Array.from( document.querySelectorAll( '[id="' + name + '"],a[name="' + name + '"],[__RESPONSIVE_FRAGMENT__="' + name + '"]' ) );
+        return places.length ? ! places.some( function( place ) { return dialog.contains( place ); } ) : 'top' === fragment.toLowerCase();
+    }
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
         var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
@@ -326,7 +341,13 @@ class CapturedDialogBlockContract
             }
         }
         function replayPanels( from, to ) { panels.forEach( function( node ) { replay( node, from, to ); } ); }
-        function expanded( value ) { if ( dropdown ) triggers.forEach( function( trigger ) { control( trigger ).setAttribute( 'aria-expanded', value ? 'true' : 'false' ); } ); }
+        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
+        // A modal's gallery thumbnails select a slide; every other control
+        // that opens a panel says whether it is open.
+        function expanded( value ) { triggers.forEach( function( trigger ) {
+            var node = control( trigger );
+            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value ? 'true' : 'false' );
+        } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
         expanded( false );
         dialog.addEventListener( 'close', function() { expanded( false ); if ( panel ) replayPanels( resting.opened, resting.closed ); } );
@@ -371,7 +392,6 @@ class CapturedDialogBlockContract
                 node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
             } );
         } );
-        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
             var index;
@@ -392,6 +412,7 @@ class CapturedDialogBlockContract
             }
             if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+            expanded( true );
             if ( binding ) {
                 var carousel = dialog.querySelector( '.blocks-engine-authored-carousel' );
                 if ( carousel ) carousel.dispatchEvent( new CustomEvent( 'blocks-engine-carousel-select', { detail: { index: index } } ) );
@@ -400,6 +421,9 @@ class CapturedDialogBlockContract
         // A source close control inside the panel still closes it. Outside
         // clicks are not given a meaning the capture did not observe.
         dialog.addEventListener( 'click', function( event ) { if ( ( ! dropdown && event.target === dialog ) || closeControl( event.target, dialog ) ) close(); } );
+        // Closing before the link's default action lets the browser scroll and
+        // move focus against the closed layout.
+        dialog.addEventListener( 'click', function( event ) { if ( dialog.hasAttribute( 'open' ) && leavesPanel( event, dialog ) ) close(); } );
     }
     function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount ); }
     if ( 'loading' === document.readyState ) document.addEventListener( 'DOMContentLoaded', mountAll ); else mountAll();
@@ -455,7 +479,7 @@ JS;
                     '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
                 )),
             ),
-            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE), $view),
+            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),
         );
     }

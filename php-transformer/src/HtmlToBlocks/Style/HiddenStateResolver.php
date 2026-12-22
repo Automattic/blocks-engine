@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -604,8 +605,9 @@ final class HiddenStateResolver
      * - otherwise every state rule is a candidate.
      * A property is carried only when the rest cascade hides it, or moves the
      * panel a full panel or viewport out of view, and every chosen candidate
-     * that declares it agrees on one value that shows it. Anything else is
-     * left to the source rules.
+     * that declares it agrees on one value that shows it. A fixed panel parked
+     * off screen by its insets opens at that edge even when no rule says so.
+     * Anything else is left to the source rules.
      *
      * @return array<string, string>
      */
@@ -630,7 +632,7 @@ final class HiddenStateResolver
                 if ( array() !== $conditions ) {
                     return;
                 }
-                $declarations = array_intersect_key(SourceDeclarations::parse($body), $hidden);
+                $declarations = array_intersect_key(self::withInsetSides(SourceDeclarations::parse($body)), $hidden + self::PARKING_PROPERTIES);
                 if ( array() === $declarations ) {
                     return;
                 }
@@ -668,6 +670,10 @@ final class HiddenStateResolver
             : $state;
 
         $open = array();
+        $parked = self::parkedInsetEdges($resting);
+        foreach ( $parked as $property => $edge ) {
+            $hidden[$property] = static fn (string $value): bool => self::isParkedInset($value, null);
+        }
         foreach ( $hidden as $property => $isHidden ) {
             $restValue = CssValueInspector::comparable((string) ( $resting[$property] ?? '' ));
             if ( '' === $restValue || ! $isHidden($restValue) ) {
@@ -685,7 +691,80 @@ final class HiddenStateResolver
             }
         }
 
-        return $open;
+        // No rule states where a script-moved panel opens. It slides in from
+        // the edge it is parked behind, so it opens flush with that edge.
+        return array() === array_intersect_key($open, $parked) ? $open + $parked : $open;
+    }
+
+    /** Declarations that decide whether an inset parks a fixed panel off screen. */
+    private const PARKING_PROPERTIES = array('position' => true, 'top' => true, 'right' => true, 'bottom' => true, 'left' => true, 'width' => true, 'height' => true);
+
+    /**
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private static function withInsetSides(array $declarations): array
+    {
+        $expanded = array();
+        foreach ( $declarations as $property => $value ) {
+            if ( 'inset' !== $property ) {
+                $expanded[$property] = $value;
+                continue;
+            }
+            $sides = CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::withoutImportant($value));
+            $expanded['top'] = $sides[0] ?? 'auto';
+            $expanded['right'] = $sides[1] ?? $expanded['top'];
+            $expanded['bottom'] = $sides[2] ?? $expanded['top'];
+            $expanded['left'] = $sides[3] ?? $expanded['right'];
+        }
+
+        return $expanded;
+    }
+
+    /**
+     * Insets that open a panel its rest rules park wholly outside the viewport
+     * (`position:fixed;left:100%`, `right:-300px;width:300px`). Only a fixed
+     * panel qualifies: an absolute `left:100%` is a flyout beside its item. A
+     * transform may already bring the panel back into view, so it is left alone.
+     *
+     * @param array<string, string> $resting
+     * @return array<string, string>
+     */
+    private static function parkedInsetEdges(array $resting): array
+    {
+        if ( 'fixed' !== CssValueInspector::comparable($resting['position'] ?? '') || ! in_array(CssValueInspector::comparable($resting['transform'] ?? ''), array( '', 'none' ), true) ) {
+            return array();
+        }
+        $edges = array();
+        foreach ( array( array( 'left', 'right', 'width' ), array( 'top', 'bottom', 'height' ) ) as list($start, $end, $size) ) {
+            foreach ( array( array( $start, $end ), array( $end, $start ) ) as list($side, $opposite) ) {
+                $value = CssValueInspector::comparable($resting[$side] ?? '');
+                if ( ! self::isParkedInset($value, CssValueInspector::comparable($resting[$size] ?? '')) ) {
+                    continue;
+                }
+                // Offsets on both sides move a stretched panel: it fills the axis.
+                $stretched = self::isParkedInset(CssValueInspector::comparable($resting[$opposite] ?? ''), null) && in_array(CssValueInspector::comparable($resting[$size] ?? ''), array( '', 'auto' ), true);
+                $beforeEdge = str_starts_with($value, '-');
+                $edges[$side] = $stretched || $beforeEdge ? '0' : 'auto';
+                $edges[$opposite] = $stretched || ! $beforeEdge ? '0' : 'auto';
+                break;
+            }
+        }
+
+        return $edges;
+    }
+
+    /** Whether an inset is a full viewport away, or a panel's own pixel size before the edge. */
+    private static function isParkedInset(string $value, ?string $size): bool
+    {
+        if ( 1 === preg_match('/^-?(\d+(?:\.\d+)?)(?:%|vw|vh)$/', $value, $length) ) {
+            return 100.0 <= (float) $length[1];
+        }
+
+        return null !== $size
+            && 1 === preg_match('/^-(\d+(?:\.\d+)?)px$/', $value, $offset)
+            && 1 === preg_match('/^(\d+(?:\.\d+)?)px$/', $size, $extent)
+            && 0.0 < (float) $extent[1] && (float) $extent[1] <= (float) $offset[1];
     }
 
     /**

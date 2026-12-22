@@ -125,6 +125,9 @@ $openPanelFiles = static function (string $css, string $triggerAttributes = '') 
     return $captureFiles($html, $state);
 };
 
+// The source script moves the drawer with an inline transform, so no rule states where it opens.
+$parkedDrawerCss = '.panel{position:fixed;top:0;left:100%;right:0;width:300px;height:100%;display:flex;background:#eee}@media (min-width:768px){#menu{display:none}}';
+
 /** The rendered `<dialog>` opening tag of the compiled dialog block, or ''. */
 $openingTag = static function (array $result): string {
     $plan = $result['source_reports']['wordpress_site_plan'] ?? array();
@@ -197,6 +200,23 @@ $wiredDropdownFiles = static function (string $panelClass, string $ancestorJson,
 };
 
 $wiredOptions = array('site' => array('name' => 'Wired Site', 'slug' => 'wired-site')) + array('entrypoint' => 'website/index.html');
+
+// A phone menu in the page flow whose links lead to sections of the same page.
+// Its closed state is a class on the panel; on wide screens it rests visible.
+$sectionLinksState = array('style' => null, 'class' => 'nav data-blocks-engine-capture-dropdown', 'hidden' => false);
+$sectionLinksHtml = '<!doctype html><html lang="en"><head><style>body{margin:0}.menu-toggle{display:none}section{height:1500px}'
+    . '@media(max-width:650px){.menu-toggle{display:block}.nav{display:none}.nav.open{display:grid}.nav a{padding:12px}}</style></head><body><header><a class="brand" href="/">Brand</a>'
+    . '<button class="menu-toggle" type="button" aria-controls="primary-navigation" aria-expanded="false" aria-haspopup="menu" data-blocks-engine-capture-disclosure-label="Menu" data-blocks-engine-capture-dialog-trigger="primary-navigation">Menu</button>'
+    . '<nav class="nav open data-blocks-engine-capture-dropdown" id="primary-navigation" aria-label="Main navigation" hidden data-blocks-engine-capture-observed-placement="true" data-blocks-engine-capture-dialog-panel="primary-navigation" data-blocks-engine-capture-existing-panel="'
+    . htmlspecialchars(json_encode(array('resting' => $sectionLinksState, 'opened' => array('style' => null, 'class' => 'nav open data-blocks-engine-capture-dropdown')), JSON_THROW_ON_ERROR), ENT_QUOTES) . '">'
+    . '<a href="#about">About</a><a href="/#services">Services</a><a href="#more">More</a><a href="#">Bare</a><a href="#missing">Missing</a><a href="/news">News</a><a id="ask" href="#ask-dialog">Ask</a><a id="more" href="#top">Top</a></nav></header>'
+    . '<main><section id="about"><h1>About</h1></section><section id="services"><h2>Services</h2></section></main></body></html>';
+$sectionLinksPanel = '<nav class="nav open" id="primary-navigation" aria-label="Main navigation"><a href="#about">About</a></nav>';
+$sectionLinksFiles = $captureFiles($sectionLinksHtml, array(
+    'status' => 'captured',
+    'trigger' => array('selector' => 'body > header > button', 'tag' => 'button', 'label' => 'Menu', 'ariaHaspopup' => '', 'dataBindings' => array()),
+    'dialog' => array('selector' => '#primary-navigation', 'tag' => 'nav', 'presentation' => 'dropdown', 'html' => $sectionLinksPanel, 'htmlBytes' => strlen($sectionLinksPanel), 'htmlTruncated' => false),
+));
 
 $unsafeAncestor = static function (string $name) use ($ancestorState): array {
     $unsafe = $ancestorState;
@@ -398,6 +418,34 @@ $panelCases = array(
         $positioned = $openingTag($result);
         $assert(str_contains($positioned, 'data-blocks-engine-placement="source"') && ! str_contains($positioned, 'style='), 'an id-positioned panel with no rest state places itself and gets no open values', $positioned);
     }),
+    array('script-moved drawer parked by its insets', $openPanelFiles($parkedDrawerCss), $stagedOptions, static function (array $result) use ($assert, $openingTag, $parkedDrawerCss, &$browserDropdown): void {
+        $drawer = $openingTag($result);
+        $assert(str_contains($drawer, 'style="left:auto;right:0"'), 'a drawer parked past the right edge opens flush with that edge', $drawer);
+        $browserDropdown['parkedDrawer'] = '<style>' . $parkedDrawerCss . '</style>' . render_core_dialogs((string) preg_replace_callback('/<!-- wp:navigation-link (\{.*?\}) \/-->/', static function (array $match): string {
+            $attrs = json_decode($match[1], true);
+            return '<a href="' . $attrs['url'] . '">' . $attrs['label'] . '</a>';
+        }, (string) ($result['serialized_blocks'] ?? '')));
+    }),
+    array('drawer parked by its own width', $openPanelFiles('#panel{position:fixed;top:0;left:-280px;width:280px;height:100%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $drawer = $openingTag($result);
+        $assert(str_contains($drawer, 'style="left:0;right:auto"'), 'a drawer parked before the left edge opens flush with that edge', $drawer);
+    }),
+    array('sheet parked below the page', $openPanelFiles('#panel{position:fixed;inset:100% 0 -100%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $sheet = $openingTag($result);
+        $assert(str_contains($sheet, 'style="top:0;bottom:0"'), 'a full sheet moved below the page fills it when open', $sheet);
+    }),
+    array('parked drawer with an opening rule', $openPanelFiles('#panel{position:fixed;top:0;left:-100%;width:80%}body.nav-open #panel{left:10%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $ruled = $openingTag($result);
+        $assert(str_contains($ruled, 'style="left:10%"'), 'the authored open inset wins over the parked edge', $ruled);
+    }),
+    array('panel its transform brings back', $openPanelFiles('#panel{position:fixed;top:0;left:100%;width:300px;transform:translateX(-300px)}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $visible = $openingTag($result);
+        $assert('' !== $visible && ! str_contains($visible, 'style='), 'a transformed panel is not treated as parked', $visible);
+    }),
+    array('flyout beside its item', $openPanelFiles('#panel{position:absolute;top:0;left:100%;width:300px}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $flyout = $openingTag($result);
+        $assert('' !== $flyout && ! str_contains($flyout, 'style='), 'an absolute left:100% is a flyout, not a parked drawer', $flyout);
+    }),
     array('preserved centring transform', $openPanelFiles('.panel{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)}body.nav-open .panel{transform:translate(-50%,-50%) scale(1)}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $centred = $openingTag($result);
         $assert(! str_contains($centred, 'transform:'), 'a transform the open state keeps is not treated as a rest offset', $centred);
@@ -466,6 +514,11 @@ $panelCases = array(
         $inPlace = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert(1 === preg_match('/<header[^>]*>.*<dialog[^>]*data-blocks-engine-placement="in-place".*<\/dialog>.*<\/header>/s', $inPlace), 'a dropdown at its observed source place stays inside its source parent', $inPlace);
         $browserDropdown['inPlace'] = $inPlace;
+    }),
+    array('section links in a dropdown', $sectionLinksFiles, array('entrypoint' => 'website/index.html'), static function (array $result, array $files) use ($assert, $projector, &$browserDropdown): void {
+        $projected = (string) $projector->project($files)['files'][0]['content'];
+        $assert(1 === preg_match('/<nav class="nav" [^>]*data-blocks-engine-presentation="dropdown"[^>]*data-blocks-engine-resting="authored"/', $projected), 'the phone menu is adopted in place at its authored rest', $projected);
+        $browserDropdown['sectionLinks'] = $projected;
     }),
     array('wired modal', $wiredDropdownFiles('data-blocks-engine-capture-dialog', '[]'), $wiredOptions, static function (array $result, array $files) use ($assert): void {
         $wiredModal = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));

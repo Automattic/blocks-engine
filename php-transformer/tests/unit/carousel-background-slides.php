@@ -32,6 +32,7 @@ $find = static function (array $blocks, string $name) use (&$find): array {
     return $found;
 };
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+$css = implode("\n", array_column(array_filter($result['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
 $failures = array();
 $assert = static function (bool $condition, string $message) use (&$failures): void {
     if (!$condition) $failures[] = $message;
@@ -51,7 +52,11 @@ if (1 === count($carousels)) {
         $json = json_encode($slide, JSON_UNESCAPED_SLASHES);
         $assert(str_contains($json, '/media/' . $image . '.avif'), 'retains background ' . $image);
         $assert('core/cover' === ($slide['blockName'] ?? '') || ('core/group' === ($slide['blockName'] ?? '') && (str_contains($json, 'backgroundImage') || 1 === count($find(array($slide), 'core/image')))), 'background is owner-editable native media');
-        $assert(str_contains($json, '900'), 'slide retains its painted height');
+        // The slide's own box keeps the height; the photo inside only fills it.
+        $heightCarriers = array_filter(preg_split('/\s+/', (string) ($slide['attrs']['className'] ?? '')) ?: array(), static fn (string $class): bool => str_starts_with($class, 'be-inline-geometry-') && str_contains($css, '.' . $class . '{height:900px}'));
+        $assert(array() !== $heightCarriers, 'slide retains its painted height');
+        $photo = $find(array($slide), 'core/image')[0] ?? null;
+        $assert(null === $photo || array() === array_intersect_key($photo['attrs'], array('width' => 1, 'height' => 1)), 'slide photo takes its size from the slide');
     }
 }
 $assert(!str_contains($result['serialized_blocks'] ?? '', 'Slide 1 of 2.'), 'source status is not visible content');

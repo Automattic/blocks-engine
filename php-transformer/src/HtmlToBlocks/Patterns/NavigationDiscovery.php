@@ -1146,7 +1146,45 @@ final class NavigationDiscovery
             }
         }
 
-        return $this->isAnchorOnlyCluster($cluster) || $this->isWrappedLinkPanel($cluster);
+        // Links that all repeat the item's own destination are the rest of one
+        // card (its title, its "Read more"), not a submenu the link opens.
+        return ! $this->repeatsDestination($cluster, $anchor)
+            && ( $this->isAnchorOnlyCluster($cluster) || $this->isWrappedLinkPanel($cluster) );
+    }
+
+    /** Whether the element holds links and every one leads where the anchor leads. */
+    private function repeatsDestination(DOMElement $element, DOMElement $anchor): bool
+    {
+        $destination = trim(SourceDom::attr($anchor, 'href'));
+        $links = SourceDom::navigatesToDestination($anchor) ? $element->getElementsByTagName('a') : array();
+        $repeats = 0;
+        foreach ( $links as $link ) {
+            if ( $destination !== trim(SourceDom::attr($link, 'href')) ) {
+                return false;
+            }
+            ++$repeats;
+        }
+
+        return 0 < $repeats;
+    }
+
+    /** Whether the content beside a link only links to that same destination, as in a card. */
+    public function hasSiblingToSameDestination(DOMElement $anchor): bool
+    {
+        $repeats = false;
+        foreach ( $anchor->parentNode?->childNodes ?? array() as $sibling ) {
+            if ( ! $sibling instanceof DOMElement || $sibling->isSameNode($anchor) ) {
+                continue;
+            }
+            if ( 'a' === strtolower($sibling->tagName)
+                ? trim(SourceDom::attr($sibling, 'href')) !== trim(SourceDom::attr($anchor, 'href'))
+                : ! $this->repeatsDestination($sibling, $anchor) ) {
+                return false;
+            }
+            $repeats = true;
+        }
+
+        return $repeats;
     }
 
     /**
@@ -1418,6 +1456,13 @@ final class NavigationDiscovery
             return false;
         }
 
+        // A list item is a menu entry. A `mega-menu-toggle` class on an item
+        // that holds its own link describes how its submenu opens; it does not
+        // make the whole item, its link and its submenu, a control to drop.
+        if ( 'li' === $tagName && $this->holdsLink($element) ) {
+            return false;
+        }
+
         // A toggle-like identity alone does not make an empty capture a
         // source-owned control. Do not let inert siblings claim the menu's
         // wrapper and prevent its desktop/mobile copies from being recognized.
@@ -1557,7 +1602,10 @@ final class NavigationDiscovery
                 continue;
             }
 
-            if ( in_array($tagName, array( 'a', 'ul', 'ol' ), true) || $this->hasNavigationSignal($child) || $this->isNavigationChromeElement($child) ) {
+            // Loose list items make a wrapper a submenu column only inside a
+            // menu item; elsewhere the wrapper owns its own panel layout.
+            if ( in_array($tagName, array( 'a', 'ul', 'ol' ), true) || $this->hasNavigationSignal($child) || $this->isNavigationChromeElement($child)
+                || ( 'li' === $tagName && SourceDom::hasAncestorTag($element, array( 'li' )) ) ) {
                 $hasNavigationChild = true;
                 continue;
             }

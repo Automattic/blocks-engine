@@ -198,6 +198,50 @@ foreach ( array(false, true) as $materialized ) {
     $assert(isset($settledIds['attribute-only']), 'attribute-only replay does not exempt an unbound paused reveal');
 }
 
+// The exclusion names the animation, not the record: its size must not follow
+// the entrance count or the record length, and it must own the same elements.
+$entranceName = 'révéal/in';
+$entranceRecord = static fn (string $name, int $index): array => array(
+    'attributes' => array('data-entered' => array('before' => null, 'after' => 'done')),
+    'threshold' => array(0.1),
+    'cssAnimations' => array(
+        array('name' => 'other', 'frames' => array()),
+        array('name' => $name, 'timing' => array('delay' => $index), 'frames' => array_fill(0, 40, array('opacity' => '0', 'transform' => "translateY({$index}px)"))),
+    ),
+);
+$literal = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+$entrancePage = static function (int $count) use ($entranceRecord, $entranceName, $literal): array {
+    $records = array('undriven' => null);
+    for ( $index = 0; $index < $count; ++$index ) {
+        $records['driven-' . $index] = json_encode($entranceRecord($entranceName, $index), $literal);
+    }
+    $quoted = $entranceRecord('other', 0);
+    $quoted['attributes']['aria-label'] = array('before' => null, 'after' => '"name":"' . $entranceName . '"');
+    $records['undriven-longer-name'] = json_encode($entranceRecord($entranceName . '-up', 0), $literal);
+    $records['undriven-quoted-name'] = json_encode($quoted, $literal);
+    $records['undriven-rejected-record'] = json_encode(array_diff_key($entranceRecord($entranceName, 0), array('threshold' => true)), $literal);
+    $html = '';
+    foreach ( $records as $id => $record ) {
+        $html .= '<p id="' . $id . '" class="entrance"' . ( null === $record ? '' : ' data-blocks-engine-capture-viewport-entrance="' . htmlspecialchars($record, ENT_QUOTES) . '"' ) . '>Text</p>';
+    }
+
+    return array($html, array_keys($records));
+};
+$entranceCss = '@keyframes ' . $entranceName . '{from{opacity:0}to{opacity:1}}.entrance{animation:' . $entranceName . ' 1s backwards paused}';
+[ $fewHtml ] = $entrancePage(1);
+[ $manyHtml, $manyIds ] = $entrancePage(60);
+$manyRules = $settler->settleRules($entranceCss, '', $manyHtml);
+$assert(1 === count($manyRules) && $settler->settleRules($entranceCss, '', $fewHtml) === $manyRules, 'the exclusion stays constant as entrances are added', strlen(implode('', $manyRules)) . ' bytes');
+$manyDocument = new DOMDocument();
+// The render filter may serve a record re-encoded with PHP's JSON escapes.
+$manyDocument->loadHTML('<?xml encoding="UTF-8">' . $manyHtml
+    . '<p id="driven-re-encoded" class="entrance" data-blocks-engine-capture-viewport-entrance="' . htmlspecialchars((string) json_encode($entranceRecord($entranceName, 0)), ENT_QUOTES) . '">Text</p>');
+$manySelector = CssSelectorMatcher::parse(substr($manyRules[0] ?? '', 0, (int) strrpos($manyRules[0] ?? '', '{')));
+foreach ( array_merge($manyIds, array('driven-re-encoded')) as $id ) {
+    $settles = (bool) ( CssSelectorMatcher::matches($manyDocument->getElementById($id), $manySelector)['matches'] ?? false );
+    $assert(str_starts_with($id, 'undriven') === $settles, 'only entrances the replay does not drive settle', $id);
+}
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "reveal animation settling: {$failures} failed, {$passes} passed\n");
     exit(1);
