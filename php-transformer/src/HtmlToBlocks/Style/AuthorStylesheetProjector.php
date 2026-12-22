@@ -3669,7 +3669,41 @@ final class AuthorStylesheetProjector
             }
         }
 
-        return $rule;
+        return $rule . $this->linkedBoxlessImagePaintRule($imagePrelude, $declarations, $context);
+    }
+
+    /**
+     * A box-less figure relays its paint to its image by inheritance
+     * ({@see EngineSupportCss::boxlessImageFigurePaintRelay()}). A link
+     * between the two interrupts that, and a link relaying the paint would
+     * apply it a second time, so replay the rule's own paint on the linked
+     * image wherever the figure has no box.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function linkedBoxlessImagePaintRule(string $imagePrelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        $paint = array_filter($declarations, static fn (string $property): bool => array() !== array_filter(
+            EngineSupportCss::BOXLESS_FIGURE_RELAYED_PAINT,
+            static fn (string $relayed): bool => $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed
+        ), ARRAY_FILTER_USE_KEY);
+        if ( array() === $paint || ! str_contains($context->emittedMarkup, 'blocks-engine-linked-image-figure') ) {
+            return '';
+        }
+        $linked = array_filter(CssValueSplitter::splitTopLevel($imagePrelude, array(',')), static fn (string $arm): bool => 1 === preg_match('/>\s*a\s*>\s*img\b/', $arm));
+        $figures = array_map(
+            static fn (string $figure): string => EngineSupportCss::boxlessImageFigure($figure, str_contains($context->emittedMarkup, 'authored-carousel'), str_contains($context->emittedMarkup, 'wp-block-gallery')),
+            array_filter(
+                array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
+                static fn (string $class): bool => str_contains($context->emittedMarkup, $class)
+            )
+        );
+        if ( array() === $linked || array() === $figures ) {
+            return '';
+        }
+
+        return str_replace('.wp-block-image', '.wp-block-image:where(' . implode(',', $figures) . ')', implode(',', $linked))
+            . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($paint) . '}';
     }
 
     /**

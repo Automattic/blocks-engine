@@ -62,7 +62,7 @@ final class EngineSupportCss
      * box-less synthetic figure ({@see self::boxlessImageFigurePaintRelay()}).
      * `mask` and `animation` are shorthands: `inherit` reaches every longhand.
      */
-    private const BOXLESS_FIGURE_RELAYED_PAINT = array(
+    public const BOXLESS_FIGURE_RELAYED_PAINT = array(
         'opacity', 'filter', 'backdrop-filter', 'mix-blend-mode', 'isolation',
         'clip-path', 'mask', 'box-shadow', 'animation', 'transform-origin',
     );
@@ -735,7 +735,9 @@ final class EngineSupportCss
      * from the figure at zero weight, so a rule the author wrote for the
      * image itself still wins. Inheriting the figure's computed value
      * follows every rule that reaches the figure (conditional, `:hover`,
-     * transitions) without replaying each one on the leaf.
+     * transitions) without replaying each one on the leaf. An image inside a
+     * link inherits from the link instead, so its rules are replayed on it
+     * ({@see AuthorStylesheetProjector::linkedBoxlessImagePaintRule()}).
      *
      * Where the figure keeps a box it paints these itself, and the image
      * must not apply them a second time: Gutenberg's selectable figure, an
@@ -748,13 +750,18 @@ final class EngineSupportCss
      */
     private static function boxlessImageFigurePaintRelay(array $figures, bool $carousel, bool $gallery): string
     {
-        $exclusions = ':not(.editor-styles-wrapper *)'
-            . ( $carousel ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
-            . ( $gallery ? ':not(.wp-block-gallery *)' : '' );
-        $selectors = array_map(static fn (string $figure): string => '.' . $figure . $exclusions, $figures);
+        $selectors = array_map(static fn (string $figure): string => self::boxlessImageFigure($figure, $carousel, $gallery), $figures);
         $declarations = array_map(static fn (string $property): string => $property . ':inherit', self::BOXLESS_FIGURE_RELAYED_PAINT);
 
         return ':where(' . implode(',', $selectors) . ')>img{' . implode(';', $declarations) . '}';
+    }
+
+    /** A synthetic image figure where it has no box: not in the editor, an authored-carousel track or a core gallery. */
+    public static function boxlessImageFigure(string $figure, bool $carousel, bool $gallery): string
+    {
+        return '.' . $figure . ':not(.editor-styles-wrapper *)'
+            . ( $carousel ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
+            . ( $gallery ? ':not(.wp-block-gallery *)' : '' );
     }
 
     /**
