@@ -360,7 +360,7 @@ final class DesignUsageCollector
      * (`candidates`), or null when the capture observed none. Body text is
      * what renders as a paragraph: a `p` or `address`, or a `div` holding
      * only a run of text, outside page chrome, forms and controls. A box
-     * outside its viewport is not a column. A column inside a main landmark
+     * outside its viewport, or only as wide as its text, is not a column. A column inside a main landmark
      * also names that main's content box (`main`).
      *
      * @return array{columns:list<array{viewport:int,left:float,width:float,main?:array{left:float,width:float}}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
@@ -370,7 +370,7 @@ final class DesignUsageCollector
         if (null === $this->capture || ! $this->capture->hasEvidence()) return null;
         $columns = $candidates = array();
         foreach ($body->getElementsByTagName('*') as $element) {
-            if (! $element instanceof DOMElement || ! self::isBodyText($element)) continue;
+            if (! $element instanceof DOMElement || ! self::isBodyText($element) || $this->sizedByItsText($element)) continue;
             $main = null;
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $tag = strtolower($ancestor->tagName);
@@ -405,6 +405,26 @@ final class DesignUsageCollector
             if (! $child instanceof DOMElement || 'a' !== strtolower($child->tagName)) $prose = $prose || '' !== trim($child->textContent);
         }
         return $prose;
+    }
+
+    /**
+     * Whether the capture laid the element out as a row flex item that states
+     * no size of its own and does not grow: its box is as wide as its text,
+     * not as a column.
+     */
+    private function sizedByItsText(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if (! $parent instanceof DOMElement) return false;
+        $flex = array_intersect($this->capture?->usedValues($parent, 'display') ?? array(), array('flex', 'inline-flex'));
+        $row = array_intersect_key($this->capture?->usedValues($parent, 'flex-direction') ?? array(), $flex);
+        if (array() === array_intersect($row, array('row', 'row-reverse'))) return false;
+        if (array() !== array_diff($this->capture?->usedValues($element, 'flex-grow') ?? array(), array('0'))) return false;
+        $declarations = $this->declarations($element);
+        foreach (array('width', 'flex-basis', 'flex') as $property) {
+            if (! in_array(CssValueInspector::declared($declarations, $property), array('', 'auto', 'none', 'initial', 'unset', '0 1 auto', '0 0 auto'), true)) return false;
+        }
+        return true;
     }
 
     /** Whether the capture observed the element `display: none` at every viewport. */

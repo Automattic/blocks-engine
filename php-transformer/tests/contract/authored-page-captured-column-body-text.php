@@ -9,7 +9,8 @@ declare(strict_types=1);
  * hidden, that button's box was the widest "text" the capture observed, so
  * every new page rendered in a 140px column at the right edge of the viewport.
  * A landmark named by role is site chrome as its element is, and a box whose
- * whole text is a link holds a control, wherever it stands.
+ * whole text is a link holds a control, wherever it stands. A row flex item
+ * sized by its text shows how long that text is, not a column.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -53,6 +54,17 @@ foreach ($banner as $slug => $markup) {
 $link = apcbt_templates('<div class="bar">', '</div>', '', array('action' => $chrome['action']));
 foreach ($link as $slug => $markup) {
     apcbt_check(!str_contains($markup, 'margin-left:1240px'), "{$slug} takes its column from a link's box", $link);
+}
+
+// A row flex item without a size of its own is as wide as its text (a
+// copyright line in a bare `div` footer): that is not a column either. One
+// that names its width is.
+foreach (array('' => false, 'width:198px' => true, 'flex:1' => true) as $size => $expected) {
+    $item = apcbt_templates('<div class="bar" data-blocks-engine-node-id="bar">', '</div><style>.tag{' . $size . '}</style>', '', array(
+        'bar' => array('box' => array(0, 0, 1440, 40), 'styles' => array('display' => 'flex', 'flex-direction' => 'row')),
+        'tag' => array('box' => array(60, 20, 198, 40), 'styles' => array('flex-grow' => 'flex:1' === $size ? '1' : '0', 'width' => '198px')),
+    ));
+    apcbt_check($expected === str_contains($item['authored-page'] ?? '', 'margin-left:60px'), "a row flex item styled '{$size}' " . ($expected ? 'proves' : 'does not prove') . ' a column', $item);
 }
 
 // Body text beside them still proves the column, links in its prose included.
