@@ -286,7 +286,7 @@ final class ImageLowering
         $alt = $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element));
         $linkAttrs = array();
         if ( $sized && $link instanceof DOMElement ) {
-            $linkAttrs = $this->imageLinkAttributes($link);
+            $linkAttrs = $this->imageLinkAttributes($link, false);
             $alt = '' !== $alt ? $alt : $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($link));
         }
         $hostAttrs = $sized ? $this->styleResolver->presentationAttributes($element) : array();
