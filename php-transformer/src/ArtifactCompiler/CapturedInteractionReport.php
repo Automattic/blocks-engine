@@ -16,7 +16,7 @@ final class CapturedInteractionReport
     public static function rejected(): array
     {
         return array('_reader_diagnostics' => array(array(
-            'code' => 'captured_interaction_report_limit_exceeded',
+            'code' => CapturedInteractionBudget::REPORT_LIMIT_CODE,
             'severity' => 'warning',
             'message' => 'The captured interaction report exceeded its entry or expanded size limits.',
             'source' => self::class,
@@ -77,7 +77,7 @@ final class CapturedInteractionReport
         $readerSeen = array();
         foreach ($groups as $group) foreach ($group as $diagnostic) {
             $code = $diagnostic['code'] ?? '';
-            if (in_array($code, array('captured_interaction_ref_unresolved', 'captured_interaction_report_limit_exceeded', 'capture_receipt_rejected'), true)) {
+            if (in_array($code, array('captured_interaction_ref_unresolved', CapturedInteractionBudget::REPORT_LIMIT_CODE, CapturedInteractionBudget::SHARED_LIMIT_CODE, 'capture_receipt_rejected'), true)) {
                 if (isset($readerSeen[$code])) continue;
                 $readerSeen[$code] = true;
             }
@@ -125,33 +125,44 @@ final class CapturedInteractionReport
         $report['_reader_diagnostics'] = array();
         if (!self::valid($report)) return $report;
         if (count($report['pages']) > self::MAX_PAGES) return self::rejected();
+        $shared = is_array($report['sharedComponents'] ?? null) ? $report['sharedComponents'] : array();
         $bytes = strlen($content);
-        $sizes = array();
+        $sizes = $missing = array();
         $count = 0;
-        $missing = array();
-        foreach ($report['pages'] as &$page) {
+        $exceeded = false;
+        foreach ($report['pages'] as $page) {
             if (!is_array($page) || !is_array($page['components'] ?? null)) continue;
             $entries = count($page['components']);
             $count += $entries;
-            if ($entries > self::MAX_COMPONENTS_PER_PAGE || $count > self::MAX_COMPONENTS) return self::rejected();
-            $components = array();
+            $exceeded = $exceeded || $entries > self::MAX_COMPONENTS_PER_PAGE || $count > self::MAX_COMPONENTS;
             foreach ($page['components'] as $component) {
-                if (is_array($component) && array_key_exists('ref', $component)) {
-                    $ref = $component['ref'];
-                    $shared = is_string($ref) ? ($report['sharedComponents'][$ref] ?? null) : null;
-                    if (!is_array($shared) || array_key_exists('ref', $shared)) {
-                        $missing[] = array('source_url' => $page['sourceUrl'] ?? null, 'ref' => $ref);
-                        continue;
-                    }
-                    $bytes += $sizes[$ref] ??= strlen(serialize($shared));
-                    if ($bytes > self::MAX_EXPANDED_BYTES) return self::rejected();
-                    $component = $shared;
+                $ref = self::ref($component);
+                if (null === $ref) continue;
+                if (self::resolves($ref, $shared)) {
+                    $bytes += $sizes[$ref] ??= strlen(serialize($shared[$ref]));
+                } elseif (count($missing) < self::MAX_COMPONENTS) {
+                    $missing[] = array('source_url' => $page['sourceUrl'] ?? null, 'ref' => $component['ref']);
                 }
-                $components[] = $component;
             }
-            $page['components'] = $components;
         }
-        unset($page);
+        if ($exceeded || $bytes > self::MAX_EXPANDED_BYTES) {
+            $admitted = CapturedInteractionBudget::admitPages($report['pages'], $shared);
+            // Pages now hold what they use, so nothing else may count against the size limit.
+            $report = array('schema' => $report['schema'], 'pages' => $admitted['pages'], '_reader_diagnostics' => array());
+            if (null !== $admitted['diagnostic']) $report['_reader_diagnostics'][] = $admitted['diagnostic'];
+        } else {
+            foreach ($report['pages'] as &$page) {
+                if (!is_array($page) || !is_array($page['components'] ?? null)) continue;
+                $components = array();
+                foreach ($page['components'] as $component) {
+                    $ref = self::ref($component);
+                    if (null === $ref) $components[] = $component;
+                    elseif (self::resolves($ref, $shared)) $components[] = $shared[$ref];
+                }
+                $page['components'] = $components;
+            }
+            unset($page);
+        }
         if ($missing) {
             $report['_reader_diagnostics'][] = array(
                 'code' => 'captured_interaction_ref_unresolved',
@@ -162,5 +173,18 @@ final class CapturedInteractionReport
             );
         }
         return $report;
+    }
+
+    /** The shared id a page entry names: null for an inline component, false for an unusable id. */
+    public static function ref(mixed $component): string|false|null
+    {
+        if (!is_array($component) || !array_key_exists('ref', $component)) return null;
+        return is_string($component['ref']) ? $component['ref'] : false;
+    }
+
+    /** @param array<int|string,mixed> $shared */
+    public static function resolves(string|false $ref, array $shared): bool
+    {
+        return false !== $ref && is_array($shared[$ref] ?? null) && !array_key_exists('ref', $shared[$ref]);
     }
 }

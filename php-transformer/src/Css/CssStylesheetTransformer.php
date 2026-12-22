@@ -1170,7 +1170,7 @@ final class CssStylesheetTransformer
      * are split, preserving invalid-selector isolation and source order.
      *
      * @param array<string,string> $routeIdentities Route identities by compilation owner.
-     * @param array<string,string> $markup Canonical markup by compilation owner.
+     * @param array<string,string> $markup Canonical markup by compilation owner, without the shared parts every owner may render.
      * @param array<string,string> $routeClasses Site-wide collision-free classes by route identity.
      * @param ?string $sharedMarkup Shared template-part markup; null means no carrier evidence.
      * @param ?callable(list<string>):string $routeSetClass Registers a set of route classes and returns its root class. Callers must materialize membership on every member root. Without it, standalone callers retain enumerated guards.
@@ -1345,7 +1345,7 @@ final class CssStylesheetTransformer
                         // A missing required carrier disproves the arm on that
                         // document, including required ancestors and subjects.
                         foreach ($unproven as $owner => $_) {
-                            if (isset($markup[$owner]) && !isset($carriers[$marker][$owner])) unset($unproven[$owner]);
+                            if (isset($markup[$owner]) && !isset($carriers[$marker][$owner]) && !isset($carriers[$marker][$baseOwner])) unset($unproven[$owner]);
                         }
                     }
                     $inert = !$unproven;

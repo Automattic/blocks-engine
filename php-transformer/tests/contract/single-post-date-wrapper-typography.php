@@ -63,6 +63,14 @@ $paint = $typography($rendered);
 if (!str_contains($paint['font-size'] ?? '', '14px') || '1.5' !== ($paint['line-height'] ?? null)) {
     throw new RuntimeException('The single post date must keep the source span’s 14px size and 1.5 line height: ' . json_encode($paint) . ' ' . $rendered . ' ' . $match[0]);
 }
+// The source has no <time>: the one core adds must inherit from the span, or
+// an author rule for every descendant (main * { font-weight: 300 }) repaints it.
+$document = new DOMDocument();
+@$document->loadHTML('<?xml encoding="UTF-8">' . $rendered);
+$style = $document->getElementsByTagName('time')->item(0)->getAttribute('style');
+foreach (array('font', 'color', 'letter-spacing', 'text-transform') as $property) {
+    if (!preg_match('/(?:^|;)\s*' . $property . '\s*:\s*inherit/', $style)) throw new RuntimeException("The added time element must inherit $property: " . $rendered);
+}
 foreach ($plan['pages'] as $page) {
     if ('post' === $page['post_type'] && str_contains($page['canonical_block_markup'], 'December 2023')) throw new RuntimeException('Literal dates must leave post content.');
 }

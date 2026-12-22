@@ -10,6 +10,7 @@ final class ListingReadMoreProjection
 {
     public const CARRIER = 'blocksEngineReadMoreCarrier';
     public const DATE_CARRIER = 'blocksEngineDateCarrier';
+    private const INHERITED_TEXT_STYLE = 'font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit';
 
     /**
      * @param array<string,string> $paragraph
@@ -71,7 +72,10 @@ final class ListingReadMoreProjection
             if (null === $node && $holder->childElementCount > 0) return array();
             if (null !== $node && ('time' !== $node->tagName || $node->childElementCount > 0)) return array();
             $carrier['wrappers'] = $wrappers;
-            if (null !== $node && array() !== ($timePaint = $paint($node))) $carrier['time'] = $timePaint;
+            // A text date has no <time> of its own. The one core adds takes its
+            // text style from the wrappers, not from rules for any descendant.
+            $timePaint = null === $node ? array('style' => self::INHERITED_TEXT_STYLE) : $paint($node);
+            if (array() !== $timePaint) $carrier['time'] = $timePaint;
             return array(self::DATE_CARRIER => $carrier);
         }
         if (null === $node || 'a' !== $node->tagName) return array();

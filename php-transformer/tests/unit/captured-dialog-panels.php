@@ -250,9 +250,18 @@ $overflowHtml = <<<'HTML'
 </nav></wix-dropdown-menu></header><main><p>Body</p></main></body></html>
 HTML;
 
+// Core renders a navigation as a list and a link's anchor on its item.
+$renderNavigation = static fn (array $result): string => render_core_dialogs((string) preg_replace_callback('/<!-- (\/)?wp:navigation(-link)?(?: (\{.*?\}))? \/?-->/', static function (array $match): string {
+    if ('' !== $match[1]) return '</ul></nav>';
+    $attrs = json_decode($match[3] ?? '{}', true, 512, JSON_THROW_ON_ERROR);
+    if ('' === $match[2]) return '<nav class="' . ($attrs['className'] ?? '') . '"><ul>';
+    return '<li' . (isset($attrs['anchor']) ? ' id="' . $attrs['anchor'] . '"' : '') . '><a href="' . $attrs['url'] . '">' . $attrs['label'] . '</a></li>';
+}, (string) ($result['serialized_blocks'] ?? '')));
+
 // The same overflow menu on a page whose footer navigation links to a captured
-// modal by its fragment. The capture wired that link to the modal's panel.
-$requestDialog = '<div id="request-dialog" role="dialog" aria-label="Request"><p>Tell us more.</p></div>';
+// modal by its fragment. The capture wired that link to the modal's panel. The
+// modal is a native `<dialog>`, or an ordinary element the source styles as one.
+$requestDialog = '<dialog id="request-dialog" aria-label="Request"><p>Tell us more.</p></dialog>';
 $requestState = array('html' => $requestDialog, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog');
 $requestResting = $requestState + array('hidden' => true);
 $clickOpenerHtml = str_replace('</main>', '</main><footer><nav aria-label="Footer"><a href="/about">About</a>'
@@ -551,16 +560,17 @@ $panelCases = array(
         $assert(str_contains($overflowDialog[4] ?? '', '"url":"/contact"') && str_contains($overflowDialog[4] ?? '', '"url":"/team"'), 'both overflow destinations belong to the adopted panel', $overflowMarkup);
         $browserDropdown['overflowPanel'] = $projector->project($files)['files'][0]['content'];
     }),
-    array('modal opened from a navigation link', $indexFiles($clickOpenerHtml), $indexOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
-        // Core renders a navigation as a list and a link's anchor on its item.
-        $rendered = render_core_dialogs((string) preg_replace_callback('/<!-- (\/)?wp:navigation(-link)?(?: (\{.*?\}))? \/?-->/', static function (array $match): string {
-            if ('' !== $match[1]) return '</ul></nav>';
-            $attrs = json_decode($match[3] ?? '{}', true, 512, JSON_THROW_ON_ERROR);
-            if ('' === $match[2]) return '<nav class="' . ($attrs['className'] ?? '') . '"><ul>';
-            return '<li' . (isset($attrs['anchor']) ? ' id="' . $attrs['anchor'] . '"' : '') . '><a href="' . $attrs['url'] . '">' . $attrs['label'] . '</a></li>';
-        }, (string) ($result['serialized_blocks'] ?? '')));
+    array('modal opened from a navigation link', $indexFiles($clickOpenerHtml), $indexOptions, static function (array $result, array $files) use ($assert, $renderNavigation, &$browserDropdown): void {
+        $rendered = $renderNavigation($result);
         $assert(1 === preg_match('/<li id="([^"]+)"><a href="#request-dialog">/', $rendered, $item) && str_contains($rendered, 'data-blocks-engine-triggers="' . $item[1] . '"'), 'the modal is bound to the navigation item that holds its link', $rendered);
         $browserDropdown['clickOpener'] = $rendered;
+        $browserDropdown['clickOpenerTrigger'] = $item[1] ?? '';
+    }),
+    array('ordinary modal opened from a navigation link', $indexFiles(str_replace(array('<dialog id="request-dialog"', '&lt;dialog id=\&quot;request-dialog\&quot;', '</dialog>', '&lt;\/dialog&gt;'), array('<div role="dialog" id="request-dialog"', '&lt;div role=\&quot;dialog\&quot; id=\&quot;request-dialog\&quot;', '</div>', '&lt;\/div&gt;'), $clickOpenerHtml)), $indexOptions, static function (array $result, array $files) use ($assert, $renderNavigation, &$browserDropdown): void {
+        $rendered = $renderNavigation($result);
+        $assert(1 === preg_match('/<li id="([^"]+)"><a href="#request-dialog">/', $rendered, $item) && ! str_contains($rendered, '<dialog') && str_contains($rendered, 'data-blocks-engine-triggers="' . $item[1] . '"'), 'the ordinary modal is bound to the navigation item that holds its link', $rendered);
+        $browserDropdown['ordinaryClickOpener'] = $rendered;
+        $browserDropdown['ordinaryClickOpenerTrigger'] = $item[1] ?? '';
     }),
     array('unverified dropdown snapshot', $indexFiles($unverifiedHtml), $indexOptions, static function (array $result, array $files) use ($assert, $projector): void {
         $unverifiedProjection = $projector->project($files);

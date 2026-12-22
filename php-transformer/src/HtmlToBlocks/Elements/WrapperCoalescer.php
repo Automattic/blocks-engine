@@ -684,6 +684,10 @@ final class WrapperCoalescer
         $childAttrs['className'] = null === $proof
             ? SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element))
             : SourceDom::mergeClassNames((string) ($childAttrs['className'] ?? ''), $this->layoutGeometryProofCarrier($proof));
+        $recipe = null === $proof && $sourceChild instanceof DOMElement
+            ? $this->foldedClassTextColor($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''))
+            : '';
+        if ('' !== $recipe) $childAttrs['style']['color']['text'] = $recipe;
         $transferredTag = $this->transferableGroupTag(strtolower($element->tagName));
         if ( null !== $transferredTag && 'core/group' === ($childBlock['blockName'] ?? null) && ! isset($childAttrs['tagName']) ) {
             $childAttrs['tagName'] = $transferredTag;
@@ -852,6 +856,8 @@ final class WrapperCoalescer
             && ! isset($own['color']) && ! $this->styleResolver->hasStateStyleFamily($child, 'color')) {
             $childAttrs['style']['color']['text'] = $text;
         }
+        $recipe = $this->foldedClassTextColor($wrapper, $child, $childAttrs, $childName);
+        if ('' !== $recipe) $childAttrs['style']['color']['text'] = $recipe;
         $family = $paint['style']['typography']['fontFamily'] ?? null;
         if (is_string($family) && ! isset($childAttrs['fontFamily']) && ! isset($childAttrs['style']['typography']['fontFamily'])
             && ! isset($own['font']) && ! isset($own['font-family'])
@@ -859,6 +865,27 @@ final class WrapperCoalescer
             $childAttrs['style']['typography']['fontFamily'] = $family;
         }
         return $childAttrs;
+    }
+
+    /**
+     * The static text colour the child's own class recipe paints, when the
+     * fold changes the class list the site plan would bind it by, else ''.
+     * The merged list (`.rel.copy`) can paint another colour elsewhere, so
+     * no one class-list observation describes it; the block then names the
+     * colour itself. A colour that varies by state or media stays in CSS.
+     *
+     * @param array<string, mixed> $childAttrs
+     */
+    private function foldedClassTextColor(DOMElement $wrapper, DOMElement $child, array $childAttrs, string $childName): string
+    {
+        if (! in_array($childName, array('core/group', 'core/paragraph', 'core/heading'), true)
+            || isset($childAttrs['textColor']) || isset($childAttrs['style']['color']['text'])
+            || array() === array_diff(SourceDom::classNames($wrapper), SourceDom::classNames($child))
+            || $this->styleResolver->hasStateStyleFamily($child, 'color')) return '';
+        $color = $this->styleResolver->classRecipeTextColor($child);
+        if ('' === $color) return '';
+        $mapped = $this->styleResolver->styleAttributeMapper()->map(array('color' => $color), static fn (string $value): string => $value);
+        return (string) ($mapped['style']['color']['text'] ?? '');
     }
 
     /** Block style paths whose saved inline declaration is the keyed CSS property. */

@@ -43,8 +43,8 @@ $savedBlocks = static function (array $plan): array {
 
 // A share panel captured closed (`hidden`) beside the button that opens it:
 // the panel is adopted in place as the trigger's dropdown.
-$opened = '<dialog aria-labelledby="share-title" id="share-dialog" open="" style="display: block !important; visibility: visible !important;"><h2 id="share-title">Prepare a share</h2><p>Copy the text below.</p></dialog>';
-$resting = '<dialog aria-labelledby="share-title" id="share-dialog"><h2 id="share-title">Prepare a share</h2><p>Copy the text below.</p></dialog>';
+$opened = '<div role="dialog" aria-labelledby="share-title" id="share-dialog" style="display: block !important; visibility: visible !important;"><h2 id="share-title">Prepare a share</h2><p>Copy the text below.</p></div>';
+$resting = '<div role="dialog" aria-labelledby="share-title" id="share-dialog"><h2 id="share-title">Prepare a share</h2><p>Copy the text below.</p></div>';
 $existing = htmlspecialchars((string) json_encode(array(
     'resting' => array('html' => $resting, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog', 'hidden' => true),
     'opened' => array('html' => $resting, 'style' => null, 'class' => 'data-blocks-engine-capture-dialog', 'hidden' => true),
@@ -57,7 +57,7 @@ $shareHtml = '<!doctype html><html lang="en"><head><title>Post</title></head><bo
 $shareState = array('selector' => '#share-open', 'kind' => 'dialog', 'initial' => 'closed', 'status' => 'captured',
     'states' => array(
         array('id' => 'closed', 'html' => '<button aria-haspopup="dialog" id="share-open" type="button">Share</button>'),
-        array('id' => 'open', 'html' => $opened, 'evidence' => array('status' => 'captured', 'trigger' => array('selector' => '#share-open', 'tag' => 'button', 'id' => 'share-open', 'ariaHaspopup' => 'dialog', 'label' => 'Share', 'dataBindings' => array()), 'dialog' => array('selector' => '#share-dialog', 'tag' => 'dialog', 'id' => 'share-dialog', 'role' => 'dialog', 'ariaModal' => false, 'presentation' => 'modal', 'html' => $opened, 'htmlBytes' => strlen($opened), 'htmlTruncated' => false))),
+        array('id' => 'open', 'html' => $opened, 'evidence' => array('status' => 'captured', 'trigger' => array('selector' => '#share-open', 'tag' => 'button', 'id' => 'share-open', 'ariaHaspopup' => 'dialog', 'label' => 'Share', 'dataBindings' => array()), 'dialog' => array('selector' => '#share-dialog', 'tag' => 'div', 'id' => 'share-dialog', 'role' => 'dialog', 'ariaModal' => false, 'presentation' => 'modal', 'html' => $opened, 'htmlBytes' => strlen($opened), 'htmlTruncated' => false))),
     ),
     'transitions' => array(array('from' => 'closed', 'to' => 'open', 'trigger' => array('selector' => '#share-open', 'action' => 'click'))),
 );

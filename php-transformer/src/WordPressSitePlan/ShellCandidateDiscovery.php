@@ -835,6 +835,11 @@ final class ShellCandidateDiscovery
             if (self::containsMainLandmark($sibling) || self::isHeadingBlock($sibling)) {
                 return true;
             }
+            // A block that runs from the navigation to the page footer is the
+            // page itself, even when its content holds no heading.
+            if (self::containsAreaLandmark($sibling, 'footer') && !self::isOutOfFlowChrome($sibling)) {
+                return true;
+            }
             if (!self::isEmptyVisualGroup($sibling) && !self::isFooterChrome($sibling) && !self::containsNavigation($sibling)) {
                 return true;
             }

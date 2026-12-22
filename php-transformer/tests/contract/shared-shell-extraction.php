@@ -1895,9 +1895,13 @@ $cases += array(
             $assert(!str_contains($menuMarkup, 'blocks-engine-current-navigation-item') && !str_contains($menuMarkup, '"anchor":"active"') && !str_contains($menuMarkup, 'submenu-current'), 'The shared menu freezes no route selection.');
             preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/', $menuMarkup, $links);
             $assert(6 === count($links[1]) && array() === array_filter($links[1], static fn(string $attrs): bool => !isset(json_decode($attrs, true)['metadata']['blocksEngineNavigationAnchor'])), 'The selected item renders through an anchor subject like its resting peers: ' . $menuMarkup);
+            // The footer sits beside the content, one wrapper below the masthead.
+            $rendered = ThemeTemplates::rendered($plan);
             foreach ($titles as $slug => $title) {
-                $markup = (string) ($pages[$slug . '.html']['canonical_block_markup'] ?? '');
-                $assert(1 === substr_count($markup, '"slug":"header"') && !str_contains($markup, '<!-- wp:navigation ') && !str_contains($markup, 'Brand') && str_contains($markup, $title . ' body copy.'), "{$slug}.html binds the shared header and keeps its content: {$markup}");
+                $content = (string) ($pages[$slug . '.html']['canonical_block_markup'] ?? '');
+                $assert(!str_contains($content, 'wp:template-part'), "{$slug}.html leaves the shared parts to its template: {$content}");
+                $markup = str_replace('<!-- wp:post-content {"className":"blocks-engine-frame-content"} /-->', $content, $rendered['index' === $slug ? 'front-page' : 'page']);
+                $assert(!isset($rendered['page-' . $slug]) && 1 === substr_count($markup, '"slug":"header"') && 1 === substr_count($markup, '"slug":"footer"') && !str_contains($markup, '<!-- wp:navigation ') && !str_contains($markup, 'Brand') && str_contains($markup, $title . ' body copy.'), "{$slug}.html binds the shared header and keeps its content: {$markup}");
             }
             $work = (string) ($pages['work.html']['canonical_block_markup'] ?? '');
             $assert(0 === count($workHeaders), 'A genuinely different masthead does not become a single-use part.');

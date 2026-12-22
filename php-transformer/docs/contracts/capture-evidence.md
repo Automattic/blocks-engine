@@ -385,6 +385,16 @@ observed active slides. Native details retain their authored `open` state.
 Unsupported components never materialize hidden content, even if they carry probe
 evidence. Partial nodes grant no unobserved states or complete-coverage claim.
 
+A report may hold 1,024 components, 64 per page and 16 MiB expanded. Past those
+limits the reader drops components no projector reads (unsupported ones, and
+disclosures without `evidence` whose control does not also reveal a captured
+collection), then keeps whole pages in report order. Usable components it omits are reported as
+`captured_interaction_report_limit_exceeded`. Components shared across identical
+markup count too: each reaches every matching page or none, and omissions are
+reported as `captured_interaction_shared_limit_exceeded`. Sharing never drops a
+component its own page captured. A sidecar over 16 MiB or 500 pages is rejected
+whole.
+
 This is a breaking, lockstep replacement of the retired flat interaction reader.
 Refs Automattic/blocks-engine#3709. This change must ship together with
 Automattic/data-liberation-agent#1039.
