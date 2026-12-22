@@ -176,23 +176,18 @@ final class WrapperCoalescer
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
         // transporting its native parent boxes in a generated shell too.
-        // Inline-only fragments retain their existing shell transport. Source
-        // boxes and authored blocks, unlike synthetic inline paragraphs, supply
-        // independently editable structure for native ancestor Groups.
-        $hasSourceBox = array() !== array_filter($terminal['innerBlocks'] ?? array(), static fn (array $child): bool =>
-            ! str_contains((string) ($child['attrs']['className'] ?? ''), 'blocks-engine-synthetic-paragraph')
-            || str_contains((string) ($child['attrs']['className'] ?? ''), 'blocks-engine-source-box-paragraph'));
         // A captured control owns its own runtime boundary. Keep its native
         // landmark ancestry, without changing transport for unrelated icons.
         $nativeTags = ('div' === ($chain[0]['descriptor']['tagName'] ?? null)
             || ('nav' === ($chain[0]['descriptor']['tagName'] ?? null) && $this->isCapturedControlBox($terminal))) ? array('div', 'nav') : array('div');
-        // Extend native transport to semantic-only region chains, not mixed
-        // chains whose inner containers already have established lowering.
-        if (2 <= count($chain) && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true))) {
-            $nativeTags = self::NATIVE_GROUP_TAGS;
+        // Extend native transport to semantic-only region chains, and to mixed
+        // chains around inline-only text. Mixed chains around authored blocks
+        // keep their established lowering to one labeled shell.
+        if ($this->isInlineOnlyTerminal($terminal)
+            || (2 <= count($chain) && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true)))) {
+            $nativeTags = array_merge($nativeTags, self::NATIVE_GROUP_TAGS);
         }
-        $nativeGroupTree = $nativeGroupTree || (('core/freeform' !== $terminalName || $hasSourceBox)
-            && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, $nativeTags, true))
+        $nativeGroupTree = $nativeGroupTree || (array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, $nativeTags, true))
             && $withinDepthBudget);
         // The ratio budget belongs to the document, not each component. An
         // empty visual branch can have no content leaves while the complete
@@ -220,6 +215,21 @@ final class WrapperCoalescer
         // children serialize in place, just as nativeBlockHeight accounts for.
         if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressProjectedGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
         return $block;
+    }
+
+    /**
+     * Whether a chain holds only paragraphs the engine made from inline source
+     * content, none of which stands for a source box of its own.
+     *
+     * @param array<string,mixed> $terminal
+     */
+    private function isInlineOnlyTerminal(array $terminal): bool
+    {
+        $blocks = 'core/freeform' === ($terminal['blockName'] ?? null) ? ArrayField::array($terminal, 'innerBlocks') : array($terminal);
+        return array() !== $blocks && array() === array_filter($blocks, static function (array $block): bool {
+            $className = (string) ($block['attrs']['className'] ?? '');
+            return ! str_contains($className, 'blocks-engine-synthetic-paragraph') || str_contains($className, 'blocks-engine-source-box-paragraph');
+        });
     }
 
     /** @param array<string,mixed> $block */
