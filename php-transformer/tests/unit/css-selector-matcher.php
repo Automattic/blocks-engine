@@ -457,6 +457,17 @@ $assert($neutralNative['supported'], 'a complex neutral native path can carry ex
 $assert(21 === CssSelectorMatcher::specificity($neutralNative), 'only the native scope and external class/type shims contribute weight');
 $assert(CssSelectorMatcher::matches($spacingItem('first'), $neutralNative)['matches'] && !CssSelectorMatcher::matches($spacingItem('last'), $neutralNative)['matches'], 'external specificity shims preserve the wrapped source relationship');
 
+// What the compounds left of the subject require of the elements they stand
+// for, when the selector reads nothing else beside its subject.
+$requirements = static fn (string $selector): ?array => CssSelectorMatcher::relativeRequirements(CssSelectorMatcher::parse($selector));
+$assert(array() === $requirements('p.a:not(.b):first-child'), 'a lone compound requires nothing of another element');
+$assert(array(array(array('.a'), array('[data-x'), array('<div')), array(array('#b', '.' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass('b')))) === $requirements('DIV.a[data-x="1"] > #b .c'), 'each compound left of the subject lists its type, id, classes and attributes');
+$assert(array(array()) === $requirements(':is(.a, .b) .c'), 'a compound matching any of a list requires no one token');
+$assert(array(array(array('.a'))) === $requirements('.a:nth-child(2) + .c:empty'), 'sibling position and emptiness are the element\'s own');
+foreach ( array('.a:has(.b) .c', '.a .c:has(.b)', '.a .c:not(.b .c)', '.a :is(.b > .c, .d)', '.a::before .c') as $relational ) {
+    $assert(null === $requirements($relational), $relational . ' reads elements its compounds do not name');
+}
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "CssSelectorMatcher unit tests: {$failures} failed, {$passes} passed\n");
     exit(1);
