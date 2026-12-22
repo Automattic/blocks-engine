@@ -12,7 +12,7 @@ $html = '<!doctype html><html><head><meta charset="utf-8"><title>Notice</title>
 </div></main></body></html>';
 $transformer = new HtmlTransformer();
 $control = $transformer->transform(str_replace('control-wrapper', 'span', $html))->toArray();
-if ( ! str_contains($control['serialized_blocks'] ?? '', 'wp:custom/authored-button') || ! str_contains($control['serialized_blocks'] ?? '', '<svg') ) {
+if ( ! str_contains($control['serialized_blocks'] ?? '', '"aria-label":"Close"},"blocksEngineControlTagName":"button"') || ! str_contains($control['serialized_blocks'] ?? '', 'blocksEngineInlineSvg') ) {
     fwrite(STDERR, "FAIL: reference span must retain the native icon button\n");
     exit(1);
 }

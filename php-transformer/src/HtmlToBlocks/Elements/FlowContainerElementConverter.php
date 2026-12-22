@@ -444,8 +444,10 @@ final class FlowContainerElementConverter implements ElementConverter
         if ( array() === $children && ! $this->sourceElementClassifier->hasDirectMediaChild($element) ) {
             $backgroundImage = $this->imageLowering->backgroundImageBlock($element);
             if ( null !== $backgroundImage ) {
-                // A background group already owns the source element's box.
-                if ( 'core/group' === ($backgroundImage['blockName'] ?? '') ) {
+                // A background group, or an image figure folded from the
+                // host, already owns the source element's box.
+                if ( 'core/group' === ($backgroundImage['blockName'] ?? '')
+                    || str_contains((string) ($backgroundImage['attrs']['className'] ?? ''), ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
                     return ConversionOutcome::handled($backgroundImage);
                 }
                 $children[] = $backgroundImage;

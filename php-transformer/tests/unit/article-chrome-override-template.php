@@ -96,4 +96,40 @@ foreach (array('retained on its override' => array('rates'), 'cut from their ove
         }
     }
 }
+
+// Articles factored from their overrides can take the `single` slot. An
+// override that keeps its own template inherits its shell from `single`, so
+// it must keep the binding its markup was built with, whether the new
+// design drops a shell the old one had or gains one.
+foreach (array('the new design drops the header' => false, 'the new design gains the header' => true) as $case => $gains) {
+    $posts = array();
+    foreach (array('rates', 'prices', 'profile') as $i => $slug) {
+        $posts[] = array(
+            'post_type' => 'post',
+            'slug' => $slug,
+            'title' => ucfirst($slug) . ' story',
+            'source_path' => $slug . '/index.html',
+            'reconciliation_identity' => 'post:' . $slug,
+            'route' => array('path' => '/' . $slug . '/'),
+            'publication_timestamp' => '2020-08-0' . ($i + 1) . 'T00:00:00Z',
+            'canonical_block_markup' => 'profile' === $slug ? $paragraph('A member profile.') : $article(ucfirst($slug) . ' story', (string) ($i + 1)),
+        );
+    }
+    $articles = array('single-post-rates', 'single-post-prices');
+    $with = $headerReference . "\n<!-- wp:post-content /-->\n";
+    $without = "<!-- wp:post-content /-->\n";
+    $parts = array(
+        $part('header', 'header', $gains
+            ? array('template_slugs' => array_merge(array('index'), $articles), 'excluded_template_slugs' => array('single'))
+            : array('template_slugs' => array('index', 'single'), 'excluded_template_slugs' => $articles)),
+    );
+    $templates = array($template('index', $with), $template('single', $gains ? $without : $with), $template('single-post-profile', $gains ? $without : $with));
+    foreach ($articles as $slug) $templates[] = $template($slug, $gains ? $with : $without);
+    $chrome = new PostChrome(new ListingQueryLoops('', $identity), $identity, static function (array $finding): void {});
+    $result = $chrome->extractArticleChrome($posts, $parts, array(), array(), $templates);
+    $bySlug = array_column($result['templates'], null, 'slug');
+    $assert($gains === str_contains($bySlug['single']['canonical_block_markup'], '"slug":"header"'), "{$case}: the factored articles own `single`");
+    $assert(isset($bySlug['single-post-profile']), "{$case}: the profile keeps its override");
+    $assert(!$gains === TemplateSlugs::partBindsTemplate($result['parts'][0], 'single-post-profile'), "{$case}: the profile override keeps its header binding");
+}
 fwrite(STDOUT, "article chrome override template: passed\n");

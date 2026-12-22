@@ -609,6 +609,11 @@ final class WrapperCoalescer
      */
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
+        // A frame around a background ratio box folds into the box's figure
+        // before the generic guards, which keep any wrapper whose geometry
+        // differs from its child's (#4397).
+        $framed = ($this->backgroundFigureFrames ??= new BackgroundFigureFrameFold($this->styleResolver, $this->session, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $framed) return $framed;
         if ( null !== $this->decision()->preflight($element, $childBlock) ) {
             return null;
         }
@@ -638,6 +643,8 @@ final class WrapperCoalescer
 
         return $this->createBlock->createBlock((string) $childBlock['blockName'], $childAttrs, $childBlock['innerBlocks'] ?? array(), $sourceChild);
     }
+
+    private ?BackgroundFigureFrameFold $backgroundFigureFrames = null;
 
     private ?RestatedWrapperFold $restatementProof = null;
 

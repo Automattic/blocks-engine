@@ -102,7 +102,13 @@ final class LinkWrapperPropagator
             $attributes[$property] = $this->wrappedTextOwnsInheritedProperty($anchor, $property) ? 'inherit' : '';
         }
 
-        return array_filter($attributes, static fn (string $value): bool => '' !== trim($value));
+        $attributes = array_filter($attributes, static fn (string $value): bool => '' !== trim($value));
+        // A bare `download` is meaningful, so its empty value is kept.
+        if ( $anchor->hasAttribute('download') ) {
+            $attributes['download'] = SourceDom::attr($anchor, 'download');
+        }
+
+        return $attributes;
     }
 
     /**
@@ -230,14 +236,16 @@ final class LinkWrapperPropagator
      * content. Layout containers (group/columns/column/…) are recursed into so a
      * card whose heading/image/text lives behind wrapper `<div>`s is still
      * covered. Blocks that manage their own link
-     * ({@see self::LINK_SELF_MANAGING_BLOCKS}) are skipped.
+     * ({@see self::LINK_SELF_MANAGING_BLOCKS}) are skipped, and so is the inline
+     * SVG artwork of a native control: it is the control's icon, and an anchor
+     * around it would nest a link inside the published `<button>`.
      *
      * Returns true when the link was carried onto at least one inner block.
      *
      * @param array<int, array<string, mixed>> $blocks
      * @param array<string, string> $linkAttrs
      */
-    public function propagateLinkWrapper(array &$blocks, array $linkAttrs): bool
+    public function propagateLinkWrapper(array &$blocks, array $linkAttrs, bool $insideControl = false): bool
     {
         $preserved = false;
         foreach ( $blocks as $index => $block ) {
@@ -260,6 +268,9 @@ final class LinkWrapperPropagator
             }
 
             if ( 'core/image' === $name ) {
+                if ( $insideControl && isset($block['attrs']['metadata']['blocksEngineInlineSvg']) ) {
+                    continue;
+                }
                 if ( $this->propagateLinkOntoImage($blocks[$index], $linkAttrs) ) {
                     $preserved = true;
                 }
@@ -274,7 +285,8 @@ final class LinkWrapperPropagator
             }
 
             if ( isset($blocks[$index]['innerBlocks']) && is_array($blocks[$index]['innerBlocks']) ) {
-                if ( $this->propagateLinkWrapper($blocks[$index]['innerBlocks'], $linkAttrs) ) {
+                $isControl = $insideControl || isset($block['attrs']['metadata']['blocksEngineControlBox']);
+                if ( $this->propagateLinkWrapper($blocks[$index]['innerBlocks'], $linkAttrs, $isControl) ) {
                     $preserved = true;
                 }
             }
@@ -346,7 +358,13 @@ final class LinkWrapperPropagator
             'linkDestination' => 'custom',
             'linkTarget'      => (string) ($linkAttrs['target'] ?? ''),
             'rel'             => (string) ($linkAttrs['rel'] ?? ''),
+            'linkClass'       => (string) ($linkAttrs['linkClass'] ?? ''),
         ), static fn (string $value): bool => '' !== trim($value));
+        // The image becomes the link's whole content, so an unnamed image
+        // carries the name the caller resolved for the source link.
+        if ( '' === trim((string) ($attrs['alt'] ?? '')) && '' !== trim((string) ($linkAttrs['imageAlt'] ?? '')) ) {
+            $imageLink['alt'] = (string) $linkAttrs['imageAlt'];
+        }
 
         // The image had no immediate source link. The synthesized anchor must
         // carry navigation without introducing Core's inline-block line box.
@@ -445,6 +463,9 @@ final class LinkWrapperPropagator
         }
         if ( '' !== trim((string) ($linkAttrs['rel'] ?? '')) ) {
             $attributes .= ' rel="' . htmlspecialchars($linkAttrs['rel'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+        }
+        if ( isset($linkAttrs['download']) ) {
+            $attributes .= '' === $linkAttrs['download'] ? ' download' : ' download="' . htmlspecialchars($linkAttrs['download'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
         }
 
         return '<a' . $attributes . '>' . $content . '</a>';

@@ -24,6 +24,13 @@ final class CapturedDialogProjector
 {
     use \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDocumentScopes;
 
+    /**
+     * Evidence one snapshot of a panel can hold without the other, and that
+     * says nothing about how the panel looks: a node's number, a control's
+     * recorded value, and the binding of a control that closes the dialog.
+     */
+    private const ONE_COPY_EVIDENCE = array('data-blocks-engine-node-id', CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
+
     private const MAX_STATES_PER_PAGE = 8;
     // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
     private const MAX_DIALOG_STATES_PER_PAGE = 16;
@@ -116,28 +123,38 @@ final class CapturedDialogProjector
                         foreach ($show['frames'] ?? array() as $index => $frame) {
                             if ($this->isCloneFrame($frame)) continue;
                             $item = $document->createElement('div');
+                            $prefix = str_repeat('../', max(0, substr_count($file['path'], '/')));
                             $paths = array();
                             foreach ($frame['media'] ?? array() as $media) {
                                 $assetPath = $assets[$media['asset'] ?? ''] ?? null;
                                 if (null === $assetPath) continue;
-                                $paths[] = str_repeat('../', max(0, substr_count($file['path'], '/'))) . $assetPath;
+                                $paths[] = $prefix . $assetPath;
                             }
-                            if (count($paths) < count($frame['media'] ?? array()) || !$paths) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
-                            if (!$paths) continue;
                             // Preserve editable captions and other frame content with the
                             // source's presentation (classes, author custom properties), but
                             // not the capture's translated/hidden geometry or source media URLs.
                             $snapshot = HtmlSerialization::parseDocument('<html><body>' . SourceDom::safeFallbackHtmlString(substr((string) ($frame['html'] ?? ''), 0, 524288)) . '</body></html>');
+                            // A frame whose capture recorded no media (a lazy image still showing
+                            // its placeholder) resolves each image by the frame's own source URL.
+                            $own = array() === ($frame['media'] ?? array()) ? $this->frameImagePaths($snapshot, $assets, $prefix, (string) ($page['sourceUrl'] ?? '')) : array();
+                            $resolved = array() !== $paths || array() !== array_filter($own);
+                            if (count($paths) < count($frame['media'] ?? array()) || in_array(null, $own, true) || !$resolved) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
+                            // Unresolved media omits an image-only frame; a frame with its own
+                            // text (a review or testimonial card) stays without that image.
+                            if (!$resolved && '' === trim((string) $snapshot->getElementsByTagName('body')->item(0)?->textContent)) continue;
                             $slot = is_string($show['slots'][$index] ?? null) ? $this->selectorMatches($scope, array('selector' => $show['slots'][$index])) : array();
                             if (1 === count($slot)) $this->takeSettledClasses($snapshot, $slot[0]);
                             $used = 0;
+                            $ownIndex = 0;
                             foreach (iterator_to_array($snapshot->getElementsByTagName('*')) as $node) {
                                 $this->keepFramePresentation($node);
                                 if (in_array(strtolower($node->tagName), array('script', 'style', 'iframe', 'source', 'video', 'audio'), true)) {
                                     $node->parentNode?->removeChild($node);
                                 } elseif ('img' === strtolower($node->tagName)) {
-                                    if (!isset($paths[$used])) $node->parentNode?->removeChild($node);
-                                    else $node->setAttribute('src', $paths[$used++]);
+                                    $imagePath = array() !== $own ? $own[$ownIndex++] ?? null : $paths[$used] ?? null;
+                                    if (null === $imagePath) $node->parentNode?->removeChild($node);
+                                    else $node->setAttribute('src', $imagePath);
+                                    if (array() === $own && null !== $imagePath) ++$used;
                                 }
                             }
                             $body = $snapshot->getElementsByTagName('body')->item(0);
@@ -222,6 +239,33 @@ final class CapturedDialogProjector
         }
         $proofs = CapturedComponentStates::omitScripts($files, $retired);
         return array('files' => $files, 'diagnostics' => $diagnostics, 'projected_count' => $count, 'native_runtime_replacements' => $proofs);
+    }
+
+    /**
+     * Each frame image's portable path, matched by the image's own source URLs
+     * (`src` and lazy-loading `data-src`/`data-lazy-src`) against included assets.
+     * Same-origin URLs arrive rebased to a root path, so they match by the page origin.
+     *
+     * @param array<string, string> $assets
+     * @return list<?string>
+     */
+    private function frameImagePaths(DOMDocument $snapshot, array $assets, string $prefix, string $sourceUrl): array
+    {
+        $origin = preg_match('~^[a-z][a-z0-9+.-]*://[^/?#]+~i', $sourceUrl, $match) ? $match[0] : '';
+        $paths = array();
+        foreach ($snapshot->getElementsByTagName('img') as $image) {
+            $path = null;
+            foreach (array('src', 'data-src', 'data-lazy-src') as $attribute) {
+                $url = trim($image->getAttribute($attribute));
+                if (str_starts_with($url, '/') && !str_starts_with($url, '//')) $url = $origin . $url;
+                if ('' !== $url && isset($assets[$url])) {
+                    $path = $prefix . $assets[$url];
+                    break;
+                }
+            }
+            $paths[] = $path;
+        }
+        return $paths;
     }
 
     /**
@@ -1204,12 +1248,59 @@ final class CapturedDialogProjector
                 }
             }
             $this->carryNativeControlState($closedContent, $openedContent);
-            $copy->appendChild($closedContent);
-            $copy->appendChild($openedContent);
+            if ($this->mergeCaptureEvidence($closedContent, $openedContent, false)) {
+                // Opening changed nothing the page shows:
+                // one copy is both states, and needs no state wrapper.
+                $this->mergeCaptureEvidence($closedContent, $openedContent, true);
+                while ($closedContent->firstChild) $copy->appendChild($closedContent->firstChild);
+            } else {
+                $copy->appendChild($closedContent);
+                $copy->appendChild($openedContent);
+            }
         }
         foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $copy->removeAttribute($attribute);
 
         return (string) $document->saveHTML($copy);
+    }
+
+    /**
+     * Whether two copies of one panel's content are the same source markup:
+     * equal elements, text and attributes. Evidence that shows no visible
+     * difference (ONE_COPY_EVIDENCE) may be on one copy only, but where both
+     * record it, it must agree. With `$apply`, the resting copy also takes
+     * the evidence only the opened copy has.
+     */
+    private function mergeCaptureEvidence(DOMElement $resting, DOMElement $opened, bool $apply): bool
+    {
+        $restingChildren = $this->contentNodes($resting);
+        $openedChildren = $this->contentNodes($opened);
+        if (count($restingChildren) !== count($openedChildren)) return false;
+        foreach ($restingChildren as $index => $child) {
+            $other = $openedChildren[$index];
+            if (! $child instanceof DOMElement || ! $other instanceof DOMElement) {
+                if ($child->nodeType !== $other->nodeType || $child->textContent !== $other->textContent) return false;
+                continue;
+            }
+            if ($child->tagName !== $other->tagName) return false;
+            foreach (array(array($child, $other), array($other, $child)) as [$from, $to]) {
+                foreach ($from->attributes as $attribute) {
+                    if (in_array($attribute->name, self::ONE_COPY_EVIDENCE, true) && ! $to->hasAttribute($attribute->name)) continue;
+                    if (! $to->hasAttribute($attribute->name) || $to->getAttribute($attribute->name) !== $attribute->value) return false;
+                }
+            }
+            if ($apply) {
+                foreach ($other->attributes as $attribute) $child->setAttribute($attribute->name, $attribute->value);
+            }
+            if (! $this->mergeCaptureEvidence($child, $other, $apply)) return false;
+        }
+
+        return true;
+    }
+
+    /** @return list<DOMNode> */
+    private function contentNodes(DOMElement $element): array
+    {
+        return array_values(array_filter(iterator_to_array($element->childNodes), static fn (DOMNode $node): bool => XML_COMMENT_NODE !== $node->nodeType));
     }
 
     /**

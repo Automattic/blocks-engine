@@ -14,7 +14,8 @@ try {
         await page.setContent('<base href="https://example.test/"><style>body{margin:0;background:#fff}</style>' + fixture[role].replace(/\{\{wordpress-site-plan:asset:[^}]+\}\}/g, 'face.jpg'));
         await page.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
         await page.evaluate(() => document.fonts.ready);
-        const box = await page.locator('.avatar').boundingBox();
+        // The source box is `.avatar`; the native one is the image figure it became.
+        const box = await page.locator('source' === role ? '.avatar' : 'figure.wp-block-image').boundingBox();
         assert.equal(Math.round(box.width), 200, `${role}: host width`);
         assert.equal(Math.round(box.height), 200, `${role}: host height`);
         const shot = await page.screenshot({ clip: { x: box.x, y: box.y, width: 200, height: 200 } });

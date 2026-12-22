@@ -146,7 +146,9 @@ final class AuthorStylesheetProjector
                 // Custom properties paint nothing on the background either.
                 if ( null === $arms || self::declaresOnlyCustomProperties($body) ) return $prelude . '{' . $body . '}';
                 $class = '.' . ImageLowering::BACKGROUND_IMAGE_CLASS;
-                $guard = ':where(:not(' . $class . ',' . $class . ' *))';
+                // A figure that is its host's own box stays an author subject;
+                // only the image inside it is the materialized paint.
+                $guard = ':where(:not(' . $class . ',' . $class . ' *,.' . ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS . ' *))';
                 foreach ( $arms as &$arm ) {
                     $insert = self::backgroundGuardOffset($arm);
                     if ( null !== $insert ) $arm = substr($arm, 0, $insert) . $guard . substr($arm, $insert);

@@ -665,6 +665,90 @@ final class CssSelectorMatcher
     }
 
     /**
+     * What each compound left of the subject requires, when those compounds,
+     * the combinators and the subject's own sibling position are all the
+     * selector reads beside its subject. Null when it reads more: a `:has()`,
+     * or an argument of `:not()` or `:is()` that carries a combinator.
+     *
+     * If an element meets no compound's requirements, it can stand for none
+     * of them, so moving it between an ancestor and a descendant leaves the
+     * selector's result on that descendant as it was.
+     *
+     * @param array<string, mixed> $selector Result of parse().
+     * @return list<list<list<string>>>|null Per compound, {@see requiredTokens()}.
+     */
+    public static function relativeRequirements(array $selector): ?array
+    {
+        $compounds = $selector['compounds'] ?? array();
+        if ( ! ($selector['supported'] ?? false) || array() === $compounds ) {
+            return null;
+        }
+        foreach ( $compounds as $compound ) {
+            if ( ! self::readsOwnPositionOnly($compound) ) {
+                return null;
+            }
+        }
+        return array_map(self::requiredTokens(...), array_slice($compounds, 0, -1));
+    }
+
+    /**
+     * Tokens an element must carry to match the compound: one of each list.
+     * `.class`, `#id`, `[attribute` and `<tag`. An id is also met by the
+     * editor anchor class standing in for it. A superset filter: carrying
+     * them does not prove a match.
+     *
+     * @param array<string, mixed> $compound
+     * @return list<list<string>>
+     */
+    public static function requiredTokens(array $compound): array
+    {
+        $required = array();
+        foreach ( $compound['ids'] ?? array() as $id ) {
+            $required[] = array( '#' . $id, '.' . EngineMarker::editorAnchorClass((string) $id) );
+        }
+        foreach ( $compound['classes'] ?? array() as $class ) {
+            $required[] = array( '.' . $class );
+        }
+        foreach ( $compound['attributes'] ?? array() as $attribute ) {
+            $required[] = array( '[' . $attribute['name'] );
+        }
+        if ( null !== ($compound['type'] ?? null) ) {
+            $required[] = array( '<' . strtolower($compound['type']) );
+        }
+        return $required;
+    }
+
+    /**
+     * Whether a compound reads only the element, its place among its
+     * siblings and its own content. A part this method does not recognise
+     * counts as reading more.
+     *
+     * @param mixed $compound
+     */
+    private static function readsOwnPositionOnly($compound): bool
+    {
+        static $known = array(
+            'type' => true, 'universal' => true, 'classes' => true, 'ids' => true, 'attributes' => true,
+            'not' => true, 'any' => true, 'nth_child' => true, 'nth_type' => true, 'last_type' => true,
+            'first_child' => true, 'last_child' => true, 'root' => true, 'empty' => true,
+            'resting_state_negations' => true, 'zero_specificity' => true, 'forced_zero_specificity' => true,
+        );
+        if ( ! is_array($compound) || array() !== array_diff_key($compound, $known) ) {
+            return false;
+        }
+        $nested = $compound['not'] ?? array();
+        foreach ( $compound['any'] ?? array() as $group ) {
+            array_push($nested, ...($group['alternatives'] ?? array( null )));
+        }
+        foreach ( $nested as $selector ) {
+            if ( 1 !== count($selector['compounds'] ?? array()) || ! self::readsOwnPositionOnly($selector['compounds'][0]) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * The argument `parse()` reads for a selector that is nothing but one
      * `:where(...)`, with its byte offset in the original text; null for any
      * other selector. Compound spans measured on the original text do not

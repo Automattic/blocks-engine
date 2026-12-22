@@ -42,6 +42,9 @@ final class NavigationProjectionState
     /** @var array<string, DOMElement|null> toggle path => the captured panel the mirror replaces, if the page has one */
     private array $mirrorPanelsByControlPath = array();
 
+    /** @var SplObjectStorage<DOMElement, true> Captured menu panels Core's overlay replaces outright. */
+    private SplObjectStorage $replacedMenuPanels;
+
     private bool $buildingMirror = false;
 
     /** @var SplObjectStorage<DOMElement, NavigationModel> */
@@ -61,6 +64,35 @@ final class NavigationProjectionState
         $this->forgetModels();
         $this->controlsByRoot = new SplObjectStorage();
         $this->panelsByRoot = new SplObjectStorage();
+        $this->replacedMenuPanels = new SplObjectStorage();
+    }
+
+    /**
+     * Core's overlay replaces this panel, so its scrim, focus guards, painted
+     * sheet and close button are not menu content. A panel that stays a dialog
+     * still needs all of them.
+     */
+    public function replaceMenuPanel(DOMElement $panel, bool $replaced = true): void
+    {
+        if ( $replaced ) {
+            $this->replacedMenuPanels[$panel] = true;
+        } else {
+            $this->replacedMenuPanels->offsetUnset($panel);
+        }
+    }
+
+    public function isInsideReplacedMenuPanel(DOMElement $element): bool
+    {
+        if ( 0 === count($this->replacedMenuPanels) ) {
+            return false;
+        }
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $this->replacedMenuPanels->offsetExists($node) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param Closure(DOMElement): NavigationModel $buildModel */

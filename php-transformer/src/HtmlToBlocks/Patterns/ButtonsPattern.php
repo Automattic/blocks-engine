@@ -56,7 +56,11 @@ final class ButtonsPattern
         // then materialises as two anchors, neither of them the authored pill.
         //
         // The recognizer already knows the difference, so ask it first.
-        if ( ! $this->hasButtonSignal($anchor, $buttons) ) {
+        //
+        // Nor can core/file hold a card: its file name is one RichText line,
+        // which would run the card's headings and paragraphs together. A link
+        // around flow content lowers like any other card link.
+        if ( ! $this->sourceElements->isFlowContentAnchor($anchor) && ! $this->hasButtonSignal($anchor, $buttons) ) {
             $fileBlock = $buttons->fileBlockFromAnchor($anchor);
             if ( null !== $fileBlock ) {
                 return new PatternRecognitionResult($fileBlock);

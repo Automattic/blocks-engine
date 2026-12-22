@@ -21,6 +21,14 @@ use DOMElement;
  */
 final class ImageBoxResolver
 {
+    /** Property families (see ResponsivePropertyFamily) that shape or paint an element's own box. */
+    private const BOX_FAMILIES = array(
+        'margin', 'padding', 'border', 'background', 'box-shadow', 'opacity', 'filter', 'backdrop-filter', 'clip-path',
+        'transform', 'rotate', 'scale', 'translate', 'position', 'top', 'right', 'bottom', 'left', 'inset', 'float',
+        'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'aspect-ratio', 'box-sizing',
+        'overflow', 'overflow-x', 'overflow-y',
+    );
+
     /**
      * @param Closure(): InlineGeometry $inlineGeometry
      * @param Closure(DOMElement): array<string, string> $authorStructuralDeclarations
@@ -537,21 +545,90 @@ final class ImageBoxResolver
         $className = $this->session->layoutGeometryState()->allocateCarrier(
             'flattened-image-frame-overflow:' . ($frame->getNodePath() ?? '') . serialize($groups)
         );
+        $this->session->layoutGeometryState()->registerRule($className, $this->restatedBoxRules('.' . $className, $frame, $groups));
+        return $className;
+    }
+
+    /**
+     * The figure carrier that makes the link inside a core/image the box of a
+     * source mat (`a.frame > div.mat > img` lowered as `figure.frame > a.mat >
+     * img`): the mat's clip, ratio, corners and paint stay on a box of its own
+     * between the frame and the image, where the source draws them. Core lays
+     * the link out inline-block, engine support makes a propagated link
+     * box-less with the figure's corners, and rules that reach the source link
+     * by tag (`a{padding}`) still match the moved one while the figure already
+     * carries them, so the box is restated above all of these.
+     *
+     * @param list<string> $properties The mat declarations the link's box carries.
+     */
+    public function imageMatLinkClassName(DOMElement $mat, DOMElement $link, array $properties): string
+    {
+        $groups = ($this->authoredControlPresentation)($mat, $properties);
+        $groups[''] = array_merge(
+            array_fill_keys($this->boxFamiliesReachingUnnamedLink($link), 'initial'),
+            array('display' => 'block', 'border-radius' => '0'),
+            $groups[''] ?? array()
+        );
+        $geometry = $this->session->layoutGeometryState();
+        $className = $geometry->allocateCarrier('image-mat-link:' . ($mat->getNodePath() ?? '') . serialize($groups));
+        $geometry->registerRule($className, $this->restatedBoxRules(':root figure.' . $className . '>a', $mat, $groups, true));
+
+        return $className;
+    }
+
+    /**
+     * Box property families that author rules, in any viewport or state, give
+     * this link without naming its class or id: the ones that follow the
+     * `<a>` when its identity moves to another element.
+     *
+     * @return list<string>
+     */
+    private function boxFamiliesReachingUnnamedLink(DOMElement $link): array
+    {
+        $author = $this->session->authorStyleAnalysis();
+        $families = array();
+        foreach ($author->styleRules() as $rule) {
+            $reached = array_intersect(array_map(ResponsivePropertyFamily::of(...), array_keys($rule['declarations'] ?? array())), self::BOX_FAMILIES);
+            if (array() === $reached) continue;
+            foreach ($rule['selectors'] ?? array() as $record) {
+                $parsed = $record['parsed'] ?? array();
+                $compounds = $parsed['compounds'] ?? array();
+                $subject = end($compounds);
+                if (! is_array($subject) || array() !== ($subject['classes'] ?? array()) || array() !== ($subject['ids'] ?? array())) continue;
+                if ($author->selectorMatchCache()->matches($link, (string) ($record['selector'] ?? ''), $parsed, true)['matches']) {
+                    $families += array_fill_keys($reached, true);
+                    break;
+                }
+            }
+        }
+
+        return array_keys($families);
+    }
+
+    /**
+     * Restate a removed or moved box's authored declarations on a selector,
+     * keeping each value under the conditions it was authored in.
+     *
+     * @param array<string, array<string, string>> $groups Result of authoredControlPresentation().
+     */
+    private function restatedBoxRules(string $selector, DOMElement $box, array $groups, bool $important = false): string
+    {
         $rules = '';
         foreach ($groups as $conditions => $values) {
             if (array() === $values) continue;
             $stack = '' === $conditions ? array() : explode('{', $conditions);
             foreach ($values as $property => $value) {
-                $values[$property] = $this->customProperties->expand($value, ($this->conditionedCustomProperties)($value, $frame, $stack));
+                $value = $this->customProperties->expand($value, ($this->conditionedCustomProperties)($value, $box, $stack));
+                $values[$property] = $important ? CssValueInspector::withoutImportant($value) . '!important' : $value;
             }
-            $rule = '.' . $className . '{' . ($this->cssDeclarationString)($values) . '}';
+            $rule = $selector . '{' . ($this->cssDeclarationString)($values) . '}';
             foreach (array_reverse($stack) as $condition) {
                 $rule = $condition . '{' . $rule . '}';
             }
             $rules .= $rule;
         }
-        $this->session->layoutGeometryState()->registerRule($className, $rules);
-        return $className;
+
+        return $rules;
     }
 
     /**

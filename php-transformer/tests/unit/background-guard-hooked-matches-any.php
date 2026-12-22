@@ -22,7 +22,7 @@ $result = (new ArtifactCompiler())->compile(array('files' => array(
 $css = '';
 foreach ($result['assets'] as $asset) if ('css' === ($asset['kind'] ?? null)) $css .= $asset['content'];
 if (!str_contains($result['serialized_blocks'], 'blocks-engine-background-image')) throw new RuntimeException('Fixture must lower a background image');
-$guard = ':where(:not(.blocks-engine-background-image,.blocks-engine-background-image *))';
+$guard = ':where(:not(.blocks-engine-background-image,.blocks-engine-background-image *,.blocks-engine-background-image-figure-host *))';
 foreach (array(':where(.card.featured){opacity:.8}', ':is(em,strong){letter-spacing:1px}') as $rule) {
     if (!str_contains($css, $rule)) throw new RuntimeException('Hooked matches-any subject must not repeat the background guard: ' . $rule . "\n" . $css);
 }

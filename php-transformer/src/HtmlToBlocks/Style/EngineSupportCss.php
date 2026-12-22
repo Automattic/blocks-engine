@@ -425,6 +425,18 @@ final class EngineSupportCss
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover) img{width:100%;height:100%;object-fit:cover}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain) img{width:100%;height:100%;object-fit:contain}';
         }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
+            // The figure is the source background host's own box: author CSS
+            // sizes it, and its image fills that box out of flow, as the
+            // background painted it, clipped to the host's corners. Low
+            // specificity on the containing block lets authored positioning win.
+            $host = ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS;
+            $parts[] = ':where(.' . $host . '){position:relative}'
+                . "\n" . ':root .' . $host . '>img,:root .' . $host . '>a{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;margin:0;border-radius:inherit}'
+                . "\n" . ':root .' . $host . '>a>img{display:block;width:100%;height:100%;max-width:none;border-radius:inherit}'
+                . "\n" . ':root .' . $host . '-cover img{object-fit:cover}'
+                . "\n" . ':root .' . $host . '-contain img{object-fit:contain}';
+        }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, $serializedBlocks);
             // The editor's links are click-through, so neither a click nor
@@ -1070,9 +1082,12 @@ final class EngineSupportCss
                 . ':root .wp-block-social-links:where(.blocks-engine-social-source-cluster) .wp-social-link:not(:where(.blocks-engine-social-source-item))::after,'
                 . ':root .wp-block-social-links:where(.blocks-engine-social-source-cluster) .wp-social-link:not(:where(.blocks-engine-social-source-glyph))>a::before,'
                 . ':root .wp-block-social-links:where(.blocks-engine-social-source-cluster) .wp-social-link>a::after{content:none}';
-            // Font artwork is painted inside the source anchor, whose own
+            // Source artwork is painted inside the source anchor, whose own
             // background remains live. Core's service tile is an extra box.
             $parts[] = ':root .wp-block-social-links .wp-social-link.blocks-engine-social-source-glyph{background:transparent}';
+            if ( str_contains($serializedBlocks, SocialSourceStyleProjector::ARTWORK_CLASS) ) {
+                $parts[] = ':root .wp-block-social-links .wp-social-link.' . SocialSourceStyleProjector::ARTWORK_CLASS . '{background:transparent}';
+            }
             // The source cluster was an inline box, so its container's text
             // alignment placed it. core's list is a full-width flex row, which
             // packs the items at the start instead. An inline flex row resolves

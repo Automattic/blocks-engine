@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
@@ -84,6 +85,8 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $block = $block['innerBlocks'][0];
             }
             if ( null !== $block ) {
+                // The panel may sit elsewhere in the page; the overlay opens here.
+                OverlayContainingBlocks::release($this->session, $this->styleResolver, $element);
                 $nativeClassNames = 'blocks-engine-list-navigation blocks-engine-native-responsive-navigation';
                 if ( $this->navigationToggleSuppressor->isImplicitDialogNavigationControl($element) ) {
                     $nativeClassNames .= ' blocks-engine-projected-dialog-navigation';
@@ -169,6 +172,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( null === $block || 'core/navigation' !== ($block['blockName'] ?? '') ) {
                 return ConversionOutcome::unhandled();
             }
+            OverlayContainingBlocks::release($this->session, $this->styleResolver, $control);
             $block['attrs']['className'] = SourceDom::mergeClassNames(
                 'blocks-engine-list-navigation blocks-engine-native-responsive-navigation',
                 (string) ($block['attrs']['className'] ?? ''),
@@ -683,6 +687,10 @@ final class ProjectedNavigationConverter implements ElementConverter
             $paint = $this->portableCollapsedPaint($panel, $this->backgroundColorLayer($panel, $background));
             if ( '' !== $paint ) $attrs['customOverlayBackgroundColor'] = $paint;
         }
+        if ( ! isset($attrs['customOverlayTextColor']) && $this->session->navigationProjectionState()->isInsideReplacedMenuPanel($navigation) ) {
+            $color = $this->sharedLabelColor($navigation);
+            if ( '' !== $color ) $attrs['customOverlayTextColor'] = $color;
+        }
         if ( isset($attrs['customOverlayTextColor']) && ! isset($attrs['customOverlayBackgroundColor']) ) {
             // The source text was painted for the surface behind the menu,
             // not for Core's white overlay: open the panel on that surface.
@@ -691,6 +699,30 @@ final class ProjectedNavigationConverter implements ElementConverter
         }
 
         return $attrs;
+    }
+
+    /**
+     * The one colour every link label in the menu is painted, read from the
+     * innermost wrapper that states it. The sheet's own text colour applies to
+     * nothing the visitor sees when the labels state theirs further in.
+     */
+    private function sharedLabelColor(DOMElement $navigation): string
+    {
+        $shared = '';
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $color = '';
+            for ( $node = $anchor; $node instanceof DOMElement; $node = $only ) {
+                $value = $this->styleResolver->authorViewport->collapsed($node, array('color'))['color'] ?? '';
+                $color = $this->portableCollapsedPaint($node, (string) $value) ?: $color;
+                $only = 1 === $node->childElementCount ? $node->firstElementChild : null;
+            }
+            if ( '' === $color || ( '' !== $shared && $color !== $shared ) ) {
+                return '';
+            }
+            $shared = $color;
+        }
+
+        return $shared;
     }
 
     /** The nearest opaque background colour painted by an ancestor of the menu. */
