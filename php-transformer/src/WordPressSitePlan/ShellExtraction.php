@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
@@ -1091,6 +1092,40 @@ final class ShellExtraction
                 continue;
             }
             if (is_array($absorbed)) {
+                // Absorption cleans device documents only. A matching top-level
+                // footer already passed removal and binding checks, and has no
+                // nested landmark for variant adoption to rediscover.
+                if (!$inlineShell && !$stylesheetIds['device_scoped_styles'] && null !== $absorbed['common_footer']) {
+                    $primary = CaptureEvidence::DESKTOP_DOCUMENT_CLASS;
+                    // Ignore generated rule-match classes as areaClusters() does.
+                    $primaryIdentity = ChromeIdentity::withoutRuleMatchClasses($absorbed['identities'][$primary]);
+                    $copies = array('device' => $absorbed['common_footer']);
+                    $unmarked = ChromeIdentity::withoutRuleMatchClasses($copies['device']);
+                    foreach (array_diff_key($withoutShells, $absorbed['pages']) as $index => $clean) {
+                        $candidate = $candidates[$index][0];
+                        if (!empty($candidate['nested_shell']) || !empty($candidate['device_document_bundle']) || null !== ShellCandidateDiscovery::responsiveVariantClass($candidate)) continue;
+                        if ($primaryIdentity !== ChromeIdentity::withoutRuleMatchClasses($candidate['identity_markup'] ?? $candidate['markup'])) continue;
+                        if ($this->discovery->retainsResponsiveVariantLandmark($clean, $area)) continue;
+                        $copy = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($candidate['markup']), $area);
+                        if (ChromeIdentity::withoutRuleMatchClasses($copy) !== $unmarked) {
+                            // Carry over missing source tag markers only when the
+                            // device copy already has every marker the page needs.
+                            [$device, $copy] = ChromeIdentity::sharingSourceTagMarkers(array($copies['device'], $copy));
+                            if ($device !== $copies['device'] || RenderEquivalentMarkup::canonical(ChromeIdentity::withoutRuleMatchClasses($copy)) !== RenderEquivalentMarkup::canonical($unmarked)) continue;
+                        }
+                        $copies[$index] = $copy;
+                    }
+                    // A compiled selector needs its matching class on the shared copy.
+                    $shared = $copies[ChromeIdentity::commonRuleMatchCopies($copies)[0]];
+                    if ($shared === $copies['device'] || $unmarked === $copies['device']) {
+                        unset($copies['device']);
+                        foreach ($copies as $index => $copy) {
+                            if ($copy !== $shared && $copy !== $unmarked && RenderEquivalentMarkup::canonical($copy) !== RenderEquivalentMarkup::canonical($shared)) continue;
+                            $absorbed['pages'][$index] = $withoutShells[$index];
+                            $absorbed['markup'] = $shared;
+                        }
+                    }
+                }
                 [$withoutShells, $excluded] = $this->withAdoptedVariantShells($pages, $absorbed['pages'], $excluded, $area, $absorbed['identities'], $runtimeDeclarations);
                 $assignment = self::shellTemplateSlugs($applicable, $withoutShells);
                 if (null === $assignment) {
@@ -2477,10 +2512,19 @@ final class ShellExtraction
             if ($from <= $to && ($chain || count($refs) > 1 || self::nodesHoldPageHeading($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)) || ShellCandidateDiscovery::nodesHoldMain($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)))) break;
             // A header nested in a fixed canvas leads its route's own elements
             // there, and the footer follows the canvas: the gap is the header's
-            // later siblings when only wrapper closings separate them.
-            if (isset($positions['header'], $positions['footer']) && $positions['header'] + 1 === $positions['footer'] && null !== ($gap = self::nestedHeaderGap($nodes, $refs['header'], $siblings[$positions['header']]))) {
-                [$siblings, $from, $to] = $gap;
-                break;
+            // later siblings when only wrapper closings separate them. A footer
+            // nested beside the content mirrors it: the gap is the footer's
+            // earlier siblings when only wrapper openings follow the header.
+            if (isset($positions['header'], $positions['footer']) && $positions['header'] + 1 === $positions['footer']) {
+                $header = $siblings[$positions['header']];
+                $gap = self::nestedShellGap($nodes, $refs['header'], $header, true);
+                // Blocks after a nested header can be the route's own.
+                $headerEnd = $nodes[$refs['header']]['end'];
+                if (null === $gap && !str_contains(substr($markup, $headerEnd, $nodes[$header]['end'] - $headerEnd), '<!-- wp:')) $gap = self::nestedShellGap($nodes, $refs['footer'], $siblings[$positions['footer']], false);
+                if (null !== $gap) {
+                    [$siblings, $from, $to] = $gap;
+                    break;
+                }
             }
             if (null === $parent || count($refs) > 1) return null;
             $parent = $nodes[$parent]['parent'];
@@ -2515,23 +2559,25 @@ final class ShellExtraction
     }
 
     /**
-     * The siblings after a nested header, when each wrapper from its parent up
-     * to $outer is its own parent's last child.
+     * The siblings after a nested header (or before a nested footer), when each
+     * wrapper from its parent up to $outer is its own parent's last (or first)
+     * child.
      *
      * @param array<int,array{name:string,attributes:string,offset:int,end:int,parent:?int,children:array<int,int>}> $nodes
      * @return array{0:array<int,int>,1:int,2:int}|null
      */
-    private static function nestedHeaderGap(array $nodes, int $header, int $outer): ?array
+    private static function nestedShellGap(array $nodes, int $shell, int $outer, bool $after): ?array
     {
-        $parent = $nodes[$header]['parent'];
-        if ($header === $outer || null === $parent) return null;
+        $parent = $nodes[$shell]['parent'];
+        if ($shell === $outer || null === $parent) return null;
         for ($up = $parent; $up !== $outer; $up = $nodes[$up]['parent']) {
             $peers = $nodes[$nodes[$up]['parent']]['children'];
-            if (!self::isFrameWrapper($nodes[$up]['name']) || end($peers) !== $up) return null;
+            if (!self::isFrameWrapper($nodes[$up]['name']) || ($after ? end($peers) : $peers[0]) !== $up) return null;
         }
         $siblings = $nodes[$parent]['children'];
-        $from = (int) array_search($header, $siblings, true) + 1;
-        return $from < count($siblings) ? array($siblings, $from, count($siblings) - 1) : null;
+        $position = (int) array_search($shell, $siblings, true);
+        [$from, $to] = $after ? array($position + 1, count($siblings) - 1) : array(0, $position - 1);
+        return $from <= $to ? array($siblings, $from, $to) : null;
     }
 
     /**
@@ -2807,7 +2853,7 @@ final class ShellExtraction
      * @param array<int,array<int,array<string,mixed>>> $candidates
      * @param array<int,string> $withoutShells
      * @param array<int,array<string,mixed>> $runtimeDeclarations
-     * @return array{pages:array<int,string>,markup:string,identities:array<string,string>,ancestor_context:array<string,mixed>}|false|null
+     * @return array{pages:array<int,string>,markup:string,common_footer:?string,identities:array<string,string>,ancestor_context:array<string,mixed>}|false|null
      */
     private function absorbResponsiveVariantLandmarks(array $pages, array $indexes, string $area, array $candidates, array $withoutShells, array $runtimeDeclarations): array|false|null
     {
@@ -2857,6 +2903,7 @@ final class ShellExtraction
         $primaryContext = null;
         $backdropIds = array();
         $staticStartIds = array();
+        $unwrapped = array();
         $sourceIndex = $dominant['indexes'][0];
         foreach ($variantClasses as $class) {
             $scoped = $byPage[$sourceIndex][$class];
@@ -2868,7 +2915,9 @@ final class ShellExtraction
             foreach ((array) ($scoped[0]['ancestor_context']['backdrop_ids'] ?? array()) as $id) $backdropIds[(string) $id] = true;
             foreach ((array) ($scoped[0]['ancestor_context']['static_start_ids'] ?? array()) as $id) $staticStartIds[(string) $id] = true;
             $scopeClasses = $scoped[0]['ancestor_context']['variant_classes'][$class] ?? array($class);
-            $pieces[$class] = ShellCandidateDiscovery::variantVisibilityGroup(implode(' ', $scopeClasses), $inner, $scoped[0]['ancestor_context']['variant_shells'][$class] ?? null);
+            $shell = $scoped[0]['ancestor_context']['variant_shells'][$class] ?? null;
+            if (null === $shell && array($class) === $scopeClasses) $unwrapped[$class] = $inner;
+            $pieces[$class] = ShellCandidateDiscovery::variantVisibilityGroup(implode(' ', $scopeClasses), $inner, $shell);
         }
         if (null === $primaryContext) {
             $firstClass = $variantClasses[0];
@@ -2890,7 +2939,15 @@ final class ShellExtraction
         $context = (array) self::populationAncestorContext($context, RouteShellVariants::routeAncestorContexts($pages, array_keys($kept), static fn(int $index): mixed => $byPage[$index][$primaryClass][0]['ancestor_context'] ?? null));
         if (array() !== $backdropIds) $context['backdrop_ids'] = array_map('strval', array_keys($backdropIds));
         if (array() !== $staticStartIds) $context['static_start_ids'] = array_map('strval', array_keys($staticStartIds));
-        return array('pages' => $cleaned, 'markup' => implode("\n", $pieces), 'identities' => $identities, 'ancestor_context' => $context);
+        // Plain routes may not load the device visibility stylesheet. Share
+        // one copy only when both simple document wrappers hold the same blocks.
+        $commonFooter = null;
+        if ('footer' === $area && array(CaptureEvidence::DESKTOP_DOCUMENT_CLASS, CaptureEvidence::MOBILE_DOCUMENT_CLASS) === $variantClasses
+            && isset($unwrapped[CaptureEvidence::DESKTOP_DOCUMENT_CLASS], $unwrapped[CaptureEvidence::MOBILE_DOCUMENT_CLASS])
+            && $unwrapped[CaptureEvidence::DESKTOP_DOCUMENT_CLASS] === $unwrapped[CaptureEvidence::MOBILE_DOCUMENT_CLASS]) {
+            $commonFooter = $unwrapped[CaptureEvidence::DESKTOP_DOCUMENT_CLASS];
+        }
+        return array('pages' => $cleaned, 'markup' => implode("\n", $pieces), 'common_footer' => $commonFooter, 'identities' => $identities, 'ancestor_context' => $context);
     }
 
     /**

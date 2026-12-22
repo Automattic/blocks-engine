@@ -1689,6 +1689,7 @@
     "tests/unit/product-detail-page-evidence.php": 1.53,
     "tests/unit/product-grid-recognition.php": 1.7,
     "tests/unit/product-listing-control-ownership.php": 0.23,
+    "tests/unit/product-listing-filter-form.php": 0.5,
     "tests/unit/product-listing-implicit-label.php": 0.73,
     "tests/unit/product-listing-menu-evidence.php": 0.83,
     "tests/unit/product-listing-numeric-price-bounds.php": 1.23,

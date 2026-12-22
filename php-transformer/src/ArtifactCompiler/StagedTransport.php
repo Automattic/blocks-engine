@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
 
 /**
  * Staged prepare/compilePage/compose transport for ArtifactCompiler.
@@ -50,7 +51,7 @@ trait StagedTransport
         $this->releaseWorkerAnalysis();
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
-            return $this->prepareReferencedStage($artifact, 'shared', '', $payloadReader, null);
+            return $this->prepareReferencedStage($artifact, 'shared', '', $payloadReader);
         }
         $partition = $this->stagePartition($artifact, 'shared');
         $entryPath = (string) ($partition['entrypoints'][0] ?? '');
@@ -92,9 +93,9 @@ trait StagedTransport
         $this->assertSharedPlan($sharedPlan);
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
-            return $this->prepareReferencedStage($artifact, 'page', $pageId, $payloadReader, (string) $sharedPlan['digest']);
+            return $this->prepareReferencedStage($artifact, 'page', $pageId, $payloadReader, $sharedPlan);
         }
-        $partition = $this->stagePartition($artifact, 'page', $pageId);
+        $partition = $this->stagePartition($artifact, 'page', $pageId, $sharedPlan);
         if (!isset($partition['pages'][$pageId])) {
             throw new \InvalidArgumentException('The requested page ownership id is not present in the artifact.');
         }
@@ -690,7 +691,7 @@ trait StagedTransport
      *
      * @return array{shared:array<int,array<string,mixed>>,pages:array<string,array<int,array<string,mixed>>>,entrypoints:array<int,string>,limits:array<string,int>,runtime_declarations:array<int,array<string,mixed>>,layout_geometry_proof:array<string,mixed>,schema:string,reports:array<int,string>,input_keys:array<int,string>,identity:array<string,string>,source_paths:array<int,string>}
      */
-    private function stagePartition(array $artifact, string $scope, string $pageId = ''): array
+    private function stagePartition(array $artifact, string $scope, string $pageId = '', ?array $sharedPlan = null): array
     {
         ++$this->stagePartitionCount;
         // Normalize the complete input once so file-level entrypoint flags,
@@ -699,7 +700,7 @@ trait StagedTransport
         $normalized = (new ArtifactNormalizer())->normalize($artifact);
         $sourceCssBytes = $artifact['_captured_source_css_bytes'] ?? ArtifactInput::sourceCssBytes($normalized['files']);
         $selectorEvidence = 'shared' === $scope ? $this->stylesheets->selectorEvidence($normalized['files']) : array();
-        $projection = (new CaptureProjection())->project($normalized['files']);
+        $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)), null === $sharedPlan ? null : ArrayField::array($sharedPlan['analysis'] ?? array(), 'href_conditions'));
         $capturedDialogs = $projection['captured_dialogs'];
         $rawFiles = $projection['files'];
         // A later partition-envelope normalization must not lose the implicit
@@ -758,6 +759,7 @@ trait StagedTransport
             'canonical_diagnostics' => array_merge($normalized['diagnostics'], $capturedDialogs['diagnostics']),
             'canonical_rejected_count' => $normalized['rejected_count'],
             'captured_dialogs' => $capturedDialogs,
+            'href_conditions' => $projection['href_conditions'],
         );
     }
 
@@ -882,12 +884,12 @@ trait StagedTransport
     }
 
     /** Prepare one ownership partition and restore unchanged portable payloads. */
-    private function prepareReferencedStage(array $artifact, string $scope, string $pageId, PayloadReader $payloadReader, ?string $sharedDigest): array
+    private function prepareReferencedStage(array $artifact, string $scope, string $pageId, PayloadReader $payloadReader, ?array $sharedPlan = null): array
     {
         [$hydratedArtifact, $references] = $this->hydrateReferencedStage($artifact, $scope, $pageId, $payloadReader);
         // Reference-backed callers receive the same whole-artifact
         // normalization and captured-dialog projection as inline callers.
-        $partition = $this->stagePartition($hydratedArtifact, $scope, $pageId);
+        $partition = $this->stagePartition($hydratedArtifact, $scope, $pageId, $sharedPlan);
         $stageFiles = 'shared' === $scope ? $partition['shared'] : ($partition['pages'][$pageId] ?? array());
         $planArtifact = $this->artifactEnvelope($partition, $stageFiles);
         $normalized = (new ArtifactNormalizer())->normalizeExpanded($planArtifact);
@@ -914,7 +916,7 @@ trait StagedTransport
             $plan['shared_reduction_digest'] = $this->planDigest($plan['shared_reduction']);
         }
         if ('page' === $scope) {
-            $plan['shared_digest'] = $sharedDigest;
+            $plan['shared_digest'] = (string) ($sharedPlan['digest'] ?? '');
             $plan['page_id'] = $pageId;
             $plan['output_schema'] = TransformerResult::SCHEMA;
             $plan['layout_geometry_proof'] = $this->pageLayoutGeometryProof($partition['layout_geometry_proof'], $planArtifact['files']);
@@ -1286,7 +1288,7 @@ trait StagedTransport
             'canonical_rejected_count' => $partition['canonical_rejected_count'],
             'captured_dialogs' => $partition['captured_dialogs'],
             'source_css_bytes' => $partition['source_css_bytes'],
-        ));
+        ), array() === $partition['href_conditions'] ? array() : array('href_conditions' => $partition['href_conditions']));
     }
 
     /**

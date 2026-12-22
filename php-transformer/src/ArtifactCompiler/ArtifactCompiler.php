@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssStylesheetChunker;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentity;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
 
 final class ArtifactCompiler
 {
@@ -200,7 +201,7 @@ final class ArtifactCompiler
         $normalized = (new ArtifactNormalizer())->normalize($artifact);
         $normalized['source_css_bytes'] = $artifact['_captured_source_css_bytes'] ?? ArtifactInput::sourceCssBytes($normalized['files']);
         $this->pages->layoutGeometryProof = ArrayField::array($normalized, 'layout_geometry_proof');
-        $projection = (new CaptureProjection())->project($normalized['files']);
+        $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)));
         $normalized['files'] = $projection['files'];
         $this->pages->repeatedSubtrees = RepeatedSubtrees::selectors($normalized['files']);
         $this->pages->chromeJournals = new MemoryChromeJournalStore();
@@ -308,7 +309,7 @@ final class ArtifactCompiler
         $runtimeDeclarationDiagnostics = array();
         $runtimeEntityRecords = array();
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->cartLinkRuntimeDeclarations($normalized['runtime_declarations'], $allDiagnostics, $entryPath);
-        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords, fn (string $html, string $source): array => $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $source, $normalized['files']), $normalized['files']));
+        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords, fn (string $html, string $source): array => $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $source, $normalized['files']), $normalized['files']), $allFallbacks);
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->withoutCartLinksInsideCartScopes($normalized['runtime_declarations'], $runtimeEntityRecords, $runtimeDeclarationDiagnostics);
         // Internal fallback markers are consumed above and never part of the
         // published contract. Ambiguous description candidates were used to
@@ -328,10 +329,13 @@ final class ArtifactCompiler
         $parts = array_merge($this->reports->compiledSiteTemplateParts($normalized['files']), $entryBlocks['shell_artifacts'], $inlineShellCompilation['artifacts']);
         foreach ($compiledHtmlDocuments as $document) $parts = array_merge($parts, $document['shell_artifacts'] ?? array());
         // Pages sharing chrome each carry an identical copy of the same part;
-        // one copy is the same selector evidence, and every route appends this.
+        // one copy is the same selector evidence.
         foreach (array_unique(array_map(static fn (array $part): string => (string) ($part['block_markup'] ?? ''), $parts)) as $partMarkup) $sharedMarkup .= "\n" . $partMarkup;
-        foreach ($pageMarkup as &$markup) $markup .= "\n" . $sharedMarkup;
-        unset($markup);
+        // Every route may render these parts, so they are evidence for each of
+        // them. They stay one text beside the pages' own: a copy per route
+        // grows with routes times parts.
+        $markupEvidence = array_values($pageMarkup);
+        $markupEvidence[0] .= "\n" . $sharedMarkup;
         // Keep source bytes intact through compilation: provenance, orphan
         // assets and cross-route factoring all depend on the authored inventory.
         // Only prune the published projections after that factoring is complete.
@@ -361,18 +365,18 @@ final class ArtifactCompiler
         if (null !== $rootInlineAsset) $generatedAssets[] = $rootInlineAsset;
         $presentationalHintAsset = $this->stylesheets->documentPresentationalHintAsset($normalized['files']);
         if (null !== $presentationalHintAsset) $generatedAssets[] = $presentationalHintAsset;
-        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files'], $pageMarkup);
+        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files'], $markupEvidence);
         if (null !== $projectedAdminBarAsset) {
             $generatedAssets[] = $projectedAdminBarAsset;
         }
         $assets = ArtifactAssets::orderedAssets($generatedAssets, $manifestAssets, $wordpressCompatAssets);
-        $assets = $this->assets->pruneAbsentSupportSubjects($assets, $authoredFiles, implode("\n", $pageMarkup) . "\n" . $sharedMarkup);
+        $assets = $this->assets->pruneAbsentSupportSubjects($assets, $authoredFiles, implode("\n", $markupEvidence));
         $assets = $this->assets->deduplicateVisualAssets($assets);
         $assets = $this->assets->coalesceStylesheetAssets($assets);
         // Both pruners read the same consumer evidence; build it once.
         // Staged transport compiles one route at a time; use the whole site's
         // evidence so a definition consumed on another route survives.
-        $consumerEvidence = array_merge($this->stylesheets->selectorEvidence($authoredFiles), array_values($pageMarkup));
+        $consumerEvidence = array_merge($this->stylesheets->selectorEvidence($authoredFiles), $markupEvidence);
         $definitionPruner = new \Automattic\BlocksEngine\PhpTransformer\Css\UnusedDefinitionPruner(
             array_values(array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')))),
             $consumerEvidence

@@ -28,3 +28,26 @@ if (array('/') !== ($links['website/index.html'] ?? null)
     throw new RuntimeException('Captured entry URLs must resolve to the entry route, preserving suffixes and foreign origins: ' . json_encode($links));
 }
 echo "Captured entry route link passed\n";
+
+// A captured overlay keeps absolute links, so pages below the deployment directory
+// must resolve too. A document that really has that path wins, and a page the
+// capture lacks is not guessed.
+$result = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'website/index.html',
+    'provenance' => array('source_url' => 'https://source.example/portfolio/'),
+    'files' => array(
+        'website/index.html' => '<main><h1>Home</h1><a href="https://source.example/portfolio/about?ref=nav#top">About</a><a href="/portfolio/caf%C3%A9">Café</a><a href="/portfolio/own">Own</a><a href="/portfolio/missing">Missing</a><a href="https://other.example/portfolio/about">External</a></main>',
+        'website/about/index.html' => '<main><h1>About</h1></main>',
+        'website/caf%C3%A9/index.html' => '<main><h1>Café</h1></main>',
+        'website/own/index.html' => '<main><h1>Own</h1></main>',
+        'website/portfolio/own/index.html' => '<main><h1>Nested own</h1></main>',
+    ),
+))->toArray();
+$plan = $result['source_reports']['wordpress_site_plan'];
+$home = array_column($plan['pages'], 'canonical_block_markup', 'source_path')['website/index.html'];
+preg_match_all('/href="([^"]*)"/', $home, $hrefs);
+$expected = array('/about?ref=nav#top', '/cafe', '/portfolio/own', '/portfolio/missing', 'https://other.example/portfolio/about');
+if ($expected !== $hrefs[1]) {
+    throw new RuntimeException('Links below the source directory must resolve to captured routes: ' . json_encode($hrefs[1]));
+}
+echo "Captured directory page links passed\n";

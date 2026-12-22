@@ -40,12 +40,25 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  * that overhangs its header by a pixel) pushes a formatting context beside it,
  * into the page gutter, where the source content just flows under it. Post
  * content inside a query loop card keeps core's containment.
+ *
+ * A body that is a flex column at least a viewport high hands its spare height
+ * to the header, content or footer that asks for it (`main{flex:1}`, a footer
+ * with `margin-top:auto`). The import puts `.wp-site-blocks` and post content
+ * between them, and neither passes the height on: a short page ends in a gap
+ * below its footer. On the front end `.wp-site-blocks` takes over the body's
+ * flex container, and post content gives up its box as the template part
+ * wrappers do, so the source's flex items are flex items of one container
+ * again. The values are inherited from body, so an author rule that changes
+ * its layout under a condition changes the wrapper's too.
  */
 final class EditorCanvasBodyBackground
 {
     public const RULE = ':root body.editor-styles-wrapper{background-color:revert-layer}';
     public const TRANSPARENT_BODY_RULE = ':root body{background-color:transparent;background-image:none}';
     public const POST_CONTENT_FLOW_RULE = '.wp-site-blocks .wp-block-post-content:where(:not(.wp-block-post *)){display:block}';
+    private const FRONTEND_SITE_BLOCKS = 'body:not(.editor-styles-wrapper):not(.wp-admin)>.wp-site-blocks';
+    public const VIEWPORT_SHELL_RULES = self::FRONTEND_SITE_BLOCKS . '{display:inherit;flex-direction:inherit;align-items:inherit;justify-content:inherit;gap:inherit;align-self:stretch;flex:auto}'
+        . self::FRONTEND_SITE_BLOCKS . '>.wp-block-post-content{display:contents}';
 
     /**
      * @param array<string, string>|null $bodyDeclarations Resolved source author declarations.
@@ -53,11 +66,12 @@ final class EditorCanvasBodyBackground
      *                       shell is compiled in a synthetic document that keeps only the
      *                       stylesheets common to its member routes, so the margin its body
      *                       resolves is no member's; each member route restores its own.
+     * @param bool $viewportShell Whether the body is a flex column with a viewport minimum height.
      */
-    public function supportCss(string $stylesheet, ?array $bodyDeclarations = null, bool $htmlOwnedCanvas = false, bool $ownsBody = true): string
+    public function supportCss(string $stylesheet, ?array $bodyDeclarations = null, bool $htmlOwnedCanvas = false, bool $ownsBody = true, bool $viewportShell = false): string
     {
         if ($htmlOwnedCanvas) {
-            return self::TRANSPARENT_BODY_RULE . $this->supportCss($stylesheet, $bodyDeclarations, false, $ownsBody);
+            return self::TRANSPARENT_BODY_RULE . $this->supportCss($stylesheet, $bodyDeclarations, false, $ownsBody, $viewportShell);
         }
         $layered = false;
         $unlayered = false;
@@ -76,7 +90,7 @@ final class EditorCanvasBodyBackground
 
         $css = $layered && ! $unlayered ? self::RULE : '';
         if ($ownsBody && null !== $bodyDeclarations) {
-            $css .= self::POST_CONTENT_FLOW_RULE;
+            $css .= self::POST_CONTENT_FLOW_RULE . ($viewportShell ? self::VIEWPORT_SHELL_RULES : '');
         }
         if ($ownsBody && null !== $bodyDeclarations && ! isset($bodyDeclarations['margin'])) {
             $margin = '';

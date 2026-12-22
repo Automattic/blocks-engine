@@ -76,13 +76,14 @@ const state = page => page.evaluate(() => {
 }
 
 // Both bind their panel to a list item. The capture observed a modal behind the
-// navigation link, so it opens by click only; the overflow menu opens on hover.
-{
+// navigation link, so it opens by click only, native `<dialog>` or not; the
+// overflow menu opens on hover.
+for (const shape of ['clickOpener', 'ordinaryClickOpener']) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   // Without a doctype, quirks mode limits a bare `:hover` to links.
-  await page.setContent(`<!doctype html><style>${fixture.css}ul{margin:0}.I6KBLC{visibility:hidden;height:0}.I6KBLC.ZV7oTb{height:auto}</style>${fixture.clickOpener}<script>${fixture.script}</script>`);
+  await page.setContent(`<!doctype html><style>${fixture.css}ul{margin:0}.I6KBLC{visibility:hidden;height:0}.I6KBLC.ZV7oTb{height:auto}</style>${fixture[shape]}<script>${fixture.script}</script>`);
   const link = page.getByRole('link', { name: 'Request a call' });
-  const modal = page.locator('#request-panel');
+  const modal = page.locator(`[data-blocks-engine-triggers="${fixture[`${shape}Trigger`]}"]`);
   // The runtime dismisses in a timeout, so give any opener time to run.
   const settle = () => page.waitForTimeout(50);
   // Forced: a modal opened by the hover would cover the link and stall it.

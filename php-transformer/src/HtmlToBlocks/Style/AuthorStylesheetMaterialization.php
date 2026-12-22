@@ -225,10 +225,11 @@ final class AuthorStylesheetMaterialization
         // the host document, not to the imported content. A shared shell's
         // support CSS joins every member route, but its synthetic document
         // keeps only their common stylesheets: its body is none of theirs.
+        $sourceBody = $this->session->authorStyleAnalysis()->sourceBody();
         $bodyDeclarations = preg_match('/<(?:html|body)\b/i', $html)
-            ? $this->styleResolver->authorStructuralDeclarations($this->session->authorStyleAnalysis()->sourceBody())
+            ? $this->styleResolver->authorStructuralDeclarations($sourceBody)
             : null;
-        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($this->session->authorStyleAnalysis()->sourceBody()), ! $this->projectsOnlyMatchedAuthorRules));
+        $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, ( new EditorCanvasBodyBackground() )->supportCss($settleableAuthorCss, $bodyDeclarations, null !== $bodyDeclarations && $this->htmlOwnsCanvas($sourceBody), ! $this->projectsOnlyMatchedAuthorRules, null !== $bodyDeclarations && $this->isViewportShell($sourceBody)));
         // Engine support CSS may join an author cascade layer, and naming a
         // layer registers it. The editor injects author CSS after the enqueued
         // editor styles, so that registration would otherwise arrive first and
@@ -307,6 +308,21 @@ final class AuthorStylesheetMaterialization
         'letter-spacing' => 'normal', 'word-spacing' => '0px', 'text-transform' => 'none', 'text-indent' => '0px',
         'text-shadow' => 'none',
     );
+
+    /**
+     * Whether the author lays the body out, at any viewport, as a flex column
+     * at least a viewport high. The rules this admits inherit the body's own
+     * layout, so a viewport where the body is no such column is unaffected.
+     */
+    private function isViewportShell(\DOMElement $body): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($body, array( 'display', 'flex-direction', 'flex-flow', 'min-height' ));
+        $states = static fn ( string $property, string $pattern ): bool => array() !== preg_grep($pattern, $declared[ $property ] ?? array());
+
+        return $states('display', '/^\s*flex\b/i')
+            && ( $states('flex-direction', '/\bcolumn\b/i') || $states('flex-flow', '/\bcolumn\b/i') )
+            && $states('min-height', '/\d[sdl]?vh\b/i');
+    }
 
     /** Whether the source paints its canvas on `html` and never on `body`, under any condition. */
     private function htmlOwnsCanvas(\DOMElement $body): bool

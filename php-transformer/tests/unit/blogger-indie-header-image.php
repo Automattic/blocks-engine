@@ -29,7 +29,8 @@ $chrome = HeadlessChrome::find();
 // Report each frame's image width once every frame is laid out at its own
 // width. On a loaded host a frame can pick its srcset candidate and report
 // load before its viewport has a size, so poll in real time until every
-// image has a box, then measure. Chrome dumps the DOM at --timeout.
+// image has a box, then measure. domWhenPresent() waits for that and owns the
+// time limit.
 $measureWidths = <<<'HTML'
 <script>
 window.onload = () => {
@@ -43,8 +44,8 @@ window.onload = () => {
     };
     const settled = () => frames.every((frame, i) => frame.contentWindow.innerWidth === frame.clientWidth
         && images[i].complete && images[i].naturalWidth > 0 && images[i].getBoundingClientRect().width > 0);
-    const poll = attempt => settled() || attempt >= 500 ? report() : setTimeout(() => poll(attempt + 1), 20);
-    poll(0);
+    const poll = () => settled() ? report() : setTimeout(poll, 20);
+    poll();
 };
 </script>
 HTML;
@@ -71,7 +72,7 @@ if ('' !== $chrome) {
         }
         $page .= $measureWidths;
         file_put_contents($dir . '/measure.html', $page);
-        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --timeout=20000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
+        $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $dir . '/measure.html', '#widths', array('--allow-file-access-from-files', '--force-device-scale-factor=2', '--hide-scrollbars'));
         if (!preg_match('/<pre id="widths">(.*?)<\/pre>/', $output, $measurement)) {
             throw new RuntimeException('Missing browser measurements.');
         }
@@ -163,7 +164,7 @@ if ('' !== $chrome) {
         }
         $page .= $measureWidths;
         file_put_contents($dir . '/measure.html', $page);
-        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --timeout=20000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
+        $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $dir . '/measure.html', '#widths', array('--allow-file-access-from-files', '--force-device-scale-factor=2', '--hide-scrollbars'));
         if (!preg_match('/<pre id="widths">(.*?)<\/pre>/', $output, $measurement)) {
             throw new RuntimeException('Missing browser measurements for the same-resource image.');
         }
