@@ -7,10 +7,13 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $capturedHidden = ' data-blocks-engine-capture-native-control-state=\'{"version":1,"kind":"file","rendered":false}\'';
 $html = '<main><form method="post"><label for="message">Message</label><input id="message" name="message">'
-    . '<span role="button">Choose files</span><input type="file" name="attachments" multiple accept=".pdf,image/*" style="display:none"' . $capturedHidden . '>'
+    . '<label for="attachments">Choose files</label><input id="attachments" type="file" name="attachments" multiple accept=".pdf,image/*" style="display:none"' . $capturedHidden . '>'
     . '<div><div><label for="photo"><svg aria-hidden="true"><title>Plus</title></svg></label><!-- icon --><label for="photo">Choose a photo</label></div><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '> </div>'
     . '<div><label for="proof"><span aria-hidden="true">+</span></label><label for="proof">Add proof</label>'
     . '<input type="file" id="proof" name="proof"' . $capturedHidden . '><p>Use a clear scan</p></div>'
+    . '<div><button type="button">Back</button><input type="file" name="nav-decoy" hidden' . $capturedHidden . '><button type="button">Next</button></div>'
+    . '<div><input type="file" name="send-decoy" hidden' . $capturedHidden . '><button type="button">Send</button></div>'
+    . '<div><input type="file" name="decoy" hidden' . $capturedHidden . '><span role="button">Choose</span><input type="file" name="ambiguous" hidden' . $capturedHidden . '></div>'
     . '<input type="file" name="unused" style="display:none"' . $capturedHidden . '>'
     . '<div hidden><span role="button">Inactive</span><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
     . '<input type="file" name="trap" tabindex="-1" aria-hidden="true" style="display:none"' . $capturedHidden . '>'
@@ -45,4 +48,12 @@ $controls = array_column($result['fallbacks'][0]['controls'] ?? array(), null, '
 if ( false !== ($controls['scan']['workflow_step']['rendered'] ?? null) || isset($controls['scan']['hidden'])
     || 'none' !== ($controls['decoy']['hidden']['value'] ?? null) ) {
     throw new RuntimeException('Only an operable picker may ignore its own hiding inside a later form step.');
+}
+
+$help = '<main><form><input name="name"><div><div><label for="resume">Document</label><span>PDF only</span></div>'
+    . '<input type="file" id="resume" hidden' . $capturedHidden . '></div><button type="submit">Send</button></form></main>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $help)))->toArray();
+$blocks = $result['source_reports']['wordpress_site_plan']['quality']['fallbacks'][0]['readable_blocks'] ?? array();
+if ( ! str_contains(json_encode($blocks, JSON_THROW_ON_ERROR), 'PDF only') ) {
+    throw new RuntimeException('A picker label wrapper must retain its separate instructions.');
 }

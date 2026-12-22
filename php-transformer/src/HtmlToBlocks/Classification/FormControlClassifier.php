@@ -393,8 +393,8 @@ final class FormControlClassifier
     }
 
     /**
-     * A form can hide its file picker and open it from a label or scripted
-     * trigger. Hiding on a wrapper is still evidence against a visible field.
+     * The capture links observed picker triggers with native labels.
+     * A nearby button alone cannot identify which input it opens.
      */
     public static function isHiddenFilePicker(DOMElement $control, ?DOMElement $step = null): bool
     {
@@ -413,13 +413,6 @@ final class FormControlClassifier
                 return true;
             }
         }
-        foreach ( array($control->previousElementSibling, $control->nextElementSibling) as $sibling ) {
-            if ( $sibling instanceof DOMElement && 'button' === self::controlType($sibling)
-                && self::visibleWithin($sibling, $boundary) ) {
-                return true;
-            }
-        }
-
         return false;
     }
 
