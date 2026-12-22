@@ -107,6 +107,9 @@ final class RestatedWrapperIdentity
         // fold's declaration proof reads it as the wrapper's strongest rule.
         if ('style' === $name && $childTakesClass && null !== self::provableInlineDeclarations($wrapper)) return array(self::DROP, $name);
         if ('lang' === $name && $this->languageIsInherited($wrapper)) return array(self::DROP, $name);
+        // Names a RichText run this wrapper would have been. Folded or kept as
+        // a group, a wrapper around a block is none.
+        if ('data-blocks-engine-richtext-marker' === $name) return array(self::DROP, $name);
         if (! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-') || str_starts_with($name, 'data-wp-')) {
             return array(self::KEEP, $name);
         }

@@ -646,7 +646,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session->rememberNativeDisclosure(...),
             $this->runtimeIslands->retainsRuntimeTextLeafInRichText(...),
             $this->session->authorSelectorProjectionState()->semanticMarkersForElement(...)
-        ), $this->styleResolver, $this->runtime, $this->sourceBlockAttributeProjector, $imageFrames);
+        ), $this->styleResolver, $this->runtime, $this->sourceBlockAttributeProjector, $imageFrames, fn (DOMElement $element, array $childBlock): ?array => $this->wrapperCoalescer->foldedInlineWrapper($element, $childBlock));
         $this->authoredFormControlBlockConverter = new AuthoredFormControlBlockConverter(
             $formControlMetadataBuilder,
             $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations(...),

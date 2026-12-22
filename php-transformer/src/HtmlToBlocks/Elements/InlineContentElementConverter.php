@@ -34,7 +34,9 @@ final class InlineContentElementConverter implements ElementConverter
         private readonly StyleResolver $styleResolver,
         private readonly Runtime $runtime,
         private readonly SourceBlockAttributeProjector $sourceAttributes,
-        private readonly ?PositionedImageFrameLowering $imageFrames = null
+        private readonly ?PositionedImageFrameLowering $imageFrames = null,
+        /** @var (\Closure(DOMElement, array<string, mixed>): ?array<string, mixed>)|null */
+        private readonly ?\Closure $foldedInlineWrapper = null
     ) {
     }
 
@@ -95,6 +97,11 @@ final class InlineContentElementConverter implements ElementConverter
         // but the button converter lowers it natively once the wrapper is a box.
         if ( $this->sourceElementClassifier->hasFlowContentChildren($element) || $this->hasStructuralButtonDescendant($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks);
+            // An inline box around one block adds nothing the block needs.
+            $folded = 'span' === $tagName && 1 === count($children) && null !== $this->foldedInlineWrapper ? ($this->foldedInlineWrapper)($element, $children[0]) : null;
+            if ( null !== $folded ) {
+                return ConversionOutcome::handled($folded);
+            }
             $attrs = $this->styleResolver->presentationAttributes($element);
             if ( $this->generatesNoBoxAroundFlowContent($element) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);

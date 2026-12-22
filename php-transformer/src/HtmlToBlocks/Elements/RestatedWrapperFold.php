@@ -594,13 +594,21 @@ final class RestatedWrapperFold
         // and nothing of its own: its sizes are dropped with it, and any other
         // rule reaching it alone would land on a child of another size.
         $frame = $evidence->isPassThroughFrame($wrapper, $child);
-        $containingBlock = $frame ? true : null;
         $insetContainer = $inset && ! self::observedEverywhere($evidence, $child, 'display', array('block'));
         if ($inset) {
             $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child)
                 ?? ($insetContainer ? $this->insetContainerFailure($wrapperRules, $childRules, $wrapper, $evidence) : null);
             if (null !== $failure) return $failure;
         }
+        // A wrapper that adds no box hands the child its own containing block,
+        // but not its box: a rule that would size, place or inset the child,
+        // at any width, or lay it out as a flex or grid item, says otherwise.
+        $transparent = ! $frame && $evidence->isTransparent($wrapper, $child);
+        if ($transparent) {
+            $failure = $this->transparentFailure($wrapperRules, $childRules, $sharedRules, $wrapper, $child, $evidence);
+            if (null !== $failure) return $failure;
+        }
+        $containingBlock = $frame || $transparent ? true : null;
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
             if ($inset && in_array($property, self::SIZE_PROPERTIES, true) && ! ($insetContainer && self::isInitialSize($other['value']))) {
@@ -1013,6 +1021,47 @@ final class RestatedWrapperFold
             if (null === $winner || DeclarationCascade::wins($candidate, $winner)) $winner = $candidate;
         }
         return null === $winner ? null : (string) $winner['value'];
+    }
+
+    /**
+     * Why a wrapper that adds no box at the captured viewports
+     * ({@see BoxTreeWrapperEvidence::isTransparent()}) may add one at another
+     * width, or its rules move the child, or null. Only a wrapper the child
+     * does not share its box with, or an inline one, on which these
+     * declarations do nothing, is read: a shared box is proven elsewhere.
+     *
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     * @param array<string, bool> $sharedRules
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     */
+    private function transparentFailure(array $wrapperRules, array $childRules, array $sharedRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
+    {
+        if (self::observedEverywhere($evidence, $wrapper, 'display', array('block')) && $evidence->renderedBoxes($wrapper) === $evidence->renderedBoxes($child)) return null;
+        $declarations = array();
+        foreach ($wrapperRules as $key => $entry) {
+            if (isset($childRules[$key]) || isset($sharedRules[$key]) || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+            foreach ($entry['declarations'] as $property => $value) $declarations[] = array(strtolower((string) $property), (string) $value);
+        }
+        foreach (RestatedWrapperIdentity::provableInlineDeclarations($wrapper) ?? array() as $property => $value) $declarations[] = array(strtolower((string) $property), (string) $value);
+        foreach ($declarations as [$property, $value]) {
+            $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+            if ((in_array($property, self::SIZE_PROPERTIES, true) && ! in_array($value, array('auto', 'none'), true))
+                || in_array($property, self::ITEM_PROPERTIES, true) || ('float' === $property && 'none' !== $value)
+                || (1 === preg_match('/^(?:margin|padding|border(?!-(?:radius|collapse|spacing|color)))(?:-|$)/', $property) && 1 !== preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $value))) {
+                return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, 'transparent:' . $property);
+            }
+        }
+        $parent = $wrapper->parentNode;
+        if (! $parent instanceof DOMElement) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'transparent:parent');
+        $displays = array(SourceDeclarations::parse(SourceDom::attr($parent, 'style')));
+        foreach ($this->matched($parent, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+            if ('' === self::withoutPseudoElement((string) $entry['selector'])[1]) $displays[] = $entry['declarations'];
+        }
+        foreach ($displays as $declared) {
+            if (1 === preg_match('/flex|grid|table|contents|ruby|var\(/i', (string) ($declared['display'] ?? ''))) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'transparent:parent-display');
+        }
+        return null;
     }
 
     /** @return array<string, string> A box shorthand's sides; any other declaration as itself. */

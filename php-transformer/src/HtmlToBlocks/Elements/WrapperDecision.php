@@ -1008,6 +1008,11 @@ final class WrapperDecision
         // the child block comes back unchanged.
         $restatesNothing = false;
         $carriesNothing = null;
+        $inlineShell = function () use ($evidence, $wrapper): bool {
+            $child = $this->signals->soleElementChildOf($wrapper);
+            return $child instanceof DOMElement && array('inline') === array_values(array_unique($evidence->usedValues($wrapper, 'display') ?? array()))
+                && $evidence->isTransparent($wrapper, $child);
+        };
         $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, &$carriesNothing): bool {
             if (null !== $carriesNothing) return $carriesNothing;
             if ('' !== $wrapperId || array() !== SourceDom::classNames($wrapper)) return $carriesNothing = false;
@@ -1020,7 +1025,9 @@ final class WrapperDecision
         };
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
-            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName)),
+            // A span takes part when it is an inline box around one block: the group
+            // it would become is a box its source never had.
+            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
             // Any child block whose saved root takes a class can carry the wrapper's.
             array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;
@@ -1136,7 +1143,8 @@ final class WrapperDecision
             }, 'no_box_tree_evidence'),
             // A flex, grid or flow-root wrapper is a formatting context its
             // child is laid out in, even when their boxes coincide.
-            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', static function () use ($evidence, $wrapper, &$detail): bool {
+            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', static function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
+                if ($inlineShell()) return false;
                 foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $display) {
                     if ('block' === $display) continue;
                     $detail = '' === $display ? 'unobserved' : $display;
