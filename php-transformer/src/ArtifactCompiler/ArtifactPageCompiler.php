@@ -213,6 +213,8 @@ final class ArtifactPageCompiler
             'source_has_purchase_affordance' => $this->sourceHasPurchaseAffordance($files),
             // Product evidence for card recognition: the caller's declared catalog.
             'catalog_products'          => CatalogProductEvidence::optionFromRuntimeDeclarations($runtimeDeclarations),
+            // Only the artifact sees the product cards that link to this page.
+            'defer_card_products'       => true,
             'declarative_state_html'    => $html,
             'structured_data'           => $this->documentStructuredData($sourcePath, $files),
             'static_css'                => trim(implode("\n", array_column($stylesheetPayloads, 'content'))),
