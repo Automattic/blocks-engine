@@ -67,7 +67,9 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
 
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
-        if ('' !== trim(SourceDom::attr($element, CaptureEvidence::DIALOG_CLOSE))) return true;
+        // The dialog's view script finds a close control it can name without
+        // the capture binding; any other one closes only through it.
+        if ('' !== trim(SourceDom::attr($element, CaptureEvidence::DIALOG_CLOSE)) && ! SourceDom::isNamedDialogCloseControl($element)) return true;
         $id = trim(SourceDom::attr($element, 'id'));
         if ( '' !== $id && $this->session->runtimeSelectorState()->hasDom('#' . $id) && ! $this->isPresentationalRuntimeSelector('#' . $id) ) {
             return true;

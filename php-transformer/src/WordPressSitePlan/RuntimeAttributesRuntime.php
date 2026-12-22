@@ -106,6 +106,15 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
     }
     $attributes = $block['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null;
     if ( ! is_array( $attributes ) || array() === $attributes || '' === $content ) return $content;
+    // A button's accessible name belongs to its control, not core's wrapper.
+    if ( 'core/button' === ( $block['blockName'] ?? '' ) && is_string( $attributes['aria-label'] ?? null ) ) {
+        $link = new WP_HTML_Tag_Processor( $content );
+        if ( $link->next_tag( array( 'class_name' => 'wp-block-button__link' ) ) ) {
+            if ( null === $link->get_attribute( 'aria-label' ) ) $link->set_attribute( 'aria-label', $attributes['aria-label'] );
+            $content = $link->get_updated_html();
+        }
+        unset( $attributes['aria-label'] );
+    }
     $processor = new WP_HTML_Tag_Processor( $content );
     if ( ! $processor->next_tag() ) return $content;
     $entrance = $attributes['__VIEWPORT_ENTRANCE__'] ?? null;

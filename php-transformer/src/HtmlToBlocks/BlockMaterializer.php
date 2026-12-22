@@ -119,7 +119,7 @@ final class BlockMaterializer
                 }
             }
             if ( array() !== $runtimeAttributes ) {
-                $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes;
+                $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes + ($attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] ?? array());
             }
             if (str_starts_with($name, 'core/') && 'core/html' !== $name) {
                 $viewports = EngineMarker::deviceViewportVisibility($sourceFacts->sourceElement, $this->selectedDocumentVisibility);
