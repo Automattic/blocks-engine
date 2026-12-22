@@ -863,6 +863,17 @@ final class WrapperCoalescer
         return $this->createBlock->createBlock($name, $attrs, $childBlock['innerBlocks'] ?? array(), $owner);
     }
 
+    /** Whether author rules pick out elements by a `data-*` attribute this element carries. */
+    public function hasRuleSubjectDataAttribute(DOMElement $element): bool
+    {
+        $subjects = $this->session->authorStyleAnalysis()->styleRuleCandidateIndex()['attributes'];
+        foreach ($element->attributes ?? array() as $attribute) {
+            $name = strtolower($attribute->nodeName);
+            if (str_starts_with($name, 'data-') && isset($subjects[$name])) return true;
+        }
+        return false;
+    }
+
     /**
      * What the child's box declares that the wrapper does not already
      * receive from the same rules. A reset both boxes match (`div{margin:0}`)

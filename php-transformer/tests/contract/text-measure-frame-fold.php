@@ -86,6 +86,7 @@ foreach (array(
     'child padded at a breakpoint' => $record . '@media (max-width:500px){.inner{padding:10px}}',
     'child reached through the wrapper' => $record . '#team>.inner{padding-top:12px}',
     'text reached through the child' => $record . '#team>.inner>p{color:#c00}',
+    'wrapper picked out by its data attribute' => $record . '[data-kind="7"]{color:#333}',
 ) as $case => $rule) {
     [$kept] = $compile($rule, $section);
     if (preg_match('/class="wp-block-group[^"]*\brecord\b[^"]*\binner\b/', $kept) || !preg_match('/class="wp-block-group[^"]*\binner\b/', $kept)) {

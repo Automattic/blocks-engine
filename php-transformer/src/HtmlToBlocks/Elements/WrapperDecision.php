@@ -750,6 +750,10 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($element)),
             array(self::STAGE_IDENTITY, 'has_role_attribute', fn (): bool => '' !== SourceDom::attr($element, 'role')),
             array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($element)),
+            // Generated stylesheets address each element by its own attribute
+            // value. Such a wrapper is a candidate for every one of those
+            // rules, so proving it would cost elements times rules (#8557).
+            array(self::STAGE_IDENTITY, 'data_attribute_is_rule_subject', fn (): bool => $this->signals->hasRuleSubjectDataAttribute($element)),
             array(self::STAGE_GEOMETRY, 'structural_layout_element', fn (): bool => $this->signals->isStructuralLayoutElement($element)),
         ));
         if (null !== $refusal) {
@@ -1381,6 +1385,7 @@ final class WrapperDecision
                 'has_motion_structure_token' => self::STAGE_IDENTITY,
                 'has_role_attribute' => self::STAGE_IDENTITY,
                 'has_interactive_attributes' => self::STAGE_IDENTITY,
+                'data_attribute_is_rule_subject' => self::STAGE_IDENTITY,
                 'structural_layout_element' => self::STAGE_GEOMETRY,
                 'wrapper_has_no_padded_box' => self::STAGE_GEOMETRY,
                 'paragraph_wrapper_paints_no_background' => self::STAGE_GEOMETRY,
