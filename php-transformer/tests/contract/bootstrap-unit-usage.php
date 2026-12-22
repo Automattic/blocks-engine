@@ -21,9 +21,9 @@ $assert = static function (bool $condition, string $message) use (&$assertions):
     }
 };
 
-$compile = static function (string $body, string $bodyAttributes = ''): array {
+$compile = static function (string $body, string $bodyAttributes = '', array $extraFiles = array()): array {
     $page = static fn(string $title): string => '<!doctype html><html><head><title>' . $title . '</title></head><body' . $bodyAttributes . '>' . str_replace('{title}', $title, $body) . '</body></html>';
-    $files = array('index.html' => $page('Home'), 'about.html' => $page('About'), 'services.html' => $page('Services'));
+    $files = array('index.html' => $page('Home'), 'about.html' => $page('About'), 'services.html' => $page('Services')) + $extraFiles;
     if (str_contains($body, 'hero.png')) $files['hero.png'] = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     return array('plan' => $plan, 'functions' => (string) array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data']);
@@ -53,6 +53,12 @@ foreach ($unused as $hook) {
 }
 $assert(in_array('render_block_core/navigation-link', $hooks($plain['plan']), true), 'Navigation links still get their current-item filter.');
 $assert(17 === count($units), 'The plain site emits 17 bootstrap units: ' . count($units) . ' ' . json_encode($units));
+
+// A part file the theme never references has no theme wrapper to match.
+$unreferenced = $compile('<main><h1>{title}</h1><p>Plain copy.</p></main>', '', array('parts/promo.html' => '<p>Sale ends Sunday</p>'));
+$assert(array('unbound') === array_column(array_column($unreferenced['plan']['template_parts'], 'placement'), 'kind'), 'The only part is one the theme never references.');
+$partFilter = static fn(array $site): bool => in_array('template_parts', $features($site['plan'])['render_block_data'] ?? array(), true);
+$assert($partFilter($plain) && !$partFilter($unreferenced), 'Only a site whose theme references a part registers the part reference filter.');
 
 // The same features are emitted once the plan contains what they act on.
 $rich = $compile('<header><nav><ul><li><a href="/">Home</a></li><li><a href="/services">Services</a><ul><li><a href="/about">About</a></li></ul></li></ul></nav></header><main><h1>{title}</h1><img src="hero.png" alt="Hero" width="10" height="10"></main>', ' class="site-body" data-theme="dark"');
