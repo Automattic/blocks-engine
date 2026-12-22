@@ -82,6 +82,8 @@ foreach (array('wired panel' => false, 'adopted dialog' => true) as $form => $re
     // 3. The sheet's colour is the paint layer's, not the wrapper it covers.
     $assert('rgb(20, 20, 20)' === ($attrs['customOverlayBackgroundColor'] ?? null), $form . ': the overlay keeps the colour of the layer that paints the sheet', $navigation[1][0] ?? $blocks);
 
+    $assert('rgb(250, 250, 250)' === ($attrs['customOverlayTextColor'] ?? null), $form . ': the overlay takes the colour its labels state inside each link', $navigation[1][0] ?? $blocks);
+
     // 4. The overlay is fixed. A transformed ancestor of the toggle would hold
     // it inside the header, so that ancestor gives the transform up while open.
     $released = 1 === preg_match('/:root \.([\w-]+):has\(\.wp-block-navigation__responsive-container\.is-menu-open\)\{transform:none!important\}/', $compiledCss, $rule);
