@@ -673,16 +673,7 @@ final class CommerceStructureRecognizer
                 continue;
             }
 
-            $haystack = strtolower(implode(' ', array(
-                SourceDom::attr($descendant, 'class'),
-                SourceDom::attr($descendant, 'id'),
-                SourceDom::attr($descendant, 'name'),
-                SourceDom::attr($descendant, 'aria-label'),
-                SourceDom::attr($descendant, 'value'),
-                $includeNavigation ? SourceDom::attr($descendant, 'href') : '',
-                implode(' ', SourceDom::safeDataAttributes($descendant)),
-                $this->collapsedText($descendant),
-            )));
+            $haystack = $this->controlVocabulary($descendant, $includeNavigation);
 
             // A link that navigates to a cart or checkout page ("view cart") is
             // navigation unless it also names a purchase action.
@@ -711,6 +702,25 @@ final class CommerceStructureRecognizer
         }
 
         return null;
+    }
+
+    public function hasExplicitPurchaseAction(DOMElement $control): bool
+    {
+        return self::hasCommerceWord($this->controlVocabulary($control, false), array('add', 'buy', 'compact'));
+    }
+
+    private function controlVocabulary(DOMElement $control, bool $includeNavigation): string
+    {
+        return strtolower(implode(' ', array(
+            SourceDom::attr($control, 'class'),
+            SourceDom::attr($control, 'id'),
+            SourceDom::attr($control, 'name'),
+            SourceDom::attr($control, 'aria-label'),
+            SourceDom::attr($control, 'value'),
+            $includeNavigation ? SourceDom::attr($control, 'href') : '',
+            implode(' ', SourceDom::safeDataAttributes($control)),
+            $this->collapsedText($control),
+        )));
     }
 
     private static function isTermArchiveLink(DOMElement $link): bool

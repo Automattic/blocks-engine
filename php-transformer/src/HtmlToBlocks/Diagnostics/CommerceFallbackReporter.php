@@ -1368,10 +1368,10 @@ final class CommerceFallbackReporter
             if ( null === $control || $control->hasAttribute('form') || SourceDom::hasNonAuthoredAncestor($control) || $this->insideChromeOrForm($control) ) {
                 continue;
             }
-            // A cart summary owns its controls even when a nested wrapper
-            // looks like a product card with a price and a checkout button.
+            // Cart and checkout labels alone describe the drawer. A broad
+            // summary can also contain a product's own add or buy action.
             foreach ( $summaries as $summary ) {
-                if ( SourceDom::elementContains($summary, $control) ) {
+                if ( SourceDom::elementContains($summary, $control) && ! $this->recognizer->hasExplicitPurchaseAction($control) ) {
                     continue 2;
                 }
             }
