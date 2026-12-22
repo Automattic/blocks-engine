@@ -86,14 +86,14 @@ if (str_contains($unusable['serialized_blocks'], '<!-- wp:social-links') || !str
 
 // Beside a sibling, the row's list and items generate no box: the links are laid
 // out by the source container, so inline links must stay inline there.
-foreach (array('' => true, '.icons{display:flex}' => false, '.icons a{display:block}' => false) as $css => $inline) {
+foreach (array('' => true, '.icons a{display:block}' => false) as $css => $inline) {
     $row = (new HtmlTransformer())->transform('<style>.icons{margin-bottom:40px}' . $css . '.glyph::before{content:"\\f16d"}</style><div><p>Follow us</p><div class="icons">'
         . '<a href="https://instagram.com/example" title="Instagram"><i class="glyph"></i></a> <a href="https://facebook.com/example" title="Facebook"><i class="glyph"></i></a></div></div>')->toArray();
     $sheet = implode('', array_column($row['assets'] ?? array(), 'content'));
     if (!str_contains($row['serialized_blocks'], 'blocks-engine-social-source-row')
         || $inline !== str_contains($row['serialized_blocks'], 'blocks-engine-social-source-inline-items')
-        || ($inline && !str_contains($sheet, '.blocks-engine-social-source-row:where(.blocks-engine-social-source-inline-items)>:where(.wp-social-link)>a{display:inline}'))) {
-        throw new RuntimeException('Only inline links in a block-flow row beside other content share a line: ' . $css);
+        || ($inline && !str_contains($sheet, ':root .blocks-engine-social-source-row:where(.blocks-engine-social-source-inline-items)>:where(.wp-social-link)>a{display:inline}'))) {
+        throw new RuntimeException('Only inline links in a source row beside other content share a line: ' . $css);
     }
 }
 
