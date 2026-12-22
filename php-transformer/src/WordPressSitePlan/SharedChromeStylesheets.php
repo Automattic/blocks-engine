@@ -2039,6 +2039,7 @@ final class SharedChromeStylesheets
     {
         $classes = array();
         $controlRoutes = array();
+        $inlineControlRoutes = array();
         $authored = array('class' => array(), 'id' => array());
         $context = array('class' => array(), 'id' => array());
         $detachedRoots = array();
@@ -2063,14 +2064,18 @@ final class SharedChromeStylesheets
                 continue;
             }
             if (!in_array($part['placement']['kind'] ?? '', array('shared_shell', 'inline_shared_shell'), true)) continue;
-            // A one-page inline part still lives under its authored page layout.
-            // Its ancestor-scoped rules belong to that page, not global chrome.
-            if ('inline_shared_shell' === ($part['placement']['kind'] ?? '') && 1 === count($part['placement']['source_paths'] ?? array())) continue;
             $markup = (string) ($part['canonical_block_markup'] ?? '');
             // A deduplicated control keeps the chosen capture's marker, but
             // renders on every route adopting the part, not just that capture.
             $sources = $part['placement']['source_paths'] ?? array_keys($part['provenance']['sources'] ?? array());
             preg_match_all('/\bblocks-engine-control-[a-f0-9]{12}-[0-9]+\b/', $markup, $controls);
+            // A single-route inline part keeps its own ancestor styles, but
+            // can carry a control whose rules move to shared chrome.
+            if ('inline_shared_shell' === $part['placement']['kind'] && 1 === count($part['placement']['source_paths'] ?? array())) {
+                $class = $routeClasses[reset($sources)] ?? null;
+                if (null !== $class) foreach ($controls[0] as $control) $inlineControlRoutes[$control][$class] = true;
+                continue;
+            }
             foreach ($controls[0] as $control) {
                 foreach ($sources as $source) {
                     if (isset($routeClasses[$source])) $controlRoutes[$control][$routeClasses[$source]] = true;
@@ -2121,6 +2126,7 @@ final class SharedChromeStylesheets
                 }
             }
         }
+        foreach (array_intersect_key($inlineControlRoutes, $controlRoutes) as $control => $routes) $controlRoutes[$control] += $routes;
         return array(
             'classes' => $classes,
             'control_routes' => $controlRoutes,
