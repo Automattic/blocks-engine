@@ -1445,7 +1445,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->runtimeIslands->recordRuntimeIslandsForPreservedHtmlBlocks($blocks);
         $this->interactionFallbackReporter->appendInteractiveControlBehaviorLossFallbacks($body, $fallbacks);
         $this->commerceReporter->appendProductGridFallbacks($body, $fallbacks, $blocks, $options['source_has_purchase_affordance'] ?? null);
-        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct, $singleProductSoldOut);
+        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct, $singleProductSoldOut, true === ($options['defer_card_products'] ?? false));
         $this->commerceReporter->appendCheckoutViewFallbacks($body, $fallbacks);
         // Inserted into a theme the engine does not own, core's flow layout
         // spaces group children with the host's block gap; encode the
