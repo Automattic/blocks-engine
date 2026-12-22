@@ -585,7 +585,13 @@ final class EngineSupportCss
                 '.' . $neutralButton => LayoutParticipation::transferredItemDeclarations(),
                 $flexContainers => LayoutParticipation::transferredFlexContainerDeclarations(),
             );
+            // A display stated only under a condition must outrank the inline
+            // default there. Like the conditional sizes below, the default then
+            // beats core and loses to the author projection.
+            $conditionalDisplay = $neutralButton . '-conditional-display';
             $buttonCss = ':where(.' . $neutralButton . '){display:contents!important}'
+                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '))>.wp-block-button__link{display:inline!important}'
+                . ':where(.' . $neutralButton . '.' . $conditionalDisplay . ')>.wp-block-button__link.wp-block-button__link{display:inline}'
                 . LayoutParticipation::transferredFlexContainerPaddingRule($flexContainers);
             foreach ( $rules as $selector => $declarations ) {
                 $axisRules = '';
