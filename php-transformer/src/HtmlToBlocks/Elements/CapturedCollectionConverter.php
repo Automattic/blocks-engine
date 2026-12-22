@@ -130,6 +130,11 @@ final class CapturedCollectionConverter implements ElementConverter
         if (1 === $icons->length && ($icon = $icons->item(0)) instanceof DOMElement) {
             $svg = SvgSanitizer::fromElement($icon);
             if (SourceDom::isSafeInlineSvgMarkup($svg)) {
+                // A span around the icon can supply its size through a descendant selector.
+                for ($wrapper = $icon->parentNode; $wrapper instanceof DOMElement && 'span' === strtolower($wrapper->tagName); $wrapper = $wrapper->parentNode) {
+                    $class = htmlspecialchars($wrapper->getAttribute('class'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $svg = ('' === $class ? '<span>' : '<span class="' . $class . '">') . $svg . '</span>';
+                }
                 $attrs['iconSvg'] = $svg;
                 $attrs['iconFirst'] = true;
                 for ($part = $icon; $part && !$part->isSameNode($copy); $part = $part->parentNode) {

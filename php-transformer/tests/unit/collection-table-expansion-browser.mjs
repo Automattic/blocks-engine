@@ -25,7 +25,7 @@ try {
         await page.route('**/*', (route) => {
             const path = new URL(route.request().url()).pathname;
             if (path === '/') return route.fulfill({ contentType: 'text/html', body:
-                `<script type="importmap">${JSON.stringify({ imports })}</script>${markup}<script type="module">${fixture.view}</script>` });
+                `<style>${fixture.css}.btn{display:inline-flex}.icon-16{width:16px;height:16px}.icon-16 svg{width:100%;height:100%}</style><script type="importmap">${JSON.stringify({ imports })}</script>${markup}<script type="module">${fixture.view}</script>` });
             if (!path.endsWith('.js') && !path.endsWith('.mjs')) return route.abort();
             return route.fulfill({ contentType: 'text/javascript', path: fileURLToPath(new URL(path.slice(1), modules)) });
         });
@@ -40,6 +40,8 @@ try {
         } else {
             await page.locator('tbody > tr[hidden]').waitFor({ state: 'attached' });
             assert.equal(await rows.count(), 1);
+            const icon = await button.locator('svg').boundingBox();
+            assert.deepEqual([icon.width, icon.height], [16, 16]);
             assert.equal(await page.locator('tbody').getAttribute('id'), await button.getAttribute('aria-controls'));
             for (const expanded of [true, false]) {
                 await button.click();
