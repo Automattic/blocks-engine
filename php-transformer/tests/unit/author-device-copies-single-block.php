@@ -59,4 +59,22 @@ foreach (array('mobile copy first' => $mobile . $desktop, 'desktop copy first' =
     $h1Font = $theme['styles']['elements']['h1']['typography']['fontFamily'] ?? null;
     $assert('var:preset|font-family|heading' === $h1Font, $order . ': Global Styles sets the h1 font, found ' . json_encode($h1Font));
 }
+
+// Content between the copies gives each its own place in the reading order,
+// which one block cannot hold, so both stay where the source has them.
+foreach (array('mobile copy first' => array($mobile, $desktop), 'desktop copy first' => array($desktop, $mobile)) as $order => $pair) {
+    foreach (array('a paragraph' => '<p>Between text here.</p>', 'bare text' => 'Between text here.') as $kind => $between) {
+        $html = '<!doctype html><html><head><title>Home</title><style>'
+            . '.desktop{display:none}@media (min-width:1024px){.desktop{display:block}.mobile{display:none}}'
+            . '</style></head><body><main><section class="hero">' . $pair[0] . $between . $pair[1] . '</section></main></body></html>';
+        $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
+        $markup = '';
+        array_walk_recursive($plan, static function ($value, $key) use (&$markup): void {
+            if ('canonical_block_markup' === $key && is_string($value) && str_contains($value, 'Sky High')) $markup .= $value;
+        });
+        preg_match_all('/<h1\b[^>]*>Sky High Safety First<|Between text here\./', $markup, $matches);
+        $sequence = array_map(static fn (string $match): string => str_starts_with($match, '<h1') ? 'heading' : 'text', $matches[0]);
+        $assert(array('heading', 'text', 'heading') === $sequence, $order . ': copies around ' . $kind . ' stay in source order, found ' . implode(', ', $sequence) . ': ' . $markup);
+    }
+}
 echo "Author device copies single block passed\n";
