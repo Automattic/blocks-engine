@@ -74,6 +74,8 @@ final class SourceBlockAttributeProjector
      * strut. Unlike the inline carrier it owns no source positioning.
      */
     public const SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-strut';
+    /** Figures that generate no box, so the source's own container sizes the image. */
+    public const TRANSPARENT_IMAGE_FIGURE_CLASSES = array(self::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS, self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, self::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS);
     public const INLINE_IMAGE_LEAF_CLASS = 'blocks-engine-inline-image-leaf';
     public const BASELINE_IMAGE_LEAF_CLASS = 'blocks-engine-baseline-image-leaf';
     public const INLINE_IMAGE_LINK_CLASS = 'blocks-engine-inline-image-link';
@@ -322,11 +324,6 @@ final class SourceBlockAttributeProjector
                 // below an inline-level link that a blockified item never had.
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS);
             }
-            if ( str_contains((string) $attrs['className'], self::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS)
-                && (isset($this->styleResolver->imageBox()->imageShapeDeclarations($sourceElement)['max-width'])
-                    || $this->styleResolver->imageBox()->imageAxisVariesByViewport($sourceElement, 'max-width')) ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::AUTHOR_MAX_WIDTH_IMAGE_CLASS);
-            }
             // The source image was inline content that its parent aligned. A
             // synthesized figure is a block box that fills the line instead,
             // so the alignment has nothing left to move.
@@ -359,6 +356,11 @@ final class SourceBlockAttributeProjector
                         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::COVERED_FILL_IMAGE_FIGURE_CLASS);
                     }
                 }
+            }
+            if ( array() !== array_intersect(self::TRANSPARENT_IMAGE_FIGURE_CLASSES, SourceDom::tokens((string) $attrs['className']))
+                && (isset($this->styleResolver->imageBox()->imageShapeDeclarations($sourceElement)['max-width'])
+                    || $this->styleResolver->imageBox()->imageAxisVariesByViewport($sourceElement, 'max-width')) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::AUTHOR_MAX_WIDTH_IMAGE_CLASS);
             }
         }
         return $attrs;

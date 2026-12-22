@@ -54,7 +54,9 @@ foreach ( array( true, false ) as $authoredCap ) {
                 return $selectors . '{' . $body . '}';
             });
         }
-        $expected = $authoredCap && 'logo.png' === $image->getAttribute('src') ? '165px' : '100%';
+        // These figures generate no box: an image the author never capped
+        // keeps the initial `none` instead of the responsive fallback.
+        $expected = $authoredCap && 'logo.png' === $image->getAttribute('src') ? '165px' : 'none';
         if ( ! $baseMatches || $expected !== $winner ) {
             throw new RuntimeException('Expected zero-specificity fallback and effective max-width ' . $expected . ', got ' . $winner);
         }
