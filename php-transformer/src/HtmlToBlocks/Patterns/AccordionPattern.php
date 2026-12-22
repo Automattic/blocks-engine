@@ -621,12 +621,9 @@ final class AccordionPattern implements PatternRecognizerInterface
                 }
             }
         }
-        if ( '' !== $controlledId ) {
-            foreach ( $item->getElementsByTagName('*') as $candidate ) {
-                if ( $candidate instanceof DOMElement && $candidate->getAttribute('id') === $controlledId ) {
-                    return $candidate;
-                }
-            }
+        $controlled = SourceDom::controlledPanel($title, $item);
+        if ( $controlled instanceof DOMElement ) {
+            return $controlled;
         }
 
         $siblings = array();

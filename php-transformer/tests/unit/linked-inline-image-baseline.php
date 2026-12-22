@@ -74,7 +74,7 @@ window.onload = () => {
 </script>
 HTML;
     file_put_contents($dir . '/measure.html', $page);
-    $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --hide-scrollbars --timeout=20000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
+    $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $dir . '/measure.html', '#heights', array('--allow-file-access-from-files', '--hide-scrollbars'));
     if (!preg_match('/<pre id="heights">(.*?)<\/pre>/', $output, $measurement)) {
         throw new RuntimeException('Missing browser container heights.');
     }

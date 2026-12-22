@@ -525,7 +525,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                     $mediaBox .= ';max-width:100%;max-height:100%';
                 }
             } elseif ( array() === $dimensions ) {
-                $mediaBox .= $this->unsizedMediaAxisDeclarations($presentation);
+                $mediaBox .= $this->unsizedMediaAxisDeclarations($element, $presentation);
             }
             // A RichText icon image must size like the <svg> it replaces. An
             // inline SVG has no `img{max-width:100%}` reset, which would make
@@ -1144,12 +1144,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             && in_array($this->plainDeclarationValue($style['float'] ?? ''), array('', 'none'), true);
     }
 
-    private function unsizedMediaAxisDeclarations(array $presentation): string
+    private function unsizedMediaAxisDeclarations(DOMElement $element, array $presentation): string
     {
         $declarations = '';
         foreach ( array( 'width', 'height' ) as $axis ) {
             if ( '' === trim((string) ($presentation[$axis] ?? '')) ) {
-                $declarations .= ';' . $axis . ':auto';
+                $declarations .= ';' . $axis . ':' . ($this->svgLengthAttributeForImage(SourceDom::attr($element, $axis)) ?: 'auto');
             }
         }
 
@@ -1506,59 +1506,88 @@ final class SvgMaterializer implements SvgElementMaterializer
             return $html;
         }
 
-        $references = array();
-        if ( preg_match_all('/\burl\(\s*["\']?#([^\s"\')]+)["\']?\s*\)|\b(?:href|xlink:href)\s*=\s*["\']#([^"\']+)["\']/i', $html, $matches, PREG_SET_ORDER) ) {
-            foreach ( $matches as $match ) {
-                $id = trim((string) ('' !== ($match[1] ?? '') ? $match[1] : ($match[2] ?? '')));
-                if ( '' !== $id ) {
-                    $references[$id] = true;
-                }
-            }
+        // Ids the SVG defines itself need no copy.
+        $local = array();
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            $local[trim(SourceDom::attr($node, 'id'))] = true;
         }
-        if ( array() === $references ) {
-            return $html;
-        }
-        foreach ( $element->getElementsByTagName('*') as $localDefinition ) {
-            if ( $localDefinition instanceof DOMElement ) {
-                unset($references[trim(SourceDom::attr($localDefinition, 'id'))]);
-            }
-        }
-        if ( array() === $references ) {
+        $pending = array_diff_key(self::svgFragmentReferences($html), $local);
+        if ( array() === $pending ) {
             return $html;
         }
 
-        // The first element with a referenced id is its definition, as in the
-        // browser. Copy its <defs>, or a bare sprite <symbol> or <svg> on its own.
-        $definitions = array();
-        foreach ( $element->ownerDocument->getElementsByTagName('*') as $definition ) {
-            $id = $definition instanceof DOMElement ? trim(SourceDom::attr($definition, 'id')) : '';
-            if ( '' === $id || ! isset($references[$id]) || SourceDom::elementContains($element, $definition) ) {
+        // The first element with an id is its definition, as in the browser.
+        $sources = array();
+        foreach ( $element->ownerDocument->getElementsByTagName('*') as $source ) {
+            $id = $source instanceof DOMElement ? trim(SourceDom::attr($source, 'id')) : '';
+            if ( '' !== $id && ! isset($local[$id]) ) {
+                $sources[$id] ??= $source;
+            }
+        }
+
+        // A page-level sprite can hold every icon of the site in one <defs>.
+        // Copy only the entries this SVG reaches, directly or through another
+        // copied entry (a symbol painted by a gradient).
+        $pending = array_map(fn (string $id): DOMElement => $this->svgReferrer($element, $id), $pending);
+        $copied = '';
+        while ( array() !== $pending ) {
+            $id = array_key_first($pending);
+            $referrer = $pending[$id];
+            unset($pending[$id]);
+            $entry = isset($sources[$id]) ? self::svgDefinitionEntry($sources[$id]) : null;
+            if ( null === $entry ) {
                 continue;
             }
-            unset($references[$id]);
-            $defs = $definition;
-            while ( $defs instanceof DOMElement && 'defs' !== strtolower($defs->tagName) ) {
-                $defs = $defs->parentNode;
+            // The entry brings its nested ids along.
+            foreach ( SourceDom::subtreeElements($entry) as $nested ) {
+                unset($sources[trim(SourceDom::attr($nested, 'id'))]);
             }
-            $copy = $defs instanceof DOMElement ? $this->sanitizeInlineSvgMarkup($defs)
-                : ( in_array(strtolower($definition->tagName), array( 'symbol', 'svg' ), true) ? '<defs>' . $this->sanitizeInlineSvgMarkup($definition) . '</defs>' : '' );
+
+            // Gradient stops inherit presentation from their <defs>.
+            $store = $entry->parentNode instanceof DOMElement && 'defs' === strtolower($entry->parentNode->tagName) ? $entry->parentNode->cloneNode(false) : null;
+            $store?->appendChild($entry->cloneNode(true));
+            $copy = $store instanceof DOMElement ? $this->sanitizeInlineSvgMarkup($store) : '<defs>' . $this->sanitizeInlineSvgMarkup($entry) . '</defs>';
             // A <use> instance inherits custom properties from the <use>, so
             // its copied paint resolves var() in that scope.
-            $definitions[] = str_contains($copy, 'var(') ? $this->resolveCssVariablesInSvgMarkup($copy, $this->svgReferrer($element, $id)) : $copy;
+            $copy = $this->resolveCssVariablesInSvgMarkup($copy, $referrer);
+            $copied .= $copy;
+            $pending += array_map(static fn (): DOMElement => $referrer, self::svgFragmentReferences($copy));
         }
-        if ( array() === $definitions ) {
+        if ( '' === $copied ) {
             return $html;
         }
 
         // Copied definitions paint through the referencing <use>, which
         // inherits the SVG's color.
-        $copied = implode('', array_unique($definitions));
         if ( false !== stripos($copied, 'currentColor') ) {
             $color = htmlspecialchars($this->inheritedSvgColor($element), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $copied = preg_replace_callback('/\bcurrentColor\b/i', static fn (): string => $color, $copied) ?? $copied;
         }
 
         return preg_replace_callback('/<\/svg>\s*$/i', static fn (): string => $copied . '</svg>', $html, 1) ?? $html;
+    }
+
+    /** The child of a <defs> that holds $definition, or $definition itself when it is a bare sprite <symbol> or <svg>. */
+    private static function svgDefinitionEntry(DOMElement $definition): ?DOMElement
+    {
+        for ( $entry = $definition; $entry->parentNode instanceof DOMElement; $entry = $entry->parentNode ) {
+            if ( 'defs' === strtolower($entry->parentNode->tagName) ) {
+                return $entry;
+            }
+        }
+
+        return in_array(strtolower($definition->tagName), array( 'symbol', 'svg' ), true) ? $definition : null;
+    }
+
+    /** @return array<array-key, string> Ids that SVG markup references by fragment, as url(#id) or href="#id", keyed by themselves. */
+    private static function svgFragmentReferences(string $markup): array
+    {
+        // A quoted url() inside an attribute carries its quotes as entities.
+        $markup = html_entity_decode($markup, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        preg_match_all('/\burl\(\s*["\']?#([^\s"\')]+)["\']?\s*\)|\bhref\s*=\s*["\']#([^"\']+)["\']/i', $markup, $matches, PREG_SET_ORDER);
+        $ids = array_filter(array_map(static fn (array $match): string => trim($match[2] ?? $match[1]), $matches), static fn (string $id): bool => '' !== $id);
+
+        return array_combine($ids, $ids);
     }
 
     /** The element inside $svg that references #$id, or $svg itself. */
@@ -2076,18 +2105,16 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $width = $this->svgLengthAttributeForImage($sourceWidth);
         $height = $this->svgLengthAttributeForImage(SourceDom::attr($element, 'height'));
-        if ( '' !== $width && '' !== $height ) {
-            return array( 'width' => $width, 'height' => $height );
-        }
-
-        if ( 1 !== preg_match('/\sviewBox\s*=\s*(["\'])([^"\']+)\1/i', $html, $viewBoxMatch) ) {
+        // One authored axis sizes the other through the viewBox ratio, which
+        // the image keeps; the viewBox size applies only when neither is set.
+        if ( '' !== $width || '' !== $height || 1 !== preg_match('/\sviewBox\s*=\s*(["\'])([^"\']+)\1/i', $html, $viewBoxMatch) ) {
             return array_filter(array( 'width' => $width, 'height' => $height ), static fn (string $value): bool => '' !== $value);
         }
 
         $parts = preg_split('/[\s,]+/', trim($viewBoxMatch[2])) ?: array();
         if ( count($parts) >= 4 ) {
-            $width = '' !== $width ? $width : ( is_numeric($parts[2]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[2])) : '' );
-            $height = '' !== $height ? $height : ( is_numeric($parts[3]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[3])) : '' );
+            $width = is_numeric($parts[2]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[2])) : '';
+            $height = is_numeric($parts[3]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[3])) : '';
         }
 
         return array_filter(array( 'width' => $width, 'height' => $height ), static fn (string $value): bool => '' !== $value);
@@ -2109,13 +2136,15 @@ final class SvgMaterializer implements SvgElementMaterializer
     private function svgLengthAttributeForImage(string $value): string
     {
         // An SVG width/height attribute is a CSS length: `40` and `40px` both
-        // size the box to 40 CSS pixels. Rejecting the explicit unit would
-        // drop the authored size and fall back to the viewBox dimensions.
-        if ( 1 !== preg_match('/^(\d+(?:\.\d+)?)(?:px)?$/i', trim($value), $match) ) {
+        // size the box to 40 CSS pixels, and `1em` follows the font size the
+        // image shares with the SVG. Rejecting a unit would drop the authored
+        // size and fall back to the viewBox dimensions.
+        $value = CssValueInspector::comparable($value);
+        if ( ! CssValueInspector::isAbsoluteLength($value) ) {
             return '';
         }
 
-        return $match[1] . 'px';
+        return is_numeric($value) ? $value . 'px' : $value;
     }
 
     private function svgImageAlt(DOMElement $element): string

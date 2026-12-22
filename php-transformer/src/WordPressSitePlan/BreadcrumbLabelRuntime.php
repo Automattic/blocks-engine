@@ -28,7 +28,7 @@ final class BreadcrumbLabelRuntime
         }
         $labels = array();
         foreach ($documents as $document) {
-            foreach (self::trail($document) as $crumb) {
+            foreach (array_merge(...self::trails($document, false)) as $crumb) {
                 $route = ArrayField::string($crumb, 'route');
                 $label = ArrayField::string($crumb, 'label');
                 if ('' !== $route && '' !== $label && isset($titles[$route]) && $label !== $titles[$route] && ! isset($labels[$route])) {
@@ -89,26 +89,36 @@ final class BreadcrumbLabelRuntime
         return $trails;
     }
 
-    /** @return list<array<string, mixed>> The source trail recorded on a document's breadcrumb blocks. */
+    /**
+     * The source trail of a document. One that draws its trail again for
+     * another viewport holds several breadcrumb blocks and still one trail.
+     *
+     * @return list<array<string, mixed>>
+     */
     public static function trail(array $document, bool $commerce = false): array
+    {
+        return self::trails($document, $commerce)[0] ?? array();
+    }
+
+    /** @return list<non-empty-list<array<string, mixed>>> The trail recorded on each of a document's breadcrumb blocks. */
+    private static function trails(array $document, bool $commerce): array
     {
         $markup = (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? '');
         if (! str_contains($markup, 'blocksEngineBreadcrumbTrail')) {
             return array();
         }
-        $trail = array();
+        $trails = array();
         preg_match_all('/<!-- wp:breadcrumbs (\{.*?\}) \/-->/s', $markup, $matches);
         foreach ($matches[1] as $json) {
             $attributes = json_decode($json, true);
             if (($attributes['metadata']['blocksEngineCommerceBreadcrumb'] ?? false) !== $commerce) continue;
-            foreach ($attributes['metadata']['blocksEngineBreadcrumbTrail'] ?? array() as $crumb) {
-                if (is_array($crumb)) {
-                    $trail[] = $crumb;
-                }
+            $trail = array_values(array_filter((array) ($attributes['metadata']['blocksEngineBreadcrumbTrail'] ?? array()), 'is_array'));
+            if (array() !== $trail) {
+                $trails[] = $trail;
             }
         }
 
-        return $trail;
+        return $trails;
     }
 
     /**

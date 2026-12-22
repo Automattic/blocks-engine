@@ -830,6 +830,10 @@ final class FormPresentationGraphBuilder
                 $this->carryInlineLabelLineBox($row, $roles['label'], $control, $analysis['rules'], $customPropertyAnalysis['rules']);
             }
             $this->carryFieldGroupGapOntoLabel($row, $control, $exclusiveAncestors[$index] ?? array(), $analysis['rules'], $customPropertyAnalysis['rules']);
+            if ( $roles['label'] instanceof DOMElement ) {
+                $this->carryRowMarginOntoPrecedingLabel($row, $roles['label'], $control, $analysis['rules'], $customPropertyAnalysis['rules']);
+            }
+            $this->keepSizedItemOnControlLine($row, $control, $analysis['rules'], $customPropertyAnalysis['rules']);
             $container = $this->controlContainer($index, $exclusiveAncestors[$index] ?? array(), $analysis['rules'], $customPropertyAnalysis['rules']);
             if ( null !== $container ) {
                 $controlContainers[] = $container['container'];
@@ -2389,6 +2393,123 @@ final class FormPresentationGraphBuilder
         );
     }
 
+    /**
+     * The row a label precedes, when the label's control is that row's first
+     * item: `<label/><div class="row"><input/><button/></div>`. A provider
+     * renders the label inside the field, which moves it into the row. Only an
+     * unconditional, stretching, single-axis row is reconciled.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customRules
+     */
+    private function rowBelowLabel(DOMElement $control, array $rules, array $customRules): ?DOMElement
+    {
+        $label = FormControlLabel::element($control);
+        $row = $control->parentNode;
+        if ( ! $label instanceof DOMElement || ! $row instanceof DOMElement || ! FormControlClassifier::isDataEntryControl($control)
+            || null !== self::previousElementSibling($control) || ! self::previousElementSibling($row)?->isSameNode($label)
+            || count($this->controls($row)) < 2 ) {
+            return null;
+        }
+        $matched = $this->matched($row, $rules, true);
+        $properties = array_flip(array( 'display', 'flex-direction', 'align-items', 'margin', 'margin-top', 'margin-block', 'margin-block-start' ));
+        foreach ( $matched['conditional'] as $facts ) {
+            if ( array_intersect_key($facts, $properties) ) return null;
+        }
+        $styles = $this->styles(array_intersect_key($this->layoutFacts($row, $rules, null), $properties), $row, null, $customRules, true);
+        $display = CssValueInspector::comparable($styles['display'] ?? '');
+        $isRow = in_array($display, array( 'grid', 'inline-grid' ), true)
+            || in_array($display, array( 'flex', 'inline-flex' ), true) && in_array(CssValueInspector::comparable($styles['flex_direction'] ?? 'row'), array( 'row', 'row-reverse' ), true);
+        return $isRow && in_array(CssValueInspector::comparable($styles['align_items'] ?? 'normal'), array( 'normal', 'stretch' ), true) ? $row : null;
+    }
+
+    /**
+     * Give a label that moves into the row below it the row's top margin, and
+     * cancel that margin above the label, so both keep their authored places.
+     *
+     * @param array<string, mixed> $row
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customRules
+     */
+    private function carryRowMarginOntoPrecedingLabel(array &$row, DOMElement $label, DOMElement $control, array $rules, array $customRules): void
+    {
+        $element = $this->rowBelowLabel($control, $rules, $customRules);
+        $styles = is_array($row['label']['styles'] ?? null) ? $row['label']['styles'] : array();
+        if ( ! $element instanceof DOMElement || array_filter(array_keys($styles), static fn (string $key): bool => str_starts_with($key, 'margin') && 1 !== preg_match('/^0(?:px)?$/', $styles[$key])) ) {
+            return;
+        }
+        $facts = $this->layoutFacts($element, $rules, null);
+        $fact = $facts['margin-top'] ?? $facts['margin-block-start'] ?? null;
+        $margin = is_array($fact) ? $this->styles(array( 'margin-block-end' => $fact ), $element, null, $customRules, true)['margin_block_end'] ?? null : null;
+        $pixels = is_string($margin) ? CssLength::toPx($margin) : null;
+        if ( null !== $pixels && $pixels > 0 ) {
+            $styles['margin_block_start'] = CssLength::format(-$pixels);
+            $styles['margin_block_end'] = CssLength::format($pixels);
+            ksort($styles);
+            $provenance = is_array($row['label']['provenance'] ?? null) ? $row['label']['provenance'] : array();
+            $row['label'] = array(
+                'styles' => $styles,
+                'provenance' => array_slice(array_merge($provenance, $this->provenance(array( 'margin-block-start' => $fact, 'margin-block-end' => $fact ), null)), 0, self::MAX_PROVENANCE),
+            );
+        }
+        $this->carryInlineLabelLineBox($row, $label, $element, $rules, $customRules);
+    }
+
+    /**
+     * Items beside a control whose label moves into the row would stretch over
+     * that label. One with an authored height keeps the control's line, and
+     * the control keeps the height that item gave the row.
+     *
+     * @param array<string, mixed> $row
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customRules
+     */
+    private function keepSizedItemOnControlLine(array &$row, DOMElement $control, array $rules, array $customRules): void
+    {
+        $element = $control->parentNode;
+        if ( ! $element instanceof DOMElement ) return;
+        $items = array_values(array_filter($this->controls($element), static fn (DOMElement $item): bool => $item->parentNode?->isSameNode($element) ?? false));
+        $first = $items[0] ?? null;
+        if ( ! $first instanceof DOMElement || null === $this->rowBelowLabel($first, $rules, $customRules) ) return;
+        $styles = is_array($row['control']['styles'] ?? null) ? $row['control']['styles'] : array();
+        $facts = array();
+        if ( ! $control->isSameNode($first) ) {
+            if ( isset($styles['align_self']) || null === ($height = $this->authoredHeight($control, $rules, $customRules)) ) return;
+            $styles['align_self'] = 'end';
+            $facts['align-self'] = $height['fact'];
+        } elseif ( 'border-box' === ($styles['box_sizing'] ?? null) && ! isset($styles['height']) && ! isset($styles['min_height']) ) {
+            foreach ( array_slice($items, 1) as $item ) {
+                $height = $this->authoredHeight($item, $rules, $customRules);
+                if ( null === $height || isset($styles['min_height']) && $height['px'] <= (float) $styles['min_height'] ) continue;
+                $styles['min_height'] = CssLength::format($height['px']);
+                $facts['min-height'] = $height['fact'];
+            }
+        }
+        if ( array() === $facts ) return;
+        ksort($styles);
+        $provenance = is_array($row['control']['provenance'] ?? null) ? $row['control']['provenance'] : array();
+        $row['control'] = array(
+            'styles' => $styles,
+            'provenance' => array_slice(array_merge($provenance, $this->provenance($facts, null)), 0, self::MAX_PROVENANCE),
+        );
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customRules
+     * @return array{px: float, fact: array<string, mixed>}|null
+     */
+    private function authoredHeight(DOMElement $element, array $rules, array $customRules): ?array
+    {
+        foreach ( $this->matched($element, $rules)['conditional'] as $facts ) {
+            if ( isset($facts['height']) ) return null;
+        }
+        $fact = $this->layoutFacts($element, $rules, null)['height'] ?? null;
+        $height = is_array($fact) ? $this->styles(array( 'height' => $fact ), $element, null, $customRules, true)['height'] ?? null : null;
+        $pixels = is_string($height) ? CssLength::toPx($height) : null;
+        return null === $pixels || $pixels <= 0 ? null : array( 'px' => $pixels, 'fact' => $fact );
+    }
+
     /** The stylesheet must not override padding authored at another viewport. */
     private static function hasConditionalLabelPadding(array $conditional, array $blockPadding): bool
     {
@@ -2432,6 +2553,9 @@ final class FormPresentationGraphBuilder
             $source = $facts['line-height'];
             if ( 1 === preg_match('/^(?:\d+\.?\d*|\.\d+)$/D', $line) ) {
                 [$factor, $px] = array( (float) $line, null );
+            } elseif ( 1 === preg_match('/^calc\(\s*(\d+\.?\d*|\.\d+)\s*\/\s*(\d+\.?\d*|\.\d+)\s*\)$/D', $line, $ratio) && (float) $ratio[2] > 0 ) {
+                // Tailwind v4 states a type step's line height as this ratio.
+                [$factor, $px] = array( (float) $ratio[1] / (float) $ratio[2], null );
             } elseif ( 1 === preg_match('/^(\d+\.?\d*|\.\d+)%$/D', $line, $percent) ) {
                 [$factor, $px] = array( null, $font * (float) $percent[1] / 100 );
             } elseif ( null !== ($length = CssLength::toPx($line, $root, $font)) ) {

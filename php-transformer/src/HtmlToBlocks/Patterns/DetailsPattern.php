@@ -291,24 +291,14 @@ final class DetailsPattern implements PatternRecognizerInterface
     }
 
     /**
-     * The collapsible region the toggle reveals: the element referenced by
-     * `aria-controls`, otherwise the toggle header's next sibling region.
+     * The collapsible region the toggle reveals: the element the toggle
+     * names, otherwise the toggle header's next sibling region.
      */
     private function disclosurePanel(DOMElement $element, DOMElement $toggle, DOMElement $header): ?DOMElement
     {
-        $controlledId = $this->trimmedAttribute($toggle, 'aria-controls');
-        if ( '' !== $controlledId ) {
-            foreach ( $element->getElementsByTagName('*') as $candidate ) {
-                if ( ! $candidate instanceof DOMElement || $candidate->getAttribute('id') !== $controlledId ) {
-                    continue;
-                }
-
-                if ( $candidate->isSameNode($header) || SourceDom::elementContains($candidate, $toggle) || SourceDom::elementContains($header, $candidate) ) {
-                    continue;
-                }
-
-                return $candidate;
-            }
+        $controlled = SourceDom::controlledPanel($toggle, $element);
+        if ( $controlled instanceof DOMElement && ! SourceDom::elementContains($header, $controlled) ) {
+            return $controlled;
         }
 
         for ( $node = $header->nextSibling; null !== $node; $node = $node->nextSibling ) {

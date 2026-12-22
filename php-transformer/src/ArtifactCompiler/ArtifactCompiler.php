@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssStylesheetChunker;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentity;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
 
 final class ArtifactCompiler
 {
@@ -200,7 +201,7 @@ final class ArtifactCompiler
         $normalized = (new ArtifactNormalizer())->normalize($artifact);
         $normalized['source_css_bytes'] = $artifact['_captured_source_css_bytes'] ?? ArtifactInput::sourceCssBytes($normalized['files']);
         $this->pages->layoutGeometryProof = ArrayField::array($normalized, 'layout_geometry_proof');
-        $projection = (new CaptureProjection())->project($normalized['files']);
+        $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)));
         $normalized['files'] = $projection['files'];
         $this->pages->repeatedSubtrees = RepeatedSubtrees::selectors($normalized['files']);
         $this->pages->chromeJournals = new MemoryChromeJournalStore();
