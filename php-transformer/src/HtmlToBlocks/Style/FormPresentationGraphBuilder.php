@@ -174,9 +174,10 @@ final class FormPresentationGraphBuilder
      * source can keep a label in the layout for its control but hide it
      * (`height:0;visibility:hidden`), and the marker inside it inherits that
      * unless it declares its own. Visibility hides the text from assistive
-     * technology too, as in the source, without changing the box.
+     * technology too, as in the source, without changing the box. A source
+     * mutes a label's text with `opacity`, on the label or its text carrier.
      */
-    private const LABEL_PAINT_PROPERTIES = array('visibility');
+    private const LABEL_PAINT_PROPERTIES = array('opacity', 'visibility');
     /** The vocabulary a label or required-marker role (and its variants) may report. */
     private const LABEL_PROPERTIES = array(...self::PROPERTIES, ...self::LABEL_PAINT_PROPERTIES);
     /**
@@ -1034,9 +1035,19 @@ final class FormPresentationGraphBuilder
     {
         return match ($role) {
             'control' => self::isChoiceControl($element) ? self::CHOICE_CONTROL_PAINT_PROPERTIES : array(),
-            'label', 'required_marker' => self::LABEL_PAINT_PROPERTIES,
+            // A label that wraps its control mutes the control too: that is the field box's paint, not the text's.
+            'label' => self::wrapsControl($element) ? array_values(array_diff(self::LABEL_PAINT_PROPERTIES, array( 'opacity' ))) : self::LABEL_PAINT_PROPERTIES,
+            'required_marker' => self::LABEL_PAINT_PROPERTIES,
             default => array(),
         };
+    }
+
+    private static function wrapsControl(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( FormControlClassifier::isControlElement($descendant) ) return true;
+        }
+        return false;
     }
 
     /** A radio or checkbox input, whose own paint can be hidden behind its label. */
@@ -1489,6 +1500,9 @@ final class FormPresentationGraphBuilder
     private function carrierTypography(array $roles, DOMElement $label, array $rules, array $customPropertyRules, array $labelConditional = array(), bool $captionBox = false): array
     {
         $properties = array_flip(self::TYPOGRAPHY_PROPERTIES);
+        // A label's carrier can mute the text it paints; a button keeps its own vocabulary.
+        $paint = array() === $roles ? array() : array( 'opacity' );
+        $properties += array_flip($paint);
         $excluded = array_values(array_filter(
             array( $roles['control'] ?? null, $roles['required_marker'] ?? null ),
             static fn (mixed $element): bool => $element instanceof DOMElement
@@ -1497,7 +1511,7 @@ final class FormPresentationGraphBuilder
         $chain = array();
         $conditions = array_fill_keys(array_keys($labelConditional), true);
         for ( $element = $carrier; $element instanceof DOMElement && ! $element->isSameNode($label); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) {
-            $matched = $this->matched($element, $rules);
+            $matched = $this->matched($element, $rules, paint: $paint);
             $carried = $properties;
             // The caption carrier's own padding sizes an unpadded button only
             // when the carrier is block-level; inline padding leaves the line box.
