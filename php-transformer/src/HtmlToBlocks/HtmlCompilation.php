@@ -1421,6 +1421,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $interactionCandidates = $this->interactionFallbackReporter->interactionCandidates($body);
                 $this->navigationToggleSuppressor->collectProjectedNavigationRelationships($body);
                 $this->navigationToggleSuppressor->collectSupersededNavToggleSelectors($body);
+                $this->navigationToggleSuppressor->collectSpentMenuCloseControls($body, $this->runtimeIslands);
                 $this->navigationToggleSuppressor->collectSupersededCapturedSubmenuSelectors($body);
                 $this->generatedComponentCandidates->collectGeneratedComponentCandidates($body);
                 return $interactionCandidates;
