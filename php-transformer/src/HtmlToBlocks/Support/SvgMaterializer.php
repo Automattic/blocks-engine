@@ -718,15 +718,18 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
-     * Carry sprite artwork in a native control tree without relying on the
-     * front-end inline SVG filter, which cannot keep its symbol references.
+     * An SVG in a native control tree as the editable image that keeps its
+     * authored box. The front end renders the source SVG inline, in the page
+     * cascade that styles the control's states; sprite artwork stays an image,
+     * because that filter cannot keep its symbol references.
      *
      * @return array<string, mixed>|null
      */
-    public function controlSpriteImageBlock(DOMElement $element): ?array
+    public function controlArtworkImageBlock(DOMElement $element): ?array
     {
         $html = $this->sanitizeInlineSvgMarkup($element);
         if (!SourceDom::isSafeSvgContent($html)) return null;
+        if (0 === $element->getElementsByTagName('use')->length) return $this->inPageSvgImageBlock($element, $html);
         return $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
     }
 

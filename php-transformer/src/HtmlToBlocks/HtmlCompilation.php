@@ -660,7 +660,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->wrapperCoalescer,
             $this->styleResolver->classRecipeTextColor(...),
             fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...)),
-            $this->svgMaterializer->controlSpriteImageBlock(...),
+            $this->svgMaterializer->controlArtworkImageBlock(...),
             function (DOMElement $input): ?array {
                 $fallbacks = array();
                 return $this->patterns($input, $fallbacks, array( Patterns\ButtonPattern::class ));

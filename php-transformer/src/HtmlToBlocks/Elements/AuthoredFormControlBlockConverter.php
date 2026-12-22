@@ -38,7 +38,7 @@ final class AuthoredFormControlBlockConverter
      * @param Closure(DOMElement): array<string, mixed>                                                     $authoredPresentationDeclarations
      * @param Closure(DOMElement): ?DOMElement                                                               $projectSourceTags
      * @param (Closure(DOMElement): ?DOMElement)|null                                                        $projectRuntimeControlContent
-     * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $materializeControlSprite
+     * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $materializeControlArtwork
      * @param Closure(DOMElement): string|null                                                                $richTextLabelContent
      * @param Closure(DOMElement): string|null                                                                $editableLabelContent
      * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $lowerNativeButton
@@ -56,7 +56,7 @@ final class AuthoredFormControlBlockConverter
         private readonly ?WrapperCoalescer $wrapperCoalescer = null,
         private readonly ?Closure $controlTextColor = null,
         private readonly ?Closure $projectRuntimeControlContent = null,
-        private readonly ?Closure $materializeControlSprite = null,
+        private readonly ?Closure $materializeControlArtwork = null,
         private readonly ?Closure $lowerNativeButton = null
     ) {
         $this->richTextLabelContent = $richTextLabelContent ?? static fn (DOMElement $label): string => '';
@@ -764,11 +764,10 @@ final class AuthoredFormControlBlockConverter
     private function cssDrawnControlGroup(DOMElement $element): array
     {
         if ('svg' === strtolower($element->tagName)) {
-            // Resolve sprite artwork at the image leaf, not at the control boundary.
-            if (0 < $element->getElementsByTagName('use')->length && null !== $this->materializeControlSprite) {
-                $image = ($this->materializeControlSprite)($element);
-                if (null !== $image) return $image;
-            }
+            // Resolve artwork at the image leaf, not at the control boundary,
+            // so the image keeps the SVG's own size and position.
+            $image = null === $this->materializeControlArtwork ? null : ($this->materializeControlArtwork)($element);
+            if (null !== $image) return $image;
             $svg = SourceDom::outerHtml($element);
             $src = 'data:image/svg+xml;base64,' . base64_encode($svg);
             return $this->createBlock->createBlock('core/image', array(

@@ -831,15 +831,14 @@
             "retagged svg>figure [blocks-engine-synthetic-image-figure]": 6
         },
         "55-algorithm-visualizer": {
-            "added figure [blocks-engine-synthetic-image-figure]": 2,
-            "added img": 2,
             "added p [blocks-engine-inline-layout-carrier]": 5,
             "added p [blocks-engine-synthetic-paragraph]": 1,
             "removed nav": 1,
-            "removed svg": 2,
             "retagged button>div [wp-block-group]": 1,
             "retagged span>mark": 3,
-            "retagged span>p [blocks-engine-synthetic-paragraph]": 1
+            "retagged span>p [blocks-engine-synthetic-paragraph]": 1,
+            "retagged svg>figure [blocks-engine-attribute]": 1,
+            "retagged svg>figure [blocks-engine-synthetic-image-figure]": 1
         },
         "56-code-playground": {
             "added div [blocks-engine-attribute]": 6,
