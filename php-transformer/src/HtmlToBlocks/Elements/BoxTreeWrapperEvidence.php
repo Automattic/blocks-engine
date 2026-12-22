@@ -358,7 +358,9 @@ final class BoxTreeWrapperEvidence
     /**
      * Inset restatement expands a paint-free, geometry-free child border box
      * by exactly the wrapper padding. Its content stays at the same coordinates.
-     * Missing evidence, child sizing, margins and formatting contexts refuse.
+     * A grid or flex child lays its items out in that same content box; what
+     * its rules do at other widths is {@see RestatedWrapperFold}'s to prove.
+     * Missing evidence, child sizing, margins and any other display refuse.
      */
     public function insetTransfersTo(DOMElement $wrapper, DOMElement $child): bool
     {
@@ -370,7 +372,7 @@ final class BoxTreeWrapperEvidence
             $leaf = self::observation($childNode, $viewport);
             if (null === $parent || null === $leaf) return false;
             $styles = $leaf['used_styles'];
-            if (null !== self::paintReason($styles) || 'block' !== self::style($styles, 'display')
+            if (null !== self::paintReason($styles) || ! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
                 || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')) return false;
             $expanded = $leaf['border_box'];
             $padding = array();
@@ -404,7 +406,7 @@ final class BoxTreeWrapperEvidence
                 if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return 'child_margin:' . $side . ':' . $viewport;
                 if (! self::zeroLength(self::style($styles, 'padding-' . $side))) return 'child_padding:' . $side . ':' . $viewport;
             }
-            if ('block' !== self::style($styles, 'display') || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')) return 'child_formatting_context:' . $viewport;
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')) return 'child_formatting_context:' . $viewport;
         }
         return 'expanded_box_mismatch';
     }

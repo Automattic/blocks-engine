@@ -594,9 +594,14 @@ final class RestatedWrapperFold
         // rule reaching it alone would land on a child of another size.
         $frame = $evidence->isPassThroughFrame($wrapper, $child);
         $containingBlock = $frame ? true : null;
+        $insetContainer = $inset && ! self::observedEverywhere($evidence, $child, 'display', array('block'));
+        if ($insetContainer) {
+            $failure = $this->insetContainerFailure($wrapperRules, $childRules, $competitors, $wrapper, $evidence);
+            if (null !== $failure) return $failure;
+        }
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
-            if ($inset && in_array($property, self::SIZE_PROPERTIES, true)) {
+            if ($inset && in_array($property, self::SIZE_PROPERTIES, true) && ! ($insetContainer && self::isInitialSize($other['value']))) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset_sizing');
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
@@ -696,6 +701,68 @@ final class RestatedWrapperFold
             }
         }
         return null;
+    }
+
+    /**
+     * Why padding cannot move onto a grid or flex child, or null when it can
+     * at every width, captured or not. The child's content box, which its
+     * tracks, items and percentages read, must stay where it was:
+     *
+     * - no rule of the child, under any condition, gives it a box of its own
+     *   (size, padding, margin, border, position, paint) or hides it, which
+     *   would leave the wrapper's padding behind;
+     * - the child's height stays its content's. A block wrapper of a fixed or
+     *   stretched height leaves its child alone, but the same height on the
+     *   child stretches its tracks and realigns its items. So the wrapper
+     *   declares no height, and its parent is a block under every rule;
+     * - the wrapper generates no box, which would become an item.
+     *
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     */
+    private function insetContainerFailure(array $wrapperRules, array $childRules, array $competitors, DOMElement $wrapper, BoxTreeWrapperEvidence $evidence): ?array
+    {
+        foreach ($competitors as $other) {
+            $property = strtolower($other['property']);
+            $value = self::plainValue($other['value']);
+            if ($this->isInherited($property) || 'box-sizing' === $property || in_array($property, self::CONTAINER_PROPERTIES, true) || in_array($property, self::ITEM_PROPERTIES, true)
+                || ('display' === $property && in_array($value, array('block', 'flow-root', 'grid', 'flex'), true))
+                || (in_array($property, self::SIZE_PROPERTIES, true) && self::isInitialSize($value))
+                || (1 === preg_match('/^(?:margin|padding|border)(?:-|$)/', $property) && 1 === preg_match('/^(?:0(?:[a-z]+|%)?\s*){1,4}$/', $value))
+                || in_array($value, self::NEUTRAL_VALUES[$property] ?? array(), true)) continue;
+            return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset_container');
+        }
+        $wrapperDeclarations = array(SourceDeclarations::parse(SourceDom::attr($wrapper, 'style')));
+        foreach ($wrapperRules as $key => $entry) {
+            if ('' === self::withoutPseudoElement((string) $entry['selector'])[1]) $wrapperDeclarations[] = $entry['declarations'];
+            elseif (! isset($childRules[$key])) return self::failure(self::WRAPPER_RULE_NOT_RESTATED, 'generated_box_in_container:' . $entry['selector']);
+        }
+        foreach ($wrapperDeclarations as $declarations) {
+            foreach ($declarations as $property => $value) {
+                if (1 !== preg_match('/^(?:(?:min-|max-)?(?:height|block-size)|aspect-ratio)$/i', (string) $property) || self::isInitialSize((string) $value)) continue;
+                return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, strtolower((string) $property) . ':inset_container');
+            }
+        }
+        $parent = $wrapper->parentNode;
+        if (! $parent instanceof DOMElement || ! self::observedEverywhere($evidence, $parent, 'display', array('block', 'flow-root'))) {
+            return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'parent_layout:inset_container');
+        }
+        $displays = array(SourceDeclarations::parse(SourceDom::attr($parent, 'style'))['display'] ?? 'block');
+        foreach ($this->matched($parent, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+            if ('' === self::withoutPseudoElement((string) $entry['selector'])[1]) $displays[] = $entry['declarations']['display'] ?? 'block';
+        }
+        foreach ($displays as $display) {
+            if (! in_array(self::plainValue((string) $display), array('block', 'flow-root', 'none'), true)) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'parent_layout:inset_container');
+        }
+        return null;
+    }
+
+    /** Whether a size declaration states the initial value, which sizes nothing. */
+    private static function isInitialSize(string $value): bool
+    {
+        return in_array(self::plainValue($value), array('auto', 'none'), true);
     }
 
     /**
