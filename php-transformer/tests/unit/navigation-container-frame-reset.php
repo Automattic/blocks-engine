@@ -78,7 +78,11 @@ $authoredList = $compile(
     '<html><head><link rel="stylesheet" href="styles.css"></head><body><nav class="compact-nav"><ul><li><a href="/one">One</a></li><li><a href="/two">Two</a></li></ul></nav></body></html>',
     $compactCss . '.compact-nav ul{padding:6px}'
 );
-$assert('' === $containerRule($authoredList, 'compact-nav'), 'a distinct source list keeps its own padding');
+$listRule = $containerRule($authoredList, 'compact-nav');
+$assert(
+    str_contains($listRule, 'border:0!important') && ! str_contains($listRule, 'padding:0!important'),
+    'a distinct source list keeps its own padding and drops only the repeated border'
+);
 
 // A menu that spaces itself from the content above it must not push its own
 // list down by the same amount.

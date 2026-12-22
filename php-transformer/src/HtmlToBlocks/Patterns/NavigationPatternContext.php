@@ -2714,16 +2714,26 @@ final class NavigationPatternContext
         if ( $this->navigationDeclaresAny($navigation, $frameProperties) ) {
             $resets[] = 'padding:0!important';
             $resets[] = 'border:0!important';
-        } elseif ( null === $list || $list->isSameNode($navigation) ) {
-            // Only a synthetic list has no frame of its own. Keep a responsive
-            // frame reset inside the same queries as the source declaration.
+        } else {
+            // Keep breakpoint-only resets inside the source query and preserve
+            // each part of the frame that a distinct list supplies itself.
+            $conditional = $this->styleResolver->conditionalStyle();
+            $listFrame = array();
+            if ( $list instanceof DOMElement && ! $list->isSameNode($navigation) ) {
+                foreach ( array_keys($conditional->authorDeclaredValuesAtAnyViewport($list, null)) as $property ) {
+                    $listFrame[explode('-', $property, 2)[0]] = true;
+                }
+            }
             foreach ( $frameProperties as $property ) {
-                $presentation = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, $property);
+                $family = explode('-', $property, 2)[0];
+                if ( isset($listFrame[$family]) ) {
+                    continue;
+                }
+                $presentation = $conditional->declaredPresentation($navigation, $property);
                 foreach ( $presentation->conditional() as $queries => $value ) {
                     if ( in_array(CssValueInspector::comparable($value), array( 'none', '0', '0px', '0 none' ), true) ) {
                         continue;
                     }
-                    $family = str_starts_with($property, 'padding') ? 'padding' : 'border';
                     $conditionalResets[$queries][$family] = $family . ':0!important';
                 }
             }
