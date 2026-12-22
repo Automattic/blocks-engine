@@ -333,9 +333,9 @@ final class PresetThemeStyles
                     // The rule restates the root Global Styles font, and no
                     // other author font can sit between its elements and
                     // body: they inherit that font, so the rule yields it
-                    // to Global Styles. A page wrapper's own class qualifies
-                    // even beside other author fonts: it only selects that
-                    // wrapper, which sits directly under body. Targets that would render another
+                    // to Global Styles. A class whose elements all inherit
+                    // the root font qualifies even beside other author
+                    // fonts. Targets that would render another
                     // font without it keep it (rootFontKeepers()); a rule
                     // on elements with their own font (`code`, `button`)
                     // is what gives them the root font, so it stays. The
@@ -870,20 +870,25 @@ final class PresetThemeStyles
     }
 
     /**
-     * Whether a class-only rule selects nothing but page wrappers that set
-     * the root font (DesignUsageCollector::pageWrapperFont()): its targets
-     * inherit from body, so no other author font can reach them.
+     * Whether every element a rule selects carries a class that only sits
+     * where the root font is inherited anyway (rootFontWrapperClasses()), so
+     * no other author font can reach it.
      */
     private function selectsRootFontWrapper(string $selector): bool
     {
-        if (!preg_match('/^(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)+$/', trim($selector))) return false;
-        foreach (explode('.', substr(trim($selector), 1)) as $class) if (isset($this->rootFontWrapperClasses[$class])) return true;
-        return false;
+        if (array() === $this->rootFontWrapperClasses) return false;
+        foreach (self::subjectArms(PresetCascade::subjectCompound($selector)) as $arm) {
+            foreach (self::requiredSubjectClasses($arm) as $class) if (isset($this->rootFontWrapperClasses[$class])) continue 2;
+            return false;
+        }
+        return true;
     }
 
     /**
-     * Page wrapper classes from every document's usage, less any class a
-     * document renders on another element.
+     * Classes that only sit on elements inheriting the root font: a page
+     * wrapper's own class, or one restating the body font
+     * (DesignUsageCollector), less any class a document renders elsewhere.
+     * Their subject classes stand for the same elements.
      *
      * @param array<string,array<string,mixed>> $usageBySource
      * @return array<string,true>
@@ -898,7 +903,10 @@ final class PresetThemeStyles
                 foreach (explode(' ', (string) ($row['classes'] ?? '')) as $class) if ('' !== $class && !isset($own[$class])) $used[$class] = true;
             }
         }
-        return array_diff_key($wrappers, $used);
+        $classes = array_diff_key($wrappers, $used);
+        // A subject class stands for the source class token it hashes.
+        foreach (array_keys($classes) as $class) $classes[EngineMarker::subjectClassClass((string) $class)] = true;
+        return $classes;
     }
 
     /**

@@ -126,6 +126,12 @@ final class DesignUsageCollector
     private \SplObjectStorage $buttonElements;
     private float $rootPx = 16.0;
     private int $elements = 0;
+
+    /** The body's typeface when it applies at every width, else ''. */
+    private string $rootFontKey = '';
+
+    /** @var array<string,int> Class => rendered elements that state the root font where they would inherit it. */
+    private array $rootFontRestatements = array();
     /** @var array<string,true> Authored `light-dark()` colour values, by value. */
     private array $schemeColors = array();
 
@@ -185,6 +191,8 @@ final class DesignUsageCollector
         $htmlContext = null !== $html ? $this->inherit($rootContext, $html, $htmlDeclarations) : $rootContext;
         $bodyContext = $this->inherit($htmlContext, $body, $bodyDeclarations);
         $bodyContext['background'] = $canvas;
+        $this->rootFontKey = self::unconditionalFamilyKey($bodyContext);
+        $this->rootFontRestatements = array();
         $mass = $this->walkChildren($body, $bodyContext);
         // Neither a max-width nor a resolvable layout described the column:
         // the boxes the capture observed for body text still prove it.
@@ -195,6 +203,7 @@ final class DesignUsageCollector
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
         [$wrapperFamily, $wrapperClasses] = $this->pageWrapperFont($body, $bodyContext);
+        if (null === $wrapperFamily) $wrapperClasses = $this->rootFontRestatingClasses($body);
 
         $root = array(
             'background' => $canvas,
@@ -284,6 +293,39 @@ final class DesignUsageCollector
         $classes = array_keys($classes);
         sort($classes, SORT_STRING);
         return array($family, $classes);
+    }
+
+    /**
+     * Classes whose every element in the document states the root font where
+     * it would inherit that font anyway (`<div class="font-sans">` under a
+     * body in the same font). An element the walk did not render was not
+     * observed, so its classes do not qualify.
+     *
+     * @return list<string>
+     */
+    private function rootFontRestatingClasses(DOMElement $body): array
+    {
+        if (array() === $this->rootFontRestatements) return array();
+        $counts = array();
+        foreach ($body->getElementsByTagName('*') as $element) {
+            foreach (array_unique(SourceDom::tokens($element->getAttribute('class'))) as $class) $counts[$class] = ($counts[$class] ?? 0) + 1;
+        }
+        $classes = array();
+        foreach ($this->rootFontRestatements as $class => $count) if ('' !== (string) $class && $count === ($counts[$class] ?? 0)) $classes[] = (string) $class;
+        sort($classes, SORT_STRING);
+        return $classes;
+    }
+
+    /**
+     * The font stack a context renders at every width, spelled without case,
+     * quotes or spaces, or '' when it is unknown or conditional.
+     *
+     * @param array<string,mixed> $context
+     */
+    private static function unconditionalFamilyKey(array $context): string
+    {
+        if (!is_string($context['family']) || in_array('font-family', $context['conditional'], true)) return '';
+        return strtolower(str_replace(array(' ', '"', "'"), '', $context['family']));
     }
 
     /** The only rendered element child of `$element` beside blank text, or null. */
@@ -470,6 +512,10 @@ final class DesignUsageCollector
     {
         ++$this->elements;
         $context = $this->inherit($parent, $element, $declarations);
+        if ('' !== $this->rootFontKey && !in_array($this->keyword($declarations['font-family'] ?? null), array(null, 'inherit', 'unset'), true)
+            && $this->rootFontKey === self::unconditionalFamilyKey($parent) && $this->rootFontKey === self::unconditionalFamilyKey($context)) {
+            foreach (array_unique(SourceDom::tokens($element->getAttribute('class'))) as $class) $this->rootFontRestatements[$class] = ($this->rootFontRestatements[$class] ?? 0) + 1;
+        }
         // Track a prose column independently of the most frequent site container
         // (which may be a wide grid or navigation wrapper).
         $context['prose_excluded'] = !empty($parent['prose_excluded']) || in_array($tag, array('header', 'footer', 'aside', 'form'), true);
