@@ -1391,6 +1391,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // An empty solid fill the capture proves covers its paint-free layer
         // becomes the layer's background before any element is lowered.
         (new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands))->lower($body);
+        // Author-written desktop/mobile copies of one content lower to one block.
+        if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
+            $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
+        }
         $this->styleResolver->hiddenState()->collectEditorHiddenStateFindings($body);
         $this->session->reusableComponentState()->installRecognition($this->reusableComponentRecognizer->recognize($body));
         $chromeJournal = $options['chrome_journal'] ?? null;
