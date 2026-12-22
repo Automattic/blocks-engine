@@ -213,6 +213,17 @@ final class SitePlanRun
                 $candidate['carried'] = max($candidate['carried'], $candidate['pages']);
             }
             unset($candidate);
+            // A column measured at fewer viewports than another it agrees with
+            // (a page whose only full-width text is on phones, say) proves
+            // nothing against it: every sibling carries it by default.
+            $shared = array_filter($shared, static function (array $candidate) use ($shared): bool {
+                $columns = $candidate['column']['prose_columns'];
+                foreach ($shared as $other) {
+                    $wider = $other['column']['prose_columns'];
+                    if (count($wider) > count($columns) && self::carriesColumn($wider, $columns)) return false;
+                }
+                return true;
+            });
             $best = null;
             foreach ($shared as $candidate) if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
             if (null !== $best) return $best['column'] + array('separate' => true);
