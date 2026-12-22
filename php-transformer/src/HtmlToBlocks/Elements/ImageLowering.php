@@ -941,6 +941,9 @@ final class ImageLowering
                 $height = $this->cssPixelValue($fixedSize['height']);
             }
         }
+        if ( '100%' === $width && $foldedFrameFigure instanceof DOMElement && $this->imageDimensions->fillsShrinkToFitFrame($image, $foldedFrameFigure) ) {
+            $width = 'auto';
+        }
         if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $foldedFrameFigure) ) {
             // The folded frame derives height from its ratio. The source's
             // percentage height referred to the wrapper we no longer emit.
