@@ -200,11 +200,15 @@ final class SocialSourceStyleProjector
         $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], $marker);
         $source = SourceDom::elementSelector($anchor);
         $target = ':root button:where(.' . $marker . '):not(.' . $author->classSpecificityShim() . ')';
-        (new CssStylesheetTransformer())->visitStyleRules($author->combinedCss(), function (string $prelude, string $body, array $conditions) use ($anchor, $source, $target, $author, $targets, $isPadding): void {
+        (new CssStylesheetTransformer())->visitStyleRules($author->combinedCss(), function (string $prelude, string $body, array $conditions) use ($anchor, $marker, $source, $target, $author, $targets, $isPadding): void {
             $padding = array_filter(SourceDeclarations::verbatim($body), $isPadding, ARRAY_FILTER_USE_KEY);
             if (array() === $padding) return;
+            $unlayered = array_values(array_filter($conditions, static fn (string $condition): bool => 1 !== preg_match('/^\s*@layer\b/i', $condition)));
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
                 if (!$this->sourceStyles->matches($anchor, $selector)) continue;
+                // The unlayered reset would beat a layered author rule. Step
+                // aside for it, above the reset and below every unlayered rule.
+                if ($unlayered !== array_values($conditions)) $targets->record($source, ':root button:where(.' . $marker . '):not(' . $author->specificityShim() . ')', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_fill_keys(array_keys($padding), 'revert-layer')), $unlayered);
                 $weight = CssSpecificityProjection::shims(CssSelectorMatcher::parse($selector), $author->specificityShim(), $author->classSpecificityShim(), $author->idSpecificityShim());
                 $targets->record($source, $target . $weight, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($padding), $conditions);
             }

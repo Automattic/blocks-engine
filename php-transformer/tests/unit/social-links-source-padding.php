@@ -4,6 +4,9 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
+set_error_handler(static function (int $level, string $message): bool {
+    throw new ErrorException($message, 0, $level);
+}, E_WARNING | E_NOTICE);
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
@@ -24,6 +27,14 @@ $sources = array(
     'competing rules' => $rule('.social-icons .social-item{padding:2px 7px}.social-item{padding:9px}'),
     'conditional only' => $rule('@media(max-width:600px){.social-item{padding:3px}}'),
     'logical longhand' => $rule('.social-item{padding-inline:6px}'),
+    'type selector' => $rule('a{padding:3px 6px}'),
+    'universal selector' => $rule('*{padding:2px}.social-item *{padding:0}'),
+    'zero-weight selector' => $rule(':where(.social-item){padding:3px 6px}'),
+    'important' => $rule('.social-item{padding:3px 6px!important}.social-icons .social-item{padding:1px}'),
+    'layered' => $rule('@layer base{.social-item{padding:3px 6px}}'),
+    'layered under a media query' => $rule('@layer base{@media(max-width:600px){.social-item{padding-left:3px}}}'),
+    'unlayered over layered' => $rule(':where(.social-item){padding:1px}@layer base{.social-icons .social-item{padding:3px 6px}}'),
+    'custom property' => $rule(':root{--gap:4px}.social-item{padding:var(--gap)}'),
     'inline style' => str_replace('class="social-item"', 'class="social-item" style="padding:4px"', $bare),
     'inline style without a stylesheet' => preg_replace('#<style>.*</style>#s', '', str_replace('class="social-icons"', 'class="social-icons" style="display:flex"', $bare)),
     'wrapped links' => str_replace(array('<a ', '</a>'), array('<span><a ', '</a></span>'), $bare),
