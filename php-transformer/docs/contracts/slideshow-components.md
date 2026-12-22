@@ -27,6 +27,9 @@ swaps it). When the frame's `slots` entry resolves to one element in the resting
 page with the same element structure, the elements inside the frame take the
 resting page's classes. The frame root keeps its own classes, which carry the
 slider's per-frame state.
+The rebuilt root keeps the source root's classes, because slider CSS can hide
+the slides until their root carries a ready class. Its inline style, id and
+other attributes are not copied.
 
 Initial selection is read from `slideshow.initial`, never exploration `active`.
 Recorded navigation enables arrows, dots, keyboard, swipe and timed autoplay.
