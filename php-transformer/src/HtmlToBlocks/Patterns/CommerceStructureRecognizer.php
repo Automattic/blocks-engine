@@ -706,9 +706,9 @@ final class CommerceStructureRecognizer
 
     public function isCartSummaryControl(DOMElement $region, DOMElement $control): bool
     {
-        // A shared summary may also span a sibling product. Only the cart
-        // region has its own total, even when both display a price.
-        if ( ! $this->hasCartTotals($region, 1) ) {
+        // A shared summary may span a sibling product with its own total.
+        // The checkout control must belong to this region too.
+        if ( ! $this->isCartSummary($region, 1) ) {
             return false;
         }
 
@@ -1444,11 +1444,11 @@ final class CommerceStructureRecognizer
      * child that reads as an order summary is never a product card: its heading
      * names the summary and its amounts are cart totals, not a product price.
      */
-    public function isCartSummary(DOMElement $element): bool
+    public function isCartSummary(DOMElement $element, int $minimumAmounts = 2): bool
     {
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             if ( $descendant instanceof DOMElement && $this->isCheckoutControl($descendant) ) {
-                return $this->hasCartTotals($element);
+                return $this->hasCartTotals($element, $minimumAmounts);
             }
         }
 
