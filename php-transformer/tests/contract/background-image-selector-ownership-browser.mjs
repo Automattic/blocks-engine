@@ -34,8 +34,11 @@ try {
     const realImage = await presentation('img[alt="Real image"]');
     assert.deepEqual(background, { opacity: 0.5, filters: ['blur(2px)'] });
     await page.setContent(fixture.native);
-    assert.equal(await page.locator('.blocks-engine-background-image > img').count(), 1);
-    assert.deepEqual(await presentation('.blocks-engine-background-image > img'), background, 'synthetic background paint must not re-match author selectors');
+    // The paint is either a synthetic figure inside the host or the host's
+    // own figure; its image must not re-match author selectors either way.
+    const paint = '.blocks-engine-background-image > img, .blocks-engine-background-image-figure-host > img';
+    assert.equal(await page.locator(paint).count(), 1);
+    assert.deepEqual(await presentation(paint), background, 'synthetic background paint must not re-match author selectors');
     assert.deepEqual(await presentation('img[alt="Real image"]'), realImage, 'real source images must retain author styling');
 } finally {
     await browser.close();

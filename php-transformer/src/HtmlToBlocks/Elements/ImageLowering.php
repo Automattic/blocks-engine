@@ -36,6 +36,14 @@ final class ImageLowering
     public const BACKGROUND_IMAGE_CLASS = 'blocks-engine-background-image';
     public const BACKGROUND_IMAGE_HOST_CLASS = 'blocks-engine-background-image-host';
     public const BACKGROUND_IMAGE_SCALE_CLASS_PREFIX = 'blocks-engine-background-image-';
+    /** A core/image figure that is its source background host's own box. */
+    public const BACKGROUND_IMAGE_FIGURE_HOST_CLASS = 'blocks-engine-background-image-figure-host';
+    /**
+     * Set on a host while a generated component converts it as one of its own
+     * boxes (a carousel slide): the component styles that box as a group, so
+     * the host keeps its group around the image instead of folding into it.
+     */
+    public const KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE = 'data-blocks-engine-keep-background-host-box';
 
     public function __construct(
         private readonly SourceBlockCreator $blocks,
@@ -205,6 +213,7 @@ final class ImageLowering
 
         $sized = in_array($scale, array( 'cover', 'contain' ), true);
         $className = self::BACKGROUND_IMAGE_CLASS;
+        $positionCarrier = '';
         if ( $sized ) {
             $className .= ' ' . self::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . $scale;
             $position = CssValueInspector::carriableDeclarationValue((string) ($declarations['background-position'] ?? ''));
@@ -217,6 +226,31 @@ final class ImageLowering
             $carrier = $this->session->layoutGeometryState()->allocateCarrier('background-image-position' . "\n" . $position);
             $this->session->layoutGeometryState()->registerRule($carrier, '.' . $carrier . '{object-position:' . $position . '}.' . $carrier . '>img,.' . $carrier . '>a>img{object-position:inherit}');
             $className .= ' ' . $carrier;
+            $positionCarrier = $carrier;
+        }
+
+        // An empty sized host whose box core/image can carry becomes the
+        // image figure itself (#4397): the figure takes the host's classes,
+        // anchor and source identity, so every author rule sizes, rounds and
+        // places it as it did the host, and its image fills it as the
+        // background did.
+        $hostAttrs = $sized ? $this->styleResolver->presentationAttributes($element) : array();
+        if ( $sized
+            && ! $element->hasAttribute(self::KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE)
+            && self::hostFoldsIntoFigure($hostAttrs)
+            && ! $this->styleResolver->generatesPseudoElementBox($element) ) {
+            if ( null !== $urlLayer ) {
+                $layers[$urlLayer] = 'none';
+            }
+            $rule = '{background-image:' . implode(',', $layers) . ' !important}';
+            $paint = $this->session->layoutGeometryState()->allocateCarrier('materialized-background' . "\n" . $rule);
+            $this->session->layoutGeometryState()->registerRule($paint, ':root .' . $paint . $rule);
+            $hostAttrs['className'] = SourceDom::mergeClassNames((string) ($hostAttrs['className'] ?? ''), $paint, $positionCarrier, self::BACKGROUND_IMAGE_FIGURE_HOST_CLASS, self::BACKGROUND_IMAGE_FIGURE_HOST_CLASS . '-' . $scale);
+            $hostAttrs['url'] = $this->imageUrls->resolvedAssetUrl($url);
+            $hostAttrs['alt'] = $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element));
+            $hostAttrs['scale'] = $scale;
+
+            return $this->blocks->createBlock('core/image', $hostAttrs, array(), $element);
         }
 
         // When the host survives below, only it owns the source identity.
@@ -284,6 +318,28 @@ final class ImageLowering
             }
         }
         return $geometry;
+    }
+
+    /**
+     * Whether a background host's own block attributes are ones core/image
+     * saves on its figure: classes, an anchor, block metadata, and border,
+     * shadow or margin styles. Anything else (padding, colour, layout, a
+     * tag name other than the group's div) needs the group.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    public static function hostFoldsIntoFigure(array $attrs): bool
+    {
+        if ( array() !== array_diff(array_keys($attrs), array( 'className', 'anchor', 'metadata', 'style' )) ) {
+            return false;
+        }
+        $style = $attrs['style'] ?? array();
+        if ( ! is_array($style) || array() !== array_diff(array_keys($style), array( 'border', 'shadow', 'spacing' )) ) {
+            return false;
+        }
+        $spacing = $style['spacing'] ?? array();
+
+        return is_array($spacing) && array() === array_diff(array_keys($spacing), array( 'margin' ));
     }
 
     /**
