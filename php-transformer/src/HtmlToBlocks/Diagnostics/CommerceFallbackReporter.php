@@ -1540,6 +1540,12 @@ final class CommerceFallbackReporter
                 continue;
             }
             if ( $hasNonControl && $containsCart && array() !== $run ) {
+                // A lone action's wrapper may disappear or include a separate link.
+                if ( 1 === count($run) && $control instanceof DOMElement && $control->parentNode === $run[0]
+                    && CommerceStructureRecognizer::isAddToCartButton($control)
+                    && 0 === $run[0]->getElementsByTagName('input')->length && 0 === $run[0]->getElementsByTagName('select')->length ) {
+                    $run = array($control);
+                }
                 $binding['_binding_control_run_selectors'] = array_map(
                     static fn (DOMElement $child): string => SourceDom::elementSelector($child),
                     $run

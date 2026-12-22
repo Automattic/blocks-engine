@@ -121,7 +121,7 @@ final class CommerceStructureRecognizer
         return ! $this->isSingleProductDetailContainer($element);
     }
 
-    /** A lone card containing the schema product's purchase form is a detail layout. */
+    /** A lone card containing the schema product's purchase action is a detail layout. */
     private function isSingleProductDetailContainer(DOMElement $container): bool
     {
         $cards = array();
@@ -133,13 +133,24 @@ final class CommerceStructureRecognizer
         }
         if ( 1 !== count($cards) ) return false;
 
+        $action = $this->cartControlElement($cards[0]);
+        $hasPurchase = $action instanceof DOMElement && self::isAddToCartButton($action)
+            && $cards[0]->getElementsByTagName('h1')->length > 0;
         foreach ( $cards[0]->getElementsByTagName('form') as $form ) {
-            if ( 'commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form) ) continue;
-            $document = $container->ownerDocument;
-            if ( ! $document instanceof DOMDocument ) return false;
-            return self::$singleProductDocuments[$document] ??= SchemaProductEvidence::hasSingleProduct(HtmlSerialization::documentHtml($document) ?? '');
+            if ( 'commerce_add_to_cart' === FormRuntimeRequirementAnalyzer::formIntent($form) ) {
+                $hasPurchase = true;
+                break;
+            }
         }
-        return false;
+        $document = $container->ownerDocument;
+        if ( ! $hasPurchase || ! $document instanceof DOMDocument ) return false;
+        return self::$singleProductDocuments[$document] ??= SchemaProductEvidence::hasSingleProduct(HtmlSerialization::documentHtml($document) ?? '');
+    }
+
+    public static function isAddToCartButton(DOMElement $element): bool
+    {
+        return 'button' === strtolower($element->tagName)
+            && ($element->hasAttribute('data-add-cart') || $element->hasAttribute('data-add-to-cart'));
     }
 
     public function isPriceElement(DOMElement $element): bool
@@ -673,6 +684,7 @@ final class CommerceStructureRecognizer
                 continue;
             }
 
+            if ( self::isAddToCartButton($descendant) ) return $descendant;
             $haystack = $this->controlVocabulary($descendant, $includeNavigation);
 
             // A link that navigates to a cart or checkout page ("view cart") is
