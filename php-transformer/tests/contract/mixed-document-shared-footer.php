@@ -14,6 +14,8 @@ foreach (array('index', 'news', 'about', 'special') as $name) {
         $body = '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope="">' . $body . '</div>'
             . '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope="">' . $main . $footer . '</div>';
     }
+    // Only the plain capture carries the generated selector match.
+    if ('about' === $name) $body = str_replace('<footer>', '<footer class="be-m-1234567890">', $body);
     if ('special' === $name) $body = $main . '<footer><p>Local desk</p></footer>';
     $files[$name . '.html'] = "<!doctype html><html><head><title>$name</title></head><body>$body</body></html>";
 }

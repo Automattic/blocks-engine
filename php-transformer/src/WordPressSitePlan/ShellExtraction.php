@@ -1096,10 +1096,12 @@ final class ShellExtraction
                 // nested landmark for variant adoption to rediscover.
                 if ('footer' === $area && !$inlineShell) {
                     $primary = array_key_first($absorbed['identities']);
+                    // Ignore generated rule-match classes as areaClusters() does.
+                    $primaryIdentity = ChromeIdentity::withoutRuleMatchClasses($absorbed['identities'][$primary]);
                     foreach (array_diff_key($withoutShells, $absorbed['pages']) as $index => $clean) {
                         $candidate = $candidates[$index][0];
                         if (!empty($candidate['nested_shell']) || !empty($candidate['device_document_bundle']) || null !== ShellCandidateDiscovery::responsiveVariantClass($candidate)) continue;
-                        if (0 !== self::responsiveVariantRank($primary) || $absorbed['identities'][$primary] !== ($candidate['identity_markup'] ?? $candidate['markup'])) continue;
+                        if (0 !== self::responsiveVariantRank($primary) || $primaryIdentity !== ChromeIdentity::withoutRuleMatchClasses($candidate['identity_markup'] ?? $candidate['markup'])) continue;
                         if ($this->discovery->retainsResponsiveVariantLandmark($clean, $area)) continue;
                         $absorbed['pages'][$index] = $clean;
                     }
