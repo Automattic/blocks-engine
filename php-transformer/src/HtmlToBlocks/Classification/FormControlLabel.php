@@ -31,6 +31,13 @@ final class FormControlLabel
                 return $labels[count($labels) - 1];
             }
         }
+        if ( count($labels) > 1 && 'file' === FormControlClassifier::controlType($control) ) {
+            foreach ( $labels as $label ) {
+                if ( '' !== trim($label->textContent) ) {
+                    return $label;
+                }
+            }
+        }
         $label = $labels[0] ?? null;
         if ( $label instanceof DOMElement ) {
             return self::fieldTitleBeforeWrappingLabel($control, $labels) ?? $label;

@@ -8,7 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 $capturedHidden = ' data-blocks-engine-capture-native-control-state=\'{"version":1,"kind":"file","rendered":false}\'';
 $html = '<main><form method="post"><label for="message">Message</label><input id="message" name="message">'
     . '<span role="button">Choose files</span><input type="file" name="attachments" multiple accept=".pdf,image/*" style="display:none"' . $capturedHidden . '>'
-    . '<label for="photo">Choose a photo</label><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '>'
+    . '<label for="photo"><svg></svg></label><label for="photo">Choose a photo</label><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '>'
     . '<div hidden><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
     . '<input type="file" name="trap" tabindex="-1" aria-hidden="true" style="display:none"' . $capturedHidden . '>'
     . '<button type="submit">Send</button></form></main>';
@@ -22,4 +22,8 @@ if ( array('attachments', 'photo') !== array_keys($byName) ) {
 if ( isset($byName['attachments']['hidden']) || isset($byName['photo']['hidden'])
     || true !== ($byName['attachments']['multiple'] ?? null) || '.pdf,image/*' !== ($byName['attachments']['accept'] ?? null) ) {
     throw new RuntimeException('File pickers reach the provider without hidden suppression and retain authored upload constraints.');
+}
+
+if ( 'Choose a photo' !== ($byName['photo']['label'] ?? null) ) {
+    throw new RuntimeException('An icon-only trigger must not hide the file picker caption.');
 }
