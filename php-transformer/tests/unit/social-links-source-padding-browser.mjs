@@ -45,8 +45,9 @@ try {
                 const where = `${name} at ${width}, core ${coreFirst ? 'first' : 'last'}`;
                 if (process.env.REPORT) console.log(where, JSON.stringify({source, copy}));
                 assert.deepEqual(copy.links.map(link => link.padding), source.links.map(link => link.padding), `Front end padding: ${where}`);
-                copy.links.forEach((link, i) => assert.ok(Math.abs(link.width - source.links[i].width) < 0.6, `Link ${i} width ${link.width} matches ${source.links[i].width}: ${where}`));
-                assert.ok(Math.abs(copy.text - source.text) < 1, `The neighbouring text stays put: ${where}`);
+                // Without its stylesheet the source paints no font icon to compare.
+                if (fixture.source.includes('<style>')) copy.links.forEach((link, i) => assert.ok(Math.abs(link.width - source.links[i].width) < 0.6, `Link ${i} width ${link.width} matches ${source.links[i].width}: ${where}`));
+                if (fixture.source.includes('<style>')) assert.ok(Math.abs(copy.text - source.text) < 1, `The neighbouring text stays put: ${where}`);
                 await page.setContent(`<!DOCTYPE html>${styles(editor)}${render(fixture.candidate, true)}`);
                 const canvas = await measure(page);
                 assert.deepEqual(canvas.links.map(link => link.padding), source.links.map(link => link.padding), `Editor padding: ${where}`);

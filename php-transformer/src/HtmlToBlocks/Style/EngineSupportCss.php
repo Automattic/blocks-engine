@@ -92,6 +92,9 @@ final class EngineSupportCss
     public function beforeAuthorCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_LEGEND_CLASS) ) {
+            $parts[] = ':where(p.' . HtmlCompilation::LOWERED_LEGEND_CLASS . ',.wp-block-group.' . HtmlCompilation::LOWERED_LEGEND_CLASS . '){padding-inline:2px}';
+        }
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,
             // including when core/image inserts an anchor around the image.

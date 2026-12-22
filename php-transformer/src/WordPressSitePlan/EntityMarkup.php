@@ -55,6 +55,11 @@ final class EntityMarkup
                 $comment = $map('<!-- wp:' . $block['blockName'] . ' ' . BlockAttributes::encode($block['attrs'], JSON_INVALID_UTF8_SUBSTITUTE) . ' /-->');
                 if (preg_match('~^<!-- wp:\S+ (\{.*\}) /-->$~s', $comment, $match) && is_array($attrs = json_decode($match[1], true))) $block['attrs'] = $attrs;
             }
+            // A group's label is copy the provider renders with these classes.
+            $labelClass = $block['form_field']['label_attributes']['className'] ?? null;
+            if (is_string($labelClass) && preg_match('~^<p class="([^"]*)"></p>$~', $map('<p class="' . htmlspecialchars($labelClass, ENT_QUOTES) . '"></p>'), $match)) {
+                $block['form_field']['label_attributes']['className'] = html_entity_decode($match[1], ENT_QUOTES);
+            }
             if (is_string($block['innerHTML'] ?? null)) $block['innerHTML'] = $map($block['innerHTML']);
             foreach (ArrayField::array($block, 'innerContent') as $contentIndex => $content) {
                 if (is_string($content)) $block['innerContent'][$contentIndex] = $map($content);

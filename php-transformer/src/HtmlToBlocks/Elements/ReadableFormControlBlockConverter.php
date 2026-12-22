@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentatio
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -202,9 +203,18 @@ final class ReadableFormControlBlockConverter
             $label = $this->runtime->escapeHtml(trim(preg_replace('/\s+/', ' ', $element->textContent ?? '') ?? ''));
         }
 
-        return '' !== $label
-            ? $this->createBlock->createBlock('core/paragraph', array_merge($this->presentation->presentationAttributes($element), array( 'content' => $label )), array(), $element)
-            : null;
+        if ( '' === $label ) {
+            return null;
+        }
+        $attrs = $this->presentation->presentationAttributes($element);
+        if ( 'legend' === strtolower($element->tagName) ) {
+            // A legend has no user-agent block margins but does have inline
+            // padding; the paragraph is the reverse. The markers restate the
+            // legend's defaults below every author rule.
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS, HtmlCompilation::LOWERED_LEGEND_CLASS);
+        }
+
+        return $this->createBlock->createBlock('core/paragraph', array_merge($attrs, array( 'content' => $label )), array(), $element);
     }
 
     private function controlText(DOMElement $control): string
