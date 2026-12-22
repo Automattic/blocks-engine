@@ -8,7 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 $capturedHidden = ' data-blocks-engine-capture-native-control-state=\'{"version":1,"kind":"file","rendered":false}\'';
 $html = '<main><form method="post"><label for="message">Message</label><input id="message" name="message">'
     . '<span role="button">Choose files</span><input type="file" name="attachments" multiple accept=".pdf,image/*" style="display:none"' . $capturedHidden . '>'
-    . '<label for="photo"><svg></svg></label><label for="photo">Choose a photo</label><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '>'
+    . '<div><div><label for="photo"><svg></svg></label><label for="photo">Choose a photo</label></div><input type="file" id="photo" name="photo" hidden' . $capturedHidden . '> </div>'
     . '<div hidden><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
     . '<input type="file" name="trap" tabindex="-1" aria-hidden="true" style="display:none"' . $capturedHidden . '>'
     . '<button type="submit">Send</button></form></main>';
@@ -26,4 +26,9 @@ if ( isset($byName['attachments']['hidden']) || isset($byName['photo']['hidden']
 
 if ( 'Choose a photo' !== ($byName['photo']['label'] ?? null) ) {
     throw new RuntimeException('An icon-only trigger must not hide the file picker caption.');
+}
+
+$blocks = $result['source_reports']['wordpress_site_plan']['quality']['fallbacks'][0]['readable_blocks'] ?? array();
+if ( ! $blocks || str_contains(json_encode($blocks, JSON_THROW_ON_ERROR), 'authored-label') ) {
+    throw new RuntimeException('Upload labels must travel with their field rather than survive as standalone controls.');
 }
