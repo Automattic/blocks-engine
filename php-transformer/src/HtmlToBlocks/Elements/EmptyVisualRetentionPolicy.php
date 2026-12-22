@@ -83,6 +83,9 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
      * fully transparent box their own script listens on. It takes no flex gap
      * or grid cell, paints nothing at rest or in any state, and nothing in
      * WordPress interacts with it, so it is not a box the author can see or edit.
+     * An empty overlay the capture shows unseen and unhit inside a clipping
+     * parent ({@see BoxTreeWrapperEvidence::isUnseenOverlay()}) is the same,
+     * where it carries no name, role or reference either.
      */
     public function isInertOutOfFlowEmptyElement(DOMElement $element): bool
     {
@@ -93,7 +96,11 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         ) {
             return false;
         }
+        $unseen = $this->isUnseenOverlay($element);
         foreach ( array( 'opacity', 'visibility', 'background', 'border', 'outline', 'box-shadow', 'filter', 'layout' ) as $family ) {
+            if ( 'layout' === $family && $unseen ) {
+                continue;
+            }
             if ( $this->styleResolver->hasStateStyleFamily($element, $family)
                 || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
             ) {
@@ -109,9 +116,62 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         $opacity = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations['opacity'] ?? ''), $element));
         $authoredPaint = array() !== array_intersect_key($declarations, array_flip(array( 'background', 'background-color', 'background-image', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'box-shadow', 'outline', 'mask', 'mask-image' )));
 
-        return in_array($position, array( 'absolute', 'fixed' ), true)
-            && is_numeric($opacity) && 0.0 === (float) $opacity
-            && ! $authoredPaint;
+        if ( $authoredPaint || ! in_array($position, array( 'absolute', 'fixed' ), true) ) {
+            return false;
+        }
+
+        return ( is_numeric($opacity) && 0.0 === (float) $opacity ) || $unseen;
+    }
+
+    /**
+     * The evidence proves the captured widths. Between them, no rule may take
+     * the overlay's position or let it catch a pointer, nor take the parent's
+     * position or clip: its size may follow the width, since nothing shows it.
+     * Nor may a rule count it among its siblings (`:only-child`, `+`, `:has()`).
+     */
+    private function isUnseenOverlay(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement || ! $this->session->boxTreeWrapperEvidence()->isUnseenOverlay($element) ) {
+            return false;
+        }
+        foreach ( array( 'role', 'title', 'aria-label', 'aria-labelledby', 'aria-describedby' ) as $attribute ) {
+            if ( '' !== trim(SourceDom::attr($element, $attribute)) ) {
+                return false;
+            }
+        }
+        $id = SourceDom::namedFragmentTargetId($element);
+        if ( '' !== $id && SourceDom::documentReferencesFragmentId($element, $id) ) {
+            return false;
+        }
+
+        return ! $this->session->authorStyleAnalysis()->omissionMayBeObserved($element)
+            && $this->declaresOnly($element, array( 'position' => array( 'absolute' ), 'pointer-events' => array( 'none' ) ))
+            && $this->declaresOnly($parent, array(
+                'position'   => array( 'relative', 'absolute', 'fixed', 'sticky' ),
+                'overflow'   => array( 'hidden', 'clip' ),
+                'overflow-x' => array( 'hidden', 'clip' ),
+                'overflow-y' => array( 'hidden', 'clip' ),
+            ));
+    }
+
+    /**
+     * Whether every value author rules give the properties at any width is one of those allowed.
+     *
+     * @param array<string, list<string>> $allowed
+     */
+    private function declaresOnly(DOMElement $element, array $allowed): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($allowed));
+        foreach ( $allowed as $property => $values ) {
+            foreach ( $declared[$property] ?? array() as $value ) {
+                if ( ! in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $value)), $values, true) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     public function isInertHiddenEmptyElement(DOMElement $element): bool
