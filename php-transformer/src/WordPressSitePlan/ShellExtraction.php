@@ -2477,10 +2477,19 @@ final class ShellExtraction
             if ($from <= $to && ($chain || count($refs) > 1 || self::nodesHoldPageHeading($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)) || ShellCandidateDiscovery::nodesHoldMain($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)))) break;
             // A header nested in a fixed canvas leads its route's own elements
             // there, and the footer follows the canvas: the gap is the header's
-            // later siblings when only wrapper closings separate them.
-            if (isset($positions['header'], $positions['footer']) && $positions['header'] + 1 === $positions['footer'] && null !== ($gap = self::nestedHeaderGap($nodes, $refs['header'], $siblings[$positions['header']]))) {
-                [$siblings, $from, $to] = $gap;
-                break;
+            // later siblings when only wrapper closings separate them. A footer
+            // nested beside the content mirrors it: the gap is the footer's
+            // earlier siblings when only wrapper openings follow the header.
+            if (isset($positions['header'], $positions['footer']) && $positions['header'] + 1 === $positions['footer']) {
+                $header = $siblings[$positions['header']];
+                $gap = self::nestedShellGap($nodes, $refs['header'], $header, true);
+                // Blocks after a nested header can be the route's own.
+                $headerEnd = $nodes[$refs['header']]['end'];
+                if (null === $gap && !str_contains(substr($markup, $headerEnd, $nodes[$header]['end'] - $headerEnd), '<!-- wp:')) $gap = self::nestedShellGap($nodes, $refs['footer'], $siblings[$positions['footer']], false);
+                if (null !== $gap) {
+                    [$siblings, $from, $to] = $gap;
+                    break;
+                }
             }
             if (null === $parent || count($refs) > 1) return null;
             $parent = $nodes[$parent]['parent'];
@@ -2515,23 +2524,25 @@ final class ShellExtraction
     }
 
     /**
-     * The siblings after a nested header, when each wrapper from its parent up
-     * to $outer is its own parent's last child.
+     * The siblings after a nested header (or before a nested footer), when each
+     * wrapper from its parent up to $outer is its own parent's last (or first)
+     * child.
      *
      * @param array<int,array{name:string,attributes:string,offset:int,end:int,parent:?int,children:array<int,int>}> $nodes
      * @return array{0:array<int,int>,1:int,2:int}|null
      */
-    private static function nestedHeaderGap(array $nodes, int $header, int $outer): ?array
+    private static function nestedShellGap(array $nodes, int $shell, int $outer, bool $after): ?array
     {
-        $parent = $nodes[$header]['parent'];
-        if ($header === $outer || null === $parent) return null;
+        $parent = $nodes[$shell]['parent'];
+        if ($shell === $outer || null === $parent) return null;
         for ($up = $parent; $up !== $outer; $up = $nodes[$up]['parent']) {
             $peers = $nodes[$nodes[$up]['parent']]['children'];
-            if (!self::isFrameWrapper($nodes[$up]['name']) || end($peers) !== $up) return null;
+            if (!self::isFrameWrapper($nodes[$up]['name']) || ($after ? end($peers) : $peers[0]) !== $up) return null;
         }
         $siblings = $nodes[$parent]['children'];
-        $from = (int) array_search($header, $siblings, true) + 1;
-        return $from < count($siblings) ? array($siblings, $from, count($siblings) - 1) : null;
+        $position = (int) array_search($shell, $siblings, true);
+        [$from, $to] = $after ? array($position + 1, count($siblings) - 1) : array(0, $position - 1);
+        return $from <= $to ? array($siblings, $from, $to) : null;
     }
 
     /**
