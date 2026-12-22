@@ -39,7 +39,7 @@ $compile = static function (string $html, string $css): string {
 
 $containerRule = static function (string $css, string $class): string {
     foreach ( explode('}', $css) as $chunk ) {
-        if ( str_contains($chunk, '.' . $class . ' .wp-block-navigation__container') ) {
+        if ( preg_match('/\.' . preg_quote($class, '/') . '\)? \.wp-block-navigation__container/', $chunk) ) {
             return trim($chunk) . '}';
         }
     }
@@ -70,7 +70,7 @@ $assert(! str_contains($framedRule, 'background:none!important'), 'an unpainted 
 $compactCss = '.compact-nav{display:flex}@media(max-width:800px){.compact-nav{padding:8px 16px;border-bottom:1px solid}}';
 $narrow = $compile($document('compact-nav'), $compactCss);
 $assert(
-    1 === preg_match('/@media\s*\(max-width:800px\)\{[^{}]*\.compact-nav \.wp-block-navigation__container\{padding:0!important;border:0!important\}/', $narrow),
+    1 === preg_match('/@media\s*\(max-width:800px\)\{[^{}]*\.compact-nav\) \.wp-block-navigation__container\{padding:0!important;border:0!important\}/', $narrow),
     'only the narrow menu sheds its duplicated padding and border'
 );
 

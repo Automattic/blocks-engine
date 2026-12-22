@@ -2765,9 +2765,13 @@ final class NavigationPatternContext
 
         // Descendant, not child: core nests the container inside its responsive
         // wrapper, so a child combinator never reaches it.
-        $selector = '.wp-block-navigation' . CssIdent::compoundClassSelector($classes) . ' .wp-block-navigation__container';
+        $compound = CssIdent::compoundClassSelector($classes);
+        $selector = '.wp-block-navigation' . $compound . ' .wp-block-navigation__container';
         $source = SourceDom::elementSelector($navigation);
         $this->sourceTargetProjection->record($source, $selector, implode(';', $resets));
+        // The open overlay puts its own padding on the list. Extra source
+        // classes must not give the breakpoint reset priority over that rule.
+        $selector = '.wp-block-navigation:where(' . $compound . ') .wp-block-navigation__container';
         foreach ( $conditionalResets as $queries => $declarations ) {
             $this->sourceTargetProjection->record($source, $selector, implode(';', $declarations), explode('{', $queries));
         }
