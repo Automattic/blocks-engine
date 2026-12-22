@@ -62,6 +62,14 @@ final class ReadableFormBlockBuilder
 
     private ?DOMElement $form = null;
 
+    /**
+     * Whether a provider can take the current form's fields
+     * ({@see FormDispatcher::hostRenderedClasses()}). A control box is that
+     * provider's transport; in a form no provider takes, it is an ordinary
+     * container.
+     */
+    private bool $providerSlot = true;
+
     /** @var list<DOMElement> */
     private array $controlElements = array();
 
@@ -190,6 +198,7 @@ final class ReadableFormBlockBuilder
         $this->controlBoxes = array();
         $this->flowBlocks = array();
         $this->form = $form;
+        $this->providerSlot = array() !== FormDispatcher::hostRenderedClasses($form);
         $this->controlElements = FormWorkflowControlInventory::elements($form, $this->metadataBuilder, $this->session);
         // Each field box asks how many controls an ancestor holds; count them
         // in one walk up every control rather than a scan per ancestor.
@@ -404,6 +413,10 @@ final class ReadableFormBlockBuilder
             // control's box: it takes the whole frame chain down to the
             // control and is marked like the box the finding encloses.
             $controlBox = $ownsShell && ! $isFieldset ? $this->controlBoxIndex($entry['id'], $element, $children) : null;
+            // Only a provider replaces a control box whole. A form no provider
+            // takes publishes its readable tree, so the box's frames are
+            // native containers like any other field wrapper.
+            $providerBox = null !== $controlBox && $this->providerSlot;
             // One layout-shell can retain a consecutive source wrapper chain.
             // Keeping each DOM wrapper as a separate block inflates form entity
             // nesting past the runtime declaration bound without adding editability.
@@ -490,7 +503,7 @@ final class ReadableFormBlockBuilder
                 $nativeContainerGroup = 1 === count($elements)
                     && 'div' === strtolower($element->tagName)
                     && $this->hasNativeContainerAttributes($element)
-                    && null === $controlBox;
+                    && ! $providerBox;
                 // Unowned div chains can also contain a control with help/error
                 // text. Those siblings do not make a composite control. Keep
                 // actual composite controls and provider-owned boxes in shell
@@ -504,7 +517,7 @@ final class ReadableFormBlockBuilder
                 // field (a builder's inline-content and grid frames) frames no
                 // control directly, so it is a layout, not a composite control.
                 $fieldLayout = 2 <= count($inner) && array() === $controls;
-                $nativeChain = null === $controlBox && count($elements) > 1
+                $nativeChain = ! $providerBox && count($elements) > 1
                     && (1 === count($inner) || $controlWithFeedback || $fieldLayout);
                 foreach ($elements as $source) {
                     $nativeChain = $nativeChain && 'div' === strtolower($source->tagName)
@@ -524,7 +537,7 @@ final class ReadableFormBlockBuilder
                         ? $this->nativeContainerGroup($element, $inner)
                         : ($this->layoutShellBlockForElements)($elements, $inner, $element);
                 }
-                if ( null !== $controlBox && 1 === count($inner) && $controlBox === ($inner[0]['form_control_index'] ?? null) && ! isset($inner[0]['_form_control_box']) ) {
+                if ( $providerBox && 1 === count($inner) && $controlBox === ($inner[0]['form_control_index'] ?? null) && ! isset($inner[0]['_form_control_box']) ) {
                     $shell['form_control_box'] = $controlBox;
                 }
                 foreach ($elements as $source) {
