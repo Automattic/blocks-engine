@@ -12,7 +12,7 @@ foreach (array('index', 'news', 'about', 'special') as $name) {
     $style = '';
     $body = $main . $footer;
     if (in_array($name, array('index', 'news'), true)) {
-        $style = '<style>.data-blocks-engine-capture-mobile-document{display:none!important}@media(max-width:820px){.data-blocks-engine-capture-desktop-document{display:none!important}.data-blocks-engine-capture-mobile-document{display:contents!important}}</style>';
+        $style = '<style>footer p:hover{color:red}.data-blocks-engine-capture-mobile-document{display:none!important}@media(max-width:820px){.data-blocks-engine-capture-desktop-document{display:none!important}.data-blocks-engine-capture-mobile-document{display:contents!important}}</style>';
         $body = '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope="">' . $body . '</div>'
             . '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope="">' . $main . $footer . '</div>';
     }

@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
@@ -1106,7 +1107,12 @@ final class ShellExtraction
                         if ($primaryIdentity !== ChromeIdentity::withoutRuleMatchClasses($candidate['identity_markup'] ?? $candidate['markup'])) continue;
                         if ($this->discovery->retainsResponsiveVariantLandmark($clean, $area)) continue;
                         $copy = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($candidate['markup']), $area);
-                        if (ChromeIdentity::withoutRuleMatchClasses($copy) !== $unmarked) continue;
+                        if (ChromeIdentity::withoutRuleMatchClasses($copy) !== $unmarked) {
+                            // Carry over missing source tag markers only when the
+                            // device copy already has every marker the page needs.
+                            [$device, $copy] = ChromeIdentity::sharingSourceTagMarkers(array($copies['device'], $copy));
+                            if ($device !== $copies['device'] || RenderEquivalentMarkup::canonical(ChromeIdentity::withoutRuleMatchClasses($copy)) !== RenderEquivalentMarkup::canonical($unmarked)) continue;
+                        }
                         $copies[$index] = $copy;
                     }
                     // A compiled selector needs its matching class on the shared copy.
@@ -1114,7 +1120,7 @@ final class ShellExtraction
                     if ($shared === $copies['device'] || $unmarked === $copies['device']) {
                         unset($copies['device']);
                         foreach ($copies as $index => $copy) {
-                            if ($copy !== $shared && $copy !== $unmarked) continue;
+                            if ($copy !== $shared && $copy !== $unmarked && RenderEquivalentMarkup::canonical($copy) !== RenderEquivalentMarkup::canonical($shared)) continue;
                             $absorbed['pages'][$index] = $withoutShells[$index];
                             $absorbed['markup'] = $shared;
                         }
