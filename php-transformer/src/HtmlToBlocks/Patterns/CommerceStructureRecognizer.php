@@ -673,16 +673,7 @@ final class CommerceStructureRecognizer
                 continue;
             }
 
-            $haystack = strtolower(implode(' ', array(
-                SourceDom::attr($descendant, 'class'),
-                SourceDom::attr($descendant, 'id'),
-                SourceDom::attr($descendant, 'name'),
-                SourceDom::attr($descendant, 'aria-label'),
-                SourceDom::attr($descendant, 'value'),
-                $includeNavigation ? SourceDom::attr($descendant, 'href') : '',
-                implode(' ', SourceDom::safeDataAttributes($descendant)),
-                $this->collapsedText($descendant),
-            )));
+            $haystack = $this->controlVocabulary($descendant, $includeNavigation);
 
             // A link that navigates to a cart or checkout page ("view cart") is
             // navigation unless it also names a purchase action.
@@ -711,6 +702,34 @@ final class CommerceStructureRecognizer
         }
 
         return null;
+    }
+
+    public function isCartSummaryControl(DOMElement $region, DOMElement $control): bool
+    {
+        // A shared summary may span a sibling product with its own total.
+        // The checkout control must belong to this region too.
+        if ( ! $this->isCartSummary($region, 1) ) {
+            return false;
+        }
+
+        // A buy box can show an order total too. Inside a named cart,
+        // actions such as adding an order note belong to the cart.
+        return $this->hasCommerceIdentity($region, array('cart'))
+            || ! self::hasCommerceWord($this->controlVocabulary($control, false), array('add', 'buy', 'compact'));
+    }
+
+    private function controlVocabulary(DOMElement $control, bool $includeNavigation): string
+    {
+        return strtolower(implode(' ', array(
+            SourceDom::attr($control, 'class'),
+            SourceDom::attr($control, 'id'),
+            SourceDom::attr($control, 'name'),
+            SourceDom::attr($control, 'aria-label'),
+            SourceDom::attr($control, 'value'),
+            $includeNavigation ? SourceDom::attr($control, 'href') : '',
+            implode(' ', SourceDom::safeDataAttributes($control)),
+            $this->collapsedText($control),
+        )));
     }
 
     private static function isTermArchiveLink(DOMElement $link): bool
@@ -1425,11 +1444,11 @@ final class CommerceStructureRecognizer
      * child that reads as an order summary is never a product card: its heading
      * names the summary and its amounts are cart totals, not a product price.
      */
-    public function isCartSummary(DOMElement $element): bool
+    public function isCartSummary(DOMElement $element, int $minimumAmounts = 2): bool
     {
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             if ( $descendant instanceof DOMElement && $this->isCheckoutControl($descendant) ) {
-                return $this->hasCartTotals($element);
+                return $this->hasCartTotals($element, $minimumAmounts);
             }
         }
 

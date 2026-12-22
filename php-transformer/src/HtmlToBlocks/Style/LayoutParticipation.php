@@ -247,8 +247,8 @@ final class LayoutParticipation
      * alignment), rather than resolving core's percentage against the row.
      * `:where()` cannot outrank those selectors; these
      * declarations are therefore important. Author `!important` sizes that
-     * arrive later still win. The width and height resets live in
-     * EngineSupportCss axis rules, which spare author-sized buttons.
+     * arrive later still win. The display, width and height resets live in
+     * EngineSupportCss rules, which spare buttons whose author states them.
      *
      * Core's link `word-break:break-word` (`overflow-wrap:anywhere` in newer
      * releases) makes every character a wrap opportunity, so a squeezed row
@@ -257,7 +257,7 @@ final class LayoutParticipation
      */
     public static function transferredItemDeclarations(): string
     {
-        return 'display:inline!important;word-break:normal!important;overflow-wrap:inherit!important';
+        return 'word-break:normal!important;overflow-wrap:inherit!important';
     }
 
     /**

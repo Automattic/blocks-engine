@@ -409,7 +409,13 @@ final class RouteLinks
         // the path structure the raw reference did not already have, so encoded separators,
         // dot segments, and NUL leave the reference unresolved instead of decoded.
         if (null === $resolved && str_contains($path, '%')) { $decodedPath = self::decodedReferencePath($path); if (null !== $decodedPath && $decodedPath !== $path) $resolved = $this->sourceDocument($decodedPath); }
-        return null === $resolved ? null : $resolved . $suffix;
+        if (null !== $resolved) return $resolved . $suffix;
+        // Pages below a deployed entry directory are captured without it
+        // (/portfolio/about -> website/about/index.html).
+        $directory = is_string($entryPath) ? rtrim($entryPath, '/') . '/' : '/';
+        return '/' !== $directory && str_starts_with($value, $directory)
+            ? $this->reference('/' . substr($value, strlen($directory)) . $suffix, $origin)
+            : null;
     }
 
     private function sourceDocument(string $path): ?string
