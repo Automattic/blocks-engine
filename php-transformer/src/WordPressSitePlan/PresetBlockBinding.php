@@ -91,12 +91,17 @@ final class PresetBlockBinding
         }
         $className = is_string($attributes->className ?? null) ? $attributes->className : '';
         $observed = $this->cascade->classStyles[PresetCascade::authoredClassKey($className)] ?? array();
+        $paintedBy = $className;
         if (array() === $observed && in_array($name, array('paragraph', 'heading'), true) && str_contains($className, 'be-inline-geometry-')) {
             // A geometry carrier states a text block's box, never its colour or
             // family, so those are still what its authored classes render.
             $authored = preg_replace('/(?<!\S)be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?(?!\S)/', '', $className) ?? $className;
+            $paintedBy = $authored;
             $observed = array_intersect_key($this->cascade->classStyles[PresetCascade::authoredClassKey($authored)] ?? array(), array('color' => true, 'font-family' => true));
         }
+        // Text blocks only: within one document, conversion gives just these
+        // their own colour when their class list paints several.
+        if (isset($observed['color']) && in_array($name, array('paragraph', 'heading'), true)) $observed['color'] = $this->cascade->textColorObservation($paintedBy);
         if (!isset($attributes->style) && array() === $observed) return null;
         if (isset($attributes->style) && !$attributes->style instanceof \stdClass) return null;
 

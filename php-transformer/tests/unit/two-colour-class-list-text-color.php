@@ -1,0 +1,58 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+/*
+ * A class painted in two colours (`.label` beside `.hero .label`) has no one
+ * colour for the site plan to bind. Each paragraph and heading must still name
+ * the preset of the colour it renders itself, unless a state or media rule
+ * changes that colour, which a preset class would mask.
+ */
+$failures = array();
+$pages = static function (string $css, array $bodies): array {
+    $files = array();
+    foreach ($bodies as $path => $body) $files[$path] = '<!doctype html><html><head><style>' . $css . '</style></head><body><main>' . $body . '</main></body></html>';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+    return array(implode('', array_column($plan['pages'], 'canonical_block_markup')), array_column($plan['theme']['design_system']['palette'], 'color', 'slug'));
+};
+/** The palette colour of the text block with this content; '' when it names none. */
+$color = static function (array $compiled, string $text) use (&$failures): string {
+    [$markup, $palette] = $compiled;
+    if (1 !== preg_match('~<!-- wp:(?:paragraph|heading) (\{[^>]*\}) --><(?:p|h2)[^>]*>' . $text . '</~', $markup, $match)) {
+        $failures[] = "No text block for $text: $markup";
+        return '';
+    }
+    $attributes = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    if (isset($attributes['style']['color']['text'])) return 'inline ' . $attributes['style']['color']['text'];
+    return isset($attributes['textColor']) ? strtolower($palette[$attributes['textColor']] ?? 'unknown') : '';
+};
+
+$css = '.label{color:#755421}.hero .label{color:#d2ad6d}';
+$hero = '<section class="hero"><p class="label">Gold</p></section>';
+$plain = '<section><p class="label">One</p><h2 class="label">Two</h2></section>';
+$cases = array(
+    'one document' => array($css, array('index.html' => $hero . $plain), array('Gold' => '#d2ad6d', 'One' => '#755421', 'Two' => '#755421')),
+    'two documents' => array($css, array('index.html' => $hero, 'about.html' => $plain), array('Gold' => '#d2ad6d', 'One' => '#755421', 'Two' => '#755421')),
+    'an inline colour beside the class colour' => array('.label{color:#755421}', array('index.html' => '<p class="label" style="color:#d2ad6d">Gold</p>' . $plain), array('Gold' => '#d2ad6d', 'One' => '#755421')),
+    'a hover colour' => array($css . '.label:hover{color:#0000ff}', array('index.html' => $hero . $plain), array('Gold' => '', 'One' => '')),
+    'a hover colour, two documents' => array($css . '.label:hover{color:#0000ff}', array('index.html' => $hero, 'about.html' => $plain), array('One' => '')),
+    'a responsive base colour' => array($css . '@media(max-width:600px){.label{color:#0000ff}}', array('index.html' => $hero . $plain), array('One' => '')),
+    'a responsive base colour, two documents' => array($css . '@media(max-width:600px){.label{color:#0000ff}}', array('index.html' => $hero, 'about.html' => $plain), array('One' => '')),
+    'a responsive context colour' => array('.label{color:#755421}@media(max-width:600px){.hero .label{color:#0000ff}}', array('index.html' => $hero . $plain), array('Gold' => '', 'One' => '#755421')),
+);
+foreach ($cases as $name => [$styles, $bodies, $expected]) {
+    $compiled = $pages($styles, $bodies);
+    foreach ($expected as $text => $value) {
+        $actual = $color($compiled, $text);
+        if ($value !== $actual) $failures[] = "$name: $text must name '$value', got '$actual'.";
+    }
+}
+
+if (array() !== $failures) {
+    fwrite(STDERR, implode("\n", $failures) . "\n");
+    exit(1);
+}
+echo "two-colour class list text colour: ok\n";
