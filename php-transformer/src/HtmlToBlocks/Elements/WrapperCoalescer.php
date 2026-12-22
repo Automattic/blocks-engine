@@ -100,10 +100,12 @@ final class WrapperCoalescer
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
             $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
             // Folding for the ratio is worth its shells only when folding every
-            // run it may fold brings the document within that budget.
+            // run it may fold brings the document within that budget. The
+            // policy counts a shell with content as content, not as a wrapper.
             $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
-            $this->wrapperBudgetExceeded = $metrics['wrapper_to_content_ratio'] > $ratio
-                && $wrappers - $this->ratioFoldSavings($blocks) <= $ratio * max(1, $metrics['content_block_count']);
+            $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
+            $this->wrapperBudgetExceeded = array() !== $runs
+                && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
         }
         // Folding one sibling's chain lowers their parent only when every
         // sibling can come within the budget too, so siblings share the
@@ -299,21 +301,22 @@ final class WrapperCoalescer
     }
 
     /**
-     * The most wrappers the document ratio rule can remove: every run around a
-     * non-empty conversion fragment, the only runs it folds, becomes one shell.
+     * The length of every run the document ratio rule may fold: those around
+     * a non-empty conversion fragment.
      *
      * @param array<int, array<string, mixed>> $blocks
+     * @return list<int>
      */
-    private function ratioFoldSavings(array $blocks, int $depth = 1): int
+    private function ratioFoldableRuns(array $blocks, int $depth = 1): array
     {
-        $savings = 0;
+        $runs = array();
         foreach ($blocks as $block) {
             ['chain' => $chain, 'terminal' => $terminal] = $this->collectWrapperChain($block, $depth);
             $folds = 2 <= count($chain) && 'core/freeform' === ($terminal['blockName'] ?? null) && array() !== ($terminal['innerBlocks'] ?? array());
-            if ($folds) $savings += count($chain) - 1;
-            $savings += $this->ratioFoldSavings(ArrayField::array($folds ? $terminal : $block, 'innerBlocks'), $depth + 1);
+            if ($folds) $runs[] = count($chain);
+            array_push($runs, ...$this->ratioFoldableRuns(ArrayField::array($folds ? $terminal : $block, 'innerBlocks'), $depth + 1));
         }
-        return $savings;
+        return $runs;
     }
 
     /** @param array<string,mixed> $block @return array{chain:array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}>,terminal:array<string,mixed>,boundary:?string} */

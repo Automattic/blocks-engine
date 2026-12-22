@@ -58,4 +58,10 @@ if (4.0 >= $result['source_reports']['editability_report']['metrics']['wrapper_t
 if (str_contains($result['serialized_blocks'], 'layout-shell')) {
     throw new RuntimeException('A run must stay native when folding cannot bring the document within the wrapper ratio.');
 }
+// Folding the same run around fewer such boxes meets the ratio: it folds.
+$near = '<div id="item-0"><header><header><p>Copy</p></header></header></div><div id="item-1"><header><header><p>Copy</p></header></header></div>';
+$near = str_replace(array('<header><header>', '</header></header>'), array('<header id="a"><header id="b"><header id="c">', '</header></header></header>'), $near);
+if (! str_contains($transform('<div id="outer"><div id="inner">' . $near . '</div></div>')['serialized_blocks'], 'layout-shell')) {
+    throw new RuntimeException('A run must fold when that brings the document within the wrapper ratio.');
+}
 echo "Layout shell reachable budget passed\n";
