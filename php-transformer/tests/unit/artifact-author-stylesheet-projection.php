@@ -785,14 +785,18 @@ require_once dirname(__DIR__) . '/Support/expand-compacted-selectors.php';
 $dataMeshGridCss = expandCompactedSelectors(implode("\n", array_column($dataMeshGrid['assets'] ?? array(), 'content')));
 preg_match('/\b(blocks-engine-attribute-[a-f0-9-]+)\b/', $dataMeshGridMarkup, $dataMeshGridMarker);
 $dataMeshGridMarker = $dataMeshGridMarker[1] ?? '';
-$dataMeshGridChildMarker = '';
-if ( preg_match('/:where\(\.(blocks-engine-attribute-[a-f0-9-]+)\)>:where\(#service-one\)/', $dataMeshGridCss, $dataMeshGridChildMarkerMatch) ) {
-    $dataMeshGridChildMarker = $dataMeshGridChildMarkerMatch[1];
+$dataMeshGridDom = new DOMDocument();
+@$dataMeshGridDom->loadHTML('<html><body>' . $dataMeshGridMarkup . '</body></html>');
+$dataMeshGridCascade = new \Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade($dataMeshGridDom, $dataMeshGridCss);
+$dataMeshGridItems = array();
+foreach ( $dataMeshGridDom->getElementsByTagName('*') as $element ) {
+    if ( 'span 1' === ($dataMeshGridCascade->resolve($element, array( 'grid-column' ), array())['grid-column'] ?? '') ) {
+        $dataMeshGridItems[] = $element->getAttribute('id');
+    }
 }
 $assert(
     '' !== $dataMeshGridMarker
-        && '' !== $dataMeshGridChildMarker
-        && str_contains($dataMeshGridMarkup, $dataMeshGridChildMarker)
+        && array( 'service-one', 'service-two', 'service-three', 'service-four', 'service-five', 'service-six' ) === $dataMeshGridItems
         && str_contains($dataMeshGridCss, '@media(max-width:600px){:where(.' . $dataMeshGridMarker . ')')
         && ! str_contains($dataMeshGridCss, '[data-mesh-id="services-gridContainer"]'),
     'artifact stylesheet projection retains a data-addressed grid root and its direct-child combinator through the responsive cascade'

@@ -524,11 +524,14 @@ final class GeneratedBlockStyleProjector
             if ( $hasHiddenState ) {
                 // Only the generated wrapper standing in for this single control
                 // leaves the parent's layout. A shared buttons row stays visible.
+                // While the control shows, a neutralized wrapper stays boxless:
+                // the link is the source item and owns its flex and grid sizing.
+                $shown = $participation->neutralizeButtonsWrapper() ? 'contents' : 'block';
                 $selector = '.' . $marker . '.' . $marker . '.wp-block-buttons:has(>.' . $marker . '.wp-block-button:only-child)';
                 foreach ( $displayRules as $conditions => $properties ) {
                     if ( ! isset($properties['display']) ) continue;
                     $hidden = 'none' === CssValueInspector::comparable($properties['display']);
-                    $rule = $selector . '{display:' . ($hidden ? 'none' : 'block') . '!important}';
+                    $rule = $selector . '{display:' . ($hidden ? 'none' : $shown) . '!important}';
                     if ( '' !== $conditions ) $rule = $conditions . '{' . $rule . str_repeat('}', substr_count($conditions, '{') + 1);
                     $wrapperDisplayRules .= $rule;
                 }

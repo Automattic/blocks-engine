@@ -67,4 +67,26 @@ foreach ((new DOMXPath($document))->query('//figure[img[contains(@src,"materiali
         throw new RuntimeException('A materialized SVG icon must keep its figure box.');
     }
 }
+// A rule on the image's class moves to the figure, and a strut figure has no box
+// to position. An image such a rule takes out of flow at some viewport uses the
+// inline figure, whose leaf replays the placement and keeps the source baseline
+// where it is in flow; a relative one keeps its strut.
+foreach (array('absolute' => $positionedClass, 'fixed' => $positionedClass, 'relative' => $strutClass) as $position => $figureClass) {
+    $source = '<style>.frame{position:relative}@media(min-width:577px){.frame .shot{position:' . $position . '}}</style>'
+        . '<main><div class="frame"><p>Lead</p><img class="shot" src="photo.jpg" width="300" height="600" alt="Photo"></div></main>';
+    $compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))->toArray();
+    $document = new DOMDocument();
+    @$document->loadHTML((string) $compiled['serialized_blocks']);
+    $figure = (new DOMXPath($document))->query('//figure[img]')->item(0);
+    if (!$figure instanceof DOMElement || !in_array($figureClass, explode(' ', $figure->getAttribute('class')), true)) {
+        throw new RuntimeException('A class rule with a conditional position:' . $position . ' must give the image the ' . $figureClass . ' figure.');
+    }
+    $compiledCss = implode("\n", array_column(array_filter($compiled['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+    if ('relative' !== $position && !str_contains($compiledCss, '.frame .shot.wp-block-image:where(.' . $positionedClass . ') > img,.frame .shot.wp-block-image:where(.' . $positionedClass . ') > a > img{position:' . $position . '}')) {
+        throw new RuntimeException('The conditional position:' . $position . ' must replay on the image itself.');
+    }
+    if ('relative' !== $position && !in_array('blocks-engine-baseline-image-leaf', explode(' ', $figure->getAttribute('class')), true)) {
+        throw new RuntimeException('An image positioned at some viewports only must keep its baseline strut at the others.');
+    }
+}
 echo "Unlinked inline image strut contract passed.\n";

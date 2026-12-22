@@ -1021,7 +1021,7 @@ final class CapturedCollectionProjector
             if ('fill' === ($trigger['action'] ?? null)) { $controls[$selector] = array('node' => $node, 'search' => true); continue; }
             if (!in_array($trigger['action'] ?? '', array('click', 'select'), true)) return false;
             $controls[$selector]['node'] = $node;
-            $controls[$selector]['values'][] = array('value' => $trigger['value'] ?? null, 'keys' => $state['members']);
+            $controls[$selector]['values'][] = array('action' => $trigger['action'], 'value' => $trigger['value'] ?? null, 'keys' => $state['members']);
         }
         $root = $target->parentNode;
         while ($root instanceof DOMElement) {
@@ -1038,6 +1038,20 @@ final class CapturedCollectionProjector
         foreach ($evidence['states'] ?? array() as $state) {
             if (($state['id'] ?? null) === ($component['initial'] ?? 'initial')) $initialMembers = $state['members'];
         }
+        $table = $target->parentNode;
+        $toggle = count($controls) === 1 ? reset($controls) : null;
+        $expansion = 'tbody' === strtolower($target->tagName)
+            && $table instanceof DOMElement && 'table' === strtolower($table->tagName)
+            && 1 === $root->getElementsByTagName('table')->length
+            && 1 === $table->getElementsByTagName('tbody')->length
+            && !$pages && array_keys($controls) === ($evidence['controls'] ?? array())
+            && isset($toggle['values']) && count($toggle['values']) === 1
+            && 'click' === $toggle['values'][0]['action']
+            && 'button' === strtolower($toggle['node']->tagName)
+            && 'false' === $toggle['node']->getAttribute('aria-expanded')
+            && $initialMembers && count($initialMembers) < count($keys)
+            && $initialMembers === array_slice($keys, 0, count($initialMembers))
+            && $toggle['values'][0]['keys'] === $keys;
         $chosen = $this->capturedChosenButton($controls, $initialMembers);
         foreach ($controls as $control) {
             $node = $control['node'];
@@ -1056,7 +1070,9 @@ final class CapturedCollectionProjector
                 }
                 if ($button !== $node && '' === $button->textContent) return false;
                 $index = $category++;
-                $state = array('class' => $button->getAttribute('class'), 'style' => $button->getAttribute('style'));
+                // Only the expansion button has one stable appearance. A filter class can encode selection.
+                $state = array(($expansion ? 'className' : 'class') => $button->getAttribute('class'), 'style' => $button->getAttribute('style'));
+                if ($expansion) $state['expansion'] = true;
                 $initial = 0 === $initialCategory && ($isSelect ? $selectedValue === $value['value'] : $node === $chosen);
                 if ($initial) $initialCategory = $index;
                 $button->setAttribute('data-blocks-engine-collection-choice', json_encode(array('index' => $index, 'initial' => $initial, 'active' => $state, 'inactive' => $state)));
@@ -1087,11 +1103,12 @@ final class CapturedCollectionProjector
             $node->setAttribute('data-blocks-engine-collection-item-marker', $marker);
             $node->removeAttribute('hidden');
             $target->appendChild($node);
-            $categories = array(0);
+            $categories = $expansion && $offset >= count($initialMembers) ? array() : array(0);
             foreach ($memberships as $index => $set) if (in_array($member['key'], $set, true)) $categories[] = $index;
             $items[] = array('marker' => $marker, 'categories' => $categories);
         }
-        $root->setAttribute('data-blocks-engine-collection-root', json_encode(array('items' => $items, 'initialCategory' => $initialCategory, 'mode' => 'captured-union')));
+        $root->setAttribute('data-blocks-engine-collection-root', json_encode(array('items' => $items, 'initialCategory' => $initialCategory, 'mode' => $expansion ? 'table-expansion' : 'captured-union')));
+        if ($expansion) return true;
         $target->setAttribute('data-blocks-engine-collection-target', $identity);
         $empty = $document->createElement('div');
         $empty->setAttribute('data-blocks-engine-collection-empty', 'true');

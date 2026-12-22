@@ -50,4 +50,12 @@ foreach (array('faq-wrap', 'faq-root', 'faq-root--line') as $class) {
 if (! str_contains(json_encode($result['assets'], JSON_UNESCAPED_SLASHES) ?: '', '.faq-root.faq-root--line')) $fail('the root-scoped rule keeps its selector');
 if (3 !== preg_match_all('/<div class="wp-block-accordion-item faq-item[\s"]/', $markup)) $fail('every item keeps its faq-item class');
 
+// A flex wrapper lays the root out as one item, so the two must not fold:
+// the items would become the flex row. `inherit` takes flex from the parent.
+foreach (array('.faq-wrap{display:flex}', 'main{display:flex}.faq-wrap{display:inherit}') as $css) {
+    $flex = str_replace('</style>', '@media(max-width:576px){' . $css . '}</style>', $html);
+    $markup = (string) (new HtmlTransformer())->transform($flex)->toArray()['serialized_blocks'];
+    if (1 !== preg_match('/<!-- wp:accordion (\{.*?\}) -->/', $markup, $match) || str_contains($match[1], 'faq-wrap') || ! str_contains($match[1], 'faq-root')) $fail("a flex wrapper stays apart from the accordion: {$css}");
+}
+
 fwrite(STDOUT, "accordion nested root classes tests: passed\n");

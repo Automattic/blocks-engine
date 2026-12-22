@@ -589,8 +589,10 @@ final class ReadableFormBlockBuilder
      * unless it would hand a grid to core's grid layout
      * ({@see inlineStyleHandsLayoutToCoreGrid()}). An
      * empty `dir` is in no state, so it is dropped when no author selector
-     * tells it apart ({@see UnobservedAttribute}). A script target, an
-     * engine hook or any other attribute keeps the shell.
+     * tells it apart ({@see UnobservedAttribute}), and so is a `tabindex` that
+     * only takes the focus for the wrapper's own control
+     * ({@see isControlFocusProxy()}). A script target, an engine hook or any
+     * other attribute keeps the shell.
      *
      * @return array<string, string>|null
      */
@@ -612,6 +614,9 @@ final class ReadableFormBlockBuilder
                 && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
                 continue;
             }
+            if ('tabindex' === $name && $this->isControlFocusProxy($element)) {
+                continue;
+            }
             $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
             if ((! $data && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
                 || strlen($attribute->value) > 300
@@ -624,6 +629,22 @@ final class ReadableFormBlockBuilder
             $rendered[$name] = $attribute->value;
         }
         return $rendered;
+    }
+
+    /**
+     * Whether a wrapper is tabbable only in place of its one control, which the
+     * source takes out of the tab order (`tabindex="-1"`) so a component script
+     * can open its own menu from the wrapper. The lowered control is saved
+     * without that tabindex and takes the focus itself, so without the script
+     * the wrapper would be a second tab stop that does nothing.
+     */
+    private function isControlFocusProxy(DOMElement $element): bool
+    {
+        $controls = FormControlClassifier::controlElements($element);
+        return 1 === count($controls)
+            && 1 === preg_match('/^-\d+$/D', trim($controls[0]->getAttribute('tabindex')))
+            && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)
+            && $this->isUnobservedAttribute($element, 'tabindex');
     }
 
     /** Inline grid declarations core's native grid layout does not keep. */

@@ -376,7 +376,8 @@ final class ButtonPatternContext
      */
     public function withLabelInset(DOMElement $control, string $labelHtml, array $attrs): array
     {
-        $boxes = $this->foldedLabelBoxes($control, $labelHtml);
+        $attrs = $this->withLabelAlignment($control, $labelHtml, $attrs);
+        $boxes = $this->foldedLabelBoxes($control, $labelHtml, ButtonLabelInset::SPACING_PROPERTIES);
         if ( array() === $boxes || ! $this->styleResolver instanceof StyleResolver || null === $this->session ) {
             return $attrs;
         }
@@ -431,15 +432,72 @@ final class ButtonPatternContext
     }
 
     /**
-     * The nested boxes that each hold the whole label, outermost first, up to
-     * the first one the saved label still renders.
+     * Restate the text alignment of the label boxes the saved label no longer
+     * renders on the link, for each range between author breakpoints. The
+     * rules stand down when the owner aligns the button's text.
      *
+     * @param array<string, mixed> $attrs core/button attributes.
+     * @return array<string, mixed>
+     */
+    private function withLabelAlignment(DOMElement $control, string $labelHtml, array $attrs): array
+    {
+        $boxes = $this->foldedLabelBoxes($control, $labelHtml, ButtonLabelInset::ALIGNMENT_PROPERTIES);
+        if ( array() === $boxes || ! $this->styleResolver instanceof StyleResolver || null === $this->session ) {
+            return $attrs;
+        }
+        $viewport = $this->styleResolver->authorViewport;
+        $read = fn (DOMElement $element, float $width): array => array(
+            'tag'          => strtolower($element->tagName),
+            'declarations' => array_map(
+                fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
+                $viewport->atViewport($element, array( 'width', 'height', ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
+            ),
+        );
+        $starts = array( 0.0 );
+        foreach ( $viewport->widthBreakpoints() as $breakpoint ) {
+            array_push($starts, $breakpoint, $breakpoint + 0.02);
+        }
+        $steps = array();
+        foreach ( $starts as $start ) {
+            $rule = ButtonLabelInset::alignment($read($control, $start), array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes));
+            if ( array() === $steps || end($steps) !== $rule ) {
+                $steps[(string) $start] = $rule;
+            }
+        }
+        if ( array( '' ) === array_values($steps) ) {
+            return $attrs;
+        }
+        $marker = 'blocks-engine-button-label-align-' . substr(hash('sha256', (string) json_encode($steps)), 0, 12);
+        $css = '';
+        $edges = array_keys($steps);
+        foreach ( array_values($steps) as $index => $declarations ) {
+            if ( '' === $declarations ) {
+                continue;
+            }
+            $conditions = array();
+            if ( 0 < $index ) $conditions[] = '(min-width:' . $edges[$index] . 'px)';
+            if ( isset($edges[$index + 1]) ) $conditions[] = '(max-width:' . ((float) $edges[$index + 1] - 0.01) . 'px)';
+            $rule = str_repeat('.' . $marker, 3) . '>.wp-block-button__link:not([class*="has-text-align-"]){' . $declarations . '}';
+            $css .= array() === $conditions ? $rule : '@media ' . implode(' and ', $conditions) . '{' . $rule . '}';
+        }
+        $this->session->generatedSupportStylesheetState()->registerNativeButton($marker, $css);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+
+        return $attrs;
+    }
+
+    /**
+     * The nested boxes that each hold the whole label, outermost first, up to
+     * the first one the saved label still renders. Empty when none of them
+     * declares one of the properties.
+     *
+     * @param list<string> $properties
      * @return list<DOMElement>
      */
-    private function foldedLabelBoxes(DOMElement $control, string $labelHtml): array
+    private function foldedLabelBoxes(DOMElement $control, string $labelHtml, array $properties): array
     {
         $boxes = array();
-        $spaced = false;
+        $declares = false;
         for ( $element = $control; ; $element = $child ) {
             $child = null;
             foreach ( $element->childNodes as $node ) {
@@ -459,12 +517,12 @@ final class ButtonPatternContext
                 break;
             }
             $boxes[] = $child;
-            $spaced = $spaced
-                || array() !== array_intersect_key(SourceDeclarations::inline($child), array_flip(ButtonLabelInset::SPACING_PROPERTIES))
-                || array() !== $this->styleResolver?->authorDeclaredPropertyValues($child, ButtonLabelInset::SPACING_PROPERTIES);
+            $declares = $declares
+                || array() !== array_intersect_key(SourceDeclarations::inline($child), array_flip($properties))
+                || array() !== $this->styleResolver?->authorDeclaredPropertyValues($child, $properties);
         }
 
-        return $spaced ? $boxes : array();
+        return $declares ? $boxes : array();
     }
 
     /**

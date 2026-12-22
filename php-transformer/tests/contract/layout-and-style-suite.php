@@ -80,7 +80,16 @@ $assert(str_contains((string) ($dataAttributeFlex['serialized_blocks'] ?? ''), '
 
 $dataAttributePointerTarget = ( new HtmlTransformer() )->transform('<style>[data-mesh-id$="inlineContent"]{pointer-events:none;position:relative}[data-mesh-id$="gridContainer"]{display:grid}[data-mesh-id$="gridContainer"] > *{pointer-events:auto}</style><main><div data-mesh-id="header-inlineContent"><div data-mesh-id="header-gridContainer"><div id="menu"><a href="/contact">Contact</a></div><p id="copy">Copy</p></div></div></main>')->toArray();
 $dataAttributePointerTargetCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $dataAttributePointerTarget['assets'] ?? array()));
-$assert(str_contains($dataAttributePointerTargetCss, ':where(.blocks-engine-attribute-') && str_contains($dataAttributePointerTargetCss, ':where(#menu)') && str_contains($dataAttributePointerTargetCss, 'pointer-events:none') && str_contains($dataAttributePointerTargetCss, 'pointer-events:auto'), 'data-attribute interaction boundaries retain disabled-container and enabled-child hit targeting after selector projection');
+$pointerTargetDom = new DOMDocument();
+@$pointerTargetDom->loadHTML('<html><body>' . (string) ($dataAttributePointerTarget['serialized_blocks'] ?? '') . '</body></html>');
+$pointerTargetCascade = new \Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade($pointerTargetDom, $dataAttributePointerTargetCss);
+$pointerTargets = array( 'none' => 0, 'auto' => array() );
+foreach ( $pointerTargetDom->getElementsByTagName('*') as $element ) {
+    $pointerEvents = $pointerTargetCascade->resolve($element, array( 'pointer-events' ), array())['pointer-events'] ?? '';
+    if ( 'none' === $pointerEvents ) ++$pointerTargets['none'];
+    if ( 'auto' === $pointerEvents ) $pointerTargets['auto'][] = $element->getAttribute('id');
+}
+$assert(array( 'none' => 1, 'auto' => array( 'menu', 'copy' ) ) === $pointerTargets, 'data-attribute interaction boundaries retain disabled-container and enabled-child hit targeting after selector projection');
 $assert(str_contains((string) ($dataAttributePointerTarget['serialized_blocks'] ?? ''), 'blocks-engine-attribute-') && 'pass' === ($dataAttributePointerTarget['source_reports']['wp_block_validity']['status'] ?? ''), 'pointer-event attribute projection survives valid Gutenberg serialization');
 
 $mixedIdentityPointerTarget = ( new HtmlTransformer() )->transform('<style>[data-mesh-id$="-gridContainer"] > *{pointer-events:auto}</style><main><div data-mesh-id="header-gridContainer"><div id="menu"><a href="/contact">Contact</a></div><div><p>Copy</p></div></div></main>')->toArray();

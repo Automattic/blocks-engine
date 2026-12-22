@@ -865,7 +865,12 @@ final class CommerceStructureRecognizer
         if ( in_array(strtolower($element->tagName), array( 'html', 'body' ), true) ) {
             return false;
         }
-        $className = strtolower(trim(SourceDom::attr($element, 'class')));
+        // A marker the engine put on a source element (a captured collection's
+        // items carry `blocks-engine-collection-item-…`) is not an author class.
+        $className = strtolower(implode(' ', array_filter(
+            SourceDom::classNames($element),
+            static fn (string $class): bool => ! str_starts_with($class, 'blocks-engine-')
+        )));
         $declarations = SourceDeclarations::inline($element);
         if (!preg_match('/(?:^|[\s_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[\s_-])/', $className)
             && 'grid' !== CssValueInspector::declared($declarations, 'display') && !isset($declarations['grid-template-columns'])) return false;

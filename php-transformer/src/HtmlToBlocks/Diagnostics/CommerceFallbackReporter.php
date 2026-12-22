@@ -192,6 +192,7 @@ final class CommerceFallbackReporter
         if ( $hasPopulatedGrid ) {
             $candidates = array_values(array_filter($candidates, static fn (array $candidate): bool => array() !== $candidate['products']));
         }
+        $candidates = $this->withoutCardMediaGrids($candidates);
         $candidates = $this->assignListingsToShownViews($candidates);
         $independentCandidates = array();
         foreach ( $candidates as $candidate ) {
@@ -369,6 +370,40 @@ final class CommerceFallbackReporter
             $candidates[$index]['listing'] = $listing;
         }
         return array_values($candidates);
+    }
+
+    /**
+     * Drop a product card read as a grid of its own media. The caller's catalog
+     * vouches for any box holding a product's photo, name and link, so a card
+     * laid out as a grid seems to contain a product. When the card itself is one
+     * of several in a listing and shows the price or cart control that box
+     * lacks, the card is the product and the box is a part of it.
+     *
+     * @param list<array{element:DOMElement,products:list<array<string,mixed>>,listing:?array<string,mixed>}> $candidates
+     * @return list<array{element:DOMElement,products:list<array<string,mixed>>,listing:?array<string,mixed>}>
+     */
+    private function withoutCardMediaGrids(array $candidates): array
+    {
+        $showsCommerce = static fn (array $product): bool => isset($product['price']) || true === ($product['has_cart_control'] ?? false);
+        $cards = array();
+        foreach ( $candidates as $candidate ) {
+            if ( count($candidate['products']) < 2 ) {
+                continue;
+            }
+            foreach ( $candidate['products'] as $product ) {
+                if ( $showsCommerce($product) ) {
+                    $cards[$product['source_selector']] = $product['url'] ?? null;
+                }
+            }
+        }
+        return array_values(array_filter($candidates, static function (array $candidate) use ($cards, $showsCommerce): bool {
+            $product = 1 === count($candidate['products']) ? $candidate['products'][0] : null;
+            if ( null === $product || true !== ($product['catalog_product'] ?? false) || $showsCommerce($product) ) {
+                return true;
+            }
+            $url = $cards[SourceDom::elementSelector($candidate['element'])] ?? null;
+            return null === $url || $url !== ($product['url'] ?? null);
+        }));
     }
 
     /**
@@ -1118,11 +1153,11 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false): void
+    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false, bool $deferCardProducts = false): void
     {
         $summaries = $this->recognizer->cartSummaries($body, fn (DOMElement $node): bool => array() !== $this->runtimeIslands->runtimeDomSelectorsForElement($node));
         $this->appendPurchaseFormFallbacks($body, $fallbacks, $hasSingleProduct);
-        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $summaries, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut);
+        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $summaries, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut, $deferCardProducts && ! $hasSingleProduct ? $this->soleHeading($body) : null);
         $this->appendGridControlFallbacks($body, $fallbacks);
         $this->appendCartViewFallbacks($body, $fallbacks, $summaries);
     }
@@ -1336,11 +1371,18 @@ final class CommerceFallbackReporter
      * Ownership is deliberately left to the compiler's single-schema-product
      * join and product-grid card guards, not inferred from the control alone.
      *
+     * Without a declared product, `$pageHeading` (the page's only h1) may still
+     * name one that a card on another page links here. This page cannot see that
+     * card, so the finding carries the heading as an internal marker and the
+     * artifact compiler keeps it only when a card proves it.
+     *
      * @param array<int, array<string, mixed>> $fallbacks
      * @param list<DOMElement> $summaries
      */
-    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, array $summaries, bool $hasSingleProduct, bool $singleProductSoldOut = false): void
+    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, array $summaries, bool $hasSingleProduct, bool $singleProductSoldOut = false, ?DOMElement $pageHeading = null): void
     {
+        $headingText = null === $pageHeading ? '' : self::collapsedText($pageHeading);
+        $needsCard = array();
         $regions = array();
         $optionRegions = array();
         $counterpartRegions = array();
@@ -1387,19 +1429,26 @@ final class CommerceFallbackReporter
             if ( ! $hasOptions ) {
                 // Grid controls already have their own diagnostic and card ownership.
                 for ( $node = $control; $node instanceof DOMElement; $node = $node->parentNode ) {
-                    if ( $this->recognizer->isProductGridContainer($node) ) {
+                    // A detail page lays out its own columns and button row as
+                    // grids too: beside a page heading, a grid is a listing
+                    // only when it holds product cards apart from that heading.
+                    if ( $this->recognizer->isProductGridContainer($node)
+                        && (null === $pageHeading || (! SourceDom::elementContains($node, $pageHeading) && array() !== $this->recognizer->productCardsForContainer($node))) ) {
                         continue 2;
                     }
                 }
                 // A price and checkout control alone can describe a paywall or
                 // upsell. Outside a grid, require the compiler's product evidence,
                 // or a capture-declared counterpart of a proven purchase control.
-                if ( null === $this->recognizer->productCardData($element) || ! $hasSingleProduct ) {
+                $product = $this->recognizer->productCardData($element);
+                $admitsProduct = $hasSingleProduct || (null !== $pageHeading && SourceDom::elementContains($element, $pageHeading));
+                if ( null === $product || ! $admitsProduct ) {
                     // As for a script-driven purchase form, the declared
                     // product's quantity and add-to-cart action are that
                     // evidence when no region also holds its name and price.
-                    if ( $hasSingleProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                    if ( $admitsProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
                         $quantityRegions[SourceDom::elementSelector($control)] = $element;
+                        if ( ! $hasSingleProduct ) $needsCard[SourceDom::elementSelector($control)] = true;
                     }
                     $token = $this->responsiveCounterpartToken($control);
                     if ( null !== $token ) {
@@ -1420,6 +1469,8 @@ final class CommerceFallbackReporter
             $regions[$selector] = $element;
             if ( $hasOptions ) {
                 $optionRegions[$selector] = $element;
+            } elseif ( ! $hasSingleProduct ) {
+                $needsCard[$selector] = true;
             }
         }
         $regions += $quantityRegions;
@@ -1431,14 +1482,21 @@ final class CommerceFallbackReporter
         // Another device document's copy of a proven purchase control is the
         // same purchase placement, so it needs its own runtime binding. Prefer
         // the smallest copy region that also holds its quantity input.
-        foreach ( $regions as $element ) {
+        // Named options are evidence of their own.
+        $needsCard = array_diff_key($needsCard, $optionRegions);
+        foreach ( $regions as $regionSelector => $element ) {
             $token = $this->responsiveCounterpartToken($this->recognizer->cartControlElement($element));
             $copies = null === $token ? array() : array_replace($counterpartRegions[$token] ?? array(), $counterpartQuantityRegions[$token] ?? array());
             foreach ( $copies as $counterpartSelector => $counterpart ) {
-                $regions[$counterpartSelector] ??= $counterpart;
+                if ( isset($regions[$counterpartSelector]) ) continue;
+                $regions[$counterpartSelector] = $counterpart;
+                if ( isset($needsCard[$regionSelector]) ) $needsCard[$counterpartSelector] = true;
             }
         }
-        foreach ( array_slice(array_replace($regions, $optionRegions), 0, self::MAX_CANDIDATES) as $element ) {
+        $regions = array_replace($regions, $optionRegions);
+        // Findings that still need a card never displace proven ones.
+        $regions = array_diff_key($regions, $needsCard) + $regions;
+        foreach ( array_slice($regions, 0, self::MAX_CANDIDATES, true) as $regionSelector => $element ) {
             $binding = $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($element), $element);
             // A details column may be the smallest common ancestor without
             // being a purchase-only wrapper. Anchor its contiguous control run,
@@ -1469,6 +1527,17 @@ final class CommerceFallbackReporter
                 }
                 $run[] = $child;
                 $containsCart = $containsCart || $child === $control || null !== $this->recognizer->cartControlElement($child);
+            }
+            // The run's one box can still be a row that sets the purchase beside
+            // links ("Design one like this"). Replacing it would remove them.
+            if ( $containsCart && 1 === count($run) ) {
+                $this->setPurchaseBesideLinks($binding, $run[0], $control);
+            }
+            // Anchoring several controls groups their blocks. A finding the
+            // compiler may still drop must leave the page as it was, unless the
+            // page also holds a quantity control.
+            if ( isset($needsCard[$regionSelector]) && count($run) > 1 && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                continue;
             }
             if ( $hasNonControl && $containsCart && array() !== $run ) {
                 $binding['_binding_control_run_selectors'] = array_map(
@@ -1514,8 +1583,74 @@ final class CommerceFallbackReporter
                 'controls' => $controls,
                 'control_count' => count($controls),
                 'presentation_graph' => $presentationGraph,
-            ), $this->provenance->fallback());
+            ) + (isset($needsCard[$regionSelector]) ? array('_requires_card_product' => $headingText) : array()), $this->provenance->fallback());
         }
+    }
+
+    /**
+     * Name the boxes around the purchase control that leave a row's links
+     * outside, outermost first, for the finalizer to anchor on the first one
+     * that has its own block. A box with another control (a quantity stepper,
+     * "Buy now") or plain text (a label) is part of the purchase, so narrowing
+     * stops there.
+     *
+     * @param array<string,mixed> $binding
+     */
+    private function setPurchaseBesideLinks(array &$binding, DOMElement $row, ?DOMElement $control): void
+    {
+        $boxes = array();
+        for ( $box = $row; $box !== $control; $box = $inner ) {
+            $inner = null;
+            $links = 0;
+            foreach ( $box->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement ) {
+                    if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) break 2;
+                } elseif ( null === $inner && ( $child === $control || null !== $this->recognizer->cartControlElement($child) ) ) {
+                    $inner = $child;
+                } elseif ( $this->holdsOnlyLinks($child) ) {
+                    ++$links;
+                } else {
+                    break 2;
+                }
+            }
+            if ( null === $inner ) break;
+            // Every box inside the innermost link is free of links.
+            if ( $links > 0 ) $boxes = array();
+            if ( $links > 0 || array() !== $boxes ) $boxes[] = SourceDom::elementSelector($inner);
+        }
+        if ( array() !== $boxes ) $binding['_binding_purchase_box_selectors'] = $boxes;
+    }
+
+    /** Whether all of an element's text is in links and it holds no control. */
+    private function holdsOnlyLinks(DOMElement $element): bool
+    {
+        $isLink = static fn (DOMElement $node): bool => 'a' === strtolower($node->tagName) && '' !== trim($node->getAttribute('href')) && 'button' !== strtolower($node->getAttribute('role'));
+        $linked = '';
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            if ( $isLink($node) ) {
+                $linked .= self::collapsedText($node);
+            } elseif ( in_array(strtolower($node->tagName), array( 'button', 'input', 'select', 'textarea' ), true) || 'button' === strtolower($node->getAttribute('role')) ) {
+                return false;
+            }
+        }
+        return '' !== $linked && str_replace(' ', '', $linked) === str_replace(' ', '', self::collapsedText($element));
+    }
+
+    private static function collapsedText(DOMElement $element): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', $element->textContent ?? '') ?? '');
+    }
+
+    /** The page's only authored h1 with text. */
+    private function soleHeading(DOMElement $body): ?DOMElement
+    {
+        $sole = null;
+        foreach ( $body->getElementsByTagName('h1') as $heading ) {
+            if ( SourceDom::hasNonAuthoredAncestor($heading) || '' === self::collapsedText($heading) ) continue;
+            if ( null !== $sole ) return null;
+            $sole = $heading;
+        }
+        return $sole;
     }
 
     /**

@@ -741,7 +741,30 @@ final class PostChrome
             usort($section, static fn(array $a, array $b): int => count($b['members']) <=> count($a['members']));
             // One layout merges too when its members' own templates differ
             // (a per-post hero image), so each post keeps its own values.
-            $design = count($section) > 1 || count(array_unique(array_map(self::markerNeutral(...), $section[0]['factored']['post_templates'] ?? array()))) > 1 ? self::mergeDesign($section) : null;
+            $varies = static fn(array $layout): bool => count(array_unique(array_map(self::markerNeutral(...), $layout['factored']['post_templates'] ?? array()))) > 1;
+            $design = count($section) > 1 || $varies($section[0]) ? self::mergeDesign($section) : null;
+            // A design with no chrome left shares nothing: one outlier layout
+            // would strip every other post's template. Merge the layouts that
+            // do share chrome with the largest; the others stay their own.
+            if (null !== $design && count($section) > 1 && self::isBareSlot($design)) {
+                $own = static fn(array $layout): array => ($varies($layout) ? self::mergeDesign(array($layout)) : null) ?? $layout;
+                $kept = array($section[0]);
+                $rest = array();
+                $shared = $own($section[0]);
+                foreach (array_slice($section, 1) as $layout) {
+                    $trial = self::mergeDesign(array(...$kept, $layout));
+                    if (null === $trial || self::isBareSlot($trial)) {
+                        $rest[] = $own($layout);
+                        continue;
+                    }
+                    $kept[] = $layout;
+                    $shared = $trial;
+                }
+                if (!self::isBareSlot($shared)) {
+                    $section = array($shared, ...$rest);
+                    $design = null;
+                }
+            }
             foreach (null === $design ? $section : array($design) as $layout) {
                 if ($layout['merge_only']) continue;
                 $key = $layout['factored']['single'];
@@ -754,6 +777,13 @@ final class PostChrome
             }
         }
         return array_merge(array_values($merged), $result);
+    }
+
+    /** Whether a layout's template renders nothing but its content slot and wrappers. */
+    private static function isBareSlot(array $layout): bool
+    {
+        $template = (string) $layout['factored']['single'];
+        return 1 !== preg_match('~<!-- wp:(?!post-content[ /]|group[ /]|[a-z0-9-]+/layout-shell[ /])~', $template) && '' === trim(strip_tags($template));
     }
 
     /**

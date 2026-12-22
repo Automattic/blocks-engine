@@ -31,6 +31,7 @@ $group = static fn(string $classes): string => '<!-- wp:group {"className":"' . 
 // wherever they match. Lower or equal specificity still needs the guard.
 $outranks = array('contains' => array('"textColor":"' . $slug . '"', 'has-' . $slug . '-color'), 'omits' => array('rgb(17, 17, 17)'), 'totalRefusals' => 0);
 $guarded = array('unchanged' => true, 'importantRefusals' => 1);
+$restated = array('contains' => array('"text":"var:preset|color|' . $slug . '"', 'style="color:var(--wp--preset--color--' . $slug . ')"'), 'omits' => array('rgb(17, 17, 17)', '"textColor"'), 'totalRefusals' => 0);
 
 // Style readers and bare important type rules must match the actual link,
 // not just a class shared by a different element.
@@ -46,6 +47,14 @@ foreach (array(
     'bare heading rule needs guard' => array($heading, $importantSystem, 'h3{color:#fff!important}', $guarded),
     'zero-specificity context needs guard' => array($heading, $importantSystem, ':where(.booking) h3{color:#fff!important}', $guarded),
     'equal-specificity class needs guard' => array($paragraph, $importantSystem, '.lead{color:#fff!important}', $guarded),
+    // A rule that restates the block's own colour hides nothing: the block
+    // names the preset inline, in the literal's cascade slot. Every such
+    // rule has to paint that token.
+    'restated colour binds inline' => array($paragraph, $importantSystem, '@media (max-width:600px){.lead{color:#111!important}}', $restated),
+    'restated through a root property binds inline' => array($paragraph, $importantSystem, ':root{--ink:#111111}.lead{color:var(--ink)!important}', $restated),
+    'one of two rules paints another colour' => array($paragraph, $importantSystem, '.lead{color:#111!important}@media (max-width:600px){.lead{color:#fff!important}}', $guarded),
+    'a keyword is not the token' => array($paragraph, $importantSystem, '.lead{color:inherit!important}', $guarded),
+    'a restated colour keeps its style reader guard' => array($paragraph, $importantSystem, '.lead{color:#111!important}.lead[style*="color:rgb(17"]{font-weight:700}', array('unchanged' => true)),
     'partial compound subject binds' => array($group('blocks-engine-role-semantic blocks-engine-subject'), $compoundSystem, $compound, array('contains' => array('"textColor":"' . $compoundSlug . '"'), 'omits' => array('#2A493B'))),
     'whole compound subject needs guard' => array($group('blocks-engine-role-richtext blocks-engine-subject blocks-engine-subject-class-1'), $compoundSystem, $compound, $guarded),
     'span style reader does not guard link' => array($button, $linkSystem, 'span.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),

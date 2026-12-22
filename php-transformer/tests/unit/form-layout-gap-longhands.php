@@ -48,6 +48,11 @@ $cases = array(
     'a longhand that agrees with the shorthand stays as authored' => array( '.row { gap: 24px; column-gap: 24px; }', '', array( 'column_gap' => '24px', 'gap' => '24px' ) ),
     'a shorthand alone stays as authored' => array( '.row { gap: 12px 40px; }', '', array( 'gap' => '12px 40px' ) ),
     'a custom-property shorthand is not split' => array( '.row { gap: var(--g); column-gap: 10px; }', '', array( 'column_gap' => '10px', 'gap' => 'var(--g)' ) ),
+    'the legacy column name is the column gap' => array( '.row { grid-column-gap: 10px; }', '', array( 'column_gap' => '10px' ) ),
+    'the legacy row name is the row gap' => array( '.row { grid-row-gap: 10px; }', '', array( 'row_gap' => '10px' ) ),
+    'the legacy shorthand name is the gap' => array( '.row { grid-gap: 12px 40px; }', '', array( 'gap' => '12px 40px' ) ),
+    'a legacy name cascades with the modern one' => array( '.row { gap: 40px; grid-column-gap: 10px; }', '', array( 'column_gap' => '10px', 'row_gap' => '40px' ) ),
+    'an inline legacy name is read too' => array( '', 'grid-column-gap: 10px', array( 'column_gap' => '10px' ) ),
 );
 foreach ( $cases as $message => $case ) {
     $actual = $gaps($case[0], $case[1]);

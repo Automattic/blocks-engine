@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
 use DOMText;
 
@@ -359,7 +360,7 @@ final class DesignUsageCollector
      * (`candidates`), or null when the capture observed none. Body text is
      * what renders as a paragraph: a `p` or `address`, or a `div` holding
      * only a run of text, outside page chrome, forms and controls. A box
-     * outside its viewport is not a column. A column inside a main landmark
+     * outside its viewport, or only as wide as its text, is not a column. A column inside a main landmark
      * also names that main's content box (`main`).
      *
      * @return array{columns:list<array{viewport:int,left:float,width:float,main?:array{left:float,width:float}}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
@@ -369,11 +370,11 @@ final class DesignUsageCollector
         if (null === $this->capture || ! $this->capture->hasEvidence()) return null;
         $columns = $candidates = array();
         foreach ($body->getElementsByTagName('*') as $element) {
-            if (! $element instanceof DOMElement || ! self::isBodyText($element)) continue;
+            if (! $element instanceof DOMElement || ! self::isBodyText($element) || $this->sizedByItsText($element)) continue;
             $main = null;
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $tag = strtolower($ancestor->tagName);
-                if (in_array($tag, array('header', 'footer', 'aside', 'nav', 'form', 'a', 'button', 'label'), true)) continue 2;
+                if (in_array($tag, array('aside', 'form', 'a', 'button', 'label'), true) || in_array(ShellLandmarkPolicy::landmarkKind($tag, SourceDom::role($ancestor)), array('header', 'nav', 'footer'), true)) continue 2;
                 if ('main' === $tag) $main = $ancestor;
             }
             $mainBoxes = null === $main ? array() : ($this->capture->renderedContentBoxes($main) ?? array());
@@ -397,8 +398,31 @@ final class DesignUsageCollector
         if ('' === trim($element->textContent)) return false;
         if (in_array($tag, self::BODY_TEXT_TAGS, true)) return true;
         if ('div' !== $tag) return false;
+        // A box whose whole text is a link holds a control, not body text.
+        $prose = false;
         foreach ($element->childNodes as $child) {
             if ($child instanceof DOMElement && ! in_array(strtolower($child->tagName), self::PHRASING_TAGS, true)) return false;
+            if (! $child instanceof DOMElement || 'a' !== strtolower($child->tagName)) $prose = $prose || '' !== trim($child->textContent);
+        }
+        return $prose;
+    }
+
+    /**
+     * Whether the capture laid the element out as a row flex item that states
+     * no size of its own and does not grow: its box is as wide as its text,
+     * not as a column.
+     */
+    private function sizedByItsText(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if (! $parent instanceof DOMElement) return false;
+        $flex = array_intersect($this->capture?->usedValues($parent, 'display') ?? array(), array('flex', 'inline-flex'));
+        $row = array_intersect_key($this->capture?->usedValues($parent, 'flex-direction') ?? array(), $flex);
+        if (array() === array_intersect($row, array('row', 'row-reverse'))) return false;
+        if (array() !== array_diff($this->capture?->usedValues($element, 'flex-grow') ?? array(), array('0'))) return false;
+        $declarations = $this->declarations($element);
+        foreach (array('width', 'flex-basis', 'flex') as $property) {
+            if (! in_array(CssValueInspector::declared($declarations, $property), array('', 'auto', 'none', 'initial', 'unset', '0 1 auto', '0 0 auto'), true)) return false;
         }
         return true;
     }
