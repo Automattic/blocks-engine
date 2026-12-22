@@ -392,6 +392,8 @@ final class ArtifactCompiler
             $consumerEvidence
         );
         unset($consumerEvidence);
+        // The last reader is done; release the per-file evidence as well.
+        $this->stylesheets->resetSiteSelectorPruner();
         foreach ($assets as &$asset) {
             if ('css' !== ($asset['kind'] ?? '') || !is_string($asset['content'] ?? null)) continue;
             $content = $propertyPruner->prune($asset['content']);
