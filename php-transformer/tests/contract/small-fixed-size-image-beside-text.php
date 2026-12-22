@@ -71,9 +71,9 @@ $fixtures = array(
         'size' => '70px',
         'text' => 'heading',
     ),
-    'larger icon after a wrapped heading' => array(
+    'larger icon after a heading' => array(
         'css' => '.row{display:flex;align-items:center}',
-        'html' => '<div class="row"><div><h3>Services</h3></div><img src="media/a.png" alt="Icon" width="120" height="120"></div>',
+        'html' => '<div class="row"><h3>Services</h3><img src="media/a.png" alt="Icon" width="120" height="120"></div>',
         'size' => '120px',
         'text' => 'heading',
     ),
@@ -124,6 +124,7 @@ $splits = array(
     'panes that grow together' => '<div style="display:flex"><div style="flex:1">' . $image . '</div><div style="flex:1"><h2>Services</h2></div></div>',
     'a percentage media pane' => '<div style="display:flex"><div style="width:40%">' . $image . '</div><h2>Services</h2></div>',
     'percentage grid tracks' => '<div style="display:grid;grid-template-columns:40% 60%">' . $image . '<h2>Services</h2></div>',
+    'text in its own box' => '<div style="display:flex">' . $image . '<div><h2>Services</h2><p>What we offer.</p></div></div>',
     'a pane-sized image' => '<div style="display:flex"><img src="media/a.png" alt="Feature" width="640" height="360"><h2>Services</h2></div>',
     'an image without a fixed width' => '<div style="display:flex"><img src="media/a.png" alt="Feature"><h2>Services</h2></div>',
 );

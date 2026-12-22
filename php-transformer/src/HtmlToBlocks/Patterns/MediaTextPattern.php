@@ -721,7 +721,8 @@ final class MediaTextPattern implements PatternRecognizerInterface
 
     /**
      * Whether an image of fixed width, narrower than any media column, sits
-     * beside a single heading or paragraph (possibly in plain wrappers).
+     * beside a heading or paragraph that is itself the row's other item. Text in
+     * its own box stays a candidate text pane.
      *
      * @param array{width: ?float, height: ?float}|null $fixedSize See {@see isCompactIconTextPair()}.
      */
@@ -730,12 +731,6 @@ final class MediaTextPattern implements PatternRecognizerInterface
         $width = null === $fixedSize ? $this->compactHtmlDimension(SourceDom::attr($media, 'width')) : $fixedSize['width'];
         if ( null === $width || 0.0 >= $width || self::NARROWEST_MEDIA_COLUMN <= $width ) {
             return false;
-        }
-        while ( 'div' === strtolower($text->tagName) ) {
-            $text = $this->strictSingleMediaChild($text);
-            if ( null === $text ) {
-                return false;
-            }
         }
 
         return 1 === preg_match('/^(?:h[1-6]|p|span)$/', strtolower($text->tagName));
