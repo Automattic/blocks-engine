@@ -156,6 +156,7 @@ final class SourceBlockAttributeProjector
             self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/heading'   => array(
+            self::SYNTHETIC_HEADING_CLASS,
             'blocks-engine-stretched-link-carrier',
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::PROPAGATED_LINK_CLASS,

@@ -2309,18 +2309,24 @@ final class AuthorSelectorProjector
                     'end' => $typeSpan['end'],
                     'value' => substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']) . $this->sourceImageTypeGuard($context),
                 );
-            } elseif ( 1 === preg_match('/^h[1-6]$/i', (string) $typeSpan['name'])
-                && str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS)
-            ) {
+            } elseif ( 1 === preg_match('/^h[1-6]$/i', (string) $typeSpan['name']) ) {
+                $heading = substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']);
+                $value = $heading;
                 // Core saves a heading element for a lowered control that was
                 // not one (a summary turned accordion heading). The author's
                 // rules for that tag never matched the control and must not
                 // start now; real source headings keep them, at the same weight.
-                $replacements[$typeSpan['start']] = array(
-                    'end' => $typeSpan['end'],
-                    'value' => substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start'])
-                        . ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))',
-                );
+                if ( str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS) ) {
+                    $value .= ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))';
+                }
+                // A heading holding block content lowers to a group, which the
+                // tag no longer matches. :is() keeps the type weight.
+                if ( str_contains($context->emittedMarkup, EngineMarker::subjectTagClass($heading)) ) {
+                    $value = ':is(' . $value . ',:where(.' . EngineMarker::subjectTagClass($heading) . '))';
+                }
+                if ( $value !== $heading ) {
+                    $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => $value );
+                }
             } elseif ( 'span' === strtolower((string) $typeSpan['name']) ) {
                 // Core's label span has no source identity. Even a dormant
                 // author rule (or an arm retained for unprojected subjects)
