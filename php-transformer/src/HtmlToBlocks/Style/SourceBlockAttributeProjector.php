@@ -320,7 +320,8 @@ final class SourceBlockAttributeProjector
             if ( $facts->syntheticImageFigureFollowsInlineFlow || $facts->syntheticImageFigureKeepsLineStrut ) {
                 $attrs['className'] = SourceDom::mergeClassNames(
                     (string) ($attrs['className'] ?? ''),
-                    $facts->syntheticImageFigureFollowsInlineFlow ? self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS : self::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS
+                    $facts->syntheticImageFigureFollowsInlineFlow ? self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS : self::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS,
+                    $facts->syntheticImageFigureFollowsInlineFlow && $facts->syntheticImageFigureKeepsLineStrut ? self::BASELINE_IMAGE_LEAF_CLASS : ''
                 );
                 if ( $this->hasCollapsedImageGap($sourceElement) ) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_IMAGE_GAP_CLASS);
