@@ -68,22 +68,22 @@ window.onload = () => {
     const images = frames.map(frame => frame.contentDocument.querySelector('img'));
     const settled = () => frames.every((frame, i) => frame.contentWindow.innerWidth === frame.clientWidth
         && images[i]?.complete && images[i].naturalWidth > 0 && images[i].getBoundingClientRect().width > 0);
-    const poll = attempt => {
+    const poll = () => {
         if (settled()) {
             const pre = document.createElement('pre');
             pre.id = 'widths';
             pre.textContent = JSON.stringify(images.map(image => image.getBoundingClientRect().width));
             document.body.append(pre);
-        } else if (attempt < 500) {
-            setTimeout(() => poll(attempt + 1), 20);
+        } else {
+            setTimeout(poll, 20);
         }
     };
-    poll(0);
+    poll();
 };
 </script>
 HTML;
     file_put_contents($dir . '/measure.html', $page);
-    $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=1 --hide-scrollbars --timeout=20000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
+    $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $dir . '/measure.html', '#widths', array('--allow-file-access-from-files', '--force-device-scale-factor=1', '--hide-scrollbars'));
     if (!preg_match('/<pre id="widths">(.*?)<\/pre>/', $output, $measurement)) {
         throw new RuntimeException('Missing settled browser measurements.');
     }

@@ -509,8 +509,10 @@ final class ReadableFormBlockBuilder
                 // actual composite controls and provider-owned boxes in shell
                 // transport, where providers replace their complete frame.
                 $controls = array_filter($inner, static fn (array $block): bool => isset($block['form_control_index']));
+                // A slot a script fills later (an error region with its own
+                // box) lowers to an empty Group: it is feedback too.
                 $feedback = array_filter($inner, static fn (array $block): bool =>
-                    'core/paragraph' === ($block['blockName'] ?? null));
+                    'core/paragraph' === ($block['blockName'] ?? null) || self::isEmptyGroup($block));
                 $controlWithFeedback = 1 === count($controls) && count($feedback) > 0
                     && count($controls) + count($feedback) === count($inner);
                 // A chain laying out several boxes that each hold their own
@@ -553,6 +555,14 @@ final class ReadableFormBlockBuilder
         }
 
         return $blocks;
+    }
+
+    /** @param array<string, mixed> $block */
+    private static function isEmptyGroup(array $block): bool
+    {
+        return 'core/group' === ($block['blockName'] ?? null)
+            && array() === ($block['innerBlocks'] ?? array())
+            && '' === trim(strip_tags((string) ($block['innerHTML'] ?? '')));
     }
 
     private function hasNativeContainerAttributes(DOMElement $element): bool

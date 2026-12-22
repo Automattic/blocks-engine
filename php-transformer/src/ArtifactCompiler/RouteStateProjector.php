@@ -1116,11 +1116,7 @@ final class RouteStateProjector
         foreach ($sheetAliases as $sheet => $aliases) {
             $content = $withCopies((string) $files[$sheet]['content'], $aliases);
             if ($content === $files[$sheet]['content']) continue;
-            $files[$sheet]['content'] = $content;
-            // An inline sheet is addressed by its bytes, as normalization addresses it.
-            if (str_starts_with((string) ($files[$sheet]['path'] ?? ''), 'inline/')) {
-                $files[$sheet]['path'] = 'inline/' . hash('sha256', ($files[$sheet]['intent'] ?? '') . "\0" . ($files[$sheet]['type'] ?? '') . "\0" . $content) . '.' . ($files[$sheet]['kind'] ?? 'css');
-            }
+            $files[$sheet] = AuthorStylesheetFiles::withContent($files[$sheet], $content);
             // A linked file keeps its copies; a style element is re-read below.
             if ('inline-style' !== ($files[$sheet]['source'] ?? null)) continue;
             foreach ($files[$sheet]['inline_references'] ?? array($files[$sheet]) as $reference) {
@@ -1132,19 +1128,10 @@ final class RouteStateProjector
         // same copies: an aliased class never outlives its rules.
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !isset($restyled[(string) ($file['path'] ?? '')])) continue;
-            $html = $file['content'];
-            $position = 0;
-            $splices = array();
-            foreach (StyleTagScanner::scan($html) as $style) {
-                if ('' === trim($style['content']) || !StyleTagScanner::isCssType(StyleTagScanner::attribute($style['attributes'], 'type'))) continue;
-                $aliases = $restyled[(string) $file['path']][++$position] ?? null;
-                if (null === $aliases) continue;
-                // The raw text ends where the closing tag opens.
-                $start = $style['offset'] + (int) strrpos(substr($html, $style['offset'], $style['end_offset'] - $style['offset']), '</') - strlen($style['content']);
-                $splices[] = array($start, strlen($style['content']), $withCopies($style['content'], $aliases));
-            }
-            foreach (array_reverse($splices) as [$start, $length, $css]) $html = substr_replace($html, $css, $start, $length);
-            $files[$index]['content'] = $html;
+            $files[$index]['content'] = AuthorStylesheetFiles::withStyleElements($file['content'], static function (string $css, int $position) use ($restyled, $file, $withCopies): string {
+                $aliases = $restyled[(string) $file['path']][$position] ?? null;
+                return null === $aliases ? $css : $withCopies($css, $aliases);
+            });
         }
         return $files;
     }

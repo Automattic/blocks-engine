@@ -3017,18 +3017,29 @@ final class StyleResolver implements ElementPresentationResolver
 
     /**
      * Cascade-winning `::before` declarations at the desktop reference
-     * viewport: importance, then specificity, then source order.
+     * viewport.
      *
      * @return array<string, string> Values without their `!important` flag.
      */
     public function beforePseudoDeclarations(DOMElement $element): array
+    {
+        return $this->pseudoElementDeclarations($element, 'before');
+    }
+
+    /**
+     * Cascade-winning declarations of a pseudo-element at the desktop
+     * reference viewport: importance, then specificity, then source order.
+     *
+     * @return array<string, string> Values without their `!important` flag.
+     */
+    public function pseudoElementDeclarations(DOMElement $element, string $pseudo): array
     {
         $state = $this->session->sourceStyleResolutionState();
         $entries = array();
         $order = 0;
         foreach ($state->pseudoElementRules() as $rule) {
             ++$order;
-            if ('before' !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
+            if ($pseudo !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
             if (!empty($rule['conditions']) && !$this->cascade->conditionsApplyAtViewport($rule['conditions'], self::DESKTOP_REFERENCE_WIDTH)) continue;
             $specificity = $this->cascade->specificity((string) $rule['selector']);
             foreach ($rule['declarations'] as $property => $value) {

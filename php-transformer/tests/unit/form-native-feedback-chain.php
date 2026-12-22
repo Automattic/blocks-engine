@@ -45,4 +45,27 @@ foreach (array(array('', 1), array('', 2), array(' style=""', 1), array(' style=
         throw new RuntimeException('Editor save must retain source edges, feedback and exactly one control.');
     }
 }
+
+// An empty error slot that takes space in its field (a flex item beside a gap) lowers to an empty
+// Group. It is feedback a script fills later, not part of a composite control.
+foreach (array(1, 2) as $slots) {
+    $html = '<style>.columns{display:flex}.column{display:flex;flex-direction:column;flex:1 1 50%}.field{padding:0 1rem;height:100%;display:flex;flex-direction:column;gap:4px}.field textarea{height:100%}</style>'
+        . '<form><div class="columns"><div class="column"><div class="field"><label>Name</label><input id="name" name="name"></div></div>'
+        . '<div class="column"><div class="field"><label>Message</label><textarea id="message" name="message" required></textarea>'
+        . str_repeat('<div class="error-slot"></div>', $slots) . '</div></div></div><button type="submit">Send</button></form>';
+    $markup = (new HtmlTransformer())->transform($html)->toArray()['serialized_blocks'];
+    if (str_contains($markup, '/layout-shell')) {
+        throw new RuntimeException('A control beside an empty error slot must retain native wrapper Groups.');
+    }
+    $runtime = new Runtime();
+    $dom = new DOMDocument();
+    @$dom->loadHTML($runtime->serializeBlocks($runtime->parseBlocks($markup)));
+    $xpath = new DOMXPath($dom);
+    $has = static fn (string $class): string => 'contains(concat(" ",normalize-space(@class)," ")," ' . $class . ' ")';
+    $field = '//div[' . $has('column') . ' and ' . $has('wp-block-group') . ']/div[' . $has('field') . ' and ' . $has('wp-block-group') . ']';
+    if (1 !== $xpath->query($field . '/label/textarea[@id="message"]')->length
+        || $slots !== $xpath->query($field . '/div[' . $has('error-slot') . ' and ' . $has('wp-block-group') . ']')->length) {
+        throw new RuntimeException('Native Groups must keep the column, field, control and empty slot edges.');
+    }
+}
 echo "Native form feedback chain passed\n";
