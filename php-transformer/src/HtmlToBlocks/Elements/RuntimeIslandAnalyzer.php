@@ -129,6 +129,31 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         return array_values(array_unique($selectors));
     }
 
+    /**
+     * Whether a table without rows must stay the source `<table>`. Scripts fill
+     * such tables, often through lookups the selector evidence cannot read
+     * (`#rows tbody`), so an id is enough. Malformed markup can also leave
+     * content between the sections, which no block can own.
+     */
+    public function shouldPreserveRowlessTable(DOMElement $table): bool
+    {
+        if ( $this->isRuntimeDomTarget($table) || $this->hasRuntimeTargetInSubtree($table) ) {
+            return true;
+        }
+        foreach ( SourceDom::subtreeElements($table) as $element ) {
+            if ( '' !== SourceDom::attr($element, 'id') || array() !== SourceDom::eventMetadata($element) ) {
+                return true;
+            }
+            if ( null === SourceDom::ancestorElement($element, 'caption')
+                && ! in_array(strtolower($element->tagName), array( 'table', 'caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot' ), true)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Core table rows and sections cannot save selector hooks, even when populated. */
     public function shouldPreserveRuntimeTable(DOMElement $element): bool
     {

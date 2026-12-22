@@ -591,7 +591,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
                 $this->session,
                 $this->tableClassificationPolicy,
-                $this->paragraphImages
+                $this->paragraphImages,
+                $this->runtimeIslands
             ),
             $this->stylesheetAnalysisComposer,
             $this->styleResolver,
@@ -1114,7 +1115,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                         ),
                     $roundTrips
                 );
-            }
+            },
+            (new Elements\RowlessTableLowering($this, $this->session, $this->styleResolver, $this->emptyElementFootprint, $this->runtimeIslands, $this->layoutTables))->block(...)
         );
     }
 

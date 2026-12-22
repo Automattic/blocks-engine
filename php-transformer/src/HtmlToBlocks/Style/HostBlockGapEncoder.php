@@ -338,6 +338,43 @@ final class HostBlockGapEncoder
         return abs($with - $without) >= 0.001;
     }
 
+    /**
+     * Whether removing an empty table changes the block flow around it. A table
+     * is its own formatting context, so unlike an empty block it keeps the
+     * margins above and below it apart, even when it has none itself.
+     */
+    public function emptyTableSpacesFlow(DOMElement $table): bool
+    {
+        $float = strtolower(self::withoutImportant($this->declarationsOf($table)['float'] ?? ''));
+        foreach ( $this->ownMargins($table) as $margin ) {
+            if ( null === $margin || 0.0 !== $margin ) {
+                return true;
+            }
+        }
+        if ( in_array($float, array( 'left', 'right', 'inline-start', 'inline-end' ), true) ) {
+            return false;
+        }
+
+        $sides = array();
+        foreach ( array( 'top' => false, 'bottom' => true ) as $side => $forward ) {
+            $sibling = $forward ? $table->nextSibling : $table->previousSibling;
+            while ( $sibling instanceof \DOMNode && ! $sibling instanceof DOMElement && '' === trim(XML_TEXT_NODE === $sibling->nodeType ? $sibling->textContent : '') ) {
+                $sibling = $forward ? $sibling->nextSibling : $sibling->previousSibling;
+            }
+            if ( null === $sibling ) {
+                // At the edge of its parent the table stops the margins from joining the parent's.
+                $sides[] = $this->collapsesThrough($table->parentNode instanceof DOMElement ? $table->parentNode : null, $side);
+                continue;
+            }
+            // Inline content on both sides is two lines, not one.
+            $sides[] = ! $sibling instanceof DOMElement
+                || str_starts_with($this->display($sibling), 'inline')
+                || 0.0 !== $this->margins($sibling, false)[$forward ? 0 : 1];
+        }
+
+        return $sides[0] && $sides[1];
+    }
+
     /** Whether a container lays its children out as flex or grid items rather than in block flow. */
     private function laysOutItems(DOMElement $container): bool
     {
