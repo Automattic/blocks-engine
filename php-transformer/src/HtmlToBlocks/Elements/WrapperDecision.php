@@ -167,6 +167,23 @@ final class WrapperDecision
     }
 
     /**
+     * Whether a preflight refusal rests only on the child's record of the
+     * classes a script had added at capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}).
+     * That record is kept for chrome comparison: it restores no attribute,
+     * entrance or interaction state on the child. Every other preflight guard
+     * must still pass without it.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function onlyRuntimeStateClassesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock): bool
+    {
+        if ('child_has_runtime_attributes' !== $refusal->reason
+            || array(CaptureEvidence::RUNTIME_STATE_CLASSES) !== array_keys($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])) return false;
+        unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
+        return null === $this->preflight($wrapper, $childBlock);
+    }
+
+    /**
      * The single-child coalescing decision together with the inputs the
      * coalesced block is built from.
      *
@@ -1126,8 +1143,9 @@ final class WrapperDecision
                 }
                 return false;
             }, 'no_box_tree_evidence'),
-            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, &$attrs, &$detail): bool {
-                $attrs = $this->styleResolver->presentationAttributes($wrapper);
+            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, $evidence, &$sourceChild, &$attrs, &$detail): bool {
+                // A frame that only fills its parent leaves with its sizes.
+                $attrs = $sourceChild instanceof DOMElement && $evidence->isPassThroughFrame($wrapper, $sourceChild) ? array() : $this->styleResolver->presentationAttributes($wrapper);
                 $extra = array_diff(array_keys($attrs), array('className', 'anchor', 'style'));
                 if (array() === $extra) return false;
                 $detail = implode(',', $extra);

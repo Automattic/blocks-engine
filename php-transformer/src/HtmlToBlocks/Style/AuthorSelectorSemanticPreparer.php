@@ -991,7 +991,7 @@ final class AuthorSelectorSemanticPreparer
                 $layoutTable = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
                 if (in_array($tag, array('table', 'tr', 'td'), true)
                     && $layoutTable instanceof DOMElement
-                    && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersToColumns($layoutTable)
+                    && $this->context->lowersTableElement($layoutTable)
                 ) {
                     $projections->ensureSemanticMarker($element->getNodePath() ?? '');
                     continue;

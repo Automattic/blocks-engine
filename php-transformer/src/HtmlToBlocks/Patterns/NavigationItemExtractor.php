@@ -239,7 +239,12 @@ final class NavigationItemExtractor
                 if ( ! $allowsDirectItems ) {
                     return array();
                 }
-                $blocks[] = $this->navigationLinkBlock($child, $presentationAttributes, $innerHtml, $createBlock, $child, $navigationContext);
+                // A submenu card's picture link shows its picture, not the
+                // picture's alternative text beside the card's own title.
+                $pictureLink = '' === trim($child->textContent ?? '') && SourceDom::hasAncestorTag($child, array( 'li' ))
+                    && $this->discovery->hasSiblingToSameDestination($child)
+                    ? $this->imageLabelledLinkBlock($child, $child, $presentationAttributes, $createBlock, $navigationContext) : null;
+                $blocks[] = $pictureLink ?? $this->navigationLinkBlock($child, $presentationAttributes, $innerHtml, $createBlock, $child, $navigationContext);
                 if ( null !== $directAnchors ) {
                     $directAnchors[] = $child;
                 }
@@ -525,10 +530,23 @@ final class NavigationItemExtractor
                 }
                 $link = $this->discovery->soleMeaningfulChild($item);
                 if ( ! $landmark instanceof DOMElement || 'nav' !== strtolower($landmark->tagName)
-                    || ! in_array(strtolower($item->tagName), array( 'div', 'span' ), true)
-                    || ! $link instanceof DOMElement || 'a' !== strtolower($link->tagName)
-                ) {
+                    || ! in_array(strtolower($item->tagName), array( 'div', 'span' ), true) ) {
                     return array();
+                }
+                if ( ! $link instanceof DOMElement || 'a' !== strtolower($link->tagName) ) {
+                    // A submenu can group its links in column wrappers beside
+                    // its list items. Core renders one list per submenu, so the
+                    // grouped links join it in source order.
+                    $columnAnchors = null;
+                    $columnBlocks = SourceDom::hasAncestorTag($list, array( 'li' )) && $this->discovery->isNavigationWrapperElement($item)
+                        ? $this->navigationBlocks($item, $presentationAttributes, $innerHtml, $createBlock, $navigationContext, false, true, $columnAnchors, $collected)
+                        : array();
+                    if ( array() === $columnBlocks ) {
+                        return array();
+                    }
+                    array_push($blocks, ...$this->withFlattenedWrapperVisibility($columnBlocks, $item, $navigationContext));
+                    $previousItem = null;
+                    continue;
                 }
             }
 
@@ -644,7 +662,20 @@ final class NavigationItemExtractor
     private function navigationImageLinkBlock(DOMElement $item, callable $presentationAttributes, callable $createBlock, ?NavigationPatternContext $navigationContext): ?array
     {
         $anchor = $this->discovery->primaryNavigationAnchor($item);
-        if ( ! $anchor instanceof DOMElement || ! SourceDom::navigatesToDestination($anchor) ) {
+
+        return $anchor instanceof DOMElement ? $this->imageLabelledLinkBlock($item, $anchor, $presentationAttributes, $createBlock, $navigationContext) : null;
+    }
+
+    /**
+     * A navigation link labelled by the one image its anchor holds.
+     *
+     * @param callable(DOMElement): array<string, mixed> $presentationAttributes
+     * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, ?DOMElement): array<string, mixed> $createBlock
+     * @return array<string, mixed>|null
+     */
+    private function imageLabelledLinkBlock(DOMElement $item, DOMElement $anchor, callable $presentationAttributes, callable $createBlock, ?NavigationPatternContext $navigationContext): ?array
+    {
+        if ( ! SourceDom::navigatesToDestination($anchor) ) {
             return null;
         }
 

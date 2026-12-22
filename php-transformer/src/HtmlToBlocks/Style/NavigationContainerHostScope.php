@@ -92,6 +92,12 @@ final class NavigationContainerHostScope
     private const GRID_ROOT_RESET = 'grid-template:none;grid-auto-columns:auto;grid-auto-rows:auto;justify-content:normal;align-content:normal';
 
     /**
+     * The same for a tag-selected host, whose rule may share the root with a
+     * flex layout at other widths: one definite track needs no alignment reset.
+     */
+    private const TAG_GRID_ROOT_RESET = 'grid-template:100%/100%';
+
+    /**
      * Wrapper host class sets named by a source rule's subjects.
      *
      * @param list<list<string>> $roots Navigation root class lists for this projection.
@@ -139,14 +145,9 @@ final class NavigationContainerHostScope
         $rules = '';
         foreach ( $set as $index => $properties ) {
             $compound = implode('', array_map(static fn (string $class): string => '.' . self::escapeClass($class), $hosts[ $index ]));
-            $declarations = array();
-            foreach ( self::RESETS as $property => $value ) {
-                if ( in_array($property, $properties, true) ) {
-                    $declarations[] = $property . ':' . $value;
-                }
-            }
-            if ( array() !== $declarations ) {
-                $rules .= ':root .wp-block-navigation' . $compound . ' .' . self::CONTAINER_CLASS . $compound . '{' . implode(';', $declarations) . '}';
+            $resets = self::resetDeclarations($properties);
+            if ( '' !== $resets ) {
+                $rules .= ':root .wp-block-navigation' . $compound . ' .' . self::CONTAINER_CLASS . $compound . '{' . $resets . '}';
             }
             // Core's container also carries `wp-block-navigation` (from
             // get_block_wrapper_attributes()) and the copied className, so
@@ -154,11 +155,86 @@ final class NavigationContainerHostScope
             if ( in_array(self::GRID_HOST, $properties, true) ) {
                 $rules .= ':root .wp-block-navigation' . $compound . ':not(.' . self::CONTAINER_CLASS . '){' . self::GRID_ROOT_RESET . '}';
             }
-            if ( in_array(self::ITEM_HOST, $properties, true) && null !== $sourceElements && self::linksFillItems($hosts[ $index ], $sourceElements, $sourceRules) ) {
-                $rules .= ':where(.' . self::CONTAINER_CLASS . '>.wp-block-navigation-item):where(.wp-block-navigation' . $compound . ' *)>.wp-block-navigation-item__content{' . self::LINK_ITEM_FILL . '}';
+            if ( in_array(self::ITEM_HOST, $properties, true) && null !== $sourceElements && self::linksFillItems($sourceElements(self::sourceCompound($hosts[ $index ])), $sourceRules) ) {
+                $rules .= self::linkFillRule('.wp-block-navigation' . $compound);
             }
         }
         return $rules;
+    }
+
+    /**
+     * Container properties of one tag-selected host rule. A 100% size is the
+     * same box when the container repeats it inside the root, so it stays.
+     *
+     * @param array<string, string> $declarations
+     * @return list<string>
+     */
+    public static function tagHostProperties(array $declarations): array
+    {
+        $body = array();
+        $tracks = false;
+        foreach ( $declarations as $name => $value ) {
+            $tracks = $tracks || 'grid' === $name || 'grid-template' === $name || str_starts_with($name, 'grid-template-');
+            if ( in_array($name, array( 'width', 'min-width', 'max-width' ), true) && 1 === preg_match('/^100%\s*(?:!\s*important)?$/i', trim($value)) ) {
+                continue;
+            }
+            $body[] = $name . ':' . $value;
+        }
+        $properties = self::sizingProperties(implode(';', $body));
+        if ( $tracks && ! in_array(self::GRID_HOST, $properties, true) ) {
+            $properties[] = self::GRID_HOST;
+        }
+        return $properties;
+    }
+
+    /**
+     * The rules {@see neutralizingRules()} adds per host class, for one rule
+     * that reaches its host through the source tag. Menus share that tag's
+     * marker, so each rule keeps to the authored selector ($target), and the
+     * root reset is written so that it does nothing while the host is a flex
+     * row: its tracks become one that fills it, and its alignment is kept.
+     * A rule that steps to the host with `>` or a sibling combinator never
+     * reaches the container, so the root keeps the source tracks and the
+     * container steps aside: its items are then the root's own.
+     *
+     * @param list<string> $properties From {@see tagHostProperties()}.
+     * @param list<DOMElement> $hosts Source hosts the rule selects.
+     * @param bool $reachesContainer Whether the rule also selects Core's container.
+     * @param callable(DOMElement): list<array<string, mixed>> $sourceRules
+     */
+    public function tagHostRules(string $target, array $properties, array $hosts, bool $reachesContainer, callable $sourceRules): string
+    {
+        $rules = '';
+        $resets = $reachesContainer ? self::resetDeclarations($properties) : '';
+        if ( '' !== $resets ) {
+            $rules .= $target . '.' . self::CONTAINER_CLASS . '{' . $resets . '}';
+        }
+        if ( in_array(self::GRID_HOST, $properties, true) ) {
+            $rules .= $reachesContainer
+                ? $target . ':not(.' . self::CONTAINER_CLASS . '){' . self::TAG_GRID_ROOT_RESET . '}'
+                : $target . ' .' . self::CONTAINER_CLASS . '{display:contents}';
+        }
+        if ( in_array(self::ITEM_HOST, $properties, true) && self::linksFillItems($hosts, $sourceRules) ) {
+            $rules .= self::linkFillRule($target);
+        }
+        return $rules;
+    }
+
+    /** @param list<string> $properties */
+    private static function resetDeclarations(array $properties): string
+    {
+        $declarations = array();
+        foreach ( self::RESETS as $property => $value ) {
+            if ( in_array($property, $properties, true) ) {
+                $declarations[] = $property . ':' . $value;
+            }
+        }
+        return implode(';', $declarations);
+    }
+
+    private static function linkFillRule(string $root): string
+    {
+        return ':where(.' . self::CONTAINER_CLASS . '>.wp-block-navigation-item):where(' . $root . ' *)>.wp-block-navigation-item__content{' . self::LINK_ITEM_FILL . '}';
     }
 
     /**
@@ -200,14 +276,12 @@ final class NavigationContainerHostScope
      * its grid or flex layout, and some link is laid out as Core's anchor
      * rather than as Core's `<li>` (see {@see linkBoxIsItem()}).
      *
-     * @param list<string> $classes
-     * @param callable(string): list<DOMElement> $sourceElements
+     * @param list<DOMElement> $hosts
      * @param null|callable(DOMElement): list<array<string, mixed>> $sourceRules
      */
-    private static function linksFillItems(array $classes, callable $sourceElements, ?callable $sourceRules): bool
+    private static function linksFillItems(array $hosts, ?callable $sourceRules): bool
     {
-        $compound = '.' . implode('.', array_map(static fn (string $class): string => addcslashes($class, '\\.:#[]()'), $classes));
-        foreach ( $sourceElements($compound) as $host ) {
+        foreach ( $hosts as $host ) {
             foreach ( $host->childNodes as $child ) {
                 if ( $child instanceof DOMElement && 'a' === strtolower($child->tagName) && $child->hasAttribute('href')
                     && ( null === $sourceRules || ! self::linkBoxIsItem($child, $sourceRules) )
@@ -245,6 +319,12 @@ final class NavigationContainerHostScope
         return false;
     }
 
+    /** @param list<string> $classes */
+    private static function sourceCompound(array $classes): string
+    {
+        return '.' . implode('.', array_map(static fn (string $class): string => addcslashes($class, '\\.:#[]()'), $classes));
+    }
+
     private static function escapeClass(string $class): string
     {
         return (string) preg_replace('/[^A-Za-z0-9_-]/', '\\\\$0', $class);
@@ -273,8 +353,7 @@ final class NavigationContainerHostScope
             if ( ! $onRoot ) {
                 continue;
             }
-            $compound = '.' . implode('.', array_map(static fn (string $class): string => addcslashes($class, '\\.:#[]()'), $classes));
-            $elements = $sourceElements($compound);
+            $elements = $sourceElements(self::sourceCompound($classes));
             $lists = array_filter($elements, static fn (DOMElement $element): bool => in_array(strtolower($element->tagName), array( 'ul', 'ol', 'menu' ), true));
             if ( array() !== $elements && array() === $lists ) {
                 $sets[] = $classes;

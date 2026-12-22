@@ -322,6 +322,23 @@ final class DesignUsageCollector
         return $mass;
     }
 
+    /**
+     * Whether a control shows its own box: a fill that is not fully
+     * transparent, or a visible border on every side.
+     *
+     * @param array<string,string> $declarations
+     */
+    private function paintsBox(array $declarations, ?string $background, float $fontPx): bool
+    {
+        if (null !== $background && (CssColor::parse($background)[3] ?? 0) > 0) return true;
+        $border = CssValueSplitter::splitTopLevelWhitespace(self::clean($declarations['border'] ?? ''));
+        $style = strtolower(self::clean($declarations['border-style'] ?? '')) ?: strtolower(implode(' ', array_filter($border, static fn(string $token): bool => 1 === preg_match('/^(?:solid|dashed|dotted|double|groove|ridge|inset|outset)$/i', $token))));
+        if (1 !== preg_match('/^(?:solid|dashed|dotted|double|groove|ridge|inset|outset)$/', $style)) return false;
+        $width = self::clean($declarations['border-width'] ?? '');
+        if ('' === $width) foreach ($border as $token) if (null !== CssLength::toPx($token, $this->rootPx, $fontPx)) $width = $token;
+        return '' === $width || (CssLength::toPx($width, $this->rootPx, $fontPx) ?? 1.0) > 0.0;
+    }
+
     /** @param array<string,mixed> $parent */
     private function walkElement(DOMElement $element, array $parent): int
     {
@@ -476,6 +493,12 @@ final class DesignUsageCollector
         if (null === $corner && $nativeButton && $this->buttonElements->offsetExists($element)
             && array() === array_intersect_key($declarations, array_flip(array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius')))
             && !NativeButtonChrome::userAgentFaceAndRadius($element, $this->resolver)) $corner = '0px';
+        // A link that paints a box renders the same square default, which its
+        // core/button also restates (GeneratedBlockStyleProjector). A bare text
+        // link shows no corner, so it states no button look.
+        if (null === $corner && 'a' === $tag && $this->buttonElements->offsetExists($element)
+            && array() === preg_grep('/^border-(?:top|bottom|start|end)-(?:left|right|start|end)-radius$/', array_keys($declarations))
+            && $this->paintsBox($declarations, $background, (float) $context['size'])) $corner = '0px';
         if ($this->buttonElements->offsetExists($element) && null !== $corner) {
             $lookDeclarations = array_map(self::clean(...), array('border-radius' => $corner) + $declarations);
             $padding = $this->paddingObservations($lookDeclarations, (float) $context['size']);

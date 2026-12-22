@@ -125,6 +125,9 @@ $openPanelFiles = static function (string $css, string $triggerAttributes = '') 
     return $captureFiles($html, $state);
 };
 
+// The source script moves the drawer with an inline transform, so no rule states where it opens.
+$parkedDrawerCss = '.panel{position:fixed;top:0;left:100%;right:0;width:300px;height:100%;display:flex;background:#eee}@media (min-width:768px){#menu{display:none}}';
+
 /** The rendered `<dialog>` opening tag of the compiled dialog block, or ''. */
 $openingTag = static function (array $result): string {
     $plan = $result['source_reports']['wordpress_site_plan'] ?? array();
@@ -405,6 +408,34 @@ $panelCases = array(
     array('positioned without rest rule', $openPanelFiles('#panel{position:fixed;top:0;left:10px;width:200px}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $positioned = $openingTag($result);
         $assert(str_contains($positioned, 'data-blocks-engine-placement="source"') && ! str_contains($positioned, 'style='), 'an id-positioned panel with no rest state places itself and gets no open values', $positioned);
+    }),
+    array('script-moved drawer parked by its insets', $openPanelFiles($parkedDrawerCss), $stagedOptions, static function (array $result) use ($assert, $openingTag, $parkedDrawerCss, &$browserDropdown): void {
+        $drawer = $openingTag($result);
+        $assert(str_contains($drawer, 'style="left:auto;right:0"'), 'a drawer parked past the right edge opens flush with that edge', $drawer);
+        $browserDropdown['parkedDrawer'] = '<style>' . $parkedDrawerCss . '</style>' . render_core_dialogs((string) preg_replace_callback('/<!-- wp:navigation-link (\{.*?\}) \/-->/', static function (array $match): string {
+            $attrs = json_decode($match[1], true);
+            return '<a href="' . $attrs['url'] . '">' . $attrs['label'] . '</a>';
+        }, (string) ($result['serialized_blocks'] ?? '')));
+    }),
+    array('drawer parked by its own width', $openPanelFiles('#panel{position:fixed;top:0;left:-280px;width:280px;height:100%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $drawer = $openingTag($result);
+        $assert(str_contains($drawer, 'style="left:0;right:auto"'), 'a drawer parked before the left edge opens flush with that edge', $drawer);
+    }),
+    array('sheet parked below the page', $openPanelFiles('#panel{position:fixed;inset:100% 0 -100%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $sheet = $openingTag($result);
+        $assert(str_contains($sheet, 'style="top:0;bottom:0"'), 'a full sheet moved below the page fills it when open', $sheet);
+    }),
+    array('parked drawer with an opening rule', $openPanelFiles('#panel{position:fixed;top:0;left:-100%;width:80%}body.nav-open #panel{left:10%}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $ruled = $openingTag($result);
+        $assert(str_contains($ruled, 'style="left:10%"'), 'the authored open inset wins over the parked edge', $ruled);
+    }),
+    array('panel its transform brings back', $openPanelFiles('#panel{position:fixed;top:0;left:100%;width:300px;transform:translateX(-300px)}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $visible = $openingTag($result);
+        $assert('' !== $visible && ! str_contains($visible, 'style='), 'a transformed panel is not treated as parked', $visible);
+    }),
+    array('flyout beside its item', $openPanelFiles('#panel{position:absolute;top:0;left:100%;width:300px}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $flyout = $openingTag($result);
+        $assert('' !== $flyout && ! str_contains($flyout, 'style='), 'an absolute left:100% is a flyout, not a parked drawer', $flyout);
     }),
     array('preserved centring transform', $openPanelFiles('.panel{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)}body.nav-open .panel{transform:translate(-50%,-50%) scale(1)}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $centred = $openingTag($result);

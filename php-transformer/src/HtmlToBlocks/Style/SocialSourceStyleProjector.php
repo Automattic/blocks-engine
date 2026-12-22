@@ -19,6 +19,9 @@ final class SocialSourceStyleProjector
     /** Marks a native social link that paints its source SVG over core's glyph. */
     public const ARTWORK_CLASS = 'blocks-engine-social-source-artwork';
 
+    /** Marks a native social link whose padding comes from the source, not from core's default. */
+    public const SOURCE_BOX_CLASS = 'blocks-engine-social-source-box';
+
     /**
      * Transient attribute: the colour the source gives the artwork itself, or
      * `inherit` when the row's icon colour carries it. Never serialized.
@@ -40,11 +43,12 @@ final class SocialSourceStyleProjector
     {
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
         unset($attrs[self::ARTWORK_PAINT]);
+        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
+        $attrs = $this->projectPadding($attrs, $anchor, $marker, $author, $targets);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);
         $fontOnly = $fontOnly && !$artwork;
-        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
-        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
         // A clipped or hidden accessible label is not the glyph: its 1px box
         // would shrink the native icon to nothing.
         $glyph = null;
@@ -174,6 +178,54 @@ final class SocialSourceStyleProjector
             $targets->record(SourceDom::elementSelector($anchor), ':root .' . $marker . '::after', 'content:"' . $content . '";white-space:normal');
         }
         return $attrs;
+    }
+
+    /**
+     * A styled source link has a known padding: none, unless a rule sets one.
+     * The marker class drops core's default (EngineSupportCss::socialLinkCss).
+     * Author rules reach the front-end link through its own classes. The editor
+     * renders a button without them, so its padding is recorded here.
+     *
+     * @param array<string,mixed> $attrs
+     * @return array<string,mixed>
+     */
+    private function projectPadding(array $attrs, DOMElement $anchor, string $marker, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets): array
+    {
+        if (!self::hasSourceStyles($anchor, $author)) return $attrs;
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SOURCE_BOX_CLASS);
+        $isPadding = static fn (string $property): bool => str_starts_with(strtolower($property), 'padding');
+        $declared = array_keys($this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, null));
+        if (array() === array_filter($declared, $isPadding)) return $attrs;
+
+        $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], $marker);
+        $source = SourceDom::elementSelector($anchor);
+        $target = ':root button:where(.' . $marker . '):not(.' . $author->classSpecificityShim() . ')';
+        (new CssStylesheetTransformer())->visitStyleRules($author->combinedCss(), function (string $prelude, string $body, array $conditions) use ($anchor, $marker, $source, $target, $author, $targets, $isPadding): void {
+            $padding = array_filter(SourceDeclarations::verbatim($body), $isPadding, ARRAY_FILTER_USE_KEY);
+            if (array() === $padding) return;
+            $unlayered = array_values(array_filter($conditions, static fn (string $condition): bool => 1 !== preg_match('/^\s*@layer\b/i', $condition)));
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                if (!$this->sourceStyles->matches($anchor, $selector)) continue;
+                // The unlayered reset would beat a layered author rule. Step
+                // aside for it, above the reset and below every unlayered rule.
+                if ($unlayered !== array_values($conditions)) $targets->record($source, ':root button:where(.' . $marker . '):not(' . $author->specificityShim() . ')', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_fill_keys(array_keys($padding), 'revert-layer')), $unlayered);
+                $weight = CssSpecificityProjection::shims(CssSelectorMatcher::parse($selector), $author->specificityShim(), $author->classSpecificityShim(), $author->idSpecificityShim());
+                $targets->record($source, $target . $weight, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($padding), $conditions);
+            }
+        });
+        $inline = array_filter(SourceDeclarations::verbatim($anchor->getAttribute('style')), $isPadding, ARRAY_FILTER_USE_KEY);
+        if (array() !== $inline) $targets->record($source, $target . str_repeat(':not(#' . $author->idSpecificityShim() . ')', 4), $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
+        return $attrs;
+    }
+
+    /** Markup without a stylesheet or style attribute is no evidence of how the link was drawn. */
+    private static function hasSourceStyles(DOMElement $anchor, AuthorStyleAnalysis $author): bool
+    {
+        if ('' !== trim($author->combinedCss())) return true;
+        for ($element = $anchor; $element instanceof DOMElement; $element = $element->parentNode) {
+            if ('' !== trim($element->getAttribute('style'))) return true;
+        }
+        return false;
     }
 
     /** Filled or stroked shapes with one paint: the block's icon colour can then own it. */

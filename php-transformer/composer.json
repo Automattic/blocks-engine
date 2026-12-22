@@ -85,6 +85,7 @@
     "test:root-absolute-sprite-links-browser": "node tests/contract/root-absolute-sprite-links-browser.mjs",
     "test:layout-shell-inner-blocks-position-browser": "node tests/contract/layout-shell-inner-blocks-position-browser.mjs",
     "test:social-links-icon-font-browser": "node tests/unit/social-links-icon-font-browser.mjs",
+    "test:social-links-source-padding-browser": "node tests/unit/social-links-source-padding-browser.mjs",
     "test:social-links-glyph-paint-browser": "node tests/unit/social-links-glyph-paint-browser.mjs",
     "test:social-links-screen-only-glyph-browser": "node tests/unit/social-links-screen-only-glyph-browser.mjs",
     "test:scoped-zero-reset-browser": "node tests/unit/scoped-zero-reset-browser.mjs",

@@ -1754,7 +1754,20 @@ final class ListingQueryLoops
     /** @return array{offset:int,length:int}|null A unique microformat article body. */
     public static function articleBody(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): ?array
     {
-        $body = null;
+        $bodies = self::articleBodies($index);
+        return 1 === count($bodies) ? $bodies[0] : null;
+    }
+
+    /**
+     * Every microformat article body in document order. An archive that prints
+     * whole posts holds one per post.
+     *
+     * @return list<array{offset:int,length:int}>
+     */
+    public static function articleBodies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): array
+    {
+        $bodies = array();
+        if (!str_contains($index->markup, 'entry-content')) return $bodies;
         foreach ($index->ranges() as $range) {
             if (array() === $index->children($range)) continue;
             $slice = substr($index->markup, $range['offset'], $range['length']);
@@ -1763,11 +1776,9 @@ final class ListingQueryLoops
             for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
                 if (in_array('hentry', self::blockClasses(substr($index->markup, $parent['offset'], $parent['length'])), true)) break;
             }
-            if (null === $parent) continue;
-            if (null !== $body) return null;
-            $body = $range;
+            if (null !== $parent) $bodies[] = $range;
         }
-        return $body;
+        return $bodies;
     }
 
     /** @param array{offset:int,length:int}|null $range @return list<string> */

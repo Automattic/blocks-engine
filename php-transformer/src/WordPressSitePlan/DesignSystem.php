@@ -2087,7 +2087,8 @@ final class DesignSystem
      * per heading level, colour, family, size and weight where that level
      * differs from the heading values. Element styles reach every element of
      * the kind. Heading families use a strict rendered majority only when
-     * every minority heading has its own authored family declaration. Other elements and
+     * every minority heading has its own authored family declaration, or its
+     * whole level renders the minority family and states it. Other elements and
      * per-level typography require unanimity. Colours, families and sizes
      * must be tokens (a colour within the JND of the token's own value). A `:hover` colour
      * counts only when every element of the kind has one hover rule giving
@@ -2109,7 +2110,7 @@ final class DesignSystem
             $stack = (string) ($row['font_family'] ?? '');
             $slug = $system->fontFamilySlug($stack);
             foreach ($system->fontFamilies as $family) if ($family['slug'] === $slug) $stack = $family['fontFamily'];
-            $inheritedHeadingFamilies[self::familyKey($stack) . "\n" . $stack] = true;
+            $inheritedHeadingFamilies[self::familyKey($stack) . "\n" . $stack]['h' . (int) ($row['level'] ?? 0)] = true;
         }
         $conditional = array();
         foreach ($usageBySource as $usage) foreach ($usage['root']['conditional'] ?? array() as $family) $conditional[(string) $family] = true;
@@ -2177,8 +2178,14 @@ final class DesignSystem
                     arsort($observed, SORT_NUMERIC);
                     if (reset($observed) * 2 <= array_sum($observed)) continue;
                     // An inherited minority has no source-owned binding to
-                    // protect it from the theme's heading family default.
-                    if (array_diff_key($inheritedHeadingFamilies, array((string) array_key_first($observed) => true))) continue;
+                    // protect it from the theme's heading family default. Its
+                    // level does when every heading of the level renders that
+                    // family: the level's own element style then states it.
+                    foreach (array_diff_key($inheritedHeadingFamilies, array((string) array_key_first($observed) => true)) as $inherited => $levels) {
+                        foreach (array_keys($levels) as $level) {
+                            if (array((string) $inherited) !== array_keys($values[$level]['font_family'] ?? array()) || null === $token($field, (string) $inherited)) continue 3;
+                        }
+                    }
                 } elseif (1 !== count($observed)) continue;
                 $value = $token($field, (string) array_key_first($observed));
                 if (null === $value) continue;

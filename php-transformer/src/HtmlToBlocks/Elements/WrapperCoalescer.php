@@ -98,7 +98,14 @@ final class WrapperCoalescer
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
-            $this->wrapperBudgetExceeded = $metrics['wrapper_to_content_ratio'] > EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            // Folding for the ratio is worth its shells only when folding every
+            // run it may fold brings the document within that budget. The
+            // policy counts a shell with content as content, not as a wrapper.
+            $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
+            $runs = $metrics['wrapper_to_content_ratio'] > $ratio ? $this->ratioFoldableRuns($blocks) : array();
+            $this->wrapperBudgetExceeded = array() !== $runs
+                && $wrappers - array_sum($runs) <= $ratio * ($metrics['content_block_count'] + count($runs));
         }
         // Folding one sibling's chain lowers their parent only when every
         // sibling can come within the budget too, so siblings share the
@@ -145,10 +152,14 @@ final class WrapperCoalescer
         $regionLeads = in_array($ancestorChain[0]['descriptor']['tagName'] ?? null, $semanticTags, true);
         $depthBudget = $hasSemanticRegion && ! $semanticRegion && ! $regionLeads ? 8 : self::MAX_NATIVE_WRAPPER_DEPTH;
         // A shell is only worth its non-core block when folding every chain
-        // below could bring this branch within the document budget.
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => ($wrapperHeight > $depthBudget
-                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)
-                && $depth - 1 + $compressedHeight <= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
+        // below could bring this branch within the budget it exceeds: the
+        // run's own, or the document's. A mixed run that stays over its own
+        // budget fully compressed keeps its Groups while the document allows.
+        $fewestLevels = $depth - 1 + $compressedHeight;
+        $foldMeets = static fn (int $budget): bool => $wrapperHeight > $budget && $fewestLevels <= $budget;
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $foldMeets($depthBudget)
+                || $foldMeets(self::MAX_NATIVE_WRAPPER_DEPTH)
+                || (count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH && $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
 
@@ -297,6 +308,25 @@ final class WrapperCoalescer
         }
 
         return $own + $height;
+    }
+
+    /**
+     * The length of every run the document ratio rule may fold: those around
+     * a non-empty conversion fragment.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     * @return list<int>
+     */
+    private function ratioFoldableRuns(array $blocks, int $depth = 1): array
+    {
+        $runs = array();
+        foreach ($blocks as $block) {
+            ['chain' => $chain, 'terminal' => $terminal] = $this->collectWrapperChain($block, $depth);
+            $folds = 2 <= count($chain) && 'core/freeform' === ($terminal['blockName'] ?? null) && array() !== ($terminal['innerBlocks'] ?? array());
+            if ($folds) $runs[] = count($chain);
+            array_push($runs, ...$this->ratioFoldableRuns(ArrayField::array($folds ? $terminal : $block, 'innerBlocks'), $depth + 1));
+        }
+        return $runs;
     }
 
     /** @param array<string,mixed> $block @return array{chain:array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}>,terminal:array<string,mixed>,boundary:?string} */
@@ -624,8 +654,15 @@ final class WrapperCoalescer
         // differs from its child's (#4397).
         $framed = ($this->backgroundFigureFrames ??= new BackgroundFigureFrameFold($this->styleResolver, $this->session, $this->createBlock, $this))->fold($element, $childBlock);
         if (null !== $framed) return $framed;
-        if ( null !== $this->decision()->preflight($element, $childBlock) ) {
-            return null;
+        $preflight = $this->decision()->preflight($element, $childBlock);
+        if ( null !== $preflight ) {
+            // The observation of classes a script had added is chrome
+            // comparison evidence, not script identity. It still keeps the
+            // wrapper from the paths that prove nothing about it, but not
+            // from the fold that proves box, paint, selectors and scripts.
+            return $this->decision()->onlyRuntimeStateClassesKeep($preflight, $element, $childBlock)
+                ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
+                : null;
         }
         $textWrapper = $this->coalescedInheritedTextWrapper($element, $childBlock);
         if (null !== $textWrapper) return $textWrapper;
@@ -655,6 +692,28 @@ final class WrapperCoalescer
         if (null !== $proof) $this->session->layoutGeometryState()->recordProof($proof);
 
         return $this->createBlock->createBlock((string) $childBlock['blockName'], $childAttrs, $childBlock['innerBlocks'] ?? array(), $sourceChild);
+    }
+
+    /**
+     * The folded survivor's record of script-added classes, less the ones the
+     * wrapper authored: they are the survivor's own now, and chrome
+     * comparison strips every class the record names.
+     *
+     * @param array<string, mixed>|null $block @return array<string, mixed>|null
+     */
+    private static function withoutAuthoredRuntimeStateClasses(DOMElement $wrapper, ?array $block): ?array
+    {
+        $record = $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES] ?? null;
+        if (! is_string($record)) return $block;
+        $classes = array_diff(SourceDom::tokens($record), SourceDom::classNames($wrapper));
+        if (array() !== $classes) {
+            $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES] = implode(' ', $classes);
+            return $block;
+        }
+        unset($block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY][CaptureEvidence::RUNTIME_STATE_CLASSES]);
+        if (array() === $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]) unset($block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]);
+        if (array() === $block['attrs']['metadata']) unset($block['attrs']['metadata']);
+        return $block;
     }
 
     private ?BackgroundFigureFrameFold $backgroundFigureFrames = null;

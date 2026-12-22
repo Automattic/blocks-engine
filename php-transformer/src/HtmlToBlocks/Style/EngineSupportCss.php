@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ElementConversionPrelude;
@@ -232,6 +233,11 @@ final class EngineSupportCss
                 // the anchor fill the figure so the image resolves against it.
                 . ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.blocks-engine-linked-image-figure)>a{display:block;width:100%;height:100%}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS) ) {
+            // Gutenberg writes `display:inline` on the link it renders in the
+            // canvas. An inline link has no box for its image to fill.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS . '>a{display:block!important}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS) ) {
             // The converse of a layer fill image: a later positioned layer
             // paints over the whole fill image. Put that layer in editor flow
@@ -437,6 +443,19 @@ final class EngineSupportCss
                 . "\n" . ':root .' . $host . '-cover img{object-fit:cover}'
                 . "\n" . ':root .' . $host . '-contain img{object-fit:contain}';
         }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
+            // The canvas writes `height:auto` inline on an image without saved
+            // dimensions and `display:inline` on its link, which would lay the
+            // photo out at its intrinsic ratio inside the box it covers. A
+            // size the owner sets there (`is-resized`) still wins.
+            $figures = array_map(
+                static fn (string $class): string => '.' . $class . 'cover,.' . $class . 'contain',
+                array( ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS . '-' )
+            );
+            $canvasFigure = ':root .editor-styles-wrapper figure:is(' . implode(',', $figures) . '):not(.is-resized)';
+            $parts[] = $canvasFigure . '>a{display:block!important}'
+                . $canvasFigure . '>img,' . $canvasFigure . '>a>img{height:100%!important}';
+        }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, $serializedBlocks);
             // The editor's links are click-through, so neither a click nor
@@ -584,6 +603,10 @@ final class EngineSupportCss
             // An empty painted layer has no portable interaction contract. It
             // must not cover native controls after its source runtime is absent.
             $parts[] = ':where(.' . HtmlCompilation::EMPTY_VISUAL_GROUP_CLASS . '){pointer-events:none!important}';
+        }
+        if ( str_contains($serializedBlocks, RowlessTableLowering::EMPTY_TABLE_BOX_CLASS) ) {
+            // Zero specificity: the source's own display still wins.
+            $parts[] = ':where(.' . RowlessTableLowering::EMPTY_TABLE_BOX_CLASS . '){display:table}';
         }
         if ( str_contains($serializedBlocks, self::CSS_OWNED_FLOW_CLASS) ) {
             // Cancel Core's author-origin flow margins, not the source's UA
@@ -926,7 +949,7 @@ final class EngineSupportCss
                 . "\n" . ':root .blocks-engine-layout-table-cell .blocks-engine-synthetic-image-figure-inline{display:contents;margin:0}'
                 . "\n" . '.blocks-engine-layout-table-cell :where(.blocks-engine-synthetic-image-figure-inline) img{display:inline;max-width:none;vertical-align:baseline}';
         }
-        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS) ) {
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS) || str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
             // One shared rule per site, independent of the number of cards.
             // The card's own author position wins (zero specificity), and the
             // hitbox exists only on the front end so the editor keeps every
@@ -1087,6 +1110,13 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-social-links .wp-social-link.blocks-engine-social-source-glyph{background:transparent}';
             if ( str_contains($serializedBlocks, SocialSourceStyleProjector::ARTWORK_CLASS) ) {
                 $parts[] = ':root .wp-block-social-links .wp-social-link.' . SocialSourceStyleProjector::ARTWORK_CLASS . '{background:transparent}';
+            }
+            if ( str_contains($serializedBlocks, SocialSourceStyleProjector::SOURCE_BOX_CLASS) ) {
+                // Core pads every link by .25em; a source link has only the
+                // padding its author gave it. One type above core's default and
+                // below every projected author rule. The class sits on the li on
+                // the front end and on the button in the editor.
+                $parts[] = ':root :where(.' . SocialSourceStyleProjector::SOURCE_BOX_CLASS . ')>a,:root button:where(.' . SocialSourceStyleProjector::SOURCE_BOX_CLASS . '){padding:0}';
             }
             // The source cluster was an inline box, so its container's text
             // alignment placed it. core's list is a full-width flex row, which
