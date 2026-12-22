@@ -257,14 +257,17 @@ final class BoxTreeWrapperEvidence
      * - the wrapper has no class, id or attribute besides an inline style
      *   that sets nothing but those two sizes, so no box, paint or identity
      *   of its own moves onto the child, its sizes included;
-     * - at every captured viewport it is the only in-flow content of a block
-     *   container and starts at that container's content edge, spanning it,
+     * - at every captured viewport it is the only rendered content of a block
+     *   container, so no box, not even an out-of-flow one placed at its
+     *   static position, follows it, and starts at that container's content edge, spanning it,
      *   without margin, padding, border or generated box. A percentage on
      *   the child then resolves against the same box, and `100%` of a height
      *   is definite exactly where the parent's height is;
      * - the child is a static or relative block-level box without margins at
-     *   the wrapper's origin and at least its size, so the parent's
-     *   scrollable overflow ends where it did. The parent has no bottom
+     *   the wrapper's origin, its width and at least its height, so the
+     *   parent's scrollable overflow ends where it did. It is a formatting
+     *   context, so no margin inside it reaches past its bottom edge, where
+     *   the wrapper's fixed height stopped it. The parent has no bottom
      *   padding, which would move from under the wrapper to under the child.
      */
     public function isPassThroughFrame(DOMElement $wrapper, DOMElement $child): bool
@@ -285,8 +288,9 @@ final class BoxTreeWrapperEvidence
                 || ! self::zeroLength(self::style($container['used_styles'], 'padding-bottom'))
                 || 'block' !== self::style($outer['used_styles'], 'display') || 'static' !== self::style($outer['used_styles'], 'position')
                 || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport)
-                || ! $this->isOnlyInFlowContent($wrapper, $viewport)) return false;
+                || ! $this->isOnlyInFlowContent($wrapper, $viewport, true)) return false;
             $styles = $inner['used_styles'];
+            if ('block' === self::style($styles, 'display') && in_array(self::style($styles, 'overflow-y'), array('visible', 'clip'), true)) return false;
             if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
                 || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
                 || 'none' !== self::style($styles, 'float')) return false;
@@ -311,9 +315,13 @@ final class BoxTreeWrapperEvidence
         return array('height' => '100%', 'width' => '100%') === $declarations;
     }
 
-    /** Whether nothing else in the element's parent, text and generated boxes included, is in flow at the viewport. */
-    private function isOnlyInFlowContent(DOMElement $element, string $viewport): bool
+    /**
+     * Whether nothing else in the element's parent, text and generated boxes
+     * included, is in flow at the viewport, or with `$rendered` has a box at all.
+     */
+    private function isOnlyInFlowContent(DOMElement $element, string $viewport, bool $rendered = false): bool
     {
+        $absent = static fn (array $styles): bool => $rendered ? 'none' === self::style($styles, 'display') : self::outOfFlow($styles);
         $parent = $element->parentNode;
         $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
         if (! $parent instanceof DOMElement || null === $parentNode) return false;
@@ -322,12 +330,12 @@ final class BoxTreeWrapperEvidence
             if ($sibling instanceof DOMText && '' !== trim($sibling->data)) return false;
             if (! $sibling instanceof DOMElement) continue;
             $observation = self::observation($this->node($sibling) ?? array(), $viewport);
-            if (null === $observation || ! self::outOfFlow($observation['used_styles'])) return false;
+            if (null === $observation || ! $absent($observation['used_styles'])) return false;
         }
         $pseudo = $parentNode['viewports'][$viewport]['pseudo'] ?? array();
         if (! is_array($pseudo)) return false;
         foreach ($pseudo as $box) {
-            if (! is_array($box) || ! is_array($box['used_styles'] ?? null) || ! self::outOfFlow($box['used_styles'])) return false;
+            if (! is_array($box) || ! is_array($box['used_styles'] ?? null) || ! $absent($box['used_styles'])) return false;
         }
         return true;
     }

@@ -98,7 +98,12 @@ final class WrapperCoalescer
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
-            $this->wrapperBudgetExceeded = $metrics['wrapper_to_content_ratio'] > EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            $ratio = EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
+            // Folding for the ratio is worth its shells only when folding every
+            // run it may fold brings the document within that budget.
+            $wrappers = $metrics['wrapper_block_count'] - $metrics['empty_visual_group_count'] - $metrics['empty_runtime_group_count'];
+            $this->wrapperBudgetExceeded = $metrics['wrapper_to_content_ratio'] > $ratio
+                && $wrappers - $this->ratioFoldSavings($blocks) <= $ratio * max(1, $metrics['content_block_count']);
         }
         // Folding one sibling's chain lowers their parent only when every
         // sibling can come within the budget too, so siblings share the
@@ -291,6 +296,24 @@ final class WrapperCoalescer
         }
 
         return $own + $height;
+    }
+
+    /**
+     * The most wrappers the document ratio rule can remove: every run around a
+     * non-empty conversion fragment, the only runs it folds, becomes one shell.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     */
+    private function ratioFoldSavings(array $blocks, int $depth = 1): int
+    {
+        $savings = 0;
+        foreach ($blocks as $block) {
+            ['chain' => $chain, 'terminal' => $terminal] = $this->collectWrapperChain($block, $depth);
+            $folds = 2 <= count($chain) && 'core/freeform' === ($terminal['blockName'] ?? null) && array() !== ($terminal['innerBlocks'] ?? array());
+            if ($folds) $savings += count($chain) - 1;
+            $savings += $this->ratioFoldSavings(ArrayField::array($folds ? $terminal : $block, 'innerBlocks'), $depth + 1);
+        }
+        return $savings;
     }
 
     /** @param array<string,mixed> $block @return array{chain:array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}>,terminal:array<string,mixed>,boundary:?string} */
