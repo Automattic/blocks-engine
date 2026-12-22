@@ -39,8 +39,10 @@ use DOMElement;
  * wrappers WordPress adds, which the capture never saw); no element it
  * matched at one viewport is observed unmatched at another; its matched
  * selector depends on no class or attribute the page's scripts or the
- * capture's replay state write and on no state beyond document structure; and
- * no element the table cannot name matches it.
+ * capture's replay state write and on no state beyond document structure; it
+ * is not the attribute-tested start of a rule such a written class completes
+ * (`[data-reveal]` beside `[data-reveal].shown`); and no element the table
+ * cannot name matches it.
  *
  * An element whose block carries its class on another box (images, buttons,
  * RichText format tags) never receives the class. A selector that also
@@ -113,6 +115,9 @@ final class RuleMatchSelectorCompilation
 
     private RuntimeWrittenTokens $runtime;
 
+    /** @var array<string, true> Matched selectors that another rule repeats with a runtime-written class added. */
+    private array $runtimeStarts = array();
+
     /**
      * @param array<string, mixed> $options
      * @return array{0: string, 1: array<string, mixed>, 2: array<string, list<string>>} The HTML and options with author stylesheets compiled, and the engine classes each node id receives.
@@ -158,6 +163,10 @@ final class RuleMatchSelectorCompilation
         $all = $this->bindDocument($html);
         $this->runtime = RuntimeWrittenTokens::fromScripts($this->scripts($html, $options), $all);
         foreach ($rules as $rule) $this->indexRule($rule);
+        foreach ($this->index as $entry) {
+            $start = preg_replace_callback('/\.(-?[A-Za-z_][\w-]*)/', fn (array $class): string => $this->runtime->writesAnyOf(array('classes' => array($class[1]), 'attributes' => array())) ? '' : $class[0], $entry['matched']) ?? $entry['matched'];
+            if ($start !== $entry['matched']) $this->runtimeStarts[$start] = true;
+        }
     }
 
     /** @return list<DOMElement> Every element of the document. */
@@ -349,6 +358,10 @@ final class RuleMatchSelectorCompilation
             }
         }
         if (array() === $ids || $this->runtime->writesAnyOf(self::tokens($entry['matched'])) || ! self::isStructural($entry['matched'])) return null;
+        // The rule a runtime class completes keeps its text, and an authored
+        // attribute is not on the block in the editor. Compiled, this start
+        // (`[data-reveal]{opacity:0}`) would hold there without its end.
+        if (isset($this->runtimeStarts[$entry['matched']]) && array() !== self::tokens($entry['matched'])['attributes']) return null;
         if (! self::pseudoElementTrails($key, $entry['pseudo'])) return null;
         $parsed = CssSelectorMatcher::parse($entry['matched']);
         if (! ($parsed['supported'] ?? false)) return null;
