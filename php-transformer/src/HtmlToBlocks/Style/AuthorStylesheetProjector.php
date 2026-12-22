@@ -972,6 +972,7 @@ final class AuthorStylesheetProjector
         $navigationItemSpaceRule = $this->navigationItemSpaceRule($prelude, $declarations, $context)
             . $this->navigationListBoxRule($prelude, $declarations, $context)
             . $this->directNavigationHostRule($prelude, $declarations, $context)
+            . $this->tagNavigationHostRule($prelude, $declarations, $context)
             . $this->navigationItemFlexItemRule($prelude, $declarations, $context)
             . $this->syntheticParagraphItemRule($prelude, $declarations, $context)
             . $this->navigationToggleRowRule($prelude, $declarations, $context);
@@ -1142,6 +1143,57 @@ final class AuthorStylesheetProjector
         $cellTargets = array_diff(array_unique($cellTargets), $targets);
         return (array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}')
             . (array() === $cellTargets ? '' : implode(',', $cellTargets) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array('display' => $declarations['display'])) . '}');
+    }
+
+    /**
+     * The same projection for a host reached through its tag (`.header nav`,
+     * `nav.menu`). Its rule lands on the source-tag marker, which every menu
+     * lowered from that tag carries, so there is no class of its own to key
+     * the container rules on: they are stated here, on the authored selector
+     * and under the rule's own conditions, instead of once per stylesheet.
+     */
+    private function tagNavigationHostRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        $properties = NavigationContainerHostScope::tagHostProperties($declarations);
+        $lifted = array_intersect_key($declarations, array('display' => true, 'align-items' => true));
+        if ( array() === $lifted && array() === $properties ) return '';
+        $rules = '';
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $selector = trim($selector);
+            if ( str_contains($selector, '::') ) continue;
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] ) continue;
+            $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
+            $marker = $context->selectorProjections->tagMarker((string) ($subject['type'] ?? ''));
+            // A source attribute is matched through a state class added to the
+            // finished selector, which is not known here.
+            if ( '' === $marker || array() !== ($subject['attributes'] ?? array()) ) continue;
+            // Core's list repeats the root's classes, not its id, and is a
+            // descendant of the root, not a child or sibling of what the
+            // selector steps from.
+            $reachesContainer = array() === ($subject['ids'] ?? array())
+                && in_array(end($parsed['combinators']), array( false, ' ' ), true);
+            $hosts = array_values(array_filter(
+                $this->selectors->matchingSourceElements($selector, $parsed, $context),
+                static fn (\DOMElement $element): bool => \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)
+            ));
+            if ( array() === $hosts ) continue;
+            foreach ( CssStylesheetTransformer::splitSelectorList($this->selectors->rewriteSelectorPreludeOnce($selector, $context)) ?? array() as $arm ) {
+                if ( ! str_contains($arm, '.' . $marker) || str_contains($arm, '.wp-block-') ) continue;
+                $target = trim($arm) . '.wp-block-navigation.wp-block-navigation';
+                if ( array() !== $lifted ) {
+                    $rules .= $target . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}';
+                }
+                $rules .= $this->navigationContainerScope->tagHostRules(
+                    $target,
+                    $properties,
+                    $hosts,
+                    $reachesContainer,
+                    fn (\DOMElement $element): array => $context->sourceStyles->matchingRules($element, 'static-conditional')
+                );
+            }
+        }
+        return $rules;
     }
 
     /**
