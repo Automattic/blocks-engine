@@ -76,7 +76,7 @@ final class NavigationPatternContext
                         continue;
                     }
                     if ('display' === $property && in_array(CssValueInspector::comparable($value), array('flex', 'inline-flex', 'block', 'inline-block'), true)) continue;
-                    if (1 === preg_match('/^(?:border|background|font|color|white-space|text-decoration|transition|min-height|align-items)(?:-|$)/', $property)) continue;
+                    if (1 === preg_match('/^(?:border|background|box-shadow|font|color|white-space|text-decoration|transition|min-height|align-items)(?:-|$)/', $property)) continue;
                     $layout[$class] = true;
                 }
             }
