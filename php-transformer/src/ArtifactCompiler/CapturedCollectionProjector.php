@@ -1070,7 +1070,8 @@ final class CapturedCollectionProjector
                 }
                 if ($button !== $node && '' === $button->textContent) return false;
                 $index = $category++;
-                $state = array('className' => $button->getAttribute('class'), 'style' => $button->getAttribute('style'));
+                // Only the expansion button has one stable appearance. A filter class can encode selection.
+                $state = array(($expansion ? 'className' : 'class') => $button->getAttribute('class'), 'style' => $button->getAttribute('style'));
                 if ($expansion) $state['expansion'] = true;
                 $initial = 0 === $initialCategory && ($isSelect ? $selectedValue === $value['value'] : $node === $chosen);
                 if ($initial) $initialCategory = $index;

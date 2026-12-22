@@ -88,26 +88,7 @@ final class CapturedCollectionConverter implements ElementConverter
             foreach (array('active', 'inactive') as $state) $config[$state]['style'] = $generator->sourceStyle($config[$state]['style'] ?? '');
             $attrs += array('tagName' => $tagName, 'label' => htmlspecialchars(trim($element->textContent ?? ''), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), 'ariaLabel' => $element->getAttribute('aria-label')) + $config;
             unset($attrs['iconSvg'], $attrs['iconFirst'], $attrs['ariaControls']);
-            if ($element->hasAttribute('aria-controls')) $attrs['ariaControls'] = $element->getAttribute('aria-controls');
-            $copy = clone $element;
-            $icons = $copy->getElementsByTagName('svg');
-            if (1 === $icons->length && ($icon = $icons->item(0)) instanceof DOMElement) {
-                $svg = SvgSanitizer::fromElement($icon);
-                if (SourceDom::isSafeInlineSvgMarkup($svg)) {
-                    $attrs['iconSvg'] = $svg;
-                    $attrs['iconFirst'] = true;
-                    for ($part = $icon; $part && !$part->isSameNode($copy); $part = $part->parentNode) {
-                        for ($before = $part->previousSibling; $before; $before = $before->previousSibling) {
-                            if ('' !== trim($before->textContent ?? '')) {
-                                $attrs['iconFirst'] = false;
-                                break 2;
-                            }
-                        }
-                    }
-                    $icon->parentNode->removeChild($icon);
-                    $attrs['label'] = htmlspecialchars(trim($copy->textContent), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
-                }
-            }
+            if (!empty($config['active']['expansion'])) $attrs = $this->expansionAttributes($element, $attrs);
             $activeRole = is_string($config['active']['role'] ?? null) ? $config['active']['role'] : '';
             $inactiveRole = is_string($config['inactive']['role'] ?? null) ? $config['inactive']['role'] : '';
             $role = $activeRole === $inactiveRole && in_array($activeRole, array('tab', 'button'), true) ? $activeRole : SourceDom::role($element);
@@ -139,5 +120,30 @@ final class CapturedCollectionConverter implements ElementConverter
             $content = array_merge(array($opening), array_fill(0, count($children), null), array($closing));
         }
         return ConversionOutcome::handled(array('blockName' => $registry->blockName($local), 'attrs' => $attrs, 'innerBlocks' => $children, 'innerHTML' => $html, 'innerContent' => $content));
+    }
+
+    private function expansionAttributes(DOMElement $element, array $attrs): array
+    {
+        if ($element->hasAttribute('aria-controls')) $attrs['ariaControls'] = $element->getAttribute('aria-controls');
+        $copy = clone $element;
+        $icons = $copy->getElementsByTagName('svg');
+        if (1 === $icons->length && ($icon = $icons->item(0)) instanceof DOMElement) {
+            $svg = SvgSanitizer::fromElement($icon);
+            if (SourceDom::isSafeInlineSvgMarkup($svg)) {
+                $attrs['iconSvg'] = $svg;
+                $attrs['iconFirst'] = true;
+                for ($part = $icon; $part && !$part->isSameNode($copy); $part = $part->parentNode) {
+                    for ($before = $part->previousSibling; $before; $before = $before->previousSibling) {
+                        if ('' !== trim($before->textContent ?? '')) {
+                            $attrs['iconFirst'] = false;
+                            break 2;
+                        }
+                    }
+                }
+                $icon->parentNode->removeChild($icon);
+                $attrs['label'] = htmlspecialchars(trim($copy->textContent), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            }
+        }
+        return $attrs;
     }
 }
