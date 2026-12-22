@@ -15,7 +15,6 @@ $html = '<main><form method="post"><label for="message">Message</label><input id
     . '<div><input type="file" name="send-decoy" hidden' . $capturedHidden . '><button type="button">Send</button></div>'
     . '<div><input type="file" name="decoy" hidden' . $capturedHidden . '><span role="button">Choose</span><input type="file" name="ambiguous" hidden' . $capturedHidden . '></div>'
     . '<input type="file" name="unused" style="display:none"' . $capturedHidden . '>'
-    . '<div hidden><span role="button">Inactive</span><input type="file" name="inactive" style="display:none"' . $capturedHidden . '></div>'
     . '<input type="file" name="trap" tabindex="-1" aria-hidden="true" style="display:none"' . $capturedHidden . '>'
     . '<button type="submit">Send</button></form></main>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
@@ -56,4 +55,14 @@ $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 
 $blocks = $result['source_reports']['wordpress_site_plan']['quality']['fallbacks'][0]['readable_blocks'] ?? array();
 if ( ! str_contains(json_encode($blocks, JSON_THROW_ON_ERROR), 'PDF only') ) {
     throw new RuntimeException('A picker label wrapper must retain its separate instructions.');
+}
+
+$inactive = '<main><form><input name="name">'
+    . '<div><label for="inactive" hidden>Inactive</label><input type="file" name="inactive" id="inactive" hidden' . $capturedHidden . '></div>'
+    . '<label for="wrapped">Wrapped</label><div style="display:none"><input type="file" name="wrapped" id="wrapped" hidden' . $capturedHidden . '></div>'
+    . '<button type="submit">Send</button></form></main>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $inactive)))->toArray();
+$controls = array_column($result['fallbacks'][0]['controls'] ?? array(), 'name');
+if ( ! in_array('name', $controls, true) || array_intersect(array('inactive', 'wrapped'), $controls) ) {
+    throw new RuntimeException('Both the label and the picker wrapper must be visible.');
 }
