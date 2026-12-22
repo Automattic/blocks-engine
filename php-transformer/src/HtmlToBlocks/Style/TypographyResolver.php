@@ -823,7 +823,8 @@ final class TypographyResolver implements TypographyPresentation
      * Unlike {@see authoredInheritedPropertyWinner()}, a rule under some other
      * condition is left out rather than blocking inheritance: the answer is
      * the value for the part of the stack that condition does not cover. A
-     * caller replaying several stacks orders them by that distance, so where
+     * caller replaying several stacks orders them by that distance (or by
+     * {@see screenMediaConditionsInCascadeOrder()}), so where
      * two stacks overlap the nearer declaration wins, as it does in the source.
      *
      * @param list<string> $conditions
@@ -904,27 +905,38 @@ final class TypographyResolver implements TypographyPresentation
     }
 
     /**
-     * Screen media stacks under which author rules on this element restate any
-     * of the properties (a `font` shorthand restates every font longhand).
+     * Screen media stacks that can change the value `$element` takes or
+     * inherits for a property from a box up to and including `$root`, weakest
+     * first: a caller restating one value per stack on a single selector, in
+     * this order, lets the source's winner win where stacks overlap.
      *
-     * @param list<string> $properties
-     * @return list<list<string>>
+     * A stack an unconditional rule on the same or a nearer box overrides
+     * cannot win anywhere and is left out.
+     *
+     * @return array<string, list<string>>
      */
-    public function screenMediaConditionsDeclaring(DOMElement $element, array $properties): array
+    public function screenMediaConditionsInCascadeOrder(DOMElement $element, DOMElement $root, string $property): array
     {
         $stacks = array();
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule) {
-            $conditions = $rule['conditions'] ?? array();
-            $declared = array_keys($rule['declarations'] ?? array());
-            if (isset($rule['pendingFont'])) $declared[] = 'font';
-            if (in_array('font', $declared, true)) array_push($declared, ...StyleResolver::FONT_SHORTHAND_LONGHANDS);
-            if (array() === $conditions || array() === array_intersect($properties, $declared)) continue;
-            foreach ($conditions as $condition) {
-                if (!preg_match('/^@media\s*(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            $presentation = ($this->declaredPresentation)($node, $property);
+            $declared = array();
+            foreach ($presentation->conditionStacks() as $conditions) $declared[implode('{', $conditions)] = $conditions;
+            // conditional() orders the queries by their winning entry. A stack
+            // that also names a cascade layer has no key here.
+            $own = array();
+            foreach (array_keys($presentation->conditional()) as $queries) {
+                foreach ($declared[$queries] ?? array('') as $condition) {
+                    if (!preg_match('/^@media\s*(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
+                }
+                $own[$queries] = $declared[$queries];
             }
-            $stacks[serialize($conditions)] = $conditions;
+            // Any declaration on a nearer box beats an inherited one.
+            $stacks = array_diff_key($own, $stacks) + $stacks;
+            $base = strtolower(CssValueInspector::withoutImportant($presentation->base()));
+            if (!in_array($base, array('', 'inherit', 'unset'), true) || $node->isSameNode($root)) break;
         }
-        return array_values($stacks);
+        return $stacks;
     }
 
     /**

@@ -653,11 +653,12 @@ final class RouteShellVariants
                 if (array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($ranges[$index]))['refs']) continue 2;
             }
             // Edge identity ignores rule-match classes; take the copy that
-            // carries the group's most common set of them.
+            // carries the group's most common set of them, with the
+            // source-tag markers the other routes' selectors need.
             $copies = array();
             foreach ($ranges as $index => $range) $copies[$index] = substr((string) $pages[$index]['canonical_block_markup'], $range['offset'], $range['length']);
             $copy = ChromeIdentity::commonRuleMatchCopies($copies)[0];
-            $sourceMarkup = $copies[$copy];
+            $sourceMarkup = ChromeIdentity::sharingSourceTagMarkers($copies)[$copy];
             // A route-local landmark is already compiled in its resting page
             // context. Edge normalization would strip its authored paint.
             $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$copy]), $area);

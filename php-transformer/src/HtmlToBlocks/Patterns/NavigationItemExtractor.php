@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\NavigationLabelNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -178,12 +179,18 @@ final class NavigationItemExtractor
             return array();
         }
 
+        $insideMenuPanel = $navigationContext?->session()->navigationProjectionState()->isInsideReplacedMenuPanel($element) ?? false;
         foreach ( $element->childNodes as $child ) {
             if ( XML_COMMENT_NODE === $child->nodeType ) {
                 continue;
             }
 
             if ( XML_TEXT_NODE === $child->nodeType && '' === trim($child->textContent ?? '') ) {
+                continue;
+            }
+
+            if ( $insideMenuPanel && $child instanceof DOMElement && NavigationDiscovery::isMenuPanelChrome($child)
+                && ! ($navigationContext?->runtimeIslands()?->isRuntimeDomTarget($child) ?? false) ) {
                 continue;
             }
 
@@ -1167,7 +1174,25 @@ final class NavigationItemExtractor
             return '';
         }
 
-        return NavigationLabelNormalizer::normalize($html);
+        return NavigationLabelNormalizer::normalize(self::withPortableLabelColors($html));
+    }
+
+    /**
+     * Core filters a rendered label through safecss_filter_attr(), which drops
+     * a declaration holding a colour function. The label would then show
+     * whatever colour a wrapper's class states. State those colours as hex.
+     */
+    private static function withPortableLabelColors(string $html): string
+    {
+        return preg_replace_callback(
+            '/(<[a-z][^<>]*\sstyle=")([^"]*)"/i',
+            static fn (array $tag): string => $tag[1] . ( preg_replace_callback(
+                '/(?<![\w-])((?:background-)?color\s*:\s*)((?:rgb|hsl)a?\([^()]*\))/i',
+                static fn (array $paint): string => $paint[1] . ( CssColor::hex($paint[2]) ?? $paint[2] ),
+                $tag[2]
+            ) ?? $tag[2] ) . '"',
+            $html
+        ) ?? $html;
     }
 
     /**

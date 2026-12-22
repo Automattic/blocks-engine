@@ -20,9 +20,11 @@ add_filter( 'render_block_core/group', static function ( string $content, array 
     if ( ! is_array( $shell ) || ! is_array( $shell['attributes'] ?? null ) ) return $content;
     $bindings = array( 'id', __ANCESTOR_UNVERIFIED__, 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-triggers', 'data-blocks-engine-closers', 'data-blocks-engine-gallery-selection', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state' );
     if ( true === ( $shell['adopt'] ?? null ) ) {
-        // An adopted source panel is the dialog: the Group renders no element,
-        // and its bindings join the panel's own opening tag.
-        if ( ! preg_match( '~^<div(?=[\s>])(?:[^>"\']|"[^"]*"|\'[^\']*\')*>(.*)</div>$~s', trim( $content ), $match ) ) return $content;
+        // An adopted source panel is the dialog: its bindings join the panel's
+        // own opening tag. The Group is that panel, or a shell around it that
+        // renders no element.
+        $match = array( 1 => $content );
+        if ( true !== ( $shell['self'] ?? null ) && ! preg_match( '~^<div(?=[\s>])(?:[^>"\']|"[^"]*"|\'[^\']*\')*>(.*)</div>$~s', trim( $content ), $match ) ) return $content;
         $panel = preg_replace_callback( '~^(\s*)<([a-z][a-z0-9-]*)(?=[\s/>])((?:[^>"\']|"[^"]*"|\'[^\']*\')*?)(/?)>~i', static function ( array $tag ) use ( $shell, $bindings, $blocks_engine_attribute ): string {
             $added = '';
             foreach ( $shell['attributes'] ?? array() as $name => $value ) {

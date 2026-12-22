@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -36,7 +37,8 @@ final class CommerceStructureRecognizer
         'checkout' => array( 'checkout' ),
         'order' => array( 'order' ),
         'compact' => array( 'addtocart', 'add-to-cart' ),
-        'close' => array( 'close', 'dismiss', 'cerrar', 'fechar', 'fermer', 'schließen', 'chiudi', 'sluiten', '×', '✕' ),
+        'empty' => array( 'empty', 'vacío', 'vacio', 'vacía', 'vacia', 'vazio', 'vazia', 'vide', 'leer', 'vuoto', 'leeg' ),
+        'close' => MenuVocabulary::CLOSE_WORDS,
     );
 
     /** @var SplObjectStorage<DOMElement, array<string, mixed>|null> Retains wrappers for stable native identity during this compilation. */
@@ -309,6 +311,12 @@ final class CommerceStructureRecognizer
         if ( ! $isSchemaProduct && ! $hasCart && ! $isCatalogImageCard && ! $isDeclaredProduct ) {
             return null;
         }
+        // "Buy" on a card priced per period starts a licence or signup flow.
+        // Only that label is this weak: a cart or checkout control, schema.org
+        // and a declared catalog each still name a shop product.
+        if ( ! $isSchemaProduct && ! $isDeclaredProduct && $hasCart && $this->hasPeriodPrice($card) && ! $this->namesCart($card) ) {
+            return null;
+        }
 
         return array_filter(array(
             'name'             => $name,
@@ -512,6 +520,46 @@ final class CommerceStructureRecognizer
         $text = $this->spacedLeafText($card);
 
         return '' !== $text && (bool) preg_match('/\b(?:per|\/)\s*(?:mo|month|months|yr|year|years|wk|week|weeks|day|days)\b|\b(?:monthly|yearly|annually|billed|subscription|recurring)\b/i', $text);
+    }
+
+    /**
+     * Whether the card's first price is stated per period ("$29/mo", "$149"
+     * beside "/ per 30 days"). Reads only the price and what directly follows
+     * it, unlike `isRecurringPriceCard()`: this overrules a buy control, so a
+     * description that mentions a cadence must not count.
+     */
+    private function hasPeriodPrice(DOMElement $card): bool
+    {
+        $path = $this->priceElementPath($card);
+        $price = null === $path ? null : $this->elementAtPath($card, $path);
+        if ( null === $price ) {
+            return false;
+        }
+        $text = $this->collapsedText($price);
+        for ( $next = $price->nextSibling; null !== $next; $next = $next->nextSibling ) {
+            $following = $next instanceof DOMElement || $next instanceof \DOMText ? trim($next->textContent) : '';
+            if ( '' !== $following ) {
+                $text .= ' ' . $following;
+                break;
+            }
+        }
+
+        $unit = '(?:mo|months?|yr|years?|wk|weeks?|days?)';
+
+        return (bool) preg_match('/\d[\d.,]*\s*\p{Sc}?\s*(?:(?:\/\s*(?:per\s+)?|per\s+|every\s+)(?:\d+\s*)?' . $unit . '|\/?\s*(?:weekly|monthly|yearly|annually))\b/iu', $text);
+    }
+
+    /** Whether the card's purchase control names a cart or checkout, not only a buy action. */
+    private function namesCart(DOMElement $card): bool
+    {
+        $control = $this->cartControlElement($card);
+        if ( null === $control ) {
+            return false;
+        }
+        $groups = array( 'cart', 'container', 'checkout', 'compact' );
+        $label = implode(' ', array( $this->collapsedText($control), SourceDom::attr($control, 'value'), SourceDom::attr($control, 'aria-label'), implode(' ', SourceDom::safeDataAttributes($control)) ));
+
+        return self::hasCommerceWord($label, $groups) || $this->hasCommerceIdentity($control, $groups);
     }
 
     /**
@@ -1219,6 +1267,95 @@ final class CommerceStructureRecognizer
         }
 
         return array_values($summaries);
+    }
+
+    /**
+     * The empty region of a cart page captured with nothing in the cart, one per
+     * captured device document.
+     *
+     * Such a page has no line items, totals or checkout control to recognize.
+     * Three signals together name it: the document's only `h1` is a cart title,
+     * a short text leaf says the cart is empty, and that leaf sits in an element
+     * whose class or id names a cart. Drawers, dialogs, page chrome and hidden
+     * copies are not the page's cart. The region is the largest one inside the
+     * cart element that leaves the page title in place.
+     *
+     * @return array<int, DOMElement>
+     */
+    public function emptyCartPageRegions(DOMElement $root): array
+    {
+        $titles = array();
+        foreach ( $root->getElementsByTagName('h1') as $heading ) {
+            if ( $heading instanceof DOMElement && $this->isPageContent($heading, $root) ) {
+                $titles[spl_object_id($this->capturedDocument($heading, $root))][] = $heading;
+            }
+        }
+        $titles = array_filter($titles, fn (array $headings): bool => 1 === count($headings)
+            && $this->isShortCartText($headings[0], 4) && ! self::hasCommerceWord($this->collapsedText($headings[0]), array( 'empty' )));
+        $regions = array();
+        foreach ( array() === $titles ? array() : $root->getElementsByTagName('*') as $element ) {
+            if ( ! $element instanceof DOMElement || SourceDom::childElementCount($element) > 0
+                || ! $this->isShortCartText($element, 10) || ! self::hasCommerceWord($this->collapsedText($element), array( 'empty' ))
+                || in_array(strtolower($element->tagName), array( 'a', 'button', 'option', 'script', 'style', 'template' ), true)
+                || ! $this->isPageContent($element, $root) ) {
+                continue;
+            }
+            $document = $this->capturedDocument($element, $root);
+            $id = spl_object_id($document);
+            if ( ! isset($titles[$id]) || isset($regions[$id]) ) {
+                continue;
+            }
+            $region = $element;
+            for ( $node = $element; $node instanceof DOMElement && $node !== $document; $node = $node->parentNode ) {
+                if ( 'main' === strtolower($node->tagName) || '' !== ShellLandmarkPolicy::landmarkKind($node->tagName, SourceDom::attr($node, 'role')) ) {
+                    break;
+                }
+                if ( ! SourceDom::elementContains($node, $titles[$id][0]) ) {
+                    $region = $node;
+                }
+                if ( $this->hasCommerceIdentity($node, array( 'cart', 'container' )) ) {
+                    $regions[$id] = $region;
+                }
+            }
+        }
+
+        return array_values($regions);
+    }
+
+    /** The captured document root holding the element, or the given root. */
+    private function capturedDocument(DOMElement $element, DOMElement $root): DOMElement
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) ) {
+                return $node;
+            }
+        }
+
+        return $root;
+    }
+
+    private function isShortCartText(DOMElement $element, int $maximumWords): bool
+    {
+        $text = $this->collapsedText($element);
+
+        return count(preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: array()) <= $maximumWords
+            && self::hasCommerceWord($text, array( 'cart', 'container' ));
+    }
+
+    /** Visible content of the page itself: no page chrome, dialog, aside or hidden copy. */
+    private function isPageContent(DOMElement $element, DOMElement $root): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            $role = strtolower(SourceDom::attr($node, 'role'));
+            if ( in_array(strtolower($node->tagName), array( 'header', 'footer', 'nav', 'aside', 'dialog', 'template' ), true)
+                || in_array($role, array( 'banner', 'contentinfo', 'navigation', 'complementary', 'dialog', 'alertdialog' ), true)
+                || 'true' === strtolower(SourceDom::attr($node, 'aria-modal')) || 'true' === strtolower(SourceDom::attr($node, 'aria-hidden'))
+                || $node->hasAttribute('hidden') || CssValueInspector::hidesBox(SourceDeclarations::inline($node)) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
