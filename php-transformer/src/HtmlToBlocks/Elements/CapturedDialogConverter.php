@@ -31,8 +31,9 @@ final class CapturedDialogConverter implements ElementConverter
     /**
      * A source panel adopted in place with its resting presentation is itself
      * the dialog: it carries the bindings, whatever its tag. Claimed before
-     * any other converter, its shell wraps the panel converted as ordinary
-     * content, and renders no element of its own.
+     * any other converter, the panel converts as ordinary content. Its own
+     * Group holds the bindings; any other block gets a shell Group around it
+     * that renders no element of its own.
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
@@ -195,6 +196,13 @@ final class CapturedDialogConverter implements ElementConverter
         }
         // An adopted panel's shell names no tag: it renders as the panel.
         $shell = $adopted ? array('adopt' => true, 'attributes' => $attributes) : array('tagName' => $tag, 'attributes' => $attributes, 'addCloseButton' => !empty($attrs['addCloseButton']));
+        if ( $adopted && 'core/group' === ($children[0]['blockName'] ?? null) && ! isset($children[0]['attrs']['metadata']['blocksEngineDialog']) ) {
+            // A panel that is itself a Group needs no shell around it: it is
+            // one editor level that renders the panel and holds its bindings.
+            $children[0]['attrs']['metadata']['blocksEngineDialog'] = array('adopt' => true, 'self' => true, 'attributes' => $attributes);
+
+            return $children[0];
+        }
         $groupAttrs = array('metadata' => array('blocksEngineDialog' => $shell));
         if (isset($attrs['className'])) $groupAttrs['className'] = $attrs['className'];
         // An adopted panel's block holds its anchor; the shell holds none.
