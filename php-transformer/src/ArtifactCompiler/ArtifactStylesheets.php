@@ -445,6 +445,8 @@ final class ArtifactStylesheets
      * @param array<int, array<string, mixed>> $projections
      * @param array<int, array<string, mixed>> $primaryProjections
      * @param string $primaryOwner The page that produced the primary projections, '' when they are site-wide.
+     * @param array<string, string> $pageMarkup Each route's own markup, without the shared parts.
+     * @param string $sharedMarkup Template-part markup every route may render, held once.
      * @return array<int, array<string, mixed>>
      */
     public function applyAuthorStylesheetProjections(array $files, array $projections, array $primaryProjections = array(), string $primaryOwner = '', array $pageMarkup = array(), array &$projectionDiagnostics = array(), string $sharedMarkup = '', ?\Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer = null): array
@@ -526,7 +528,7 @@ final class ArtifactStylesheets
             // Parse the lowered markup once per route, never once per arm or
             // stylesheet. Retain source root/body context just as projection
             // does; block comments are inert to the HTML parser.
-            $dom = HtmlSerialization::parseDocument('<html><body>' . $pageMarkup[$owner] . '</body></html>');
+            $dom = HtmlSerialization::parseDocument('<html><body>' . $pageMarkup[$owner] . "\n" . $sharedMarkup . '</body></html>');
             $attributes = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::metadataFromHtml((string) ($document['content'] ?? ''));
             foreach (array('html' => 'root_attributes', 'body' => 'body_attributes') as $tag => $key) {
                 $element = $dom->getElementsByTagName($tag)->item(0);
@@ -1038,7 +1040,7 @@ final class ArtifactStylesheets
      * per-document support assets, so scan their final runtime selectors here.
      *
      * @param array<int, array<string, mixed>> $files
-     * @param array<string, string> $pageMarkup
+     * @param list<string> $pageMarkup
      * @return array<string, mixed>|null
      */
     public function projectedViewportChromeAsset(array $files, array $pageMarkup): ?array

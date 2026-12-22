@@ -329,10 +329,13 @@ final class ArtifactCompiler
         $parts = array_merge($this->reports->compiledSiteTemplateParts($normalized['files']), $entryBlocks['shell_artifacts'], $inlineShellCompilation['artifacts']);
         foreach ($compiledHtmlDocuments as $document) $parts = array_merge($parts, $document['shell_artifacts'] ?? array());
         // Pages sharing chrome each carry an identical copy of the same part;
-        // one copy is the same selector evidence, and every route appends this.
+        // one copy is the same selector evidence.
         foreach (array_unique(array_map(static fn (array $part): string => (string) ($part['block_markup'] ?? ''), $parts)) as $partMarkup) $sharedMarkup .= "\n" . $partMarkup;
-        foreach ($pageMarkup as &$markup) $markup .= "\n" . $sharedMarkup;
-        unset($markup);
+        // Every route may render these parts, so they are evidence for each of
+        // them. They stay one text beside the pages' own: a copy per route
+        // grows with routes times parts.
+        $markupEvidence = array_values($pageMarkup);
+        $markupEvidence[0] .= "\n" . $sharedMarkup;
         // Keep source bytes intact through compilation: provenance, orphan
         // assets and cross-route factoring all depend on the authored inventory.
         // Only prune the published projections after that factoring is complete.
@@ -362,18 +365,18 @@ final class ArtifactCompiler
         if (null !== $rootInlineAsset) $generatedAssets[] = $rootInlineAsset;
         $presentationalHintAsset = $this->stylesheets->documentPresentationalHintAsset($normalized['files']);
         if (null !== $presentationalHintAsset) $generatedAssets[] = $presentationalHintAsset;
-        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files'], $pageMarkup);
+        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files'], $markupEvidence);
         if (null !== $projectedAdminBarAsset) {
             $generatedAssets[] = $projectedAdminBarAsset;
         }
         $assets = ArtifactAssets::orderedAssets($generatedAssets, $manifestAssets, $wordpressCompatAssets);
-        $assets = $this->assets->pruneAbsentSupportSubjects($assets, $authoredFiles, implode("\n", $pageMarkup) . "\n" . $sharedMarkup);
+        $assets = $this->assets->pruneAbsentSupportSubjects($assets, $authoredFiles, implode("\n", $markupEvidence));
         $assets = $this->assets->deduplicateVisualAssets($assets);
         $assets = $this->assets->coalesceStylesheetAssets($assets);
         // Both pruners read the same consumer evidence; build it once.
         // Staged transport compiles one route at a time; use the whole site's
         // evidence so a definition consumed on another route survives.
-        $consumerEvidence = array_merge($this->stylesheets->selectorEvidence($authoredFiles), array_values($pageMarkup));
+        $consumerEvidence = array_merge($this->stylesheets->selectorEvidence($authoredFiles), $markupEvidence);
         $definitionPruner = new \Automattic\BlocksEngine\PhpTransformer\Css\UnusedDefinitionPruner(
             array_values(array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')))),
             $consumerEvidence
