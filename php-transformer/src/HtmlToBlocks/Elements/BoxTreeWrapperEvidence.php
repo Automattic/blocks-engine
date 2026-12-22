@@ -367,12 +367,15 @@ final class BoxTreeWrapperEvidence
         $parentNode = $this->node($wrapper);
         $childNode = $this->node($child);
         if (null === $parentNode || null === $childNode || $child->parentNode !== $wrapper) return false;
+        // Without padding there is no inset: whether a grid or flex child shares
+        // the box is for the shared-box proof alone to answer.
+        $padded = ! $this->bordersAndPaddingAreZero($wrapper);
         foreach ($this->viewports as $viewport) {
             $parent = self::observation($parentNode, $viewport);
             $leaf = self::observation($childNode, $viewport);
             if (null === $parent || null === $leaf) return false;
             $styles = $leaf['used_styles'];
-            if (null !== self::paintReason($styles) || ! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
+            if (null !== self::paintReason($styles) || ! in_array(self::style($styles, 'display'), $padded ? self::BLOCK_LEVEL_DISPLAYS : array('block'), true)
                 || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')) return false;
             $expanded = $leaf['border_box'];
             $padding = array();
