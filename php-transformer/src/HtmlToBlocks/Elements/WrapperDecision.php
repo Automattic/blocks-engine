@@ -167,6 +167,23 @@ final class WrapperDecision
     }
 
     /**
+     * Whether a preflight refusal rests only on the child's record of the
+     * classes a script had added at capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}).
+     * That record is kept for chrome comparison: it restores no attribute,
+     * entrance or interaction state on the child. Every other preflight guard
+     * must still pass without it.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function onlyRuntimeStateClassesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock): bool
+    {
+        if ('child_has_runtime_attributes' !== $refusal->reason
+            || array(CaptureEvidence::RUNTIME_STATE_CLASSES) !== array_keys($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])) return false;
+        unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
+        return null === $this->preflight($wrapper, $childBlock);
+    }
+
+    /**
      * The single-child coalescing decision together with the inputs the
      * coalesced block is built from.
      *
