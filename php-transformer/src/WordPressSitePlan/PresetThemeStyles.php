@@ -237,20 +237,26 @@ final class PresetThemeStyles
                 // winning when the user edits styles.color rather than a preset.
                 // Never lift route/state/conditional selectors or a shorthand reset.
                 // A `background` shorthand is that paint only when it is the
-                // rule's sole background declaration and resolves to one colour
-                // (CssColor::hex rejects images, gradients and layer lists), so
-                // dropping it cannot reset or reveal another background longhand.
+                // rule's sole background declaration and paints one colour and
+                // no image, so dropping it cannot reset another background
+                // longhand. One that says more than the colour (`none`, a
+                // position) keeps clearing an earlier rule's image.
                 if ('body' === $tag) {
                     $declarations = PresetValues::declarationPairs($kept);
                     $hasReset = null !== PresetValues::declared($declarations, 'all');
                     $backgrounds = count(array_filter($declarations, static fn(array $pair): bool => str_starts_with($pair[0], 'background')));
-                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds): bool {
+                    $imageless = false;
+                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds, &$imageless): bool {
                         [$property, $literal] = $pair;
                         $expected = 'background' === $property && 1 === $backgrounds ? ($this->bodyColorDefaults['background-color'] ?? null) : ($this->bodyColorDefaults[$property] ?? null);
                         if ($hasReset || null === $expected || ('background-color' === $property && null !== PresetValues::declared($declarations, 'background'))) return true;
+                        if ('background' === $property && array(array('background-image', 'none')) === ($this->backgroundWithoutColor($literal, $expected)['longhands'] ?? null)) {
+                            $imageless = true;
+                            return false;
+                        }
                         return CssColor::hex($this->values->resolve($literal)) !== CssColor::hex($expected);
                     }));
-                    if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
+                    if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($imageless ? array(...$retained, array('background-image', 'none')) : $retained);
                 }
                 // A bare link rule's colour is the link element default
                 // (ThemeJsonProjection states it as `elements.link`). Global
@@ -360,8 +366,8 @@ final class PresetThemeStyles
         $restated = $retained = array();
         foreach ($declarations as $pair) {
             [$property, $literal] = $pair;
-            // A background shorthand that also paints an image keeps the
-            // image on the body as longhands, which leave its colour to
+            // A background shorthand that says more than a colour keeps the
+            // rest on the body as longhands, which leave its colour to
             // Global Styles; the colour still applies to other elements.
             $split = 'background' === $property && 1 === $backgrounds && !isset($raised['body']['background']) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && isset($this->bodyColorDefaults['background-color']) ? $this->backgroundWithoutColor($literal, $this->bodyColorDefaults['background-color']) : null;
             if (null !== $split) {
@@ -385,11 +391,13 @@ final class PresetThemeStyles
     }
 
     /**
-     * A single-layer `background` shorthand that paints `$color` under an
-     * image, split into that colour and the longhands that restate the rest
-     * of the shorthand (omitted parts at their initial values), which leave
-     * `background-color` alone. Null when the colour differs, there is no
-     * image, or a token is not one the split can place.
+     * A single-layer `background` shorthand that says more than `$color`,
+     * split into that colour and the longhands that restate the rest of the
+     * shorthand (omitted parts at their initial values), which leave
+     * `background-color` alone. Without an image only `background-image:none`
+     * is left to restate: placing no image paints nothing. Null when the
+     * colour differs, it is all there is, or a token is not one the split
+     * can place.
      *
      * @return array{color:string,longhands:list<array{0:string,1:string}>}|null
      */
@@ -403,7 +411,7 @@ final class PresetThemeStyles
         foreach (array_merge(CssValueSplitter::splitTopLevelWhitespace($segments[0]), isset($segments[1]) ? array('/', ...CssValueSplitter::splitTopLevelWhitespace($segments[1])) : array()) as $token) {
             $part = match (true) {
                 '/' === $token => null,
-                1 === preg_match('/^(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|(?:-webkit-)?image-set)\(/i', $token) => 'image',
+                1 === preg_match('/^none$|^(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|(?:-webkit-)?image-set)\(/i', $token) => 'image',
                 1 === preg_match('/^(?:repeat-[xy]|repeat|space|round|no-repeat)$/i', $token) => 'repeat',
                 1 === preg_match('/^(?:scroll|fixed|local)$/i', $token) => 'attachment',
                 1 === preg_match('/^(?:border|padding|content)-box$/i', $token) => 'box',
@@ -416,7 +424,11 @@ final class PresetThemeStyles
             elseif ('color' === $part) $parts['color'] = $token;
             else $parts[$part][] = $token;
         }
-        if (null === $parts['color'] || 1 !== count($parts['image']) || count($parts['box']) > 2 || count($parts['attachment']) > 1) return null;
+        if (null === $parts['color'] || $parts['color'] === trim($value) || count($parts['image']) > 1 || count($parts['box']) > 2 || count($parts['attachment']) > 1) return null;
+        if ('none' === strtolower($parts['image'][0] ?? 'none')) {
+            // `background-clip` also clips the colour, so keep that whole.
+            return array() === $parts['box'] ? array('color' => $parts['color'], 'longhands' => array(array('background-image', 'none'))) : null;
+        }
         return array('color' => $parts['color'], 'longhands' => array(
             array('background-image', $parts['image'][0]),
             array('background-position', implode(' ', $parts['position']) ?: '0% 0%'),
