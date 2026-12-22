@@ -21,7 +21,8 @@ $cases = array(
     'focus-proxy' => array('attributes' => '', 'source' => ' tabindex="0"', 'control' => '<select id="topic" name="topic" tabindex="-1"><option>Sales</option><option>Support</option></select>', 'group' => true),
     'focus-stop' => array('attributes' => ' tabindex="0"', 'control' => '<select id="team" name="team"><option>North</option><option>South</option></select>', 'group' => false),
 );
-$html = '<html><body><form method="post">';
+// The focus reset tests another tabindex value, so it does not observe a tab stop.
+$html = '<html><head><style>[tabindex="-1"]:focus{outline:0!important}</style></head><body><form method="post">';
 foreach ($cases as $class => $case) $html .= '<div class="' . $class . '"' . ($case['source'] ?? $case['attributes']) . '>' . $case['control'] . '</div>';
 $html .= '<div class="outer"><div class="inner"><label for="nested">Nested</label><input id="nested" name="nested"></div></div>';
 $html .= '<label for="phone">Phone</label><div class="phone-root"><div class="phone-frame"><button type="button" aria-label="Select a country code" aria-haspopup="listbox">+1</button><input id="phone" name="phone" type="tel"></div></div>';
