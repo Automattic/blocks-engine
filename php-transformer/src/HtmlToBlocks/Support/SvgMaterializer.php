@@ -525,7 +525,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                     $mediaBox .= ';max-width:100%;max-height:100%';
                 }
             } elseif ( array() === $dimensions ) {
-                $mediaBox .= $this->unsizedMediaAxisDeclarations($presentation);
+                $mediaBox .= $this->unsizedMediaAxisDeclarations($element, $presentation);
             }
             // A RichText icon image must size like the <svg> it replaces. An
             // inline SVG has no `img{max-width:100%}` reset, which would make
@@ -1144,12 +1144,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             && in_array($this->plainDeclarationValue($style['float'] ?? ''), array('', 'none'), true);
     }
 
-    private function unsizedMediaAxisDeclarations(array $presentation): string
+    private function unsizedMediaAxisDeclarations(DOMElement $element, array $presentation): string
     {
         $declarations = '';
         foreach ( array( 'width', 'height' ) as $axis ) {
             if ( '' === trim((string) ($presentation[$axis] ?? '')) ) {
-                $declarations .= ';' . $axis . ':auto';
+                $declarations .= ';' . $axis . ':' . ($this->svgLengthAttributeForImage(SourceDom::attr($element, $axis)) ?: 'auto');
             }
         }
 
@@ -2105,18 +2105,16 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $width = $this->svgLengthAttributeForImage($sourceWidth);
         $height = $this->svgLengthAttributeForImage(SourceDom::attr($element, 'height'));
-        if ( '' !== $width && '' !== $height ) {
-            return array( 'width' => $width, 'height' => $height );
-        }
-
-        if ( 1 !== preg_match('/\sviewBox\s*=\s*(["\'])([^"\']+)\1/i', $html, $viewBoxMatch) ) {
+        // One authored axis sizes the other through the viewBox ratio, which
+        // the image keeps; the viewBox size applies only when neither is set.
+        if ( '' !== $width || '' !== $height || 1 !== preg_match('/\sviewBox\s*=\s*(["\'])([^"\']+)\1/i', $html, $viewBoxMatch) ) {
             return array_filter(array( 'width' => $width, 'height' => $height ), static fn (string $value): bool => '' !== $value);
         }
 
         $parts = preg_split('/[\s,]+/', trim($viewBoxMatch[2])) ?: array();
         if ( count($parts) >= 4 ) {
-            $width = '' !== $width ? $width : ( is_numeric($parts[2]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[2])) : '' );
-            $height = '' !== $height ? $height : ( is_numeric($parts[3]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[3])) : '' );
+            $width = is_numeric($parts[2]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[2])) : '';
+            $height = is_numeric($parts[3]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[3])) : '';
         }
 
         return array_filter(array( 'width' => $width, 'height' => $height ), static fn (string $value): bool => '' !== $value);
@@ -2138,13 +2136,15 @@ final class SvgMaterializer implements SvgElementMaterializer
     private function svgLengthAttributeForImage(string $value): string
     {
         // An SVG width/height attribute is a CSS length: `40` and `40px` both
-        // size the box to 40 CSS pixels. Rejecting the explicit unit would
-        // drop the authored size and fall back to the viewBox dimensions.
-        if ( 1 !== preg_match('/^(\d+(?:\.\d+)?)(?:px)?$/i', trim($value), $match) ) {
+        // size the box to 40 CSS pixels, and `1em` follows the font size the
+        // image shares with the SVG. Rejecting a unit would drop the authored
+        // size and fall back to the viewBox dimensions.
+        $value = CssValueInspector::comparable($value);
+        if ( ! CssValueInspector::isAbsoluteLength($value) ) {
             return '';
         }
 
-        return $match[1] . 'px';
+        return is_numeric($value) ? $value . 'px' : $value;
     }
 
     private function svgImageAlt(DOMElement $element): string
