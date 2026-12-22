@@ -233,6 +233,11 @@ final class EngineSupportCss
                 // the anchor fill the figure so the image resolves against it.
                 . ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.blocks-engine-linked-image-figure)>a{display:block;width:100%;height:100%}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS) ) {
+            // Gutenberg writes `display:inline` on the link it renders in the
+            // canvas. An inline link has no box for its image to fill.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS . '>a{display:block!important}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS) ) {
             // The converse of a layer fill image: a later positioned layer
             // paints over the whole fill image. Put that layer in editor flow

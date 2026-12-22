@@ -82,6 +82,8 @@ final class SourceBlockAttributeProjector
      * out of flow inside it: the figure, not the image, owns that ratio box.
      */
     public const RATIO_FRAME_IMAGE_FIGURE_CLASS = 'blocks-engine-ratio-frame-image-figure';
+    /** The figure around a link that is its image's containing block; the image stays positioned inside the link. */
+    public const LINK_POSITIONED_IMAGE_FIGURE_CLASS = 'blocks-engine-link-positioned-image';
     public const LAYER_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-layer-fill-image';
     /**
      * A fill image whose figure took the place of the paint-free positioned
@@ -313,7 +315,7 @@ final class SourceBlockAttributeProjector
                 if ( $this->hasCollapsedImageGap($sourceElement) ) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_IMAGE_GAP_CLASS);
                 }
-            } elseif ( $this->sourceImageFillsParent($sourceElement) ) {
+            } elseif ( ! in_array(self::LINK_POSITIONED_IMAGE_FIGURE_CLASS, SourceDom::tokens((string) $attrs['className']), true) && $this->sourceImageFillsParent($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS);
                 // The canvas copy of an author `position:…!important` keeps
                 // its `!important`, so it beats the plain in-flow rule that
