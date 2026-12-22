@@ -133,11 +133,16 @@ final class RuntimeDeclarationPromotion
      * @param array<int,array<string,mixed>> $fallbacks
      * @param \Closure(): bool $sourceHasPurchaseAffordance Whether the source offers a purchase
      *     affordance; evaluated only when product declarations are considered.
+     * @param array<int,array<string,mixed>>|null $publishedFallbacks The findings without those that
+     *     needed a product card and did not get one.
      * @return array<int,array<string,mixed>>
      */
-    public function runtimeDeclarationsFromFallbacks(array $declarations, array $fallbacks, string $entryPath, array $files, \Closure $sourceHasPurchaseAffordance, array &$diagnostics = array(), array &$runtimeEntityRecords = array(), ?\Closure $sourceStylesheets = null): array
+    public function runtimeDeclarationsFromFallbacks(array $declarations, array $fallbacks, string $entryPath, array $files, \Closure $sourceHasPurchaseAffordance, array &$diagnostics = array(), array &$runtimeEntityRecords = array(), ?\Closure $sourceStylesheets = null, ?array &$publishedFallbacks = null): array
     {
-        if ( '' === $entryPath ) return $declarations;
+        if ( '' === $entryPath ) {
+            $publishedFallbacks = array_values(array_filter($fallbacks, static fn (array $fallback): bool => !isset($fallback['_requires_card_product'])));
+            return $declarations;
+        }
         foreach ( $declarations as $declaration ) foreach ( $declaration['payload']['entities'] ?? array() as $entity ) if ( is_array($entity) && array_key_exists('superseded_scripts', $entity) ) throw new \InvalidArgumentException('Caller runtime declarations cannot provide compiler-reserved script supersession proofs.');
 
         foreach ($declarations as &$declaration) {
@@ -156,6 +161,7 @@ final class RuntimeDeclarationPromotion
 
         $collector = new RuntimeEntityCollector($files, $entryPath, $sourceHasPurchaseAffordance, $diagnostics, $sourceStylesheets);
         $collections = $collector->collections($fallbacks);
+        $publishedFallbacks = $collector->withoutUnprovenCardProducts($fallbacks);
         $diagnostics = $collector->diagnostics;
         $productSlugs = array();
         foreach ( $collections as $collection ) {

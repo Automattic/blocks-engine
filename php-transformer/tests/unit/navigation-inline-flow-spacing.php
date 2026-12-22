@@ -106,12 +106,12 @@ window.onload = () => {
             const {x, y, right} = item.getBoundingClientRect();
             return {label: item.textContent.trim(), x, y, right};
         });
-    const poll = attempt => {
+    const poll = () => {
         const rows = frames.map(read);
         const settled = frames.every((frame, i) => frame.contentWindow.innerWidth === frame.clientWidth
             && rows[i].length === (frame.dataset.shape === 'wrapped' ? 4 : 3));
         if (!settled) {
-            if (attempt < 500) setTimeout(() => poll(attempt + 1), 20);
+            setTimeout(poll, 20);
             return;
         }
         const report = document.createElement('pre');
@@ -119,7 +119,7 @@ window.onload = () => {
         report.textContent = JSON.stringify(rows);
         document.body.append(report);
     };
-    poll(0);
+    poll();
 };
 </script>
 HTML;
@@ -128,7 +128,7 @@ HTML;
         rename($path, $path . '.html');
         $path .= '.html';
         file_put_contents($path, $page);
-        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --hide-scrollbars --timeout=20000 --dump-dom ' . escapeshellarg('file://' . $path) . ' 2>/dev/null');
+        $output = HeadlessChrome::domWhenPresent($chrome, 'file://' . $path, '#positions', array('--hide-scrollbars'));
         if (!preg_match('/<pre id="positions">(.*?)<\/pre>/', $output, $match)) {
             throw new RuntimeException('Missing settled navigation measurements.');
         }

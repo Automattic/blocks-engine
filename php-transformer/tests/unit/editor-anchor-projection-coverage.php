@@ -88,17 +88,24 @@ foreach ((new HtmlTransformer())->transform($renamedHtml)->toArray()['assets'] ?
 $assert(!str_contains($renamed['editor'], 'padding-top:29px'), 'A pre-renamed variant id pair is covered, not replayed in the editor sheet.');
 $assert(str_contains($renamed['projected'], '.blocks-engine-editor-anchor-shell)') && str_contains($renamed['projected'], '.blocks-engine-editor-anchor-shell--data-blocks-engine-capture-mobile)'), 'The main projection gives both names of a pre-renamed pair their editor anchor.');
 // A rule gated on an ancestor's data attribute binds each id-carrying
-// subject by its own id (`:where(#id)`), and the editor sheet restates that
-// on the editor anchor class. A heading or paragraph subject must carry the
-// class too: the canvas renders the block's id as block-<clientId>, so
-// without it the canvas drops the rule (the subject's font) entirely.
+// subject through one marker class, or a lone one by its id, which the editor
+// sheet restates on the editor anchor class. The canvas renders the block's id
+// as block-<clientId>, so a heading or paragraph subject must carry the class
+// its rule names there or the canvas drops the rule (the subject's font).
 $boundHtml = '<style>[data-theme="serif"] .title{font-family:Georgia,serif}</style><main data-theme="serif"><h2 class="title" id="contact">Contact us</h2><p class="title" id="stay">Stay connected</p></main>';
-$bound = (new HtmlTransformer())->transform($boundHtml)->toArray();
-$boundEditor = implode("\n", array_column(array_filter($bound['assets'] ?? array(), static fn(array $asset): bool => 'editor-static-state' === ($asset['source'] ?? '')), 'content'));
-$boundMarkup = (string) ($bound['serialized_blocks'] ?? '');
-foreach (array('h2' => 'contact', 'p' => 'stay') as $tag => $id) {
-    $assert(str_contains($boundEditor, '.blocks-engine-editor-anchor-' . $id . ')') && str_contains($boundEditor, 'font-family:Georgia'), 'The editor sheet restates the id-bound ' . $tag . ' rule on its anchor class.');
-    $assert(1 === preg_match('/<' . $tag . '\b[^>]*class="[^"]*\bblocks-engine-editor-anchor-' . $id . '\b/', $boundMarkup), 'An id-bound ' . $tag . ' carries the editor anchor class its editor repair names.');
+foreach (array('two subjects' => $boundHtml, 'a lone subject' => str_replace('<p class="title" id="stay">', '<p id="stay">', $boundHtml)) as $subjects => $html) {
+    $bound = (new HtmlTransformer())->transform($html)->toArray();
+    $boundCss = implode("\n", array_column(array_filter($bound['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+    $dom = new DOMDocument();
+    @$dom->loadHTML('<html><body>' . (string) ($bound['serialized_blocks'] ?? '') . '</body></html>');
+    $canvasFonts = array();
+    $cascade = new StaticCssCascade($dom, $boundCss);
+    foreach (array('h2', 'p') as $tag) {
+        $element = $dom->getElementsByTagName($tag)->item(0);
+        $element->setAttribute('id', 'block-' . $tag);
+        $canvasFonts[$tag] = str_contains($cascade->resolve($element, array('font-family'), array())['font-family'] ?? '', 'Georgia');
+    }
+    $assert(array('h2' => true, 'p' => 'two subjects' === $subjects) === $canvasFonts, 'The canvas styles exactly the subjects of an ancestor-scoped rule with ' . $subjects . '. Got: ' . json_encode($canvasFonts));
 }
 // Under a published device-document gate the class rule stays live, so it needs
 // no id binding: the heading keeps its font in the canvas, where the block's id

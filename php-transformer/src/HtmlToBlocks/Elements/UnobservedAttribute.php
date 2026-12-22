@@ -46,11 +46,16 @@ final class UnobservedAttribute
             }
             foreach ( $list as $selector ) {
                 if ( 1 === preg_match($test, $selector) ) {
-                    $parsed = CssSelectorMatcher::parse(trim($selector));
-                    if ( ! ($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null) ) {
+                    $selector = trim($selector);
+                    $parsed = CssSelectorMatcher::parse($selector);
+                    $state = $parsed['pseudo_state_suffix_span'] ?? null;
+                    if ( ! ($parsed['supported'] ?? false)
+                        || (null !== $state && 1 === preg_match($test, substr($selector, $state['start']))) ) {
                         return false;
                     }
-                    $selectors[] = $parsed;
+                    // A state (`:focus`) only narrows the elements the rest of
+                    // the selector matches, so that rest decides.
+                    $selectors[] = array_replace($parsed, array('pseudo_state_suffix_span' => null));
                 }
             }
         }

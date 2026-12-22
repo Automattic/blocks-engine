@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -38,6 +39,8 @@ final class SourceBlockAttributeProjector
     public const SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS = 'blocks-engine-synthetic-anchor-block-display';
     /** A synthetic paragraph whose RichText root element was an inline flex/grid item the parent blockified. */
     public const SYNTHETIC_BLOCKIFIED_ITEM_CLASS = 'blocks-engine-synthetic-blockified-item';
+    /** A synthetic paragraph whose RichText root element a flex/grid parent places out of flow; it adds no item of its own. */
+    public const SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS = 'blocks-engine-synthetic-out-of-flow-item';
     /** RichText content wrapped in a link propagated from an enclosing card anchor. */
     public const PROPAGATED_LINK_CLASS = 'blocks-engine-propagated-link';
     public const PROPAGATED_LINK_COLOR_CLASS = 'blocks-engine-propagated-link-color';
@@ -97,6 +100,12 @@ final class SourceBlockAttributeProjector
     public const COVERED_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-covered-fill-image';
     /** A positioned sibling layer whose box covers an earlier fill image's whole box. */
     public const IMAGE_COVERING_LAYER_CLASS = 'blocks-engine-image-covering-layer';
+    /** A layout layer stacked over an earlier image: the canvas lets clicks through its empty area. */
+    public const IMAGE_OVERLAY_LAYER_CLASS = 'blocks-engine-image-overlay-layer';
+    /** A container inside such a layer whose own opaque color hides the image, so it keeps its clicks. */
+    public const IMAGE_OVERLAY_PANEL_CLASS = 'blocks-engine-image-overlay-panel';
+    /** A layer the source pins to the viewport's bottom edge, which the canvas shows in flow. */
+    public const BOTTOM_PINNED_LAYER_CLASS = 'blocks-engine-bottom-pinned-layer';
     public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
     /** An out-of-flow image its author stacked behind the later in-flow content of its parent. */
     public const BEHIND_CONTENT_IMAGE_FIGURE_CLASS = 'blocks-engine-behind-content-image';
@@ -141,11 +150,13 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS,
             self::SYNTHETIC_BLOCKIFIED_ITEM_CLASS,
+            self::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
             self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/heading'   => array(
+            self::SYNTHETIC_HEADING_CLASS,
             'blocks-engine-stretched-link-carrier',
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::PROPAGATED_LINK_CLASS,
@@ -206,6 +217,7 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withHostRenderedFormIdentity($name, $attrs, $sourceElement, $context);
         $attrs = $this->withSyntheticImageFigureClasses($name, $attrs, $sourceElement, $sourceTagName, $facts);
         $attrs = $this->withImageCoveringLayerClass($attrs, $sourceElement);
+        $attrs = $this->withEditorLayerClasses($name, $attrs, $sourceElement);
         $attrs = $this->withBehindContentImageClass($name, $attrs, $sourceElement);
         if ('core/group' === $name && 'div' === $sourceTagName
             && null !== SourceDom::documentVariantRoot($sourceElement)
@@ -317,7 +329,8 @@ final class SourceBlockAttributeProjector
             if ( $facts->syntheticImageFigureFollowsInlineFlow || $facts->syntheticImageFigureKeepsLineStrut ) {
                 $attrs['className'] = SourceDom::mergeClassNames(
                     (string) ($attrs['className'] ?? ''),
-                    $facts->syntheticImageFigureFollowsInlineFlow ? self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS : self::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS
+                    $facts->syntheticImageFigureFollowsInlineFlow ? self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS : self::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS,
+                    $facts->syntheticImageFigureFollowsInlineFlow && $facts->syntheticImageFigureKeepsLineStrut ? self::BASELINE_IMAGE_LEAF_CLASS : ''
                 );
                 if ( $this->hasCollapsedImageGap($sourceElement) ) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_IMAGE_GAP_CLASS);
@@ -874,6 +887,88 @@ final class SourceBlockAttributeProjector
         return $attrs;
     }
 
+    /**
+     * Mark the groups that hide an earlier image from the canvas pointer only
+     * because of how the source layers them.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withEditorLayerClasses(string $name, array $attrs, DOMElement $sourceElement): array
+    {
+        if ( 'core/group' !== $name ) {
+            return $attrs;
+        }
+        $className = (string) ($attrs['className'] ?? '');
+        // The covering layer of a fill image already moves into editor flow.
+        if ( ! in_array(self::IMAGE_COVERING_LAYER_CLASS, SourceDom::tokens($className), true) && $this->belongsToImageOverlay($sourceElement) ) {
+            $attrs['className'] = $className = SourceDom::mergeClassNames($className, self::IMAGE_OVERLAY_LAYER_CLASS);
+        } elseif ( $this->isPanelInOverlayLayer($sourceElement) ) {
+            $attrs['className'] = $className = SourceDom::mergeClassNames($className, self::IMAGE_OVERLAY_PANEL_CLASS);
+        }
+        // A negative offset parks the layer off screen; it stays there.
+        if ( 'fixed' === $this->declaredPosition($sourceElement)
+            && in_array($this->declaredStructuralValue($sourceElement, 'top'), array( '', 'auto' ), true)
+            && 1 === preg_match('/^[^-a]/', $this->declaredStructuralValue($sourceElement, 'bottom')) ) {
+            $attrs['className'] = SourceDom::mergeClassNames($className, self::BOTTOM_PINNED_LAYER_CLASS);
+        }
+        return $attrs;
+    }
+
+    /** Whether the layer is pinned over its parent, or shares a grid area, with an image before it. */
+    private function overlaysEarlierImage(DOMElement $layer): bool
+    {
+        $parent = $layer->parentNode;
+        for ( $sibling = $layer->previousSibling; $parent instanceof DOMElement && null !== $sibling; $sibling = $sibling->previousSibling ) {
+            if ( $sibling instanceof DOMElement
+                && ( 'img' === strtolower($sibling->tagName) || ( '' === trim($sibling->textContent) && 0 < $sibling->getElementsByTagName('img')->length ) )
+                && ( $this->styleResolver->positionedLayerCoversContainingBlock($layer)
+                    || ( new SiblingOverlay($this->styleResolver) )->shareGridAreaAt($parent, $sibling, $layer, StyleResolver::DESKTOP_REFERENCE_WIDTH) ) ) {
+                // A layer hidden at rest takes no clicks.
+                return 'none' !== $this->declaredStructuralValue($layer, 'display');
+            }
+        }
+        return false;
+    }
+
+    /** Whether the element is an overlay layer, or the only content of one, which may fold into its block. */
+    private function belongsToImageOverlay(DOMElement $element): bool
+    {
+        while ( ! $this->overlaysEarlierImage($element) ) {
+            $parent = $element->parentNode;
+            if ( ! $parent instanceof DOMElement || 1 !== $parent->childElementCount
+                || trim($parent->textContent) !== trim($element->textContent) || $this->hasOpaqueColor($element) ) {
+                return false;
+            }
+            $element = $parent;
+        }
+        return true;
+    }
+
+    private function isPanelInOverlayLayer(DOMElement $element): bool
+    {
+        if ( ! $this->hasOpaqueColor($element) ) {
+            return false;
+        }
+        for ( $layer = $element->parentNode; $layer instanceof DOMElement; $layer = $layer->parentNode ) {
+            if ( $this->overlaysEarlierImage($layer) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function hasOpaqueColor(DOMElement $element): bool
+    {
+        $declarations = $this->styleResolver->resolvedPresentationDeclarations($element);
+        foreach ( array( 'background', 'background-color' ) as $property ) {
+            if ( CssColor::opaque(CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations[ $property ] ?? ''), $element))) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private function declaredPosition(DOMElement $element): string
     {
         return $this->declaredStructuralValue($element, 'position');
@@ -1042,7 +1137,12 @@ final class SourceBlockAttributeProjector
         // `.card .btn{width:100%}`) is projected under that condition. The
         // control rests shrink-to-fit, but through a default that projected
         // rule can outrank (see EngineSupportCss).
-        $conditional = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'height' ));
+        $conditional = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'height', 'display' ));
+        // The same holds for a display stated only under a condition: the link
+        // rests inline, as the source does outside that condition.
+        if ( '' === $display && array() !== array_filter($conditional['display'] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'inline' ), true)) ) {
+            $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-display';
+        }
         foreach ( array( 'width', 'height' ) as $property ) {
             $modifier = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-' . $property;
             $stated = array_filter($conditional[$property] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'auto' ), true));

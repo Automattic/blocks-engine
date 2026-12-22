@@ -254,6 +254,16 @@ final class PresetBlockBinding
                 ++$d->bound;
                 continue;
             }
+            if (!$safe && 'important' === $reason && null !== $slug && is_string($literal) && $this->importantRulesPaint($property, $slug, $tokens, array_map(static fn(string $class): string => sprintf($class, $slug), $added))
+                && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->color, $key, 'color', $slug, $d->declarations, $property, $literal)) {
+                // The `!important` rules restate this block's own colour (a
+                // capture's phone rule, a generated geometry carrier), and
+                // bindStylesheet() reads them from the same token. The inline
+                // preset variable keeps the literal's cascade slot, so every
+                // width and state paints as before and all follow the token.
+                ++$d->bound;
+                continue;
+            }
             if (!$safe && 'important' === $reason && $d->isLink && isset($tokens['class:blocks-engine-role-control']) && null !== $slug && is_string($literal)) {
                 // Projected native controls can carry competing base and variant
                 // paints. Neither class alone proves the rendered colour, and a
@@ -286,6 +296,22 @@ final class PresetBlockBinding
             array_push($d->addClasses, ...array_map(static fn(string $class): string => sprintf($class, $slug), $added));
             ++$d->bound;
         }
+    }
+
+    /**
+     * Whether every `!important` rule that keeps a preset class off the
+     * element paints this token itself. A rule with another value would
+     * hide the token, so its block keeps the literal.
+     *
+     * @param array<string,true> $tokens
+     * @param list<string> $addedClasses
+     */
+    private function importantRulesPaint(string $property, string $slug, array $tokens, array $addedClasses): bool
+    {
+        foreach ($this->cascade->importantValues($property, $tokens, $addedClasses) as $value) {
+            if ($this->values->matchValuePresetSlug('color', $this->values->resolve($value)) !== $slug) return false;
+        }
+        return true;
     }
 
     /**
@@ -443,8 +469,10 @@ final class PresetBlockBinding
             $observation = $observed[$property] ?? null;
             // A family serialized on this block is its own, whatever other
             // elements with its class list render in their contexts. safe()
-            // below still refuses state and `!important` rules.
-            if ('fontFamily' === $key && is_string($literal) && in_array($observation, array('!', '!context'), true)) $observation = null;
+            // below still refuses state and `!important` rules. Nor can an
+            // ordinary breakpoint rule replace an inline family; an
+            // `!important` one keeps winning over the inline preset.
+            if ('fontFamily' === $key && is_string($literal) && in_array($observation, array('!', '!context', '!breakpoint'), true)) $observation = null;
             $slug = $this->values->matchBindingPresetSlug($property, $literal, $observation);
             if (null === $slug) {
                 // Class observations may vary across media or elements. An

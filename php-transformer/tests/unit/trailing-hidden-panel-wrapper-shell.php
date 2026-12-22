@@ -37,4 +37,25 @@ foreach ($plan['pages'] as $planned) {
 foreach ($plan['template_parts'] as $part) {
     $assert(!str_contains($part['canonical_block_markup'], 'Unique text for'), 'No template part may absorb route content');
 }
+
+// The site wrapper runs from the navigation to the footer and an in-flow
+// widget follows it. A route whose content holds no heading is still a page:
+// it shares the header instead of offering its whole wrapper as one. A route
+// with another menu keeps its own header.
+$menu = static fn(string $last): string => '<nav class="bar"><ul><li><a href="/">Home</a></li><li><a href="/prices/">Prices</a></li><li>' . $last . '</li></ul></nav>';
+$site = static fn(string $nav, string $body): string => '<html><body><div class="site">' . $nav . '<div class="body"><section>' . $body . '</section><footer><p>Example Studio, 1 Main Street</p></footer></div></div>'
+    . '<div class="chat"><p>Need help?</p><a href="tel:1">Call</a></div></body></html>';
+$contact = '<a href="/contact/">Contact</a>';
+$plan = (new WordPressSitePlan())->fromResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $site($menu($contact), '<h1>Welcome</h1><p>Home copy</p>'),
+    'prices/index.html' => $site($menu($contact), '<h1>Prices</h1><p>Price copy</p>'),
+    'contact/index.html' => $site($menu($contact), '<p>Write to us</p><p>We answer within a day</p>'),
+    'offer/index.html' => $site($menu('<a href="/offer/">Offer</a>'), '<h1>Offer</h1><p>Offer copy</p>'),
+)))->toArray());
+$headers = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === $part['slug']));
+$sources = $headers[0]['placement']['source_paths'] ?? array();
+sort($sources);
+$assert(array('contact/index.html', 'index.html', 'prices/index.html') === $sources, 'A route without a heading must share the header, and a different menu must not: ' . json_encode($sources));
+$contactPage = array_column($plan['pages'], 'canonical_block_markup', 'source_path')['contact/index.html'];
+$assert(!str_contains($contactPage, 'wp:navigation') && str_contains($contactPage, 'We answer within a day'), 'The route must keep its content and drop the inline header');
 fwrite(STDOUT, "Trailing hidden panel wrapper shell tests passed\n");

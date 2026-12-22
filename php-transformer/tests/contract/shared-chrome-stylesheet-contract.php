@@ -372,10 +372,13 @@ $cases['device-specific shared stylesheet slices'] = array(
         foreach ($plan['assets'] as $asset) {
             if (preg_match_all('/width:(\d+)px/', str_contains($asset['target_path'] ?? '', '/shared-chrome-') ? $asset['content'] : '', $match)) $widths[$asset['target_path']] = array_unique($match[1]);
         }
-        $bootstrap = BootstrapStyles::expand(array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data']);
-        preg_match_all("/\\['(assets\\/css\\/shared-chrome-[a-f0-9]+\\.css)','([^']*)',\\[[^\\]]*'data-blocks-engine-capture-device-style'=>'([a-z ]+)'/", $bootstrap, $links, PREG_SET_ORDER);
+        $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+        $links = array();
+        foreach (BootstrapStyles::routes($bootstrap) as $route) foreach ($route as [$path, $media, $attributes]) {
+            if (str_starts_with($path, 'assets/css/shared-chrome-') && isset($attributes['data-blocks-engine-capture-device-style'])) $links[] = array($path, $media, $attributes['data-blocks-engine-capture-device-style']);
+        }
         $devices = array();
-        foreach ($links as [, $path, $media, $device]) {
+        foreach ($links as [$path, $media, $device]) {
             if (('desktop' === $device ? 'all' : 'not all') !== $media) throw new RuntimeException('Wrong initial media for the ' . $device . ' chrome slice: ' . $media);
             $devices[$path][$device] = true;
         }

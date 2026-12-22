@@ -79,6 +79,11 @@ final class EngineMarker
     public const DEVICE_ONLY_CLASS_PREFIX = 'blocks-engine-device-only-';
     /** Class for a device-hide marker controlled by document selection rather than core viewports. */
     public const DEVICE_HIDE_CLASS_PREFIX = 'blocks-engine-device-hide-';
+    /**
+     * Prefix of the generated class that restates a dropped device copy on a
+     * kept element, followed by sixteen hash digits. Only kept elements carry it.
+     */
+    public const DEVICE_COPY_CLASS_PREFIX = 'be-device-copy-';
     private const CORE_VIEWPORTS = array('mobile', 'tablet', 'desktop');
 
     /**

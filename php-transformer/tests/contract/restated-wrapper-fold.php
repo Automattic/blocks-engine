@@ -264,6 +264,55 @@ foreach (array(
     $markup = $compile($sizedHtml, $sizedCss, $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "sized child ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+// Padding moves onto a grid or flex child too: its content box, which its
+// tracks and items read, stays where it was. That must hold at widths the
+// capture did not see, so a child rule in any media block that gives the
+// child a box, paint or no display keeps the wrapper, as does anything that
+// could give the folded container a height its content does not: a height on
+// the wrapper, or a parent that lays the wrapper out as an item.
+$containerNodes = static function (string $display) use ($inset, $box): array {
+    $nodes = $inset + array('m' => array('box' => $box));
+    $nodes['c']['styles'] = array('display' => $display);
+    return $nodes;
+};
+$frameCss = '.col{padding:0 20px;max-width:1424px;margin:0 auto}.inner{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:center}';
+foreach (array(
+    'grid child' => array($frameCss, 'grid', true),
+    'flex child' => array('.col{padding:0 20px}.inner{display:flex;flex-direction:column;align-items:center}', 'flex', true),
+    'child tracks and initial size change by width' => array($frameCss . '@media(max-width:991px){.inner{grid-template-columns:1fr;min-height:auto}}', 'grid', true),
+    'child becomes a flex column on phones' => array($frameCss . '@media(max-width:767px){.inner{display:flex;flex-flow:column}}', 'grid', true),
+    'child hidden on phones' => array($frameCss . '@media(max-width:300px){.inner{display:none}}', 'grid', false),
+    'child padded on phones' => array($frameCss . '@media(max-width:300px){.inner{padding-top:8px}}', 'grid', false),
+    'child margin on phones' => array($frameCss . '@media(max-width:300px){.inner{margin-top:8px}}', 'grid', false),
+    'child painted on phones' => array($frameCss . '@media(max-width:300px){.inner{background-color:red}}', 'grid', false),
+    'child sized on phones' => array($frameCss . '@media(max-width:300px){.inner{max-width:200px}}', 'grid', false),
+    'wrapper min-height' => array($frameCss . '.col{min-height:100px}', 'grid', false),
+    'wrapper height on phones' => array($frameCss . '@media(max-width:300px){.col{height:400px}}', 'grid', false),
+    'wrapper generated box' => array($frameCss . '.col::before{content:"x"}', 'grid', false),
+    'parent becomes a grid on phones' => array($frameCss . '@media(max-width:300px){main{display:grid}}', 'grid', false),
+    'rule both boxes take pads them on phones' => array($frameCss . '@media(max-width:300px){div{padding:8px}}', 'grid', false),
+    'zero reset both boxes take' => array('*{margin:0;padding:0;border:0 solid #eee}' . $frameCss, 'grid', true),
+    'padding relative to the wrapper font' => array($frameCss . '.col{padding:0 2em}.inner{font-size:10px}', 'grid', false),
+    'child box sizing changes under a sized wrapper' => array($frameCss . '@media(max-width:300px){.inner{box-sizing:border-box}}', 'grid', false),
+    'zero border width and a style both boxes take' => array('*{border-width:0;border-style:solid}' . $frameCss, 'grid', true),
+    'positioned wrapper' => array($frameCss . '.col{position:relative}', 'grid', false),
+    'float before the wrapper on phones' => array($frameCss . '@media(max-width:300px){header p{float:left}}', 'grid', false),
+    'float contained before the wrapper' => array($frameCss . 'header{display:flow-root}header p{float:left}', 'grid', true),
+    'float contained only on wide screens' => array($frameCss . '@media(min-width:390px){header{display:flow-root}}header p{float:left}', 'grid', false),
+    'inline grid child' => array('.col{padding:0 20px}.inner{display:inline-grid}', 'inline-grid', false),
+) as $case => [$containerCss, $display, $expectFold]) {
+    $markup = $compile($sizedHtml, $containerCss, $containerNodes($display))['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "padding around a container ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+// A block child is held to the same proof at widths the capture did not see.
+foreach (array(
+    'child painted on phones' => '@media(max-width:300px){.inner{background-color:red}}',
+    'rule both boxes take pads them on phones' => '@media(max-width:300px){div{padding:8px}}',
+    'padding relative to the wrapper font' => '.col{padding:0 2em}.inner{font-size:10px}',
+) as $case => $blockCss) {
+    $markup = $compile($html, $insetCss . $blockCss, $inset)['markup'];
+    rwf_assert($wrapperKept($markup), "padding around a block ({$case}) should keep the wrapper: {$markup}");
+}
 // A grid parent: the wrapper's containing block is its grid area. When the
 // wrapper is the sole in-flow item of a one-track grid whose area is the
 // grid's content box, the child takes over that area and its percentages

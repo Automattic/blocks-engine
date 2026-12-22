@@ -261,7 +261,9 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $defaults = HostBlockGapEncoder::headingBoxDefaults(strtolower($element->tagName));
         foreach (array_keys($defaults) as $property) {
-            if (!$this->conditionalStyle()->declaredPresentation($element, $property)->isEmpty()) {
+            if (!$this->conditionalStyle()->declaredPresentation($element, $property)->isEmpty()
+                || (str_starts_with($property, 'margin-') && !$this->conditionalStyle()->declaredPresentation($element, 'margin')->isEmpty())
+            ) {
                 unset($defaults[$property]);
             }
         }

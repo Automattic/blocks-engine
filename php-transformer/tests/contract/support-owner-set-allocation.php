@@ -93,7 +93,7 @@ foreach (ThemeBootstrap::documentStylesheets($cascadePlan, 'index.html') as $sty
     $asset = $cascadeAssets[$stylesheet['target_path']];
     if ('engine-support' === ($asset['source'] ?? '')) $cascadeCss .= $asset['content'];
 }
-$reset = strpos($cascadeCss, ':where(.blocks-engine-layout-child-button)>.wp-block-button__link{display:inline!important');
+$reset = strpos($cascadeCss, ':where(.blocks-engine-layout-child-button:not(.blocks-engine-layout-child-button-conditional-display))>.wp-block-button__link{display:inline!important');
 $modifier = strpos($cascadeCss, '-display-inline-flex)>.wp-block-button__link{display:inline-flex!important}');
 $assert(false !== $reset && false !== $modifier && $modifier > $reset, 'The delivered inline-flex modifier follows the generic inline reset.');
 // Each route keeps its own support rules between the shared rules they sat

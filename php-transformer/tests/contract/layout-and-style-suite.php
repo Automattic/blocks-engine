@@ -80,7 +80,16 @@ $assert(str_contains((string) ($dataAttributeFlex['serialized_blocks'] ?? ''), '
 
 $dataAttributePointerTarget = ( new HtmlTransformer() )->transform('<style>[data-mesh-id$="inlineContent"]{pointer-events:none;position:relative}[data-mesh-id$="gridContainer"]{display:grid}[data-mesh-id$="gridContainer"] > *{pointer-events:auto}</style><main><div data-mesh-id="header-inlineContent"><div data-mesh-id="header-gridContainer"><div id="menu"><a href="/contact">Contact</a></div><p id="copy">Copy</p></div></div></main>')->toArray();
 $dataAttributePointerTargetCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $dataAttributePointerTarget['assets'] ?? array()));
-$assert(str_contains($dataAttributePointerTargetCss, ':where(.blocks-engine-attribute-') && str_contains($dataAttributePointerTargetCss, ':where(#menu)') && str_contains($dataAttributePointerTargetCss, 'pointer-events:none') && str_contains($dataAttributePointerTargetCss, 'pointer-events:auto'), 'data-attribute interaction boundaries retain disabled-container and enabled-child hit targeting after selector projection');
+$pointerTargetDom = new DOMDocument();
+@$pointerTargetDom->loadHTML('<html><body>' . (string) ($dataAttributePointerTarget['serialized_blocks'] ?? '') . '</body></html>');
+$pointerTargetCascade = new \Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade($pointerTargetDom, $dataAttributePointerTargetCss);
+$pointerTargets = array( 'none' => 0, 'auto' => array() );
+foreach ( $pointerTargetDom->getElementsByTagName('*') as $element ) {
+    $pointerEvents = $pointerTargetCascade->resolve($element, array( 'pointer-events' ), array())['pointer-events'] ?? '';
+    if ( 'none' === $pointerEvents ) ++$pointerTargets['none'];
+    if ( 'auto' === $pointerEvents ) $pointerTargets['auto'][] = $element->getAttribute('id');
+}
+$assert(array( 'none' => 1, 'auto' => array( 'menu', 'copy' ) ) === $pointerTargets, 'data-attribute interaction boundaries retain disabled-container and enabled-child hit targeting after selector projection');
 $assert(str_contains((string) ($dataAttributePointerTarget['serialized_blocks'] ?? ''), 'blocks-engine-attribute-') && 'pass' === ($dataAttributePointerTarget['source_reports']['wp_block_validity']['status'] ?? ''), 'pointer-event attribute projection survives valid Gutenberg serialization');
 
 $mixedIdentityPointerTarget = ( new HtmlTransformer() )->transform('<style>[data-mesh-id$="-gridContainer"] > *{pointer-events:auto}</style><main><div data-mesh-id="header-gridContainer"><div id="menu"><a href="/contact">Contact</a></div><div><p>Copy</p></div></div></main>')->toArray();
@@ -167,7 +176,7 @@ $coverHero = ( new HtmlTransformer() )->transform(
     '<section class="hero" style="background-image:url(https://example.com/hero.jpg);background-size:cover;min-height:480px"><h1>Build</h1><p>Ship faster with blocks.</p></section>'
 )->toArray();
 $coverHeroSerialized = (string) ($coverHero['serialized_blocks'] ?? '');
-$expectedCoverHeroSerialized = '<!-- wp:cover {"className":"hero blocks-engine-cover-inherit-color","url":"https://example.com/hero.jpg","alt":"","dimRatio":0,"minHeight":480,"tagName":"section","metadata":{"name":"Build"}} --><section class="wp-block-cover hero blocks-engine-cover-inherit-color" style="min-height:480px"><img class="wp-block-cover__image-background" alt="" src="https://example.com/hero.jpg" data-object-fit="cover"/><span aria-hidden="true" class="wp-block-cover__background has-background-dim-0 has-background-dim"></span><div class="wp-block-cover__inner-container"><!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Build</h1><!-- /wp:heading --><!-- wp:paragraph --><p>Ship faster with blocks.</p><!-- /wp:paragraph --></div></section><!-- /wp:cover -->';
+$expectedCoverHeroSerialized = '<!-- wp:cover {"className":"hero blocks-engine-cover-source-padding blocks-engine-cover-inherit-color","url":"https://example.com/hero.jpg","alt":"","dimRatio":0,"minHeight":480,"tagName":"section","metadata":{"name":"Build"}} --><section class="wp-block-cover hero blocks-engine-cover-source-padding blocks-engine-cover-inherit-color" style="min-height:480px"><img class="wp-block-cover__image-background" alt="" src="https://example.com/hero.jpg" data-object-fit="cover"/><span aria-hidden="true" class="wp-block-cover__background has-background-dim-0 has-background-dim"></span><div class="wp-block-cover__inner-container"><!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Build</h1><!-- /wp:heading --><!-- wp:paragraph --><p>Ship faster with blocks.</p><!-- /wp:paragraph --></div></section><!-- /wp:cover -->';
 $assert($expectedCoverHeroSerialized === $coverHeroSerialized, 'gated hero serializes to the exact canonical core/cover golden', $coverHeroSerialized);
 $assert(array() === ( new CanonicalSaveShapeValidator() )->findings($coverHero['blocks'] ?? array()), 'canonical hero cover passes save-shape validation');
 
@@ -240,7 +249,7 @@ $styledCoverOpeningContent = (string) ($styledCoverBlock['innerContent'][0] ?? '
 $styledCoverOpeningEnd = strpos($styledCoverOpeningContent, '>');
 $styledCoverWrapperOpening = false === $styledCoverOpeningEnd ? '' : substr($styledCoverOpeningContent, 0, $styledCoverOpeningEnd + 1);
 $styledCoverCss = implode("\n", array_column($styledCoverHero['assets'] ?? array(), 'content'));
-$assert(str_contains($styledCoverWrapperOpening, 'class="wp-block-cover hero blocks-engine-cover-inherit-color be-inline-geometry-') && str_contains($styledCoverWrapperOpening, 'padding-top:24px;padding-right:24px;padding-bottom:24px;padding-left:24px;min-height:480px') && str_contains($styledCoverCss, 'background-color:#123456 !important'), 'styled cover carries metadata-rejected background while retaining spacing and min-height order', $styledCoverWrapperOpening);
+$assert(str_contains($styledCoverWrapperOpening, 'class="wp-block-cover hero blocks-engine-cover-source-padding blocks-engine-cover-inherit-color be-inline-geometry-') && str_contains($styledCoverWrapperOpening, 'padding-top:24px;padding-right:24px;padding-bottom:24px;padding-left:24px;min-height:480px') && str_contains($styledCoverCss, 'background-color:#123456 !important'), 'styled cover carries metadata-rejected background while retaining spacing and min-height order', $styledCoverWrapperOpening);
 $assert(array() === ( new CanonicalSaveShapeValidator() )->findings($styledCoverHero['blocks'] ?? array()), 'styled cover passes save-shape validation');
 
 $asideContainer = ( new HtmlTransformer() )->transform(

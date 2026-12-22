@@ -1421,6 +1421,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $interactionCandidates = $this->interactionFallbackReporter->interactionCandidates($body);
                 $this->navigationToggleSuppressor->collectProjectedNavigationRelationships($body);
                 $this->navigationToggleSuppressor->collectSupersededNavToggleSelectors($body);
+                $this->navigationToggleSuppressor->collectSpentMenuCloseControls($body, $this->runtimeIslands);
                 $this->navigationToggleSuppressor->collectSupersededCapturedSubmenuSelectors($body);
                 $this->generatedComponentCandidates->collectGeneratedComponentCandidates($body);
                 return $interactionCandidates;
@@ -1445,8 +1446,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->runtimeIslands->recordRuntimeIslandsForPreservedHtmlBlocks($blocks);
         $this->interactionFallbackReporter->appendInteractiveControlBehaviorLossFallbacks($body, $fallbacks);
         $this->commerceReporter->appendProductGridFallbacks($body, $fallbacks, $blocks, $options['source_has_purchase_affordance'] ?? null);
-        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct, $singleProductSoldOut);
-        $this->commerceReporter->appendCartViewFallbacks($body, $fallbacks);
+        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct, $singleProductSoldOut, true === ($options['defer_card_products'] ?? false));
         $this->commerceReporter->appendCheckoutViewFallbacks($body, $fallbacks);
         // Inserted into a theme the engine does not own, core's flow layout
         // spaces group children with the host's block gap; encode the
@@ -2391,8 +2391,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                     'core/button' === $name && '' !== $logicalControlPath && $hasAuthorControlProjection
                         && $this->authorLayoutOwnership->isDirectChildOfAuthorFlexLayout($logicalControl),
                     $preserveGeneratedStyle,
-                    Elements\SyntheticImageFigureFlow::INLINE === $imageFigureFlow,
-                    Elements\SyntheticImageFigureFlow::STRUT === $imageFigureFlow
+                    in_array($imageFigureFlow, array( Elements\SyntheticImageFigureFlow::INLINE, Elements\SyntheticImageFigureFlow::POSITIONED_STRUT ), true),
+                    in_array($imageFigureFlow, array( Elements\SyntheticImageFigureFlow::STRUT, Elements\SyntheticImageFigureFlow::POSITIONED_STRUT ), true)
                 ),
                 $this->sourceBlockAttributeProjectionContext()
             );

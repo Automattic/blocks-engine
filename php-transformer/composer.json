@@ -95,6 +95,7 @@
     "test:carousel-authored-slide-track-browser": "node tests/unit/carousel-authored-slide-track-browser.mjs",
     "test:carousel-inline-block-image-slides-browser": "node tests/unit/carousel-inline-block-image-slides-browser.mjs",
     "test:background-image-linked-browser": "node tests/background-image-linked-browser.mjs",
+    "test:out-of-flow-glyph-static-position-browser": "node tests/contract/out-of-flow-glyph-static-position-browser.mjs",
     "test:rule-match-selector-compilation-browser": "node tests/contract/rule-match-selector-compilation-browser.mjs",
     "test:collection-component-browser": "BE_EDITOR_ACCEPTANCE_BUILDER=tests/build-collection-component-acceptance.php BE_EDITOR_ACCEPTANCE_BROWSER=tests/collection-component-acceptance.mjs bash tools/run-editor-image-acceptance.sh",
     "test:slideshow-browser": "BE_EDITOR_ACCEPTANCE_BUILDER=tests/build-slideshow-acceptance.php BE_EDITOR_ACCEPTANCE_BROWSER=tests/slideshow-acceptance.mjs bash tools/run-editor-image-acceptance.sh",

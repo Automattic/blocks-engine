@@ -35,6 +35,7 @@ final class AbsentCarrierSelectors
         // final, a modifier no button carries restores nothing anywhere.
         'blocks-engine-layout-child-button-conditional-width' => 'blocks-engine-layout-child-button-conditional-width',
         'blocks-engine-layout-child-button-conditional-height' => 'blocks-engine-layout-child-button-conditional-height',
+        'blocks-engine-layout-child-button-conditional-display' => 'blocks-engine-layout-child-button-conditional-display',
         'blocks-engine-layout-child-button-display-inline-block' => 'blocks-engine-layout-child-button-display-inline-block',
         'blocks-engine-layout-child-button-display-block' => 'blocks-engine-layout-child-button-display-block',
         'blocks-engine-layout-child-button-display-flex' => 'blocks-engine-layout-child-button-display-flex',
