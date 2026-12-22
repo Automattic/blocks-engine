@@ -24,8 +24,8 @@ final class RuntimeEntityCollector
     private array $productRoutes = array();
     /** @var array<string,list<string>> */
     private array $pageProducts = array();
-    /** @var array<string,array<string,string>> */
-    private array $purchaseActionRoutes = array();
+    /** @var array<string,true> */
+    private array $catalogActionKeys = array();
     /** @var array<string,array<string,true>> */
     private array $routeActionKeys = array();
     /** @var array<string,string> */
@@ -242,8 +242,10 @@ final class RuntimeEntityCollector
                 if (is_string($urlPath) && '' !== $urlPath) {
                     $target = SchemaProductEvidence::pageRoute(rawurldecode($urlPath), $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot);
                     if ( ! empty($product['purchase_action_key']) ) {
-                        $this->purchaseActionRoutes[$product['purchase_action_key']][$target] = $productSlug;
-                        $this->routeActionKeys[$target][$product['purchase_action_key']] = true;
+                        $this->catalogActionKeys[$product['purchase_action_key']] = true;
+                        $pages = $this->compiledPages[$target] ?? array();
+                        $route = 1 === count($pages) ? $this->pageRoutes[$pages[0]] : $target;
+                        $this->routeActionKeys[$route][$product['purchase_action_key']] = true;
                     }
                     if (1 === count($this->compiledPages[$target] ?? array())) {
                         $this->cardPageProducts[$this->compiledPages[$target][0]][] = $productSlug;
@@ -576,20 +578,16 @@ final class RuntimeEntityCollector
     private function ownsPurchaseAction(string $path, string $key, ?string $heading): bool
     {
         $route = $this->pageRoutes[$path] ?? '';
-        $slug = $this->pageProducts[$path][0];
+        $keys = $this->routeActionKeys[$route] ?? array();
+        // An established action can carry a flag or opaque value, but a
+        // catalog that identifies this page must agree with the button.
+        if ( null === $heading ) return isset($keys[$key]) || ( ! $keys && ! isset($this->catalogActionKeys[$key]) );
+
         $schema = $this->pageEvidence[$path] ?? array();
         if ( $schema && ($this->detailPages[$path] ?? null) !== $route ) return false;
+        if ( $keys || isset($this->catalogActionKeys[$key]) ) return 1 === count($keys) && isset($keys[$key]);
 
-        // Different language routes can identify the same product. A shared
-        // route with multiple keys does not establish which item to add.
-        $routes = $this->purchaseActionRoutes[$key] ?? array();
-        if ( isset($this->routeActionKeys[$route]) || $routes ) {
-            return isset($routes[$route]) && 1 === count($this->routeActionKeys[$route])
-                && array($slug) === array_values(array_unique($routes));
-        }
-
-        // An established action needs no extra evidence from an opaque attribute.
-        if ( null === $heading ) return true;
+        $slug = $this->pageProducts[$path][0];
         $product = $this->schemaProducts[$slug] ?? array();
         $name = ($this->slug)($product['name'] ?? '');
         if ( empty($schema['url']) && ('' === $name || ($this->slug)($heading) !== $name) ) return false;

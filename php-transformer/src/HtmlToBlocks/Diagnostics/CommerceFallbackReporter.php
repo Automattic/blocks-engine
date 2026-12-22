@@ -1505,6 +1505,8 @@ final class CommerceFallbackReporter
             $hasNonControl = false;
             $containsCart = false;
             $control = $this->recognizer->cartControlElement($element);
+            $attributeOnly = $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control)
+                && $this->recognizer->cartControlElement($element, false, false) !== $control;
             foreach ( $element->childNodes as $child ) {
                 if ( ! $child instanceof DOMElement ) {
                     if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
@@ -1514,7 +1516,7 @@ final class CommerceFallbackReporter
                     }
                     continue;
                 }
-                $hasControl = $child === $control || null !== $this->recognizer->cartControlElement($child)
+                $hasControl = $child === $control || null !== $this->recognizer->cartControlElement($child, false, $attributeOnly)
                     || in_array(strtolower($child->tagName), array('select', 'input'), true)
                     || $child->getElementsByTagName('select')->length > 0 || $child->getElementsByTagName('input')->length > 0;
                 if ( ! $hasControl ) {
@@ -1526,7 +1528,7 @@ final class CommerceFallbackReporter
                     continue;
                 }
                 $run[] = $child;
-                $containsCart = $containsCart || $child === $control || null !== $this->recognizer->cartControlElement($child);
+                $containsCart = $containsCart || $child === $control || null !== $this->recognizer->cartControlElement($child, false, $attributeOnly);
             }
             // The run's one box can still be a row that sets the purchase beside
             // links ("Design one like this"). Replacing it would remove them.
@@ -1597,10 +1599,11 @@ final class CommerceFallbackReporter
                 }
                 if ( null === $key ) continue;
                 if ( '' !== $key ) $finding['purchase_action_key'] = $key;
-                if ( $this->recognizer->cartControlElement($element, false, false) !== $control ) {
+                if ( $attributeOnly ) {
                     if ( '' === $key ) continue;
                     $heading = $pageHeading ?? $this->soleHeading($body);
-                    $finding['purchase_action_heading'] = null === $heading ? '' : self::collapsedText($heading);
+                    if ( null === $heading || ! SourceDom::elementContains($element, $heading) ) continue;
+                    $finding['purchase_action_heading'] = self::collapsedText($heading);
                 }
             }
             $fallbacks[] = $finding;
@@ -1980,7 +1983,8 @@ final class CommerceFallbackReporter
                 $action = $this->recognizer->cartControlElement($child);
                 $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $action;
                 if ( $action instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($action) ) {
-                    $product['purchase_action_key'] = self::purchaseActionKey($action);
+                    $key = self::purchaseActionKey($action);
+                    if ( null !== $key && '' !== $key ) $product['purchase_action_key'] = $key;
                 }
                 $card = $this->blockForSourceSelector($blocks, SourceDom::elementSelector($child));
                 if ( is_int($card['_source_provenance_id'] ?? null) ) {

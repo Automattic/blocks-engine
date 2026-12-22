@@ -27,10 +27,18 @@ $translated = str_replace(array('Lamp', 'product.html'), array('Lampe', 'lampe.h
 $sku = static fn (string $html): string => str_replace('"@type":"Product"', '"@type":"Product","sku":"shared"', $html);
 $localized = static fn (string $key): string => str_replace('data-add-cart="lamp"', 'data-add-cart="' . $key . '"', $button);
 $cases = array(
+    'shared flag' => array(str_replace(array('item-1', 'item-2'), 'true', $catalog), $schema . $plain($buy('true')), array('product')),
+    'canonical permalink' => array('', str_replace('/product.html', '/products/lamp', $schema) . $plain($buy('123')), array('lamp')),
+    'translated drawer' => array('', $schema . $plain($button) . str_replace(array('cart-drawer', 'Cart', 'Subtotal', 'Checkout'), array('panier', 'Panier', 'Sous-total', 'Commander'), $drawer), array('product')),
+    'independent translations' => array($catalog, $detail($localized('item-1')), array('lampe', 'product'), array(
+        'fr.html' => str_replace(array('Lamp', '/product.html', 'item-2', '/other.html'), array('Lampe', '/lampe.html', 'item-3', '/chaise.html'), $catalog),
+        'lampe.html' => $translated . str_replace('Lamp', 'Lampe', $plain($localized('item-1'))),
+    )),
     'catalog match' => array($catalog, $detail($localized('item-1')), array('product')),
     'copied schema' => array($catalog, str_replace('/product.html', '/other.html', $detail($localized('item-1'))), array()),
     'stale action' => array($catalog, $detail($localized('item-2')), array()),
     'unknown action' => array($catalog, $detail($localized('unknown')), array()),
+    'unknown key in detail grid' => array($catalog, $detail($buy('unknown')), array()),
     'adjacent different products' => array($catalog, $detail($buy('item-1') . $buy('item-2')), array()),
     'one route for different keys' => array(str_replace('/other.html', '/product.html', $catalog), $detail($localized('item-2')), array()),
     'flag on established action' => array('', $schema . $plain('<button data-add-to-cart>Add to cart</button>'), array('product')),
