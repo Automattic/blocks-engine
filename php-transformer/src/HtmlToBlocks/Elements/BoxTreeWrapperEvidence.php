@@ -411,11 +411,26 @@ final class BoxTreeWrapperEvidence
             if (null === $values) return false;
             foreach ($values as $value) if ('auto' !== $value && ! self::zeroLength($value)) return false;
         }
-        // Observe descendants too: missing evidence must not silently establish a new containing block.
+        // Observe descendants too: missing evidence must not silently establish a
+        // new containing block. One enclosed by an observed positioned element
+        // below the child has its containing block there, observed or not.
         foreach ($wrapper->getElementsByTagName('*') as $descendant) {
-            if (null === $this->usedValues($descendant, 'position')) return false;
+            if (null !== $this->usedValues($descendant, 'position')) continue;
+            foreach ($this->viewports as $viewport) {
+                if (! $this->enclosedByPositioned($descendant, $child, $viewport)) return false;
+            }
         }
         return true;
+    }
+
+    /** Whether an observed positioned element strictly between `$element` and `$boundary` encloses the element at the viewport. */
+    private function enclosedByPositioned(DOMElement $element, DOMElement $boundary, string $viewport): bool
+    {
+        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement && $ancestor !== $boundary; $ancestor = $ancestor->parentNode) {
+            $observation = self::observation($this->node($ancestor) ?? array(), $viewport);
+            if (null !== $observation && 'static' !== self::style($observation['used_styles'], 'position')) return true;
+        }
+        return false;
     }
 
     /**
@@ -1052,11 +1067,7 @@ final class BoxTreeWrapperEvidence
             // The containing block is the nearest positioned ancestor: under
             // an observed positioned element below the wrapper, a descendant
             // cannot rely on the wrapper, observed or not.
-            for ($ancestor = $descendant->parentNode; $ancestor instanceof DOMElement && $ancestor !== $wrapper; $ancestor = $ancestor->parentNode) {
-                $ancestorNode = $this->node($ancestor);
-                $ancestorObservation = null === $ancestorNode ? null : self::observation($ancestorNode, $viewport);
-                if (null !== $ancestorObservation && 'static' !== self::style($ancestorObservation['used_styles'], 'position')) continue 2;
-            }
+            if ($this->enclosedByPositioned($descendant, $wrapper, $viewport)) continue;
             $node = $this->node($descendant);
             $observation = null === $node ? null : self::observation($node, $viewport);
             if (null === $observation) return true;
