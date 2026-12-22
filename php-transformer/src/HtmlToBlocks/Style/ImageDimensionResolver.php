@@ -565,22 +565,17 @@ final class ImageDimensionResolver
             CssValueInspector::comparable(...),
             $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( $property ))[$property] ?? array()
         ));
-        $displays = $values($image, 'display');
         if ( array( 'inline-block' ) !== array_values($values($frame, 'display'))
             || array() !== array_diff($values($frame, 'float'), array( 'none' ))
-            || in_array('none', $displays, true) ) {
+            || in_array('none', $values($image, 'display'), true) ) {
             return '';
         }
-        $align = fn (DOMElement $element): string => CssValueInspector::declared($this->styles->authorViewport->reference($element, array( 'vertical-align' )), 'vertical-align') ?: 'baseline';
-        if ( 'baseline' !== $align($frame) ) {
-            return $align($frame);
-        }
-
-        // `vertical-align` does not apply to a block image: its bottom edge is
-        // the frame's baseline.
+        // `vertical-align` does not apply to a block image: there the frame's
+        // own alignment places it.
         $display = CssValueInspector::declared($this->styles->authorViewport->reference($image, array( 'display' )), 'display');
+        $aligned = in_array($display, array( '', 'inline', 'inline-block' ), true) ? $image : $frame;
 
-        return in_array($display, array( '', 'inline', 'inline-block' ), true) ? $align($image) : 'baseline';
+        return CssValueInspector::declared($this->styles->authorViewport->reference($aligned, array( 'vertical-align' )), 'vertical-align') ?: 'baseline';
     }
 
     /** @param array<string, string> $declarations */

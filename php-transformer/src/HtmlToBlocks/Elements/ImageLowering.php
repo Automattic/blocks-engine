@@ -949,7 +949,7 @@ final class ImageLowering
                 // placed it. Its image takes that place; the projected block
                 // display would pin it to the start of the figure.
                 $geometry = $this->session->layoutGeometryState();
-                $carrier = $geometry->allocateCarrier('image-inline-frame');
+                $carrier = $geometry->allocateCarrier('image-inline-frame' . "\n" . $lineAlign);
                 $geometry->registerRule($carrier, ':root figure.' . $carrier . '>img{display:inline-block!important;vertical-align:' . $lineAlign . '!important}');
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
             }
