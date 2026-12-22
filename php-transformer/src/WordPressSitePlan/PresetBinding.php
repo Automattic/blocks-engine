@@ -173,6 +173,7 @@ final class PresetBinding
                 }
                 $this->values->indexVariables($prelude, $body, $conditional ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')));
                 $this->theme->indexFonts($prelude, $body, $ancestors);
+                $this->theme->indexHeadingColors($prelude, $body);
                 $this->cascade->indexClassColors($prelude, $body, $ancestors);
             });
         }

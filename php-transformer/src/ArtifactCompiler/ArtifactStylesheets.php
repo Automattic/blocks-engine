@@ -50,6 +50,12 @@ final class ArtifactStylesheets
     /** Number of distinct source paths projected by the latest compose. */
     private int $authorStylesheetProjectionCount = 0;
 
+    /** Every file field that fileSelectorEvidence() and selectorStylesheets() read. */
+    private const SELECTOR_EVIDENCE_INPUTS = array('path', 'kind', 'role', 'content', 'content_base64', 'metadata');
+
+    /** @var array<string, array{inputs: list<mixed>, evidence?: list<string>, stylesheets?: list<string>}> Results by path, for the files of the latest call only. */
+    private array $selectorEvidenceByPath = array();
+
     /** @var array|null The subject and stylesheet evidence the pruner indexes. */
     private ?array $siteSelectorPrunerEvidence = null;
 
@@ -746,6 +752,32 @@ final class ArtifactStylesheets
         $this->preparedSelectorPruner = $prepared;
         $this->siteSelectorPruner = null;
         $this->siteSelectorPrunerEvidence = null;
+        $this->selectorEvidenceByPath = array();
+    }
+
+    /**
+     * Build one kind of evidence per file, reusing a file's result while every
+     * input it was built from is unchanged.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @param 'evidence'|'stylesheets' $kind
+     * @param \Closure(array<string, mixed>): list<string> $build
+     * @return list<string>
+     */
+    private function selectorEvidencePerFile(array $files, string $kind, \Closure $build): array
+    {
+        $entries = $texts = array();
+        foreach ($files as $file) {
+            $path = (string) ($file['path'] ?? '');
+            $inputs = array_map(static fn (string $key): mixed => $file[$key] ?? null, self::SELECTOR_EVIDENCE_INPUTS);
+            $entry = $this->selectorEvidenceByPath[$path] ?? null;
+            if (null === $entry || $inputs !== $entry['inputs']) $entry = array('inputs' => $inputs);
+            $entry[$kind] ??= $build($file);
+            $entries[$path] = $entry;
+            array_push($texts, ...$entry[$kind]);
+        }
+        $this->selectorEvidenceByPath = $entries;
+        return $texts;
     }
 
     /**
@@ -760,7 +792,7 @@ final class ArtifactStylesheets
             return $this->siteSelectorPruner ??= ($this->preparedSelectorPruner)();
         }
         $evidence = $this->selectorEvidence($files);
-        $stylesheets = self::selectorStylesheets($files);
+        $stylesheets = $this->selectorEvidencePerFile($files, 'stylesheets', static fn (array $file): array => self::selectorStylesheets(array($file)));
         $cacheEvidence = array($evidence, $stylesheets);
         if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
             $this->siteSelectorPrunerEvidence = $cacheEvidence;
@@ -844,56 +876,60 @@ final class ArtifactStylesheets
     /** @param array<int, array<string, mixed>> $files @return list<string> */
     public function selectorEvidence(array $files): array
     {
+        return $this->selectorEvidencePerFile($files, 'evidence', self::fileSelectorEvidence(...));
+    }
+
+    /** @param array<string, mixed> $file @return list<string> */
+    private static function fileSelectorEvidence(array $file): array
+    {
         $texts = array();
-        foreach ($files as $file) {
-            if ('css' === ($file['kind'] ?? '')) continue;
-            // The capture's custom-property inventory lists every property the
-            // source defines, read or not: it is the stylesheets' own
-            // definitions, not a consumer. Counting it keeps each one alive.
-            if (is_string($file['path'] ?? null) && 'css-variables.json' === basename($file['path'])) continue;
-            // Metadata carries captured interaction states.
-            if (is_array($file['metadata'] ?? null) && array() !== $file['metadata']) $texts[] = (string) json_encode($file['metadata']);
-            $text = $file['content'] ?? (in_array($file['kind'] ?? '', array('html', 'js', 'json', 'svg', 'text'), true) && is_string($file['content_base64'] ?? null) ? base64_decode($file['content_base64'], true) : null);
-            // A capture report describes the source as measured; it never
-            // reads a custom property. Its variable inventory (every property
-            // the source declared) would otherwise keep each unused token alive.
-            // BEM-style names such as `card--active` stay intact.
-            if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
-            // A box tree's rule-match table lists every author rule, matched
-            // or not: its selector text is the sheets' own inventory. Only
-            // selectors that matched a captured element are subject evidence.
-            if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text) && is_array($tree = json_decode($text, true)) && null !== ($rules = BoxTree::ruleMatches($tree))) {
-                $matched = array();
-                foreach ($rules as $rule) {
-                    foreach ($rule['selectors'] as $index => $selector) {
-                        foreach ($rule['matches'] as $ids) {
-                            if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
-                        }
+        if ('css' === ($file['kind'] ?? '')) return array();
+        // The capture's custom-property inventory lists every property the
+        // source defines, read or not: it is the stylesheets' own
+        // definitions, not a consumer. Counting it keeps each one alive.
+        if (is_string($file['path'] ?? null) && 'css-variables.json' === basename($file['path'])) return array();
+        // Metadata carries captured interaction states.
+        if (is_array($file['metadata'] ?? null) && array() !== $file['metadata']) $texts[] = (string) json_encode($file['metadata']);
+        $text = $file['content'] ?? (in_array($file['kind'] ?? '', array('html', 'js', 'json', 'svg', 'text'), true) && is_string($file['content_base64'] ?? null) ? base64_decode($file['content_base64'], true) : null);
+        // A capture report describes the source as measured; it never
+        // reads a custom property. Its variable inventory (every property
+        // the source declared) would otherwise keep each unused token alive.
+        // BEM-style names such as `card--active` stay intact.
+        if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
+        // A box tree's rule-match table lists every author rule, matched
+        // or not: its selector text is the sheets' own inventory. Only
+        // selectors that matched a captured element are subject evidence.
+        if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text) && is_array($tree = json_decode($text, true)) && null !== ($rules = BoxTree::ruleMatches($tree))) {
+            $matched = array();
+            foreach ($rules as $rule) {
+                foreach ($rule['selectors'] as $index => $selector) {
+                    foreach ($rule['matches'] as $ids) {
+                        if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
                     }
                 }
-                $tree['rule_matches'] = $matched;
-                $text = (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
             }
-            // A complete document supplies subject evidence, not its style
-            // inventory. Otherwise an inline framework sheet keeps every one
-            // of its own unused selectors alive. Fragments remain conservative:
-            // their author rules may target subjects outside the supplied tree.
-            if ('html' === ($file['kind'] ?? '') && is_string($text) && preg_match('/<html\b/i', $text)) {
-                // Search tag boundaries rather than matching the entire body:
-                // captured sheets can exceed PCRE's backtracking limit. A null
-                // replacement would erase the document's subject evidence too.
-                $offset = 0;
-                while (preg_match('/<style\b[^>]*>/i', $text, $open, PREG_OFFSET_CAPTURE, $offset)) {
-                    $start = $open[0][1];
-                    $bodyStart = $start + strlen($open[0][0]);
-                    if (!preg_match('/<\/style\s*>/i', $text, $close, PREG_OFFSET_CAPTURE, $bodyStart)) break;
-                    $end = $close[0][1] + strlen($close[0][0]);
-                    $text = substr_replace($text, '', $start, $end - $start);
-                    $offset = $start;
-                }
-            }
-            if (is_string($text) && '' !== $text) $texts[] = $text;
+            $tree['rule_matches'] = $matched;
+            $text = (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         }
+        // A complete document supplies subject evidence, not its style
+        // inventory. Otherwise an inline framework sheet keeps every one
+        // of its own unused selectors alive. Fragments remain conservative:
+        // their author rules may target subjects outside the supplied tree.
+        if ('html' === ($file['kind'] ?? '') && is_string($text) && preg_match('/<html\b/i', $text)) {
+            // Search tag boundaries rather than matching the entire body:
+            // captured sheets can exceed PCRE's backtracking limit. A null
+            // replacement would erase the document's subject evidence too.
+            $offset = 0;
+            while (preg_match('/<style\b[^>]*>/i', $text, $open, PREG_OFFSET_CAPTURE, $offset)) {
+                $start = $open[0][1];
+                $bodyStart = $start + strlen($open[0][0]);
+                if (!preg_match('/<\/style\s*>/i', $text, $close, PREG_OFFSET_CAPTURE, $bodyStart)) break;
+                $end = $close[0][1] + strlen($close[0][0]);
+                $text = substr_replace($text, '', $start, $end - $start);
+                $offset = $start;
+            }
+        }
+        if (is_string($text) && '' !== $text) $texts[] = $text;
         return $texts;
     }
 

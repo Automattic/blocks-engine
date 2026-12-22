@@ -9,7 +9,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
 /**
  * Provider-neutral schema.org `Product` and `ProductGroup` evidence read from JSON-LD in compiled
- * HTML documents (top-level, `@graph`, and `ItemList` -> `ListItem.item`).
+ * HTML documents (top-level, `@graph`, and `ItemList` -> `ListItem.item`). A product declared
+ * without an offer takes the one the same document states for it in microdata.
  */
 final class SchemaProductEvidence
 {
@@ -130,8 +131,10 @@ final class SchemaProductEvidence
             foreach ($schemas as $schema) $listing = $listing || array() !== self::typedNodes($schema, 'ItemList');
             // A detail page may declare its product twice; both declarations are one product.
             $pageClaims = array();
+            $microdataOffer = new MicrodataProductOffer($content);
             foreach ($schemas as $schema) {
                 foreach (self::typedNodes($schema, 'Product') as $product) {
+                    $product = $microdataOffer->complete($product);
                     if (!$listing) foreach ($pageClaims as $claimed) if (self::sameProduct($claimed, $product)) continue 2;
                     $pageClaims[] = $product;
                 }

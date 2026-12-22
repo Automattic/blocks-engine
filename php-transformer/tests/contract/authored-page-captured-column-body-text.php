@@ -1,0 +1,74 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Only body text proves the column pages authored after the import join.
+ *
+ * Site builders write a site header as `<div role="banner">` and wrap its
+ * action link in a text-only-looking `div`. On a page whose one paragraph is
+ * hidden, that button's box was the widest "text" the capture observed, so
+ * every new page rendered in a 140px column at the right edge of the viewport.
+ * A landmark named by role is site chrome as its element is, and a box whose
+ * whole text is a link holds a control, wherever it stands. A row flex item
+ * sized by its text shows how long that text is, not a column.
+ */
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require __DIR__ . '/box-tree-evidence-fixture.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+/** @return array<string,string> Template markup by slug, for three captured pages sharing one body. */
+function apcbt_templates(string $open, string $close, string $main, array $nodes): array
+{
+    $css = 'body{margin:0}.bar{display:flex;justify-content:space-between}.note{display:none}';
+    $files = array(array('path' => 's.css', 'kind' => 'css', 'content' => $css));
+    foreach (array('index.html' => 'Home', 'contact/index.html' => 'Contact', 'visit/index.html' => 'Visit') as $path => $title) {
+        $html = '<html><head><title>' . $title . '</title><link rel="stylesheet" href="/s.css"></head><body>'
+            . $open . '<a href="/">Studio</a><div class="action" data-blocks-engine-node-id="action">' . '<a href="/contact/"><div>Contact us</div></a></div>'
+            . '<div class="tag" data-blocks-engine-node-id="tag">Open daily</div>' . $close
+            . '<div class="hero"><p class="note">Write us a message.</p><h1>' . $title . '</h1></div>' . $main . '</body></html>';
+        $files[] = array('path' => $path, 'kind' => 'html', 'content' => $html);
+        if ('index.html' !== $path) $files[] = box_tree_fixture_sidecar($path, $html, $nodes, 'box-tree/' . str_replace('/', '-', $path) . '.json', array('desktop' => BOX_TREE_FIXTURE_VIEWPORTS['desktop']));
+    }
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+    return array_column($plan['templates'], 'canonical_block_markup', 'slug');
+}
+
+function apcbt_check(bool $ok, string $message, array $templates): void
+{
+    if ($ok) return;
+    fwrite(STDERR, "authored-page-captured-column-body-text: {$message}\n" . json_encode($templates, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    exit(1);
+}
+
+$chrome = array('action' => array('box' => array(1240, 20, 140, 40)), 'tag' => array('box' => array(1000, 20, 200, 40)));
+
+// A role-named banner is chrome, as a `header` element is.
+$banner = apcbt_templates('<div class="bar" role="banner">', '</div>', '', $chrome);
+foreach ($banner as $slug => $markup) {
+    apcbt_check(!str_contains($markup, 'margin-left:1240px') && !str_contains($markup, 'margin-left:1000px'), "{$slug} takes its column from the banner", $banner);
+}
+
+// Outside any landmark, a box that only holds a link is still not body text.
+$link = apcbt_templates('<div class="bar">', '</div>', '', array('action' => $chrome['action']));
+foreach ($link as $slug => $markup) {
+    apcbt_check(!str_contains($markup, 'margin-left:1240px'), "{$slug} takes its column from a link's box", $link);
+}
+
+// A row flex item without a size of its own is as wide as its text (a
+// copyright line in a bare `div` footer): that is not a column either. One
+// that names its width is.
+foreach (array('' => false, 'width:198px' => true, 'flex:1' => true) as $size => $expected) {
+    $item = apcbt_templates('<div class="bar" data-blocks-engine-node-id="bar">', '</div><style>.tag{' . $size . '}</style>', '', array(
+        'bar' => array('box' => array(0, 0, 1440, 40), 'styles' => array('display' => 'flex', 'flex-direction' => 'row')),
+        'tag' => array('box' => array(60, 20, 198, 40), 'styles' => array('flex-grow' => 'flex:1' === $size ? '1' : '0', 'width' => '198px')),
+    ));
+    apcbt_check($expected === str_contains($item['authored-page'] ?? '', 'margin-left:60px'), "a row flex item styled '{$size}' " . ($expected ? 'proves' : 'does not prove') . ' a column', $item);
+}
+
+// Body text beside them still proves the column, links in its prose included.
+$text = apcbt_templates('<div class="bar" role="banner">', '</div>', '<div class="copy" data-blocks-engine-node-id="copy">Find us by the canal, or <a href="/visit/">plan a visit</a>.</div>', $chrome + array('copy' => array('box' => array(45, 200, 120, 72))));
+apcbt_check(str_contains($text['authored-page'] ?? '', 'margin-left:45px'), 'new pages join the captured body text column', $text);
+
+echo "authored-page-captured-column-body-text: ok\n";

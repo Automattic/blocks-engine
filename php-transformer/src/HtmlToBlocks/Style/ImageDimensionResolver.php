@@ -515,6 +515,41 @@ final class ImageDimensionResolver
         return null;
     }
 
+    /**
+     * Whether the image's percentage width resolves against a shrink-to-fit
+     * box between it and the figure (`figure > div{display:inline-block}`).
+     *
+     * That box takes its width from the image, so the image shows at its
+     * natural width, limited to the space available. core/image keeps no box
+     * between the figure and the image; there the same percentage would
+     * stretch the image across the figure.
+     */
+    public function fillsShrinkToFitFrame(DOMElement $image, DOMElement $figure): bool
+    {
+        for ( $frame = $image->parentNode; $frame instanceof DOMElement && ! $frame->isSameNode($figure); $frame = $frame->parentNode ) {
+            $properties = array( 'width', 'display', 'float' );
+            $shrinks = null;
+            foreach ( array( $this->styles->authorViewport->reference($frame, $properties), $this->styles->authorViewport->collapsed($frame, $properties) ) as $declarations ) {
+                $width = CssValueInspector::declared($declarations, 'width');
+                if ( ! in_array($width, array( '', 'auto', '100%', 'fit-content', 'max-content' ), true) ) {
+                    return false;
+                }
+                $shrink = in_array($width, array( 'fit-content', 'max-content' ), true)
+                    || ( '100%' !== $width && ( 'inline-block' === CssValueInspector::declared($declarations, 'display')
+                        || in_array(CssValueInspector::declared($declarations, 'float'), array( 'left', 'right' ), true) ) );
+                if ( null !== $shrinks && $shrink !== $shrinks ) {
+                    return false;
+                }
+                $shrinks = $shrink;
+            }
+            if ( $shrinks ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @param array<string, string> $declarations */
     private function passesFillThrough(DOMElement $wrapper, array $declarations): bool
     {

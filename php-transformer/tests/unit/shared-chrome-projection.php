@@ -310,6 +310,16 @@ $cases['shared control rules still reach the route keeping its own header'] = ar
     },
 );
 
+$singleHeader = $cases['shared control rules still reach the route keeping its own header'];
+$singleHeader['options'][0][] = array(
+    'slug' => 'header-contact',
+    'area' => 'header',
+    'placement' => array('kind' => 'inline_shared_shell', 'source_paths' => array('contact.html')),
+    'canonical_block_markup' => $markup,
+);
+$singleHeader['options'][1][2] = $page('contact.html', 'be-r-cccccccc', '<!-- wp:template-part {"slug":"header-contact"} /-->');
+$cases['shared control rules reach a single-route inline header part'] = $singleHeader;
+
 // A route stylesheet without a stamped route cannot be gated, so its control
 // keeps its current route ownership instead of being restated globally.
 // An editor static-state capture holds rules only for the routes it covered;

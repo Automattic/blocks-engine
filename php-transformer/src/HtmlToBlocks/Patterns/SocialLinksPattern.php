@@ -288,7 +288,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             // as an editable Group; the inserted native list/items contribute
             // no extra boxes or browser list defaults to its authored layout.
             $nativeAttrs = array_intersect_key($attrs, array_flip(array('layout', 'inlineGeometryStyle', 'showLabels', 'size', 'iconColor', 'iconColorValue', 'customIconColor', 'iconBackgroundColor', 'iconBackgroundColorValue', 'customIconBackgroundColor')));
-            $nativeAttrs['className'] = 'blocks-engine-social-source-row' . ($iconOnly ? ' is-style-logos-only' : '');
+            $nativeAttrs['className'] = 'blocks-engine-social-source-row' . ($iconOnly ? ' is-style-logos-only' : '') . ($inlineItems ? ' ' . self::INLINE_ITEMS_CLASS : '');
             if ($split) {
                 $this->restoreCapturedPaint(array_diff_key($capturedPaint, $social));
                 return $this->splitRow($element, $anchors, $links, $nativeAttrs, $converter, $context);

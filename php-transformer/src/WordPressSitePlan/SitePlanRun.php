@@ -520,6 +520,13 @@ final class SitePlanRun
         // Copies no route needs for its CSS weight, and that cost the theme
         // more than they save, give way to the one shared sheet.
         $assets = RouteStylesheetDeliveries::withoutUnneededCopies($assets, $pages, $rootDocuments, RuntimeEntityStyleWeight::byDocument($runtimeDeclarations, $runtimeEntityRecords, array_map('strval', array_keys($documentsBySource))));
+        // Delivery has finished reading individual route gates. Adjacent copies
+        // of the same shared control can now use one selector per rule.
+        foreach ($assets as $index => $asset) {
+            if (!str_starts_with($asset['target_path'] ?? '', 'assets/css/shared-chrome-') || !is_string($asset['content'] ?? null)) continue;
+            $folded = SharedControlRouteGates::fold($asset['content']);
+            if ($folded !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $folded);
+        }
         $tokens = array_merge($tokens, $this->tokens(array_values(array_filter($assets, static fn(array $asset): bool => !in_array($asset['target_path'] ?? null, $known, true)))));
         // Writing canonicalizes references and can still drop rules (a missing
         // font source drops its face). Emptiness is judged on the written bytes,

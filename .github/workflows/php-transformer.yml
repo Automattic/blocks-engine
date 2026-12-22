@@ -221,6 +221,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/floated-image-editor-selection-browser.mjs
 
+      - name: Verify an image under a layout layer or a bottom-pinned widget stays selectable in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-overlay-layer-editor-selection-browser.mjs
+
       - name: Verify an image stacked behind its parent's content stays selectable in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/behind-content-image-editor-selection-browser.mjs
@@ -313,6 +317,7 @@ jobs:
         run: |
           php tests/unit/collection-filter-block.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/collection-filter-browser.mjs
+          node tests/unit/collection-table-expansion-browser.mjs
           php tests/unit/runtime-dialog-trigger-button.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/runtime-dialog-trigger-button-browser.mjs
 
@@ -450,6 +455,12 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/ratio-box-background-tile-browser.mjs
+
+      - name: Verify a fixed background photo keeps its viewport crop
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/fixed-background-image-browser.mjs
 
       - name: Verify a cover keeps a responsive source height
         working-directory: php-transformer

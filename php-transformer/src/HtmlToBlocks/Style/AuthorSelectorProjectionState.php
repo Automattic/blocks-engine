@@ -99,6 +99,8 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> */
     private array $attributeMarkers = array();
 
+    /** @var array<string, array<string, string>> Path => selector => marker its id-carrying matches share. */
+    private array $idSubjectMarkers = array();
     /** @var array<string, true> Paths an attribute-ancestry rule binds by their own id. */
     private array $idBoundPaths = array();
 
@@ -1411,7 +1413,27 @@ final class AuthorSelectorProjectionState
     }
 
     /**
-     * Records a subject that an attribute-ancestry rule binds by its own id
+     * The marker every id-carrying match of an attribute-ancestry rule shares.
+     *
+     * It is a class-only marker (sourceProjectionMarkersForPath()): these
+     * matches keep their id, so it must not change how they lower. It differs
+     * from the marker of the rule's matches without an id, which does take
+     * part in lowering, so that IdSubjectMarkers can tell whether each of its
+     * carriers is an element the ids reach.
+     */
+    public function ensureIdSubjectMarker(string $path, string $selector): void
+    {
+        // Hash input only, like parentAttributeIdentity().
+        $this->idSubjectMarkers[$path][$selector] ??= $this->allocateStableAttributeMarker("id-in\0" . $selector);
+    }
+
+    public function idSubjectMarker(string $path, string $selector): string
+    {
+        return $this->idSubjectMarkers[$path][$selector] ?? '';
+    }
+
+    /**
+     * Records a subject that an attribute-ancestry rule can bind by its own id
      * (`:where(#id)`) instead of by a marker class. The editor canvas renders
      * a block's id as `block-<clientId>`, so such a subject needs its editor
      * anchor class there whatever its tag.
@@ -1602,7 +1624,8 @@ final class AuthorSelectorProjectionState
     {
         return array_values(array_unique(array_filter(array_merge(
             $this->semanticMarkersForPath($path),
-            $this->attributeStateProjectionMarkers($path)
+            $this->attributeStateProjectionMarkers($path),
+            array_values($this->idSubjectMarkers[$path] ?? array())
         ))));
     }
 

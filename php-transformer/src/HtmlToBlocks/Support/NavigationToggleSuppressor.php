@@ -6,7 +6,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeDomTargets;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -1172,6 +1175,81 @@ final class NavigationToggleSuppressor
         } finally {
             $this->toggleRecognizer->labelsByFor = $previous;
         }
+    }
+
+    /**
+     * Drop each menu close control the output has no use for, and record it as
+     * superseded like the menu toggles above.
+     */
+    public function collectSpentMenuCloseControls(DOMElement $root, RuntimeDomTargets $runtimeDomTargets): void
+    {
+        foreach ( $root->getElementsByTagName('*') as $element ) {
+            if ( ! $element instanceof DOMElement || ! $this->isSpentMenuCloseControl($element, $runtimeDomTargets) ) {
+                continue;
+            }
+            $this->session->navigationProjectionState()->suppress($element);
+            $this->recordSupersededControlPaths($element);
+        }
+    }
+
+    /**
+     * Whether a button only closes a navigation menu that no longer needs it:
+     * Core's overlay renders that menu with its own close button, or the button
+     * is `display:none` at every width and no source script drives it. The
+     * button must name the menu by id, so the close control of a dialog, side
+     * cart or banner never qualifies.
+     */
+    private function isSpentMenuCloseControl(DOMElement $element, RuntimeDomTargets $runtimeDomTargets): bool
+    {
+        if ( ( 'button' !== strtolower($element->tagName) && ! AuthoredButtonBlockGenerator::isRoleButton($element) )
+            || $this->isCapturedDialogControl($element)
+            || SourceDom::isBoundCapturedDialogTrigger($element) || SourceDom::isBoundCapturedDialogCloser($element)
+            || ! MenuVocabulary::namesCloseAction(SourceDom::attr($element, 'aria-label') . ' ' . SourceDom::attr($element, 'title') . ' ' . $element->textContent) ) {
+            return false;
+        }
+        $menus = $this->navigationMenusNamedBy($element);
+        if ( array() === $menus ) {
+            return false;
+        }
+        $overlaid = array_filter($menus, fn (DOMElement $menu): bool => 'never' !== $this->session->navigationProjectionState()->currentOverlayMode($menu));
+
+        return count($overlaid) === count($menus)
+            || ( ! $runtimeDomTargets->isRuntimeDomTarget($element)
+                && $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element) );
+    }
+
+    /**
+     * The menus a control names, or none when it also names anything else. A
+     * device copy of the document suffixes its ids, but a script's target
+     * attribute keeps the authored one, so every copy of the id counts.
+     *
+     * @return list<DOMElement>
+     */
+    private function navigationMenusNamedBy(DOMElement $control): array
+    {
+        $menus = array();
+        foreach ( SourceDom::tokens(SourceDom::attr($control, 'aria-controls') . ' ' . ( SourceDom::attr($control, 'data-bs-target') ?: SourceDom::attr($control, 'data-target') )) as $token ) {
+            $id = ltrim($token, '#');
+            $named = 0;
+            foreach ( $control->ownerDocument?->getElementsByTagName('*') ?? array() as $menu ) {
+                $menuId = SourceDom::attr($menu, 'id');
+                if ( '' === $id || ( $id !== $menuId && ! str_starts_with($menuId, $id . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX) ) ) {
+                    continue;
+                }
+                if ( in_array(strtolower(SourceDom::attr($menu, 'role')), array( 'dialog', 'alertdialog' ), true)
+                    || $menu->hasAttribute(CaptureEvidence::DIALOG_PANEL) || 'true' === SourceDom::attr($menu, 'data-blocks-engine-captured-dialog')
+                    || ! ( $this->isNavigationLandmark($menu) || $this->ownsCoreNavigation($menu) ) ) {
+                    return array();
+                }
+                $menus[] = $menu;
+                ++$named;
+            }
+            if ( 0 === $named ) {
+                return array();
+            }
+        }
+
+        return $menus;
     }
 
     /**
