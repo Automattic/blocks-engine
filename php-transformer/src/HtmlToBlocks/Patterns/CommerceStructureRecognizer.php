@@ -153,6 +153,11 @@ final class CommerceStructureRecognizer
             && ($element->hasAttribute('data-add-cart') || $element->hasAttribute('data-add-to-cart'));
     }
 
+    public static function isLabelledCartButton(DOMElement $button): bool
+    {
+        return self::isAddToCartButton($button) && 1 === preg_match('/\p{L}/u', $button->textContent);
+    }
+
     public function isPriceElement(DOMElement $element): bool
     {
         return $this->classifier->hasCommerceToken($element, array( 'price', 'amount', 'cost' )) || $this->looksLikePriceText($element->textContent ?? '');
@@ -686,7 +691,7 @@ final class CommerceStructureRecognizer
             }
 
             // A quantity stepper can carry the same key as the purchase button.
-            if ( $includeKeys && self::isAddToCartButton($descendant) && preg_match('/\p{L}/u', $descendant->textContent) ) {
+            if ( $includeKeys && self::isLabelledCartButton($descendant) ) {
                 $markedButton ??= $descendant;
             }
             $haystack = $this->controlVocabulary($descendant, $includeNavigation);

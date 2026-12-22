@@ -27,7 +27,12 @@ $translated = str_replace(array('Lamp', 'product.html'), array('Lampe', 'lampe.h
 $sku = static fn (string $html): string => str_replace('"@type":"Product"', '"@type":"Product","sku":"shared"', $html);
 $localized = static fn (string $key): string => str_replace('data-add-cart="lamp"', 'data-add-cart="' . $key . '"', $button);
 $mini = '<div><span>Panier</span><button data-add-cart="lamp">+</button></div>';
+$stepper = '<div><button data-add-cart="lamp"><span>Diminuer</span></button><input type="number" value="1"><button data-add-cart="lamp"><span>Augmenter</span></button></div>';
 $cases = array(
+    'sticky before detail' => array('', $schema . '<div><div><span>Lamp</span>' . $button . '</div>' . $plain($button) . '</div>', array('product')),
+    'worded quantity controls' => array('', $schema . $plain($stepper . $button), array()),
+    'leading flag' => array('', $schema . $plain('<button data-add-to-cart>Buy it now</button>' . $buy('123')), array('product')),
+    'other product quantity' => array('', $schema . $plain($buy('lamp') . str_replace('lamp', 'chair', $mini)), array('product')),
     'quantity before purchase' => array('', $schema . $plain($mini . $button), array('product')),
     'secondary flag' => array('', $schema . $plain($buy('123') . '<button data-add-to-cart>Buy it now</button>'), array('product')),
     'shared flag' => array(str_replace(array('item-1', 'item-2'), 'true', $catalog), $schema . $plain($buy('true')), array('product')),

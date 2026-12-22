@@ -1595,9 +1595,11 @@ final class CommerceFallbackReporter
             if ( $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control) ) {
                 $key = self::purchaseActionKey($control);
                 foreach ( $emitted as $other ) {
-                    if ( $other === $control || ! CommerceStructureRecognizer::isAddToCartButton($other) ) continue;
+                    if ( $other === $control || ! CommerceStructureRecognizer::isLabelledCartButton($other) ) continue;
+                    // A worded quantity stepper may share the product key.
+                    if ( $attributeOnly && self::collapsedText($other) !== self::collapsedText($control) ) continue 2;
                     $otherKey = self::purchaseActionKey($other);
-                    if ( '' !== $otherKey && $otherKey !== $key ) continue 2;
+                    if ( '' !== $key && '' !== $otherKey && $otherKey !== $key ) continue 2;
                 }
                 if ( null === $key ) continue;
                 if ( '' !== $key ) $finding['purchase_action_key'] = $key;
@@ -1605,6 +1607,10 @@ final class CommerceFallbackReporter
                     if ( '' === $key ) continue;
                     $heading = $pageHeading ?? $this->soleHeading($body);
                     if ( null === $heading || ! SourceDom::elementContains($element, $heading) ) continue;
+                    // A sticky copy can share a wrapper with the entire detail page.
+                    foreach ( $run as $box ) {
+                        if ( SourceDom::elementContains($box, $heading) ) continue 2;
+                    }
                     $finding['purchase_action_heading'] = self::collapsedText($heading);
                 }
             }
