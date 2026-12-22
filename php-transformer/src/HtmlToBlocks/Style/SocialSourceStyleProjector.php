@@ -19,6 +19,12 @@ final class SocialSourceStyleProjector
     /** Marks a native social link that paints its source SVG over core's glyph. */
     public const ARTWORK_CLASS = 'blocks-engine-social-source-artwork';
 
+    /**
+     * Transient attribute: the colour the source gives the artwork itself, or
+     * `inherit` when the row's icon colour carries it. Never serialized.
+     */
+    public const ARTWORK_PAINT = 'artworkPaint';
+
     private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc');
     private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'fill-rule', 'clip-rule');
     /** Outline geometry the mask needs to draw a stroke at its source weight. */
@@ -32,6 +38,8 @@ final class SocialSourceStyleProjector
     /** @param array<string,mixed> $attrs @return array<string,mixed> */
     public function project(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly = false): array
     {
+        $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
+        unset($attrs[self::ARTWORK_PAINT]);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);
         $fontOnly = $fontOnly && !$artwork;
@@ -156,7 +164,7 @@ final class SocialSourceStyleProjector
                 unset($inline['color']);
             }
             if (array() !== $inline) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . $nativeGlyph . $scope, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
-            if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, $marker, $targets, $glyphOwnsColor);
+            if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, $marker, $targets, $glyphOwnsColor || 'inherit' === $artworkPaint, in_array($artworkPaint, array('', 'inherit'), true) ? 'currentColor' : $artworkPaint);
         }
         $separator = '';
         for ($node = $anchor->nextSibling; $node instanceof DOMText; $node = $node->nextSibling) $separator .= $node->textContent;
@@ -193,13 +201,13 @@ final class SocialSourceStyleProjector
         return strtolower(trim($node->getAttribute($property)));
     }
 
-    private function projectArtwork(DOMElement $svg, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor): void
+    private function projectArtwork(DOMElement $svg, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor, string $paint): void
     {
         $source = SourceDom::elementSelector($svg);
         // The class sits on the li on the frontend and on the button in the editor.
         $glyph = ':root :is(.' . $marker . '>a,button.' . $marker . ')>svg';
         $mask = 'url("data:image/svg+xml,' . rawurlencode($this->artworkMarkup($svg, true)) . '") center/100% 100% no-repeat';
-        $targets->record($source, $glyph, 'background-color:currentColor;-webkit-mask:' . $mask . ';mask:' . $mask);
+        $targets->record($source, $glyph, 'background-color:' . $paint . ';-webkit-mask:' . $mask . ';mask:' . $mask);
         $targets->record($source, $glyph . '>*', 'display:none');
         // The source glyph's own colour hid any link colour and its hover, so
         // neither may now show through in place of the block's icon colour.
