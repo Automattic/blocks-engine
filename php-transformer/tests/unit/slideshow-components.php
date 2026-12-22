@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDialogProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 $files = require dirname(__DIR__) . '/fixtures/slideshow-components.php';
 $compiler = new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler();
 $artifact = array('entrypoint' => 'website/index.html', 'files' => $files);
@@ -39,6 +40,38 @@ $captionedContent = $captioned['files'][0]['content'];
 if (!str_contains(json_encode($captioned['diagnostics']), 'slide-1') || !str_contains($captionedContent, 'Caption two')
     || 4 !== substr_count($captionedContent, '<img ') || str_contains($captionedContent, 'missing.jpg')) {
     throw new RuntimeException('A text frame should stay without its unresolved image: ' . $captionedContent);
+}
+// The slides' image paths never replace the route's own path: scripts after the
+// slider stay bound to the page, whether the last slide's image resolves or not.
+foreach (array('resolved' => false, 'unresolved' => true) as $case => $unresolved) {
+    $boundFiles = require dirname(__DIR__) . '/fixtures/slideshow-components.php';
+    $boundReport = json_decode($boundFiles[2]['content'], true);
+    if ($unresolved) {
+        $boundFrames = &$boundReport['pages'][0]['components'][0]['slideshow']['frames'];
+        $lastFrame = 4; // The last real slide; a loop clone follows it.
+        $boundFrames[$lastFrame]['media'] = array();
+        $boundFrames[$lastFrame]['html'] = '<div><img src="https://example.org/missing.jpg"><p>Last caption</p></div>';
+        unset($boundFrames);
+    }
+    $boundFiles[2]['content'] = json_encode($boundReport);
+    $boundPage = HtmlSerialization::parseDocument($boundFiles[0]['content']);
+    $boundRoot = $boundPage->getElementById(ltrim($boundReport['pages'][0]['components'][0]['selector'], '#'));
+    if (null === $boundRoot) throw new RuntimeException('The slideshow fixture root should be an id selector');
+    $boundRoot->appendChild($boundPage->createElement('script', 'slider()'));
+    $boundPage->getElementsByTagName('body')->item(0)->appendChild($boundPage->createElement('script', 'after()'));
+    $boundFiles[0]['content'] = (string) HtmlSerialization::documentHtml($boundPage);
+    $scriptCount = $boundPage->getElementsByTagName('script')->length;
+    $boundFiles[] = array('path' => 'website/after.js', 'source' => 'inline-script', 'content' => 'after()',
+        'inline_references' => array(array('source_path' => $boundFiles[0]['path'], 'selector' => 'script:nth-of-type(' . $scriptCount . ')')));
+    $bound = (new CapturedDialogProjector())->project($boundFiles);
+    $selectors = array();
+    foreach ($bound['files'] as $file) {
+        if ('inline-script' !== ($file['source'] ?? null)) continue;
+        foreach ($file['inline_references'] ?? array() as $reference) $selectors[] = $reference['selector'] ?? null;
+    }
+    if (array('script:nth-of-type(' . ($scriptCount - 1) . ')') !== $selectors) {
+        throw new RuntimeException("A script after a slideshow should stay bound to its page ($case last image): " . json_encode($selectors));
+    }
 }
 $missingFiles = require dirname(__DIR__) . '/fixtures/slideshow-components.php';
 $missingReport = json_decode($missingFiles[2]['content'], true);
