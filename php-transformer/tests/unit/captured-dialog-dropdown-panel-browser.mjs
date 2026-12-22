@@ -190,11 +190,38 @@ for (const [name, markup, placement] of [['in-place', fixture.inPlace, 'static']
   const page = await load(fixture.modal);
   await page.locator('.wp-block-button button').click();
   const opened = await state(page);
-  check([opened.open, opened.modal, opened.closeButtons, opened.expanded], [true, true, 1, null], 'modal: an unobserved or modal presentation keeps showModal and the generated Close control');
+  check([opened.open, opened.modal, opened.closeButtons, opened.expanded], [true, true, 1, 'true'], 'modal: an unobserved or modal presentation keeps showModal and the generated Close control, and its opener says it is open');
   await page.locator('#behind').click({ timeout: 500 }).then(() => assert.fail('modal must make the page inert'), () => checks++);
   await page.locator('dialog [data-blocks-engine-dialog-close]').click();
   await page.waitForTimeout(50);
   check((await state(page)).open, false, 'modal: the generated Close control closes it');
+  await page.close();
+}
+
+// A drawer its source script slid in from beyond the viewport edge opens on
+// screen, by tap and by keyboard, and closes again.
+{
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await page.setContent(`<style>${fixture.css}</style>${fixture.parkedDrawer}<script>${fixture.script}</script>`);
+  const opener = page.getByRole('button', { name: 'Open menu' });
+  const drawer = () => page.evaluate(() => {
+    const dialog = document.querySelector('dialog[data-blocks-engine-triggers]');
+    const { left, right } = dialog.getBoundingClientRect();
+    const link = dialog.querySelector('a').getBoundingClientRect();
+    return { open: dialog.open, span: [left, right], linkHit: document.elementFromPoint(link.left + link.width / 2, link.top + link.height / 2)?.textContent.trim() ?? null };
+  });
+  const shown = { open: true, span: [90, 390], linkHit: 'Alpha' };
+  check([(await drawer()).open, await opener.getAttribute('aria-expanded')], [false, 'false'], 'parked drawer: rests closed');
+  await opener.tap();
+  check(await drawer(), shown, 'parked drawer: a tap opens it inside the viewport');
+  check(await page.locator('[aria-expanded]').first().getAttribute('aria-expanded'), 'true', 'parked drawer: the opener says it is open');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(50);
+  check([(await drawer()).open, await opener.getAttribute('aria-expanded'), await opener.evaluate(node => node === document.activeElement)], [false, 'false', true], 'parked drawer: Escape closes it and returns focus');
+  await page.keyboard.press('Enter');
+  check(await drawer(), shown, 'parked drawer: Enter opens it again');
+  await page.getByRole('button', { name: 'Close' }).tap();
+  check((await drawer()).open, false, 'parked drawer: the Close control closes it');
   await page.close();
 }
 
