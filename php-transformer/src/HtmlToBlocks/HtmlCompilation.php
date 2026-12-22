@@ -2390,8 +2390,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                     'core/button' === $name && '' !== $logicalControlPath && $hasAuthorControlProjection
                         && $this->authorLayoutOwnership->isDirectChildOfAuthorFlexLayout($logicalControl),
                     $preserveGeneratedStyle,
-                    Elements\SyntheticImageFigureFlow::INLINE === $imageFigureFlow,
-                    Elements\SyntheticImageFigureFlow::STRUT === $imageFigureFlow
+                    in_array($imageFigureFlow, array( Elements\SyntheticImageFigureFlow::INLINE, Elements\SyntheticImageFigureFlow::POSITIONED_STRUT ), true),
+                    in_array($imageFigureFlow, array( Elements\SyntheticImageFigureFlow::STRUT, Elements\SyntheticImageFigureFlow::POSITIONED_STRUT ), true)
                 ),
                 $this->sourceBlockAttributeProjectionContext()
             );
