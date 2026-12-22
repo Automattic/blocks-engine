@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -65,6 +66,11 @@ final class PresetThemeStyles
 
     /** The emitted link element text colour: a concrete colour or a CSS-wide keyword such as `inherit`. */
     private ?string $linkColorDefault = null;
+
+    /** @var array<string,string> Emitted heading element text colours, as hex keyed by level (`h2`). */
+    private array $headingColorDefaults = array();
+    /** Colours author rules give a heading level at a bare `h2` rule's weight, as hex; null for any other value. @var array<string,list<?string>> */
+    private array $headingColorRules = array();
 
     /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool}> */
     private array $fontRules = array();
@@ -156,6 +162,24 @@ final class PresetThemeStyles
     }
 
     /**
+     * Records the colours stated for a heading level at the weight of a bare
+     * `h2` rule, in any condition: one that differs from the element default
+     * would show where a matching rule yields.
+     */
+    public function indexHeadingColors(string $prelude, string $body): void
+    {
+        $color = PresetValues::declared(PresetValues::declarationPairs($body), 'color');
+        if (null === $color && !str_contains($body, '{')) return;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+            if (1 !== preg_match('/^(h[1-6])(?![\w-])/i', PresetCascade::subjectCompound(trim($selector)), $level)) continue;
+            $parsed = CssSelectorMatcher::parse(trim($selector));
+            $weight = ($parsed['supported'] ?? false) ? CssSelectorMatcher::specificityCounts($parsed) : null;
+            if (null !== $weight && 0 < $weight['ids'] + $weight['classes'] + $weight['types'] - 1) continue;
+            $this->headingColorRules[strtolower($level[1])][] = null === $color || str_contains($body, '{') ? null : CssColor::hex($this->values->resolve($color));
+        }
+    }
+
+    /**
      * Only the theme that will be written may own body paint and inherited
      * font defaults. Before projection, binding conservatively keeps them.
      *
@@ -182,6 +206,12 @@ final class PresetThemeStyles
         if (is_string($link)) {
             $link = strtolower(trim($palette[str_replace('var:preset|color|', '', $link)] ?? $link));
             if (in_array($link, self::CSS_WIDE_KEYWORDS, true) || null !== CssColor::hex($link)) $this->linkColorDefault = $link;
+        }
+        $this->headingColorDefaults = array();
+        foreach (array('h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $level) {
+            $color = $styles['elements'][$level]['color']['text'] ?? $styles['elements']['heading']['color']['text'] ?? null;
+            $hex = is_string($color) ? CssColor::hex($palette[str_replace('var:preset|color|', '', $color)] ?? $color) : null;
+            if (null !== $hex && array() === array_diff(array_map(static fn(?string $value): string => $value ?? '', $this->headingColorRules[$level] ?? array()), array($hex))) $this->headingColorDefaults[$level] = $hex;
         }
         foreach (array('body', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $tag) {
             $value = 'body' === $tag ? ($styles['typography']['fontFamily'] ?? null)
@@ -222,7 +252,7 @@ final class PresetThemeStyles
                     break;
                 }
             }
-            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
+            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->hasHeadingColorArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
@@ -269,6 +299,17 @@ final class PresetThemeStyles
                     if (null === PresetValues::declared($declarations, 'all')) {
                         $retained = array_values(array_filter($declarations, fn(array $pair): bool => 'color' !== $pair[0] || !$this->rendersLinkColorDefault($pair[1])));
                         if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
+                    }
+                }
+                // A bare heading rule's colour is likewise the heading element
+                // default, which Global Styles prints as a bare `h2` rule.
+                if (null !== ($default = $this->headingColorDefaults[self::headingArm($selector)] ?? null)) {
+                    // The whole colour goes, with any fallback the winning
+                    // declaration overrides.
+                    $declarations = PresetValues::declarationPairs($kept);
+                    $colors = array_column(array_filter($declarations, static fn(array $pair): bool => 'color' === $pair[0]), 1);
+                    if (array() !== $colors && 1 !== preg_match('/!\s*important/i', implode(' ', $colors)) && null === PresetValues::declared($declarations, 'all') && CssColor::hex($this->values->resolve(end($colors))) === $default) {
+                        $kept = PresetValues::declarationText(array_values(array_filter($declarations, static fn(array $pair): bool => 'color' !== $pair[0])));
                     }
                 }
                 // A raised document's own canvas font differs from the default.
@@ -516,6 +557,21 @@ final class PresetThemeStyles
         if (null === $this->linkColorDefault) return false;
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) if ($this->isLinkArm($selector)) return true;
         return false;
+    }
+
+    /** Whether a selector list has a bare heading arm whose level has an emitted colour. */
+    private function hasHeadingColorArm(string $prelude): bool
+    {
+        if (array() === $this->headingColorDefaults) return false;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) if (isset($this->headingColorDefaults[self::headingArm($selector)])) return true;
+        return false;
+    }
+
+    /** The level a bare heading arm selects, read through its route gate, or an empty string. */
+    private static function headingArm(string $selector): string
+    {
+        $selector = strtolower(trim(DocumentRootContext::routeGate($selector)['selector'] ?? $selector));
+        return 1 === preg_match('/^h[1-6]$/', $selector) ? $selector : '';
     }
 
     /**
