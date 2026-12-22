@@ -58,6 +58,26 @@ $assert(3 === substr_count($markup, 'blocksEngineInlineSvg'), 'each SVG keeps it
 $assert(str_contains($markup, '"blocksEngineControlBox":{"class":"track"}') && str_contains($markup, '"blocksEngineControlBox":{"class":"knob","aria-hidden":"true"}'), 'the painted track and knob are selectable core boxes', $markup);
 $assert('pass' === ($result['source_reports']['wp_block_validity']['status'] ?? ''), 'blocks are valid', $markup);
 
+// The editor shows each image's own file, so the figure keeps the SVG's
+// classes (its size and position) and the file scales by its viewBox (#9187).
+$images = array();
+$collect = static function (array $blocks) use (&$collect, &$images): void {
+    foreach ($blocks as $block) {
+        if ('core/image' === $block['blockName']) $images[] = $block;
+        $collect($block['innerBlocks'] ?? array());
+    }
+};
+$collect($result['blocks'] ?? array());
+$files = array_column($result['assets'] ?? array(), 'content', 'path');
+foreach (array('icon sun', 'icon moon', 'icon moon') as $index => $classes) {
+    $image = $images[$index] ?? array();
+    $source = $image['attrs']['metadata']['blocksEngineInlineSvg'] ?? array();
+    $file = (string) ($files[$source['src'] ?? ''] ?? '');
+    $assert(str_starts_with((string) ($image['attrs']['className'] ?? ''), $classes . ' '), 'image ' . $index . ' keeps the SVG classes', $markup);
+    $assert(str_contains($file, 'viewBox="0 0 24 24"') && str_contains($file, 'width:12px;height:12px'), 'image ' . $index . ' is a scalable file at the authored size', $file);
+    $assert(str_contains((string) ($source['svg'] ?? ''), 'stroke="currentColor"'), 'image ' . $index . ' still publishes the source SVG', $markup);
+}
+
 // Published, the editor's root group is the native switch button itself.
 $root = null;
 $find = static function (array $blocks) use (&$find, &$root): void {
@@ -81,4 +101,4 @@ $assert($button instanceof DOMElement && 'button' === $button->tagName && 'butto
 $wrapped = (new HtmlTransformer())->transform('<main><button type="button" aria-label="Search" class="switch"><span>' . $sun . '</span></button></main>')->toArray();
 $assert(str_contains((string) $wrapped['serialized_blocks'], '/authored-button'), 'a merely wrapped icon button is unchanged', (string) $wrapped['serialized_blocks']);
 
-echo "Painted artwork icon control core: 10 assertions passed\n";
+echo "Painted artwork icon control core: 19 assertions passed\n";
