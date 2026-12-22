@@ -411,6 +411,44 @@ final class RichTextMaterializer implements RichTextMaterialization
         };
     }
 
+    /**
+     * `white-space` also sets `text-wrap-mode`, so restating a rule's
+     * `white-space` inline would override an author `text-wrap: nowrap` rule
+     * on the same run and let its line wrap. Carry only how it treats spaces;
+     * the rules on the retained class keep deciding whether it wraps. An
+     * inline `white-space` beats those rules in the source too and stays.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private function withoutRestatedWrapMode(DOMElement $element, array $declarations): array
+    {
+        $inline = SourceDeclarations::inline($element);
+        if ( ! isset($declarations['white-space']) || isset($inline['white-space'])
+            || ! in_array(strtolower($element->tagName), array( 'span', 'font', 'mark' ), true) ) {
+            return $declarations;
+        }
+        if ( ! isset($inline['white-space-collapse']) ) {
+            if ( array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'text-wrap', 'text-wrap-mode' )) ) {
+                return $declarations;
+            }
+            $collapse = match ( CssValueInspector::comparable($declarations['white-space']) ) {
+                'normal', 'nowrap' => 'collapse',
+                'pre', 'pre-wrap' => 'preserve',
+                'pre-line' => 'preserve-breaks',
+                'break-spaces' => 'break-spaces',
+                default => '',
+            };
+            if ( '' === $collapse ) {
+                return $declarations;
+            }
+            $declarations['white-space-collapse'] = $collapse;
+        }
+        unset($declarations['white-space']);
+
+        return $declarations;
+    }
+
     /** @return array<string, string> */
     public function inlineVisualDeclarations(DOMElement $element): array
     {
@@ -501,6 +539,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         $declarations = array_intersect_key($declarations, $allowed) + $this->inlineTextMetricDeclarations($element, $declarations);
+        $declarations = $this->withoutRestatedWrapMode($element, $declarations);
         // Core gives [style*="border-color"] a solid border. Preserve CSS's
         // initial none when only a color was authored; prepend it so any
         // authored per-side borders still override the default.

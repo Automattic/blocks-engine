@@ -120,4 +120,20 @@ foreach (array(
         exit(1);
     }
 }
+// `white-space` also sets the wrap mode. Restated inline it would override an
+// author `text-wrap` rule and let the line wrap; only the space handling moves.
+foreach (array(
+    'text-wrap rule' => array('.gap{white-space:pre-wrap}.line .gap{text-wrap:nowrap}', '', 'white-space-collapse:preserve'),
+    'text-wrap-mode rule' => array('.gap{white-space:break-spaces}.gap{text-wrap-mode:nowrap}', '', 'white-space-collapse:break-spaces'),
+    'no wrap rule' => array('.gap{white-space:pre-wrap}', '', 'white-space:pre-wrap'),
+    'inline white-space' => array('.line .gap{text-wrap:nowrap}', ' style="white-space:pre-wrap"', 'white-space:pre-wrap'),
+) as $label => [$css, $style, $expected]) {
+    $markup = (string) (new HtmlTransformer())->transform('<!doctype html><html><head><style>' . $css . '</style></head><body><main><p class="line"><span>One</span><span class="gap"' . $style . '>  </span><span>two</span></p></main></body></html>')->toArray()['serialized_blocks'];
+    preg_match('#<mark\b[^>]*class="gap[^>]*style="([^"]*)"#', $markup, $m);
+    preg_match_all('/white-space(?:-collapse)?:[a-z-]+/', $m[1] ?? '', $found);
+    if (array($expected) !== $found[0]) {
+        fwrite(STDERR, "FAIL: {$label}: the gap must carry only {$expected}\n{$markup}\n");
+        exit(1);
+    }
+}
 echo "rich-text-whitespace-inline: passed\n";
