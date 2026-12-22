@@ -84,6 +84,12 @@ foreach (array('wired panel' => false, 'adopted dialog' => true) as $form => $re
 
     $assert('rgb(250, 250, 250)' === ($attrs['customOverlayTextColor'] ?? null), $form . ': the overlay takes the colour its labels state inside each link', $navigation[1][0] ?? $blocks);
 
+    // Core drops colour functions from a label's inline styles, so a label
+    // that states its colour as one would fall back to a wrapper's colour.
+    preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/', $blocks, $rows);
+    $labels = array_map(static fn (string $json): string => (string) (json_decode($json, true)['label'] ?? ''), $rows[1]);
+    $assert(4 === count($labels) && array() === array_filter($labels, static fn (string $label): bool => ! str_contains($label, 'color:#fafafa') || str_contains($label, 'rgb(')), $form . ': each label states its colour in a form core keeps', implode("\n", $labels));
+
     // 4. The overlay is fixed. A transformed ancestor of the toggle would hold
     // it inside the header, so that ancestor gives the transform up while open.
     $released = 1 === preg_match('/:root \.([\w-]+):has\(\.wp-block-navigation__responsive-container\.is-menu-open\)\{transform:none!important\}/', $compiledCss, $rule);
