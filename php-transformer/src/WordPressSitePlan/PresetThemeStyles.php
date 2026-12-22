@@ -60,6 +60,9 @@ final class PresetThemeStyles
     /** @var array<string,string> Concrete body colours owned by the emitted theme. */
     private array $bodyColorDefaults = array();
 
+    /** @var array<string,?string> Body text colour each document renders, as hex. */
+    private array $documentBodyColors = array();
+
     /** The emitted link element text colour: a concrete colour or a CSS-wide keyword such as `inherit`. */
     private ?string $linkColorDefault = null;
 
@@ -95,6 +98,7 @@ final class PresetThemeStyles
     public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups, private readonly array $raisedRoot = array(), array $bodyClasses = array())
     {
         $this->bodyClasses = array_fill_keys($bodyClasses, true);
+        foreach ($usageBySource as $source => $usage) $this->documentBodyColors[(string) $source] = CssColor::hex((string) (ArrayField::array($usage, 'root')['color'] ?? ''));
         if (null !== $markups) {
             $this->renderedOwnFontTags = array();
             foreach ($markups as $markup) {
@@ -196,12 +200,13 @@ final class PresetThemeStyles
     {
         $raised = $this->raisedProperties($sources);
         if (array() !== $raised) $css = self::raiseDeclarations($css, $transformer, $raised);
+        $defaultColor = $this->rendersBodyColorDefault($sources);
         // Yield unconditional body paint to matching emitted defaults.
         // Split selector arms so a shared utility still owns its font on
         // non-heading targets, including class arms that AuthorStylesheetProjector
         // scoped away from engine roles. Keep that exclusion; :where preserves
         // the original specificity.
-        return $transformer->transform($css, function (string $prelude, string $body, array $ancestors) use ($raised): string|array {
+        return $transformer->transform($css, function (string $prelude, string $body, array $ancestors) use ($raised, $defaultColor): string|array {
             foreach ($ancestors as $ancestor) {
                 if (!preg_match('/^@layer(?:\s|$)/', $ancestor)) return $prelude;
             }
@@ -241,8 +246,11 @@ final class PresetThemeStyles
                     $declarations = PresetValues::declarationPairs($kept);
                     $hasReset = null !== PresetValues::declared($declarations, 'all');
                     $backgrounds = count(array_filter($declarations, static fn(array $pair): bool => str_starts_with($pair[0], 'background')));
-                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds): bool {
+                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds, $defaultColor): bool {
                         [$property, $literal] = $pair;
+                        // A colour the default's own source rule overrides
+                        // would resurface once that rule yields.
+                        if ('color' === $property && $defaultColor && !$hasReset && 1 !== preg_match('/!\s*important\s*$/i', $literal)) return false;
                         $expected = 'background' === $property && 1 === $backgrounds ? ($this->bodyColorDefaults['background-color'] ?? null) : ($this->bodyColorDefaults[$property] ?? null);
                         if ($hasReset || null === $expected || ('background-color' === $property && null !== PresetValues::declared($declarations, 'background'))) return true;
                         return CssColor::hex($this->values->resolve($literal)) !== CssColor::hex($expected);
@@ -312,6 +320,22 @@ final class PresetThemeStyles
             if ($longhands !== $body && array() === array_filter($rules, static fn(array $rule): bool => $rule['body'] !== $body)) return $prelude;
             return array_merge(...array_map(fn(array $rule): array => $this->yieldBodyRestatement($rule['prelude'], $rule['body'], $raised), $rules));
         });
+    }
+
+    /**
+     * Whether every document loading a stylesheet (all documents when its
+     * loaders are unknown) renders the theme's body text colour.
+     *
+     * @param list<string> $sources
+     */
+    private function rendersBodyColorDefault(array $sources): bool
+    {
+        $default = CssColor::hex($this->bodyColorDefaults['color'] ?? '');
+        if (null === $default || array() === $this->documentBodyColors) return false;
+        foreach (array() === $sources ? array_keys($this->documentBodyColors) : $sources as $source) {
+            if ($default !== ($this->documentBodyColors[$source] ?? null)) return false;
+        }
+        return true;
     }
 
     /** Whether a rule may restate a body colour the emitted theme owns on a body class (yieldBodyRestatement()). */
