@@ -631,6 +631,9 @@ final class WrapperCoalescer
         if (null !== $textWrapper) return $textWrapper;
         $absorbed = $this->absorbedNeutralChild($element, $childBlock);
         if (null !== $absorbed) return $absorbed;
+        // Unpainted wrappers that only set the text's measure (#4397).
+        $measured = ($this->textMeasureFrames ??= new TextMeasureFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $measured) return $measured;
         $resolution = $this->decision()->resolve($element, $childBlock);
         if ( ! $resolution['disposition']->isCoalesce() ) {
             return $this->absorbedPaddingShell($element, $childBlock)
@@ -655,6 +658,8 @@ final class WrapperCoalescer
     }
 
     private ?BackgroundFigureFrameFold $backgroundFigureFrames = null;
+
+    private ?TextMeasureFrameFold $textMeasureFrames = null;
 
     private ?RestatedWrapperFold $restatementProof = null;
 
@@ -861,7 +866,48 @@ final class WrapperCoalescer
         $name = (string) $childBlock['blockName'];
         $attrs = array_replace_recursive($this->styleResolver->presentationAttributes($element), ArrayField::array($childBlock, 'attrs'));
         $attrs['className'] = SourceDom::mergeClassNames((string) ($this->styleResolver->presentationAttributes($element)['className'] ?? ''), (string) ($childBlock['attrs']['className'] ?? ''), SourceDom::attr($element, 'class'));
-        return $this->createBlock->createBlock($name, $attrs, $childBlock['innerBlocks'] ?? array(), $child);
+        // The surviving box is the wrapper's. When the wrapper has an identity
+        // of its own, the block is the wrapper's too, so its id and the
+        // attributes rules read come from there; the child has neither.
+        $owner = '' !== SourceDom::attr($element, 'id') || array() !== SourceDom::safeDataAttributes($element) ? $element : $child;
+        return $this->createBlock->createBlock($name, $attrs, $childBlock['innerBlocks'] ?? array(), $owner);
+    }
+
+    /** Whether author rules pick out elements by a `data-*` attribute this element carries. */
+    public function hasRuleSubjectDataAttribute(DOMElement $element): bool
+    {
+        $subjects = $this->session->authorStyleAnalysis()->styleRuleCandidateIndex()['attributes'];
+        foreach ($element->attributes ?? array() as $attribute) {
+            $name = strtolower($attribute->nodeName);
+            if (str_starts_with($name, 'data-') && isset($subjects[$name])) return true;
+        }
+        return false;
+    }
+
+    /**
+     * What the child's box declares that the wrapper does not already
+     * receive from the same rules. A reset both boxes match (`div{margin:0}`)
+     * already lost to the wrapper's own spacing, and no rule is added by
+     * moving the child's classes onto the wrapper, so it owns nothing. Only a
+     * zero does: a shared `padding:20px` adds up across the two boxes.
+     *
+     * @param array<string, string> $childDeclarations
+     * @return array<string, string>
+     */
+    public function declarationsWrapperLacks(DOMElement $wrapper, DOMElement $child, array $childDeclarations): array
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $own = SourceDeclarations::inline($child);
+        foreach ($this->session->authorStyleRuleCandidates($child) as $rule) {
+            if (! $rule['parsed']['supported'] || ! $cache->matches($child, $rule['selector'], $rule['parsed'], true)['matches']) continue;
+            if ($cache->matches($wrapper, $rule['selector'], $rule['parsed'], true)['matches']) continue;
+            $own += $rule['declarations'];
+        }
+        return array_filter(
+            $childDeclarations,
+            static fn (string $value, string $property): bool => isset($own[$property]) || CssValueInspector::isNonZero(CssValueInspector::comparable($value)),
+            ARRAY_FILTER_USE_BOTH
+        );
     }
 
     /**
@@ -1320,7 +1366,7 @@ final class WrapperCoalescer
      * narrows its compound, so this matches at least where the arm can. A
      * compound left empty becomes `*`.
      */
-    private static function widenedSelector(string $selector): string
+    public static function widenedSelector(string $selector): string
     {
         // Read pseudo-classes off a mask of the same length in which strings
         // and attribute predicates are blanked, so text inside them stays.

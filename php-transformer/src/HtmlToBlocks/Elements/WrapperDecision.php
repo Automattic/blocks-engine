@@ -730,9 +730,8 @@ final class WrapperDecision
 
     /**
      * May a padded wrapper absorb its render-neutral child (the child's box
-     * disappears, the wrapper's stays)? Formerly the inlined `if` chains of
-     * `WrapperCoalescer::absorbedNeutralChild()`, in the same order and with
-     * the same input gates: the wrapper's author declarations are read only
+     * disappears, the wrapper's stays)? The wrapper keeps its own id and
+     * attributes, which its box still carries. Reads its inputs in stages: the wrapper's author declarations are read only
      * once the wrapper guards pass, the source child only once the wrapper's
      * box qualifies, and the child's declarations only once the child does.
      *
@@ -749,10 +748,12 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'child_is_binding_anchor', fn (): bool => $this->signals->isBindingAnchor($childBlock)),
             array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($element)),
             array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($element)),
-            array(self::STAGE_IDENTITY, 'has_id_attribute', fn (): bool => '' !== SourceDom::attr($element, 'id')),
             array(self::STAGE_IDENTITY, 'has_role_attribute', fn (): bool => '' !== SourceDom::attr($element, 'role')),
             array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($element)),
-            array(self::STAGE_IDENTITY, 'has_data_attributes', fn (): bool => array() !== SourceDom::safeDataAttributes($element)),
+            // Generated stylesheets address each element by its own attribute
+            // value. Such a wrapper is a candidate for every one of those
+            // rules, so proving it would cost elements times rules (#8557).
+            array(self::STAGE_IDENTITY, 'data_attribute_is_rule_subject', fn (): bool => $this->signals->hasRuleSubjectDataAttribute($element)),
             array(self::STAGE_GEOMETRY, 'structural_layout_element', fn (): bool => $this->signals->isStructuralLayoutElement($element)),
         ));
         if (null !== $refusal) {
@@ -795,11 +796,12 @@ final class WrapperDecision
         // their selector carriers share a host. Keep these two box owners
         // separate rather than letting carrier specificity choose geometry.
         $childDeclarations = $this->signals->matchingAuthorDeclarations($child);
+        $childBoxDeclarations = fn (): array => $this->signals->declarationsWrapperLacks($element, $child, $childDeclarations);
         $refusal = $this->firstRefusal(self::PATH_NEUTRAL_CHILD_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'child_text_cascade_moves_onto_box', fn (): bool => $this->signals->childTextCascadeMovesOntoBox((string) $name, $parentDeclarations, $childDeclarations)),
             array(self::STAGE_GEOMETRY, 'box_sizing_conflict', fn (): bool => $this->signals->boxSizingConflicts($parentDeclarations, $childDeclarations)),
-            array(self::STAGE_GEOMETRY, 'spacing_owners_overlap', fn (): bool => $this->signals->spacingOwnersOverlap($parentDeclarations, $childDeclarations)),
-            array(self::STAGE_GEOMETRY, 'border_owners_overlap', fn (): bool => $this->signals->borderOwnersOverlap($parentDeclarations, $childDeclarations)),
+            array(self::STAGE_GEOMETRY, 'spacing_owners_overlap', fn (): bool => $this->signals->spacingOwnersOverlap($parentDeclarations, $childBoxDeclarations())),
+            array(self::STAGE_GEOMETRY, 'border_owners_overlap', fn (): bool => $this->signals->borderOwnersOverlap($parentDeclarations, $childBoxDeclarations())),
             // Paragraphs have UA block margins even without author declarations.
             array(self::STAGE_GEOMETRY, 'paragraph_user_agent_margins', fn (): bool => 'core/paragraph' === $name && $this->signals->hasUserAgentParagraphMargins($child)),
         ));
@@ -1381,10 +1383,9 @@ final class WrapperDecision
                 'child_is_binding_anchor' => self::STAGE_IDENTITY,
                 'runtime_dom_target' => self::STAGE_IDENTITY,
                 'has_motion_structure_token' => self::STAGE_IDENTITY,
-                'has_id_attribute' => self::STAGE_IDENTITY,
                 'has_role_attribute' => self::STAGE_IDENTITY,
                 'has_interactive_attributes' => self::STAGE_IDENTITY,
-                'has_data_attributes' => self::STAGE_IDENTITY,
+                'data_attribute_is_rule_subject' => self::STAGE_IDENTITY,
                 'structural_layout_element' => self::STAGE_GEOMETRY,
                 'wrapper_has_no_padded_box' => self::STAGE_GEOMETRY,
                 'paragraph_wrapper_paints_no_background' => self::STAGE_GEOMETRY,
