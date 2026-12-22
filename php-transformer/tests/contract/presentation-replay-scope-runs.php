@@ -28,7 +28,7 @@ $assert(1 === count($replay) && array(0, 1, 2, 3, 4, 5) === $replay[0][1], 'One 
 // that also aggregated them across occurrences was emitted and never read.
 $assert(1 === preg_match('/^\$blocks_engine_presentation_files = (\[.*\]);$/m', $bootstrap, $rows), 'The file table is emitted.');
 foreach (eval('return ' . $rows[1] . ';') as $row) {
-    $assert(3 === count($row) && 'assets/shared.css' === $row[0], 'A file row carries only what every occurrence of the file shares: path, version and flags.');
+    $assert(3 === count($row) && 'assets/shared.css' === $row[0] && hash('sha256', 'shared') === $row[1], 'A file row carries only what every occurrence of the file shares: path, whole content hash and flags.');
 }
 
 $start = strpos($bootstrap, '$blocks_engine_presentation_scopes_rows');

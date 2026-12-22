@@ -37,7 +37,7 @@ foreach ($enqueues as $enqueue) {
     }
     if ('frontend' === ($asset['stylesheet_target'] ?? 'both') || !\Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation::active($asset)) continue;
     // Trunk's one-row-per-occurrence presentation registry.
-    $legacy[] = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => substr($asset['content_hash'], 0, 12), 'scopes' => array($enqueue['scope']), 'template_part_slugs' => array(), 'media' => $asset['source_media'] ?? $enqueue['media'], 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn($value): bool => null !== $value);
+    $legacy[] = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($enqueue['scope']), 'template_part_slugs' => array(), 'media' => $asset['source_media'] ?? $enqueue['media'], 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn($value): bool => null !== $value);
 }
 $normalize = static function (array $rows): array {
     foreach ($rows as &$row) { $row['fallback'] = !empty($row['fallback']); ksort($row); }

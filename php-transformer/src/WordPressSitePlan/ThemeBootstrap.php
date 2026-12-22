@@ -621,8 +621,9 @@ PHP;
                 if (null !== $last && array_slice($runs[$last], 1) === $context) array_push($runs[$last][0], ...$style);
                 else $runs[] = array($style, ...$context);
             }
-            // The content hash is only the enqueue's cache version, so a prefix does.
-            $files = array_map(static fn(array $file): array => array($file['target_path'], substr($file['content_hash'], 0, 12), ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0)), $files);
+            // The enqueue's version is the whole content hash: editor evidence
+            // identifies each generated sheet by that hash in its URL.
+            $files = array_map(static fn(array $file): array => array($file['target_path'], $file['content_hash'], ($file['author_css'] ? 1 : 0) | ($file['editor_only'] ? 2 : 0)), $files);
             $lines[] = BootstrapData::table('blocks_engine_presentation_scopes', $scopes);
             $lines[] = '$blocks_engine_presentation_files = ' . BootstrapData::literal($files) . ';';
             $lines[] = '$blocks_engine_presentation_slugs = ' . BootstrapData::literal($slugSets) . ';';

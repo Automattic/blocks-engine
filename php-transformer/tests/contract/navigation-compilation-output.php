@@ -38,7 +38,7 @@ $hash   = hash('sha256', serialize($output));
 // The singular root fallback changes functions.php and its derived hashes only.
 // So do the compact stylesheet tables (#4550).
 // A toggle probe no longer leaves a list-box arm that no emitted navigation carries.
-if ('5fe17bd5fec85e974cf87a77645b7ec4a94617694486efc7b497b1ea5863f163' !== $hash) {
+if ('35ae239338c883f10384c6d417736584b179a1b48d843a8db244ea8c3149ada9' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");
