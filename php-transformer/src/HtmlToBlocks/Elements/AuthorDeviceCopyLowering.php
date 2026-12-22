@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
+use DOMXPath;
 
 /**
  * One document can ship the same content twice, a desktop copy and a mobile
@@ -24,7 +25,9 @@ use DOMElement;
  * dropped copy resolved to there, as conditional carrier rules. Copies visible
  * at the same width are repeated content and stay separate. So do copies with
  * other content between them: one block cannot hold both places in the reading
- * order. Capture-tagged device variants are owned elsewhere.
+ * order. When only one copy breaks its text with `<br>`, the kept copy holds
+ * the breaks and hides them where the other copy showed. Capture-tagged device
+ * variants are owned elsewhere.
  *
  * Inside a `<nav>`, copies of one link become one too, even when their wrappers
  * differ ({@see NavigationLinkDeviceCopies}). There the copy hidden at rest
@@ -92,13 +95,13 @@ final class AuthorDeviceCopyLowering
      */
     private function signature(DOMElement $element): ?string
     {
-        $text = trim((string) preg_replace('/\s+/u', ' ', (string) $element->textContent));
+        $text = self::text($element, ' ');
         $parts = array(strtolower($element->tagName));
         $media = false;
         foreach (array_merge(array($element), iterator_to_array($element->getElementsByTagName('*'))) as $index => $descendant) {
             $tag = strtolower($descendant->tagName);
             if ('nav' === $tag || ('a' === $tag && $descendant->hasAttribute('href'))) return null;
-            if (0 < $index) $parts[] = $tag;
+            if (0 < $index && 'br' !== $tag) $parts[] = $tag;
             if ('img' === $tag) {
                 $parts[] = $descendant->getAttribute('src');
                 $media = true;
@@ -106,6 +109,26 @@ final class AuthorDeviceCopyLowering
         }
 
         return '' === $text && !$media ? null : $text . "\0" . implode("\0", $parts);
+    }
+
+    /** Whitespace-normalized text with `$break` for each line break. */
+    private static function text(DOMElement $element, string $break): string
+    {
+        $text = '';
+        foreach ((new DOMXPath($element->ownerDocument))->query('.//text()|.//br', $element) ?: array() as $node) {
+            $text .= $node instanceof DOMElement ? $break : $node->nodeValue;
+        }
+
+        return trim((string) preg_replace(array('/\s+/u', '/ ?\x00 ?/'), array(' ', "\0"), $text));
+    }
+
+    /** @return list<DOMElement> The element and its descendants, line breaks only on request. */
+    private static function elements(DOMElement $element, bool $breaks): array
+    {
+        return array_values(array_filter(
+            array_merge(array($element), iterator_to_array($element->getElementsByTagName('*'))),
+            static fn (DOMElement $node): bool => $breaks || 'br' !== strtolower($node->tagName)
+        ));
     }
 
     /** Whether the element's own unconditional `display` draws a box. */
@@ -132,12 +155,21 @@ final class AuthorDeviceCopyLowering
     private function fold(DOMElement $kept, DOMElement $copy, bool $isLink): bool
     {
         $conditional = $this->styleResolver->conditionalStyle();
+        $keptBreaks = !$isLink && 0 < $kept->getElementsByTagName('br')->length;
+        $copyBreaks = !$isLink && 0 < $copy->getElementsByTagName('br')->length;
+        $sameBreaks = $keptBreaks === $copyBreaks;
+        if ($sameBreaks && $keptBreaks && self::text($kept, "\0") !== self::text($copy, "\0")) return false;
         $pairs = $isLink ? $this->navigationLinks->pairs($kept, $copy) : array_map(
             static fn (DOMElement $keptElement, DOMElement $copyElement): array => array($keptElement, $copyElement, '', false),
-            array_merge(array($kept), iterator_to_array($kept->getElementsByTagName('*'))),
-            array_merge(array($copy), iterator_to_array($copy->getElementsByTagName('*')))
+            self::elements($kept, $sameBreaks),
+            self::elements($copy, $sameBreaks)
         );
         if (null === $pairs) return false;
+        // The kept copy can take the breaks only into plain text.
+        $broken = $sameBreaks || !$copyBreaks ? array() : array_filter($pairs, static fn (array $pair): bool => 0 < (new DOMXPath($pair[1]->ownerDocument))->query('br', $pair[1])->length);
+        foreach ($broken as [$keptElement]) {
+            if (0 < $keptElement->childElementCount) return false;
+        }
         $widths = array(StyleResolver::MOBILE_REFERENCE_WIDTH);
         foreach ($pairs as [$keptElement, $copyElement]) {
             foreach (array_filter(array($keptElement, $copyElement)) as $element) {
@@ -148,7 +180,7 @@ final class AuthorDeviceCopyLowering
         sort($widths, SORT_NUMERIC);
 
         // Per width the dropped copy shows at, what each kept element must restate.
-        $restated = array();
+        $restated = $unbroken = array();
         $keptShows = $copyShows = false;
         foreach ($widths as $index => $width) {
             $keptVisible = $conditional->displaysAtWidth($kept, $width);
@@ -156,6 +188,7 @@ final class AuthorDeviceCopyLowering
             if ($keptVisible && $copyVisible) return false;
             $keptShows = $keptShows || $keptVisible;
             $copyShows = $copyShows || $copyVisible;
+            if (!$sameBreaks && ($keptBreaks ? $copyVisible : $keptVisible)) $unbroken[$index] = array('display' => 'none');
             if (!$copyVisible) continue;
             foreach ($pairs as $path => [$keptElement, $copyElement, $display]) {
                 // A declaration only the kept copy makes is reverted to what
@@ -172,14 +205,21 @@ final class AuthorDeviceCopyLowering
         if (!$keptShows || !$copyShows) return false;
         if ($isLink && !$this->restatesSafely($pairs, $restated)) return false;
 
-        foreach ($restated as $path => $byWidth) {
+        foreach ($broken as [$keptElement, $copyElement]) {
+            $keptElement->textContent = '';
+            foreach (iterator_to_array($copyElement->childNodes) as $child) $keptElement->appendChild($child->cloneNode(true));
+        }
+        if (!$sameBreaks) {
+            // A hidden break must still separate the words around it.
+            foreach (iterator_to_array($kept->getElementsByTagName('br')) as $break) $break->parentNode?->insertBefore($break->ownerDocument->createTextNode(' '), $break);
+        }
+
+        $breakRules = $this->css($widths, $unbroken, static fn (array $declarations): string => ".\0 br{" . self::important($declarations) . '}');
+        foreach ($restated + array(0 => array()) as $path => $byWidth) {
             $element = $pairs[$path][0];
-            $css = '';
-            foreach ($this->ranges($widths, $byWidth) as [$query, $declarations]) {
-                $rules = ".\0{" . self::important($declarations) . '}';
-                if ($isLink && 'a' === strtolower($element->tagName)) $rules .= self::bareLinkContentRule($declarations);
-                $css .= ('' === $query ? '' : '@media ' . $query . '{') . $rules . ('' === $query ? '' : '}');
-            }
+            $isAnchor = $isLink && 'a' === strtolower($element->tagName);
+            $css = $this->css($widths, $byWidth, static fn (array $declarations): string => ".\0{" . self::important($declarations) . '}' . ($isAnchor ? self::bareLinkContentRule($declarations) : ''));
+            if (0 === $path) $css .= $breakRules;
             if ('' === $css) continue;
             // Source classes pass into className; generated geometry carriers do not.
             $carrier = EngineMarker::DEVICE_COPY_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
@@ -238,6 +278,23 @@ final class AuthorDeviceCopyLowering
         }
 
         return array() === $content ? '' : ".wp-block-navigation-item.\0>.wp-block-navigation-item__content{" . self::important($content) . '}';
+    }
+
+    /**
+     * The rules restating each width's declarations, in their media queries.
+     *
+     * @param list<float> $widths
+     * @param array<int, array<string, string>> $byWidth
+     * @param callable(array<string, string>): string $rules
+     */
+    private function css(array $widths, array $byWidth, callable $rules): string
+    {
+        $css = '';
+        foreach ($this->ranges($widths, $byWidth) as [$query, $declarations]) {
+            $css .= '' === $query ? $rules($declarations) : '@media ' . $query . '{' . $rules($declarations) . '}';
+        }
+
+        return $css;
     }
 
     /**
