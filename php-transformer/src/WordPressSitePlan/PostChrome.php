@@ -764,14 +764,21 @@ final class PostChrome
             // One layout merges too when its members' own templates differ
             // (a per-post hero image), so each post keeps its own values.
             $varies = static fn(array $layout): bool => count(array_unique(array_map(self::markerNeutral(...), $layout['factored']['post_templates'] ?? array()))) > 1;
+            // A few members that render the same layout differently would move
+            // post fields into every member's content. They leave the layout
+            // when most of its members agree on one template.
+            $agreed = array();
+            foreach ($section as $layout) array_push($agreed, ...($varies($layout) ? self::splitDissenters($layout) : array($layout)));
+            $section = $agreed;
+            usort($section, static fn(array $a, array $b): int => count($b['members']) <=> count($a['members']));
             $design = count($section) > 1 || $varies($section[0]) ? self::mergeDesign($section) : null;
             // A design with no chrome left shares nothing: one outlier layout
             // would strip every other post's template. Neither does one that
-            // moves the title a layout of several posts renders into each
-            // post's content. Merge the layouts that do share chrome with the
+            // moves a post field (title, date, featured image) a layout of
+            // several posts renders into each post's content. Merge the layouts that do share chrome with the
             // largest; the others stay their own.
-            $titled = count($section[0]['members']) > 1 && self::rendersTitle($section[0]);
-            $stripped = static fn(array $layout): bool => self::isBareSlot($layout) || ($titled && !self::rendersTitle($layout));
+            $fields = count($section[0]['members']) > 1 ? $section[0]['factored']['single'] : '';
+            $stripped = static fn(array $layout): bool => self::isBareSlot($layout) || !self::keepsPostFields($layout['factored']['single'], $fields);
             if (null !== $design && count($section) > 1 && $stripped($design)) {
                 $own = static fn(array $layout): array => ($varies($layout) ? self::mergeDesign(array($layout)) : null) ?? $layout;
                 $kept = array($section[0]);
@@ -805,13 +812,41 @@ final class PostChrome
         return array_merge(array_values($merged), $result);
     }
 
+    /**
+     * The layout, or the majority that shares one template and the remaining
+     * members, when merging them would drop a post field from the template.
+     *
+     * @param array{members:array,factored:array,scope:string,identity:string,merge_only:bool} $layout
+     * @return non-empty-list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}>
+     */
+    private static function splitDissenters(array $layout): array
+    {
+        $own = self::mergeDesign(array($layout));
+        if (null !== $own && self::keepsPostFields($own['factored']['single'], $layout['factored']['single'])) return array($layout);
+        $variants = array();
+        foreach ($layout['factored']['post_templates'] as $index => $template) $variants[self::markerNeutral($template)][$index] = $template;
+        usort($variants, static fn(array $a, array $b): int => count($b) <=> count($a));
+        $rest = array_diff_key($layout['factored']['post_templates'], $variants[0]);
+        if (count($variants[0]) <= count($rest)) return array($layout);
+        return array_map(static function (array $templates) use ($layout): array {
+            $layout['members'] = array_intersect_key($layout['members'], $templates);
+            $layout['factored']['pages'] = array_intersect_key($layout['factored']['pages'], $templates);
+            $layout['factored']['post_templates'] = $templates;
+            $layout['factored']['single'] = reset($templates);
+            return $layout;
+        }, array($variants[0], $rest));
+    }
+
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
     private const DIALOG_ID = '/(blocks-engine-dialog-(?:trigger-|close-)?)([a-f0-9]{16})\b/';
 
-    /** Whether a layout's template renders the post title itself. */
-    private static function rendersTitle(array $layout): bool
+    /** Whether a template still renders every post field (title, date, featured image) another one does. */
+    private static function keepsPostFields(string $template, string $from): bool
     {
-        return str_contains((string) $layout['factored']['single'], '<!-- wp:post-title');
+        $fields = static fn(string $markup): array => preg_match_all('/<!-- wp:post-(?:title|date|featured-image)\b/', $markup, $match) ? array_count_values($match[0]) : array();
+        $kept = $fields($template);
+        foreach ($fields($from) as $field => $count) if (($kept[$field] ?? 0) < $count) return false;
+        return true;
     }
 
     /** Whether a layout's template renders nothing but its content slot and wrappers. */
