@@ -81,6 +81,11 @@ final class AccordionPattern implements PatternRecognizerInterface
         if ( count($leftIcons) === count($items) ) {
             $attributes['iconPosition'] = 'left';
         }
+        // Core hides the icon for a whole accordion, so every row must draw its own.
+        $ownIcons = array_filter($items, static fn (array $item): bool => false === ( $item['innerBlocks'][0]['attrs']['showIcon'] ?? true ));
+        if ( count($ownIcons) === count($items) ) {
+            $attributes['showIcon'] = false;
+        }
         for ($node = $itemElements[0]->parentNode, $depth = 0; $node instanceof DOMElement && $depth < 8; $node = $node->parentNode, $depth++) {
             if ('true' === strtolower(SourceDom::attr($node, CaptureEvidence::EXCLUSIVE_DISCLOSURES))) {
                 $attributes['autoclose'] = true;
@@ -208,6 +213,7 @@ final class AccordionPattern implements PatternRecognizerInterface
                 1 === preg_match('/^h[1-6]$/i', $title->tagName) ? '' : SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS
             ),
             'iconPosition' => $toggle['iconPosition'] ?? '',
+            'showIcon' => $toggle['labelDrawsIcon'] ? false : '',
             'metadata' => '' !== $toggle['iconSvg'] ? array('blocksEngineIcon' => $toggle['iconSvg']) : '',
         ), static fn ($value): bool => '' !== $value && array() !== $value);
 
