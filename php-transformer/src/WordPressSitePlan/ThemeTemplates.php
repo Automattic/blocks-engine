@@ -257,6 +257,43 @@ final class ThemeTemplates
         return false;
     }
 
+    /**
+     * The content box, per viewport, of the innermost group a frame leaves
+     * open around its content. A group is matched to the elements around the
+     * column by landmark, ID or source classes, which its block keeps. The
+     * outermost match is the frame's: the page's own content can repeat a
+     * class inside it. Null when no group is found around both columns.
+     *
+     * @param array<string,mixed> $first
+     * @param array<string,mixed> $last
+     * @return array<int,array{left:float,width:float}>|null
+     */
+    private static function frameContentBoxes(string $opening, array $first, array $last): ?array
+    {
+        $open = array();
+        preg_match_all('~<!--\s+(/?)wp:([a-z][a-z0-9/-]*)\s+(\{.*?\}\s+)?(/?)-->~s', $opening, $blocks, PREG_SET_ORDER);
+        foreach ($blocks as $block) {
+            if ('/' === $block[1]) array_pop($open);
+            elseif ('/' !== $block[4]) $open[] = '' === trim($block[3]) ? array() : (json_decode($block[3], true) ?? array());
+        }
+        foreach (array_reverse($open) as $group) {
+            $classes = preg_split('/\s+/', (string) ($group['className'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            $boxes = array();
+            foreach (array($first, $last) as $column) {
+                foreach ($column['wrappers'] ?? array() as $wrapper) {
+                    $same = 'main' === ($group['tagName'] ?? 'div') || 'main' === $wrapper['tag']
+                        ? ($group['tagName'] ?? 'div') === $wrapper['tag']
+                        : ('' !== $wrapper['id'] && $wrapper['id'] === ($group['anchor'] ?? '')) || (array() !== $wrapper['classes'] && array() === array_diff($wrapper['classes'], $classes));
+                    if (!$same) continue;
+                    $boxes[$column['viewport']] = array('left' => $wrapper['left'], 'width' => $wrapper['width']);
+                    continue 2;
+                }
+            }
+            if (isset($boxes[$first['viewport']], $boxes[$last['viewport']])) return $boxes;
+        }
+        return null;
+    }
+
     private static function px(float $value): string
     {
         return round($value, 3) . 'px';
@@ -421,13 +458,12 @@ final class ThemeTemplates
                     $offset = $start - $slope * $first['viewport'];
                     return 'clamp(' . min($start, $end) . 'px,calc(' . round(100 * $slope, 6) . 'vw + ' . round($offset, 6) . 'px),' . max($start, $end) . 'px)';
                 };
-                // Columns are measured from the viewport. A frame that is the
-                // page's main landmark already insets its content by the
-                // main's padding, so the margins count from its content box.
-                $inMain = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] && str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')
-                    && isset($first['main'], $last['main']);
-                $start = static fn(array $column): float => $inMain ? $column['left'] - $column['main']['left'] : $column['left'];
-                $end = static fn(array $column): float => $inMain ? $column['main']['left'] + $column['main']['width'] - $column['left'] - $column['width'] : $column['viewport'] - $column['left'] - $column['width'];
+                // Columns are measured from the viewport. The frame's innermost
+                // group already insets its content, so the margins count from
+                // that group's content box.
+                $frame = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
+                $start = static fn(array $column): float => null === $frame ? $column['left'] : $column['left'] - $frame[$column['viewport']]['left'];
+                $end = static fn(array $column): float => (null === $frame ? $column['viewport'] : $frame[$column['viewport']]['left'] + $frame[$column['viewport']]['width']) - $column['left'] - $column['width'];
                 $left = $margin($start($first), $start($last));
                 // A column resolved at one viewport keeps its left edge and
                 // width there; elsewhere its right margin yields to what the
