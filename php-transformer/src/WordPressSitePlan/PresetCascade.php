@@ -50,7 +50,7 @@ final class PresetCascade
     private const STYLE_MEMO_KEY_BYTES = 512;
     /** @var array<string,bool|null> Bounded, run-local results, oldest first. */
     private array $styleReaderMemo = array();
-    /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button box family (`border-radius`, `padding`), the declarations of rules naming each control marker. */
+    /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button family (`border-radius`, `padding`, `color`), the declarations of rules naming each control marker. */
     private array $controlBoxRules = array();
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,compound?:array<string,mixed>}>> Subjects of interaction-state rules, per family. */
     private array $stateTokens = array();
@@ -253,9 +253,9 @@ final class PresetCascade
     }
 
     /**
-     * A rule body's button box declarations per family, as the longhands the
-     * theme button element is compared on (`border-radius` per corner value,
-     * `padding-<side>`), with the rule's own custom properties substituted
+     * A rule body's button box and text colour declarations per family, as
+     * the longhands the theme button element is compared on (`border-radius`
+     * per corner value, `padding-<side>`, `color`), with the rule's own custom properties substituted
      * (`.btn{--edge:15px;padding-inline:var(--edge)}`).
      *
      * @return array<string,list<array{0:string,1:string}>>
@@ -276,6 +276,10 @@ final class PresetCascade
         foreach ($declarations as [$property, $value]) {
             for ($depth = 0; $depth < 5 && str_contains($value, 'var('); $depth++) {
                 $value = (string) preg_replace_callback('/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/', static fn(array $match): string => $locals[$match[1]] ?? $match[0], $value);
+            }
+            if ('color' === $property) {
+                $boxes['color'][] = array('color', $value);
+                continue;
             }
             $values = CssValueSplitter::splitTopLevelWhitespace($value) ?: array($value);
             $values = array_values(array_filter(array_map('trim', $values), static fn(string $part): bool => '' !== $part));

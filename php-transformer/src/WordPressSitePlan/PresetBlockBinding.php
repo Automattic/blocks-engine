@@ -245,6 +245,7 @@ final class PresetBlockBinding
                 else $this->tally->refuse($reason ?? 'inconsistent_source');
                 continue;
             }
+            if (null === $slug && null === $literal && 'text' === $key && 'no_matching_token' === $reason && $this->stateClassColor($d, (string) $observation)) continue;
             $safe = null !== $slug && $this->cascade->safe($property, $tokens, array_map(static fn(string $class): string => sprintf($class, $slug), $added), false, false, $reason);
             if (!$safe && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->matchValuePresetSlug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
                 // A preset class would mask the hover colour; the button
@@ -310,6 +311,23 @@ final class PresetBlockBinding
             array_push($d->addClasses, ...array_map(static fn(string $class): string => sprintf($class, $slug), $added));
             ++$d->bound;
         }
+    }
+
+    /**
+     * State on a paragraph or heading the text colour only a class paints and
+     * no palette colour names, so its colour control shows and edits it.
+     */
+    private function stateClassColor(PresetBlockDraft $d, string $color): bool
+    {
+        if (!in_array($d->name, array('paragraph', 'heading'), true) || !CssColor::opaque($color)) return false;
+        if (array() !== array_filter($d->declarations, static fn(array $declaration): bool => 'color' === $declaration[0])) return false;
+        if (!$this->cascade->safe('color', $d->tokens, array('has-text-color'), false, true)) return false;
+        if (!($d->style->color ?? null) instanceof \stdClass) $d->style->color = new \stdClass();
+        $d->style->color->text = $color;
+        $d->declarations[] = array('color', $color);
+        $d->addClasses[] = 'has-text-color';
+        ++$d->bound;
+        return true;
     }
 
     /**
