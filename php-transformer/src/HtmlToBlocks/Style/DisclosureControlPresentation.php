@@ -362,13 +362,13 @@ final class DisclosureControlPresentation
             $titleCss = ( '' !== $titleCss ? $titleCss . ';' : '' ) . 'display:contents';
             $css = $this->accordionToggleGridTracksCss($control, $css);
         }
-        $headingBoxCss = $isAccordionToggle && $row instanceof DOMElement ? $this->accordionHeadingBoxCss($control, $row) : '';
+        $headingBoxCss = $isAccordionToggle && $row instanceof DOMElement ? $this->accordionHeadingBoxCss($control, $row) : array();
         if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon ) {
             return array('className' => '', 'iconSvg' => '', 'iconElements' => array());
         }
 
         $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . $headingBoxCss), 0, 12);
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $headingBoxCss ? '' : serialize($headingBoxCss) )), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
@@ -385,7 +385,7 @@ final class DisclosureControlPresentation
         if ( array() !== $conditionalPresentation ) {
             $this->support->registerDisclosureControlConditionalPresentation($marker, $conditionalPresentation);
         }
-        if ( '' !== $headingBoxCss ) {
+        if ( array() !== $headingBoxCss ) {
             $this->support->registerAccordionHeadingBox($marker, $headingBoxCss);
         }
         if ( '' !== $titleCss ) {
@@ -407,36 +407,94 @@ final class DisclosureControlPresentation
     /**
      * The box core/accordion-heading must hold around a toggle with a padding
      * of its own: the margins and paddings of the source header row, and of
-     * every element between that row and the control.
+     * every element between that row and the control, per viewport width.
      *
      * The heading replaces those elements without their classes. Left alone it
      * would drop their boxes and take the author's bare heading rules instead.
-     * Nothing is stated unless every side is a known length.
+     * Nothing is stated unless every side is a known length at every width.
+     *
+     * @return array<int, string> Declarations by the width they start at; none when the box is unknown.
      */
-    private function accordionHeadingBoxCss(DOMElement $control, DOMElement $row): string
+    private function accordionHeadingBoxCss(DOMElement $control, DOMElement $row): array
     {
         $controlBox = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($control));
         if ( $row->isSameNode($control) || array() === preg_grep('/^padding(?:-|$)/', array_keys($controlBox)) ) {
-            return '';
+            return array();
         }
-        $boxes = array('margin' => array(array(), array(), array(), array()), 'padding' => array(array(), array(), array(), array()));
+        $elements = array();
         for ( $element = $control->parentNode; $element instanceof DOMElement; $element = $element->parentNode ) {
-            $isRow = $element->isSameNode($row);
-            foreach ( array('margin', 'padding') as $family ) {
-                // An undeclared heading margin is the browser's, not zero.
-                $ownMargin = 'margin' === $family && 1 === preg_match('/^h[1-6]$/i', $element->tagName);
-                foreach ( $this->unconditionalBoxSides($element, $family, $ownMargin ? '' : '0') as $side => $length ) {
-                    $isNegative = str_starts_with($length, '-');
-                    if ( 1 !== preg_match('/^(?:0|-?[\d.]+(?:px|rem))$/', $length) || ( $isNegative && ! ( $isRow && 'margin' === $family ) ) ) {
-                        return '';
-                    }
-                    if ( (float) $length !== 0.0 ) {
-                        $boxes[$isRow ? $family : 'padding'][$side][] = $length;
+            $elements[] = $element;
+            if ( $element->isSameNode($row) ) {
+                break;
+            }
+        }
+        $widths = $this->boxViewportWidths($elements);
+        $css = array();
+        $previous = null;
+        foreach ( $widths as $index => $width ) {
+            $box = $this->accordionHeadingBoxAtWidth($control, $elements, $width);
+            if ( '' === $box ) {
+                return array();
+            }
+            if ( $box !== $previous ) {
+                $css[0 === $index ? 0 : (int) ceil($width)] = $box;
+                $previous = $box;
+            }
+        }
+
+        return $css;
+    }
+
+    /**
+     * The widths, narrowest first, at which a box or line height of these
+     * elements can change; none when a condition other than a viewport width
+     * changes one.
+     *
+     * @param list<DOMElement> $elements
+     * @return list<float>
+     */
+    private function boxViewportWidths(array $elements): array
+    {
+        $properties = array('font-size', 'line-height');
+        foreach ( array('margin', 'padding') as $family ) {
+            array_push($properties, $family, $family . '-top', $family . '-right', $family . '-bottom', $family . '-left');
+        }
+        $length = '\(\s*(?:min|max)-width\s*:\s*[\d.]+(?:px|r?em)\s*\)';
+        $widths = array();
+        foreach ( $elements as $element ) {
+            foreach ( $properties as $property ) {
+                foreach ( $this->styles->conditionalStyle()->declaredPresentation($element, $property)->conditional() as $queries => $_ ) {
+                    foreach ( explode('{', (string) $queries) as $query ) {
+                        if ( 1 !== preg_match('/^@media\s*(?:(?:only\s+)?(?:screen|all)\s+and\s+)?' . $length . '(?:\s*and\s*' . $length . ')*$/i', $query) ) {
+                            return array();
+                        }
                     }
                 }
             }
-            if ( $isRow ) {
-                break;
+            array_push($widths, ...$this->styles->conditionalStyle()->propertyViewportWidths($element, $properties));
+        }
+        $widths = array_values(array_unique($widths, SORT_REGULAR));
+        sort($widths, SORT_NUMERIC);
+
+        return $widths;
+    }
+
+    /** @param list<DOMElement> $elements From the control's parent out to the row. */
+    private function accordionHeadingBoxAtWidth(DOMElement $control, array $elements, float $width): string
+    {
+        $boxes = array('margin' => array(array(), array(), array(), array()), 'padding' => array(array(), array(), array(), array()));
+        $row = count($elements) - 1;
+        foreach ( $elements as $index => $element ) {
+            foreach ( array('margin', 'padding') as $family ) {
+                foreach ( $this->boxSidesAtWidth($element, $family, $width) as $side => $length ) {
+                    $isNegative = str_starts_with($length, '-');
+                    if ( 1 !== preg_match('/^(?:0|-?[\d.]+(?:px|rem))$/', $length) || ( $isNegative && ! ( $index === $row && 'margin' === $family ) ) ) {
+                        return '';
+                    }
+                    if ( (float) $length !== 0.0 ) {
+                        $boxes[$index === $row ? $family : 'padding'][$side][] = $length;
+                    }
+                }
             }
         }
         $css = array();
@@ -449,7 +507,7 @@ final class DisclosureControlPresentation
         }
         // An inline control sits on a line of the element around it, which can
         // be taller than the control.
-        $line = $this->surroundingLineHeight($control);
+        $line = $this->surroundingLineHeight($control, $width);
         if ( '' !== $line ) {
             $css += array(
                 'box-sizing'    => 'border-box',
@@ -462,21 +520,18 @@ final class DisclosureControlPresentation
         return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($css);
     }
 
-    private function surroundingLineHeight(DOMElement $control): string
+    private function surroundingLineHeight(DOMElement $control, float $width): string
     {
         $parent = $control->parentNode;
         $display = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
         if ( ! $parent instanceof DOMElement
             || ! in_array($display, 'button' === strtolower($control->tagName) ? array('', 'inline-block', 'inline-flex') : array('inline-block', 'inline-flex'), true)
             || in_array(CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($parent), 'display'), array('flex', 'inline-flex', 'grid', 'inline-grid'), true)
-            || array() !== $this->styles->conditionalStyle()->declaredPresentation($parent, 'font-size')->conditional()
-            || array() !== $this->styles->conditionalStyle()->declaredPresentation($parent, 'line-height')->conditional()
         ) {
             return '';
         }
-        $typography = $this->styles->typography();
-        $size = trim($typography->resolvedInheritedTypographyValue($parent, 'font-size'));
-        $line = trim($typography->resolvedInheritedTypographyValue($parent, 'line-height'));
+        $size = $this->textValueAtWidth($parent, 'font-size', $width);
+        $line = $this->textValueAtWidth($parent, 'line-height', $width);
         $length = '/^\d*\.?\d+(?:px|rem)$/D';
         if ( 1 === preg_match($length, $line) ) {
             return $line;
@@ -485,18 +540,30 @@ final class DisclosureControlPresentation
         return 1 === preg_match('/^\d*\.?\d+$/D', $line) && 1 === preg_match($length, $size) ? $line . ' * ' . $size : '';
     }
 
+    private function textValueAtWidth(DOMElement $element, string $property, float $width): string
+    {
+        $conditional = $this->styles->conditionalStyle();
+        if ( array() === $conditional->declaredPresentation($element, $property)->conditional() ) {
+            return trim($this->styles->typography()->resolvedInheritedTypographyValue($element, $property));
+        }
+        $value = $conditional->resolvedDeclarationsAtWidth($element, $width)[$property] ?? '';
+
+        return trim(CssValueInspector::withoutImportant($this->styles->customProperties->resolve($value, $element)));
+    }
+
     /**
-     * The element's margin or padding as top, right, bottom and left; a side
-     * the source conditions per viewport or cannot place is an empty string.
+     * The element's margin or padding at a viewport width as top, right,
+     * bottom and left; a side that cannot be placed is an empty string.
      *
      * @return list<string>
      */
-    private function unconditionalBoxSides(DOMElement $element, string $family, string $initial): array
+    private function boxSidesAtWidth(DOMElement $element, string $family, float $width): array
     {
-        $sides = array_fill(0, 4, $initial);
+        // An undeclared margin above or below a heading is the browser's, not zero.
+        $sides = 'margin' === $family && 1 === preg_match('/^h[1-6]$/i', $element->tagName) ? array('', '0', '', '0') : array('0', '0', '0', '0');
         $names = array('top', 'right', 'bottom', 'left');
-        foreach ( $this->styles->resolvedPresentationDeclarations($element) as $property => $value ) {
-            $value = trim((string) preg_replace('/\s*!important\s*$/i', '', $this->styles->customProperties->resolve($value, $element)));
+        foreach ( $this->styles->conditionalStyle()->resolvedDeclarationsAtWidth($element, $width) as $property => $value ) {
+            $value = trim(CssValueInspector::withoutImportant($this->styles->customProperties->resolve($value, $element)));
             if ( $family === $property ) {
                 $sides = CssValueInspector::expandBoxShorthand($value);
             } elseif ( str_starts_with($property, $family . '-') ) {
@@ -505,11 +572,6 @@ final class DisclosureControlPresentation
                     return array('', '', '', '');
                 }
                 $sides[$side] = $value;
-            }
-        }
-        foreach ( array_merge(array($family), array_map(static fn (string $name): string => $family . '-' . $name, $names)) as $property ) {
-            if ( array() !== $this->styles->conditionalStyle()->declaredPresentation($element, $property)->conditional() ) {
-                return array('', '', '', '');
             }
         }
 
