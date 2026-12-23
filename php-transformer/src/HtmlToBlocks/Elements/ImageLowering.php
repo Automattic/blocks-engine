@@ -1188,7 +1188,8 @@ final class ImageLowering
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageMap' => $imageMap ));
         }
 
-        if ($figure instanceof DOMElement && $link instanceof DOMElement) {
+        // A figure the engine synthesized holds an image that sat outside one.
+        if ($figure instanceof DOMElement && ! in_array(SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS, SourceDom::tokens(SourceDom::attr($figure, 'class')), true)) {
             $imagePresentation = SourceDeclarations::inline($image);
             foreach (array('display', 'vertical-align') as $property) {
                 if (! isset($imagePresentation[$property])) {
