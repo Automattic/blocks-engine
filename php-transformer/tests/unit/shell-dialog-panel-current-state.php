@@ -26,7 +26,7 @@ $compileStaged = static function (array $artifact): array {
     foreach ((new ArtifactCompiler())->preparePages($artifact, $shared) as $page) array_push($receipts, ...array_values((new ArtifactCompiler())->compilePreparedPages($shared, array($page))));
     return (new ArtifactCompiler())->compose($shared, $receipts)->toWordPressSitePlanView()['wordpress_site_plan'];
 };
-foreach (array('active', 'is-current', 'is-selected', 'aria-current', 'active with node ids', 'node ids only', 'control', ...array_keys($snapshotEdits)) as $case) {
+foreach (array('active', 'is-current', 'is-selected', 'aria-current', 'active with node ids', 'node ids only', 'control', 'scroll lock verified on one route', ...array_keys($snapshotEdits)) as $case) {
     $files = array();
     foreach (array('index.html', 'about/index.html') as $i => $path) {
         $dom = new DOMDocument();
@@ -60,11 +60,20 @@ foreach (array('active', 'is-current', 'is-selected', 'aria-current', 'active wi
                 $state['html'] = $edited;
             }
             $node->setAttribute($attribute, (string) json_encode($state));
+            // Both captures opened the menu, which locks scrolling on the body
+            // and marks the trigger. Only the front page's could verify that
+            // closing it undid both.
+            if ('scroll lock verified on one route' === $case) {
+                if (0 === $i) {
+                    $node->setAttribute('data-blocks-engine-capture-dialog-ancestor-state', '[{"selector":"body","tag":"body","depth":3,"closed":{"class":""},"opened":{"class":"scroll-locked"}}]');
+                    $node->setAttribute('data-blocks-engine-capture-dialog-trigger-state', '[{"selector":"","tag":"a","closed":{"class":""},"opened":{"class":"is-open"},"classTokensOnly":true}]');
+                } else $node->setAttribute('data-blocks-engine-capture-dialog-ancestor-unverified', 'ancestor-restoration-unverified');
+            }
         }
         $files[] = array('path' => 'website/' . $path, 'content' => $dom->saveHTML());
     }
     $artifact = array('entrypoint' => 'website/index.html', 'provenance' => array('source_url' => 'https://example.test/'), 'files' => $files);
-    $plan = isset($snapshotEdits[$case]) ? $compileStaged($artifact) : (new ArtifactCompiler())->compile($artifact)->toWordPressSitePlanView()['wordpress_site_plan'];
+    $plan = isset($snapshotEdits[$case]) || 'scroll lock verified on one route' === $case ? $compileStaged($artifact) : (new ArtifactCompiler())->compile($artifact)->toWordPressSitePlanView()['wordpress_site_plan'];
     $headers = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === $part['area']));
     if ('different panel link' === $case) {
         $assert(1 !== count($headers), $case . ': a panel that links elsewhere is another header');
@@ -78,7 +87,7 @@ foreach (array('active', 'is-current', 'is-selected', 'aria-current', 'active wi
     foreach ($plan['templates'] as $template) {
         $assert(str_contains($template['canonical_block_markup'], '"slug":"header"'), $case . ': templates reference the shared header');
     }
-    if (!in_array($case, array('control', 'node ids only'), true)) {
+    if (!in_array($case, array('control', 'node ids only', 'scroll lock verified on one route'), true)) {
         foreach ($plan['menus'] as $menu) {
             preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/s', $menu['block_markup'], $links);
             foreach ($links[1] as $json) {

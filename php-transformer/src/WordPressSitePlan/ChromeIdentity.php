@@ -380,6 +380,7 @@ final class ChromeIdentity
     public static function markup(string $markup): string
     {
         $markup = self::withoutRouteStateAliases($markup);
+        $markup = self::withoutDialogOpeningObservations($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
         // Emission-only landmark transport must not prevent producer/capture matching.
@@ -466,6 +467,37 @@ final class ChromeIdentity
         preg_match_all('/' . EngineMarker::patternBody() . '/', $markup, $markers);
         foreach (array_unique($markers[0]) as $marker) $subjects[EngineMarker::subjectClassClass($marker)] = true;
         return ShellLandmarkPolicy::withoutSubjectClasses($markup, $subjects);
+    }
+
+    private const DIALOG_OPENING_OBSERVATIONS = array(CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, 'data-blocks-engine-ancestor-state', 'ancestorState', 'ancestorUnverified');
+
+    /**
+     * What opening a dialog toggles outside its panel (a scroll lock on the
+     * body, a class on the trigger) is recorded only on the routes where the
+     * capture could close the dialog again and verify every change was undone.
+     * A route with the record, one without it and one with the reason it is
+     * missing show the same chrome at rest. The dialog, the closed trigger
+     * and the content of both still compare.
+     */
+    private static function withoutDialogOpeningObservations(string $markup): string
+    {
+        if (!str_contains($markup, CaptureEvidence::DIALOG_TRIGGER_STATE) && !str_contains($markup, 'ncestor-state') && !str_contains($markup, 'ncestorState') && !str_contains($markup, 'ncestor-unverified') && !str_contains($markup, 'ncestorUnverified')) return $markup;
+        $walk = static function (array $attrs) use (&$walk): array {
+            foreach (self::DIALOG_OPENING_OBSERVATIONS as $name) unset($attrs[$name]);
+            // A control keeps its source attributes as a list of name/value rows.
+            $list = array_is_list($attrs);
+            foreach ($attrs as $key => $value) {
+                if (!is_array($value)) continue;
+                if (in_array($value['name'] ?? null, self::DIALOG_OPENING_OBSERVATIONS, true)) unset($attrs[$key]); else $attrs[$key] = $walk($value);
+            }
+            return $list ? array_values($attrs) : $attrs;
+        };
+        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk): string {
+            $attrs = json_decode($match[2], true);
+            return is_array($attrs) && $attrs !== ($kept = $walk($attrs)) ? '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($kept) . ' ' . $match[3] . '-->' : $match[0];
+        }, $markup) ?? $markup;
+        $names = implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), self::DIALOG_OPENING_OBSERVATIONS));
+        return preg_replace('/\s(?:' . $names . ')=(?:"[^"]*"|\'[^\']*\')/', '', $markup) ?? $markup;
     }
 
     /**
