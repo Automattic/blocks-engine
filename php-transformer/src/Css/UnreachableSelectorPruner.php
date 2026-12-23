@@ -283,7 +283,8 @@ final class UnreachableSelectorPruner
     private function evidenceContains(string $needle): bool
     {
         if (isset($this->evidenceContains[$needle])) return $this->evidenceContains[$needle];
-        if (1 === preg_match('/[\s"]/', $needle) && str_contains($this->evidenceText, $needle)) return $this->evidenceContains[$needle] = true;
+        if (1 === preg_match('/\s/', $needle)) return $this->evidenceContains[$needle] = str_contains($this->evidenceText, $needle);
+        if (str_contains($needle, '"') && str_contains($this->evidenceText, $needle)) return $this->evidenceContains[$needle] = true;
         if (!isset($this->evidenceChunks->text)) {
             $chunks = array();
             foreach ($this->evidenceTexts as $text) {
