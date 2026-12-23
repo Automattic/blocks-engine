@@ -31,7 +31,7 @@ final class PresetBlockBinding
     private const CLASS_RENDERED_BLOCKS = array('paragraph', 'heading', 'group', 'list', 'list-item', 'column', 'columns');
 
     /** Supports a block type has for values it carries only through classes. */
-    private const CLASS_SUPPORTS = array(
+    public const CLASS_SUPPORTS = array(
         'paragraph' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
         'heading' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
         'group' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
