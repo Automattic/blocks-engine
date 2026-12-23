@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
  * Moves the chrome that every post repeats out of post content and into the
@@ -54,6 +55,9 @@ final class PostChrome
      * @var array<string,array<string,array{taxonomy:string,slug:string,order_by:string,per_page:int}>|null>
      */
     private array $relatedTermScopes = array();
+
+    /** @var array<string,bool> Whether each related section leaves out the post it is shown on. */
+    private array $omitsCurrentPost = array();
 
     /**
      * The term scope each post's latest document pass gave its related
@@ -1781,7 +1785,7 @@ final class PostChrome
             }
         }
         $this->renderedRelatedScopes[$source][$heading] = $scope;
-        return null === $scope ? PostBlocks::query($count, $template) : PostBlocks::query($scope['per_page'], $template, relatedTerm: $scope);
+        return null === $scope ? PostBlocks::query($count, $template, excludeCurrent: $this->omitsCurrentPost[$heading] ?? false) : PostBlocks::query($scope['per_page'], $template, relatedTerm: $scope);
     }
 
     /**
@@ -1839,7 +1843,7 @@ final class PostChrome
                 $slice = substr($cardMarkup, $range['offset'], $range['length']);
                 if ('paragraph' !== PostBlocks::sourceBlockName($slice)) continue;
                 $kind = $this->listings->classifyCardBlock($slice, $card['post'], $card['route'], $cardIndex);
-                if ('title' === $kind) continue;
+                if ('title' === $kind || $this->listings->isLinkedCardTitle($cardMarkup, $card, $range['offset'])) continue;
                 // Each related post's own date renders through post-date.
                 if ('date' === $kind) {
                     $bound[$range['offset']] = PostBlocks::date($slice);
@@ -1860,6 +1864,9 @@ final class PostChrome
                 if (null !== $owner) $sourceByKey[$owner] = $card['post']['source_path'] ?? null;
             }
             $cardsByPost = array_map(static fn(array $keys): array => array_map(static fn(string $key): ?string => $sourceByKey[$key] ?? null, $keys), $keysByPost);
+            // Listed by its peers but never by itself: the list omits its own post.
+            $listed = array_intersect_key($cardsByPost, array_flip(array_filter(array_merge(...array_values($cardsByPost)))));
+            $this->omitsCurrentPost[$heading] = array() !== $listed && !array_filter($listed, static fn(array $cards, string $source): bool => in_array($source, $cards, true), ARRAY_FILTER_USE_BOTH);
             $this->relatedTermScopes[$heading] = ListingQueryLoops::relatedTermScopes($cardsByPost, $this->allPosts, $this->taxonomyEntities, $this->uniformTemplate);
         }
         $featuredImages = array();

@@ -1,10 +1,10 @@
 <?php
 declare(strict_types=1);
 
-namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
+namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
 /**
- * Publication dates as the site plan reads them: machine-readable timestamps
+ * Publication dates as a source states them: machine-readable timestamps
  * and the dates a reader sees on the page, both as canonical UTC instants.
  */
 final class PublicationDate

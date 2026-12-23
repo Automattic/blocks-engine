@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
  * Turns a listing page's repeated post cards into a core query loop.
@@ -40,6 +41,15 @@ final class ListingQueryLoops
      */
     public function __construct(private readonly string $sourceOrigin, private readonly \Closure $chromeIdentity, private readonly ?\Closure $recordFinding = null)
     {
+    }
+
+    /** @var array<string,string> Asset token of the picture each class paints. */
+    private array $classBackgrounds = array();
+
+    /** @param array<string,string> $classBackgrounds */
+    public function useClassBackgrounds(array $classBackgrounds): void
+    {
+        $this->classBackgrounds = $classBackgrounds;
     }
 
     /**
@@ -288,7 +298,60 @@ final class ListingQueryLoops
     public function cardFeaturedImage(string $markup, array $post, string $route): ?array
     {
         $slice = $this->cardFeaturedImageSlice($markup, $post, $route);
-        return null === $slice ? null : PostBlocks::leadImage($slice);
+        if (null !== $slice) return PostBlocks::leadImage($slice);
+        $picture = $this->pictureBox($markup);
+        return null === $picture ? null : array('asset_token' => $picture['asset_token'], 'alt' => '');
+    }
+
+    /**
+     * Whether each card shows a picture no other card shows. A picture several
+     * cards share is decoration, and one card alone cannot tell the two apart.
+     *
+     * @param array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}> $cards
+     */
+    private function showOwnPictures(string $markup, array $cards): bool
+    {
+        $pictures = array();
+        foreach ($cards as $card) {
+            $picture = $this->pictureBox(substr($markup, $card['offset'], $card['length']));
+            if (null === $picture || isset($pictures[$picture['asset_token']])) return false;
+            $pictures[$picture['asset_token']] = true;
+        }
+        return count($pictures) > 1;
+    }
+
+    /**
+     * The card's one empty box that a class of its own paints with a picture,
+     * and that box with the post's featured image in the picture's place.
+     *
+     * @return array{offset:int,asset_token:string,template:string}|null
+     */
+    private function pictureBox(string $card): ?array
+    {
+        if (array() === $this->classBackgrounds || preg_match('/<(?:img|video|picture|iframe)\b/i', $card)) return null;
+        $index = new BlockMarkupIndex($card);
+        $box = null;
+        foreach ($index->ranges() as $range) {
+            $slice = substr($card, $range['offset'], $range['length']);
+            $classes = preg_split('/\s+/', (string) (PostBlocks::sourceAttributes($slice)['className'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            $painted = array_values(array_filter($classes, fn(string $class): bool => isset($this->classBackgrounds[$class])));
+            if (array() === $painted) continue;
+            if (null !== $box || 1 !== count($painted) || 'group' !== PostBlocks::sourceBlockName($slice) || array() !== $index->children($range)) return null;
+            $attrs = PostBlocks::sourceAttributes($slice);
+            $class = implode(' ', array_diff($classes, $painted)) . ' blocks-engine-listing-card';
+            $attrs['className'] = trim($class);
+            // Only the class differs from the saved box: keep its tag and styles.
+            $open = strpos($slice, '-->') + 3;
+            $html = preg_replace('/(?<![\w-])' . preg_quote($painted[0], '/') . '(?![\w-])/', 'blocks-engine-listing-card', substr($slice, $open)) ?? '';
+            $close = strrpos($html, '</');
+            if (false === $close) return null;
+            $box = array(
+                'offset' => $range['offset'],
+                'asset_token' => $this->classBackgrounds[$painted[0]],
+                'template' => '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . substr($html, 0, $close) . '<!-- wp:post-featured-image {"className":"blocks-engine-listing-background"} /-->' . substr($html, $close),
+            );
+        }
+        return $box;
     }
 
     /**
@@ -608,6 +671,10 @@ final class ListingQueryLoops
                     }
                 }
             }
+        }
+        if ($this->showOwnPictures($markup, $cards)) {
+            $picture = $this->pictureBox(substr($markup, $first['offset'], $first['length']));
+            $boundGroups[$first['offset'] + $picture['offset']] = $picture['template'];
         }
         $groups = $this->linkedMetadataGroups($documentIndex, $first);
         foreach ($groups as $index => $group) {
@@ -952,7 +1019,7 @@ final class ListingQueryLoops
                     continue 2;
                 }
                 $kind = $this->classifyCardBlock($leaf, $cards[$cardIndex]['post'], $cards[$cardIndex]['route'], $postIndex);
-                if (!in_array($kind, array('unbound', 'chrome', 'body'), true)) {
+                if (!in_array($kind, array('unbound', 'chrome', 'body'), true) || $this->isLinkedCardTitle($markup, $cards[$cardIndex], $row[$index]['offset'])) {
                     if ($optional) return null;
                     continue 2;
                 }
@@ -1223,7 +1290,7 @@ final class ListingQueryLoops
             if ('body' === $kind && $this->isInlineMedia($slice)) $kind = 'chrome';
             // Identical textless media across every card is decorative chrome.
             if ('body' === $kind && '' === ListingExcerptProjection::text($slice) && isset($sharedText[self::leafIdentity($slice)])) $kind = 'chrome';
-            if ($linkedContainer && 'heading' === PostBlocks::sourceBlockName($slice)) {
+            if ($linkedContainer && ('heading' === PostBlocks::sourceBlockName($slice) || self::printsTitle($slice, $post))) {
                 $kind = 'title';
             } elseif ($linkedContainer && 'image' === PostBlocks::sourceBlockName($slice) && null !== PostBlocks::leadImage($slice)) {
                 $kind = 'featured-image';
@@ -1749,6 +1816,32 @@ final class ListingQueryLoops
         // authored summary. Summary cards must never infer body ownership from
         // an otherwise unrecognized text leaf.
         return ListingExcerptProjection::matches($slice, $post) || ('paragraph' === $name && null === ListingExcerptProjection::description($post)) ? 'body' : 'unbound';
+    }
+
+    /** @param array<string,mixed> $post */
+    private static function printsTitle(string $slice, array $post): bool
+    {
+        return 'paragraph' === PostBlocks::sourceBlockName($slice) && is_string($post['title'] ?? null) && '' !== $post['title'] && ListingExcerptProjection::text($slice) === $post['title'];
+    }
+
+    /**
+     * Whether the leaf is the post's title set in a paragraph of a card that
+     * is one link to the post. The link wraps the card, so the leaf has none.
+     *
+     * @param array{offset:int,length:int,route:string,post:array<string,mixed>} $card
+     */
+    public function isLinkedCardTitle(string $markup, array $card, int $offset): bool
+    {
+        $index = new BlockMarkupIndex(substr($markup, $card['offset'], $card['length']));
+        $leaf = null;
+        foreach ($index->ranges() as $range) if ($card['offset'] + $range['offset'] === $offset) $leaf = $range;
+        if (null === $leaf || !self::printsTitle(substr($index->markup, $leaf['offset'], $leaf['length']), $card['post'])) return false;
+        for ($owner = $index->parent($leaf); null !== $owner; $owner = $index->parent($owner)) {
+            foreach (PostBlocks::sourceAttributes(substr($index->markup, $owner['offset'], $owner['length']))['wrappers'] ?? array() as $wrapper) {
+                if ('a' === ($wrapper['tagName'] ?? '') && self::hrefMatchesRoute((string) ($wrapper['attributes']['href'] ?? ''), $card['route'])) return true;
+            }
+        }
+        return false;
     }
 
     /** @return array{offset:int,length:int}|null A unique microformat article body. */

@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PublicationDate;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
+
 
 /**
  * An artifact file's declared content record (`metadata.declared_content`):
