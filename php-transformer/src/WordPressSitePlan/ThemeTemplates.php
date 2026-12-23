@@ -106,9 +106,11 @@ final class ThemeTemplates
     private static function unwrappedParts(array $plan): array
     {
         $inlined = array();
+        // Publishing renames the reference's own class with every other.
+        $transport = $plan[ClassPublisher::MAP_KEY]['blocks-engine-shell-transport'] ?? 'blocks-engine-shell-transport';
         foreach (ArrayField::array($plan, 'template_parts') as $part) {
             if (!is_array($part) || empty($part['placement']['unwrap_frontend']) || !is_string($part['slug'] ?? null) || !is_string($part['canonical_block_markup'] ?? null)) continue;
-            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->'] = $part['canonical_block_markup'];
+            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"' . $transport . '"} /-->'] = $part['canonical_block_markup'];
         }
         return $inlined;
     }
@@ -652,10 +654,12 @@ final class ThemeTemplates
      * @param array<string,mixed> $theme
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,array<string,mixed>> $records
+     * @param list<array<string,mixed>> $pages
      * @return array{declarations:array<int,array<string,mixed>>,records:array<int,array<string,mixed>>}
      */
-    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records): array
+    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records, array $pages): array
     {
+        $content = implode("\n", array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $pages));
         $bindings = array('declarations' => $declarations, 'records' => $records);
         $shells = array();
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
@@ -688,7 +692,9 @@ final class ThemeTemplates
                 foreach ($claimed[$index] ?? array() as [$start, $end]) if ($ranges[0][0] >= $start && $ranges[0][1] <= $end) return false;
                 return true;
             }, ARRAY_FILTER_USE_BOTH);
-            if (count($owners) < 2) continue;
+            // Markup a page also carries is that page's content: a part
+            // holding it would store chrome the page still owns.
+            if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
             $slug = 'article-chrome';
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';

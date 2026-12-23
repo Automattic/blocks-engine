@@ -4,6 +4,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
 // Articles whose chrome differs in one place keep their own templates. The
 // chrome those templates still repeat byte for byte is stored in one template
@@ -23,7 +25,7 @@ $page = static function (string $title, string $extra, string $main, string $hea
         . '<div class="legal"><footer><div class="cols"><p>North Journal contact details</p><p>12 Example Street, Exampleton</p></div><p>All rights reserved by North Journal</p></footer></div>'
         . '</div></body></html>';
 };
-$files = array('index.html' => $page('Home', '', '<main><h1>Home</h1><p>Welcome.</p></main>'));
+$files = array('index.html' => str_replace('everyday reading', 'weekend reading', $page('Home', '', '<main><h1>Home</h1><p>Welcome.</p></main>')));
 $month = 0;
 foreach ($titles as $slug => $title) {
     ++$month;
@@ -59,4 +61,17 @@ $walk = static function (mixed $value) use (&$walk, &$anchored, $plan, $fail): v
 };
 $walk(array($plan['runtime_declarations'], $plan['runtime_entity_records'] ?? array()));
 if (0 === $anchored) $fail('the fixture should bind a form inside an article template');
+// Shared chrome can hold a shell part's reference. The template still binds
+// that shell once publishing has renamed the reference's own class.
+$reference = static fn(string $slug, string $class): string => '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"' . $class . '"} /-->';
+foreach (array('blocks-engine-shell-transport' => array(), 'paper-transport' => array(ClassPublisher::MAP_KEY => array('blocks-engine-shell-transport' => 'paper-transport'))) as $class => $published) {
+    $note = array('slug' => 'footer-note', 'area' => 'footer', 'placement' => array('kind' => 'inline_shared_shell'), 'canonical_block_markup' => '<!-- wp:paragraph --><p>Note</p><!-- /wp:paragraph -->');
+    $holder = array('slug' => 'article-chrome', 'area' => 'uncategorized', 'placement' => array('kind' => 'shared_template_content', 'template_slugs' => array('single'), 'unwrap_frontend' => true), 'canonical_block_markup' => '<!-- wp:group --><div class="wp-block-group">' . $reference('footer-note', $class) . '</div><!-- /wp:group -->');
+    $bound = $published + array('templates' => array(array('slug' => 'single', 'shell_frame' => array('footer-note'), 'canonical_block_markup' => $reference('article-chrome', $class))), 'template_parts' => array($note, $holder), 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array());
+    try {
+        foreach (array($note, $holder) as $part) ThemeTemplates::assertPartBound($part, $bound, array());
+    } catch (InvalidArgumentException $exception) {
+        $fail("a shell referenced inside shared chrome binds its template with {$class}: " . $exception->getMessage());
+    }
+}
 echo "shared-article-chrome: passed\n";
