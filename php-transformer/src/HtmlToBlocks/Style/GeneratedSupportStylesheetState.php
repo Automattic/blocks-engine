@@ -582,6 +582,11 @@ final class GeneratedSupportStylesheetState
                 }
             }
         }
+        if (1 === preg_match('/<h[1-6]\b[^>]*\bclass="(?=[^"]*\bwp-block-accordion-heading\b)[^"]*\b' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '\b/', $serializedBlocks)) {
+            // Core saves an `<hN>` around the toggle. When the source title was
+            // no heading, the user agent's heading margins are not the source's.
+            $parts[] = '.wp-block-accordion-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '{margin:0}';
+        }
         foreach ($this->accordionTogglePresentation as $className => $declarations) {
             if (str_contains($serializedBlocks, $className)) {
                 // core/accordion-heading saves its own bare toggle button, so the
