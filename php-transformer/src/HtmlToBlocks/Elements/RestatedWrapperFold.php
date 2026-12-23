@@ -615,7 +615,8 @@ final class RestatedWrapperFold
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset_sizing');
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
-            if (! $this->isInherited($property) && str_contains($other['value'], '%') && ! ($containingBlock ??= $evidence->containingBlockTransfers($wrapper, $child))) {
+            if (! $this->isInherited($property) && str_contains($other['value'], '%') && ! ($containingBlock ??= $evidence->containingBlockTransfers($wrapper, $child))
+                && ! (in_array($property, array('width', 'min-width', 'max-width'), true) && $evidence->containingBlockTransfers($wrapper, $child, true))) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property);
             }
         }

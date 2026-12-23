@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -128,6 +129,15 @@ final class BoxTreeWrapperEvidence
             if ('' === $id) continue;
             $counts[$id] = ($counts[$id] ?? 0) + 1;
             $ids[] = array($element, $id);
+        }
+        // The document was parsed from the content of the source `<body>`,
+        // whose own id is only on its tag there.
+        $body = $document->getElementsByTagName('body')->item(0);
+        $tag = $body instanceof DOMElement && ! $body->hasAttribute(BoxTree::NODE_ATTRIBUTE) ? (HtmlTagScanner::scan($sourceHtml, 'body')[0]['attributes'] ?? '') : '';
+        $id = '' === $tag ? '' : HtmlTagScanner::attribute($tag, BoxTree::NODE_ATTRIBUTE);
+        if ('' !== $id) {
+            $counts[$id] = ($counts[$id] ?? 0) + 1;
+            $ids[] = array($body, $id);
         }
         BoxTree::removeEvidenceAttributes($document);
         foreach ($ids as [$element, $id]) {
@@ -660,8 +670,11 @@ final class BoxTreeWrapperEvidence
      * A grid parent qualifies too ({@see self::gridAreaTransfers()}): the
      * wrapper's containing block is then its grid area, which the child takes
      * over as the grid's sole item.
+     *
+     * With `$widthOnly` the parent is a block container and need only be as
+     * wide as the wrapper, not as tall: all a percentage width reads.
      */
-    public function containingBlockTransfers(DOMElement $wrapper, DOMElement $child): bool
+    public function containingBlockTransfers(DOMElement $wrapper, DOMElement $child, bool $widthOnly = false): bool
     {
         $wrapperNode = $this->node($wrapper);
         $childNode = $this->node($child);
@@ -676,9 +689,9 @@ final class BoxTreeWrapperEvidence
             $display = self::style($container['used_styles'], 'display');
             if (! in_array(self::style($outer['used_styles'], 'position'), array('static', 'relative'), true)
                 || ! self::sameBox($outer['border_box'], $inner['border_box'])
-                || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport)) return false;
+                || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport, $widthOnly)) return false;
             if (in_array($display, array('block', 'flow-root', 'list-item'), true)) continue;
-            if (! in_array($display, array('grid', 'inline-grid'), true) || ! $this->gridAreaTransfers($wrapper, $child, $viewport)) return false;
+            if ($widthOnly || ! in_array($display, array('grid', 'inline-grid'), true) || ! $this->gridAreaTransfers($wrapper, $child, $viewport)) return false;
         }
         return true;
     }
@@ -1217,11 +1230,12 @@ final class BoxTreeWrapperEvidence
 
     /**
      * Whether `$box` equals the content box of the element's parent at the
-     * viewport: the parent's border box less its borders and padding.
+     * viewport: the parent's border box less its borders and padding, or with
+     * `$widthOnly` spans it from side to side.
      *
      * @param array{x: float, y: float, width: float, height: float} $box
      */
-    private function fillsParentContentBox(DOMElement $element, array $box, string $viewport): bool
+    private function fillsParentContentBox(DOMElement $element, array $box, string $viewport, bool $widthOnly = false): bool
     {
         $parent = $element->parentNode;
         if (! $parent instanceof DOMElement) return false;
@@ -1229,7 +1243,9 @@ final class BoxTreeWrapperEvidence
         $observation = null === $node ? null : self::observation($node, $viewport);
         if (null === $observation) return false;
         $content = self::contentBox($observation);
-        return null !== $content && self::sameBox($box, $content);
+        if (null === $content) return false;
+        if ($widthOnly) $content = array('x' => $content['x'], 'width' => $content['width']) + $box;
+        return self::sameBox($box, $content);
     }
 
     /**
