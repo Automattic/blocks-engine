@@ -78,8 +78,8 @@ $smaller = $neutral;
 $smaller['c']['box'] = array(8, 140, 1424, 160);
 rwfr_assert($wrapperKept($compile($page($observed), $smaller)), 'a child box unlike the wrapper\'s must keep it');
 $painted = $neutral;
-$painted['w']['styles'] = array('background-color' => 'rgb(1, 2, 3)');
-rwfr_assert($wrapperKept($compile($page($observed), $painted, '.col{background-color:rgb(1,2,3)}.col .inner{color:blue}')), 'a painting wrapper must stay');
+$painted['w']['styles'] = array('box-shadow' => 'rgb(1, 2, 3) 0px 0px 4px 0px');
+rwfr_assert($wrapperKept($compile($page($observed), $painted, '.col{box-shadow:0 0 4px rgb(1,2,3)}.col .inner{color:blue}')), 'a painting wrapper must stay');
 // A script that addresses the child still finds it: the survivor is the
 // child, with its class, exactly as without the record.
 $script = '<script>document.querySelector(".inner").addEventListener("click", function () { this.hidden = true; });</script>';

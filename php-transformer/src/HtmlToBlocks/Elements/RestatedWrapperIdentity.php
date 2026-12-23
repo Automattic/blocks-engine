@@ -109,6 +109,8 @@ final class RestatedWrapperIdentity
         if (CaptureEvidence::RESPONSIVE_FRAGMENT === $name) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
+        // An empty style, left when nothing it stated applies, states nothing.
+        if ('style' === $name && '' === trim($wrapper->getAttribute('style')) && array() === $this->attributeSelectorReaders('style', '')) return array(self::DROP, $name);
         // An ordinary inline style goes where the wrapper's classes go; the
         // fold's declaration proof reads it as the wrapper's strongest rule.
         if ('style' === $name && $childTakesClass && null !== self::provableInlineDeclarations($wrapper)) return array(self::DROP, $name);

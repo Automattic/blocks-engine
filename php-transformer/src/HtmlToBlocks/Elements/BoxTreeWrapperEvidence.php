@@ -214,6 +214,7 @@ final class BoxTreeWrapperEvidence
             }
             $paintStyles = $styles;
             if ($restate && '1' === self::style($childObservation['used_styles'], 'opacity')) $paintStyles['opacity'] = '1';
+            if ($restate && $this->backgroundColorTransfersTo($wrapper, $child)) $paintStyles['background-color'] = 'transparent';
             $paint = self::paintReason($paintStyles);
             // A clip lands on a child sharing the wrapper's border box, with
             // no border on either: the same padding box clips the same content.
@@ -1861,6 +1862,54 @@ final class BoxTreeWrapperEvidence
             foreach (array('box-shadow', 'outline') as $property) {
                 $value = self::style($inner['used_styles'], $property);
                 if ('box-shadow' === $property ? 'none' !== $value : ! preg_match('/(?:^|\s)none(?:\s|$)/', $value)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wrapper's plain background colour fills the same pixels as
+     * its child's: at every captured viewport the two border boxes are equal,
+     * neither has a border, and the child paints, clips and transforms
+     * nothing of its own that would cover or change the colour.
+     */
+    public function backgroundColorTransfersTo(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $wrapperNode = $this->node($wrapper);
+        $childNode = $this->node($child);
+        if (null === $wrapperNode || null === $childNode || $child->parentNode !== $wrapper) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($wrapperNode, $viewport);
+            $inner = self::observation($childNode, $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])
+                || 'none' !== self::style($outer['used_styles'], 'background-image') || null !== self::paintReason($inner['used_styles'])) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::noBorder(self::style($outer['used_styles'], 'border-' . $side))) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wrapper is a flex column, at some captured viewports, whose
+     * only item renders as the same block without it: at every one the two
+     * border boxes are equal, and the item is a block whose vertical padding
+     * keeps its content's margins inside, as a flex item keeps them.
+     */
+    public function isColumnOfOneBlock(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $wrapperNode = $this->node($wrapper);
+        $childNode = $this->node($child);
+        if (null === $wrapperNode || null === $childNode || $child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($wrapperNode, $viewport);
+            $inner = self::observation($childNode, $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+            $display = self::style($outer['used_styles'], 'display');
+            if ('block' !== $display && ('flex' !== $display || 'column' !== self::style($outer['used_styles'], 'flex-direction'))) return false;
+            if ('block' !== self::style($inner['used_styles'], 'display')) return false;
+            foreach (array('top', 'bottom') as $side) {
+                if (! ((float) self::pixels(self::style($inner['used_styles'], 'padding-' . $side)) > 0.0)) return false;
             }
         }
         return true;
