@@ -98,8 +98,10 @@ final class OffCanvasDrawers
             return false;
         }
         $inset = CssValueSplitter::splitTopLevelWhitespace($this->value($placement, 'inset'));
-        $right = $this->value($placement, 'right') ?: ( $inset[1] ?? $inset[0] ?? 'auto' );
-        $left = $this->value($placement, 'left') ?: ( $inset[3] ?? $inset[1] ?? $inset[0] ?? 'auto' );
+        $right = $this->value($placement, 'right');
+        $right = '' === $right ? ( $inset[1] ?? $inset[0] ?? 'auto' ) : $right;
+        $left = $this->value($placement, 'left');
+        $left = '' === $left ? ( $inset[3] ?? $inset[1] ?? $inset[0] ?? 'auto' ) : $left;
         $width = $this->value($placement, 'width');
         // `left` wins over `right` when both are set on a box with a width.
         $edge = 'auto' === $left ? $right : $left;

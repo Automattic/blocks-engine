@@ -45,10 +45,13 @@ try {
         assert.equal(await drawer.count(), 1, `${name}: the drawer's blocks are kept`);
         assert.equal(await display(drawer), 'none', `${name}: a parked drawer has no box in the canvas at rest`);
         await page.locator('figure.wp-block-image img, .bar img').first().click({ trial: true, timeout: 10000 });
+        // The author hides the phone drawer on wide screens, selected or not.
+        if (name === 'phone only') await page.setViewportSize({ width: 390, height: 800 });
         await drawer.evaluate(node => node.classList.add('is-selected'));
         assert.notEqual(await display(drawer), 'none', `${name}: selecting the drawer shows it`);
         await drawer.evaluate(node => { node.classList.remove('is-selected'); node.querySelector('p').classList.add('is-selected'); });
         assert.notEqual(await display(drawer), 'none', `${name}: selecting a block inside the drawer shows it`);
+        await page.setViewportSize({ width: 1200, height: 800 });
     }
     for (const [name, css] of Object.entries(shown)) {
         assert.notEqual(await display(await canvas(css)), 'none', `${name}: a panel the visitor sees stays in the canvas`);
