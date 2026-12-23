@@ -28,6 +28,15 @@ final class SocialSourceStyleProjector
      */
     public const ARTWORK_PAINT = 'artworkPaint';
 
+    /** Transient attribute: the pixel size of an icon drawn at its image file's size. Never serialized. */
+    public const IMAGE_SIZE = 'imageSize';
+
+    /** Marks a native social list whose icons keep their image files' sizes until a preset is chosen. */
+    public const IMAGE_SIZE_CLASS = 'blocks-engine-social-source-image-size';
+
+    /** The classes core gives a social list whose icon size preset is chosen. */
+    public const SIZE_PRESETS = '.has-small-icon-size,.has-normal-icon-size,.has-large-icon-size,.has-huge-icon-size';
+
     private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc');
     private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'fill-rule', 'clip-rule');
     /** Outline geometry the mask needs to draw a stroke at its source weight. */
@@ -42,7 +51,8 @@ final class SocialSourceStyleProjector
     public function project(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly = false): array
     {
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
-        unset($attrs[self::ARTWORK_PAINT]);
+        $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
+        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE]);
         $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
         $attrs = $this->projectPadding($attrs, $anchor, $marker, $author, $targets);
         $originalAttrs = $attrs;
@@ -109,7 +119,8 @@ final class SocialSourceStyleProjector
         $imageIcon = !$fontGlyph && $glyph instanceof DOMElement && 'img' === strtolower($glyph->tagName)
             && array() !== $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, array('color'));
         if ($imageIcon) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . '>a', 'color:inherit!important');
-        if ($fontOnly && !$fontGlyph) return $imageIcon ? $attrs : $originalAttrs;
+        if (0.0 < $imageSize) $this->projectSize(SourceDom::elementSelector($anchor), $marker, $imageSize, $imageSize, $targets);
+        if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {
                 $attrs['className'] .= ' blocks-engine-social-source-glyph';
@@ -273,8 +284,13 @@ final class SocialSourceStyleProjector
         $width = HtmlDimensionAttribute::pixels($svg->getAttribute('width'));
         $height = HtmlDimensionAttribute::pixels($svg->getAttribute('height'));
         if (null === $width || null === $height || $width <= 0 || $height <= 0) return;
-        $unset = ':not(.has-small-icon-size,.has-normal-icon-size,.has-large-icon-size,.has-huge-icon-size)';
-        $targets->record($source, ':root .wp-block-social-links' . $unset . ' :is(.' . $marker . '>a,button.' . $marker . ')>svg', 'width:' . $this->pixelValue($width) . ';height:' . $this->pixelValue($height));
+        $this->projectSize($source, $marker, $width, $height, $targets);
+    }
+
+    /** Size the native glyph as the source drew it, until the owner chooses a preset. */
+    private function projectSize(string $source, string $marker, float $width, float $height, SourceTargetProjectionState $targets): void
+    {
+        $targets->record($source, ':root .wp-block-social-links:not(' . self::SIZE_PRESETS . ') :is(.' . $marker . '>a,button.' . $marker . ')>svg', 'width:' . $this->pixelValue($width) . ';height:' . $this->pixelValue($height));
     }
 
     private function pixelValue(float $pixels): string

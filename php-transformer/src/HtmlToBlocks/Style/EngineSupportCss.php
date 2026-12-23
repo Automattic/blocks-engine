@@ -123,7 +123,9 @@ final class EngineSupportCss
             $parts[] = ':root .blocks-engine-accordion-panel[hidden]{display:none!important}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
-            $parts[] = ':root .blocks-engine-social-source-row{font-size:inherit;line-height:inherit}';
+            // A preset the owner chooses for icons at their files' sizes applies.
+            $parts[] = ':root .blocks-engine-social-source-row{line-height:inherit}'
+                . ':root .blocks-engine-social-source-row:where(:not(.' . SocialSourceStyleProjector::IMAGE_SIZE_CLASS . ':is(' . SocialSourceStyleProjector::SIZE_PRESETS . '))){font-size:inherit}';
             $parts[] = ':root .blocks-engine-social-source-row>:where(.wp-social-link)>a{line-height:inherit}';
             // The list and its items have no box here, so core's flex anchors would
             // stack in the source row. Authored displays still win.
