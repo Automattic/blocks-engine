@@ -255,6 +255,14 @@ final class InlineContentElementConverter implements ElementConverter
 
         $content = SourceDom::outerHtml($element);
         if ( ! $this->runtime->hasVisibleText($content) ) {
+            // `<div><span><br></span></div>` is an editor's blank line: the
+            // break gives its otherwise empty block one line of height.
+            if ( $this->isSoleContentOfParent($element) && 0 < $element->getElementsByTagName('br')->length ) {
+                $blankLine = $this->richTextMaterializer->content($element, array(), true);
+                if ( $this->runtime->hasVisibleText($blankLine) ) {
+                    return ConversionOutcome::handled($this->sourceElementParagraph($element, $blankLine, true));
+                }
+            }
             $children = $this->context->convertChildren($element, $fallbacks);
             if ( 1 === count($children) && array() === $this->styleResolver->presentationAttributes($element) ) {
                 return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
@@ -277,6 +285,17 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         return ConversionOutcome::handled($this->sourceElementParagraph($element, $content));
+    }
+
+    private function isSoleContentOfParent(DOMElement $element): bool
+    {
+        foreach ( $element->parentNode?->childNodes ?? array() as $sibling ) {
+            if ( $sibling !== $element && XML_COMMENT_NODE !== $sibling->nodeType
+                && ( XML_TEXT_NODE !== $sibling->nodeType || '' !== trim($sibling->textContent ?? '') ) ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
