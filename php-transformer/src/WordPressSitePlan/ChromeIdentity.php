@@ -656,7 +656,7 @@ final class ChromeIdentity
     }
 
     /** @param array<string,mixed> $value */
-    private static function ksortRecursive(array &$value): void
+    public static function ksortRecursive(array &$value): void
     {
         ksort($value);
         foreach ($value as &$child) if (is_array($child)) self::ksortRecursive($child);

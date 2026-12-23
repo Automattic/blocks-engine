@@ -508,6 +508,7 @@
     "tests/contract/route-scoped-chrome-class-aliases.php": 0.27,
     "tests/contract/route-scoped-support-geometry.php": 0.1,
     "tests/contract/route-shell-presentation-variants.php": 0.57,
+    "tests/contract/route-shell-variant-current-item.php": 4.0,
     "tests/contract/route-state-ancestor-projection.php": 13.03,
     "tests/contract/route-state-ancestor-reanchor.php": 0.5,
     "tests/contract/route-state-aria-menu-current-sources.php": 0.0,

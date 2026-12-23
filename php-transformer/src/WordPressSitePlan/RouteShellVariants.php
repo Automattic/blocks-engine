@@ -199,10 +199,12 @@ final class RouteShellVariants
                 $partSourcePath = 'wordpress-site-plan/shared/' . $slug . '#' . $area;
                 $variantDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $partSourcePath);
                 $variants = $this->edgeVariantParts($pages, $edges, array(array('indexes' => array($index), 'length' => 1)), $area, array_fill_keys(array_column($parts, 'slug'), true), $variantDeclarations, $slug);
-                // Routes whose variant is byte-identical to an earlier route's
-                // render that route's part rather than a copy of it.
-                $twin = null === $hoist && 1 === count($variants['parts']) ? self::routeVariantTwin($parts, $variants['parts'][0]) : null;
+                // Routes whose variant is an earlier route's, apart from which
+                // menu item is current, render that part rather than a copy.
+                [$twin, $twinMarkup] = (null === $hoist && 1 === count($variants['parts']) ? self::routeVariantTwin($parts, $variants['parts'][0], $pages) : null) ?? array(null, '');
                 if (null !== $twin) {
+                    $parts[$twin]['canonical_block_markup'] = $twinMarkup;
+                    $parts[$twin]['content_hash'] = WordPressSitePlan::contentHash($twinMarkup);
                     $reserved = array_fill_keys(array_column($parts, 'slug'), true);
                     unset($reserved[$parts[$twin]['slug']]);
                     $shared = $this->edgeVariantParts($pages, $edges, array(array('indexes' => array($index), 'length' => 1)), $area, $reserved, $variantDeclarations, $parts[$twin]['slug']);
@@ -381,15 +383,60 @@ final class RouteShellVariants
     }
 
     /**
-     * Key of the route variant part with the same area and markup as `$variant`.
+     * Key of the route variant part that is the same chrome as `$variant`,
+     * with the markup that serves both routes: their common markup, or its
+     * resting form where they differ only in which menu item is current.
      *
-     * @param array<int,array<string,mixed>> $parts @param array<string,mixed> $variant
+     * @param array<int,array<string,mixed>> $parts @param array<string,mixed> $variant @param array<int,array<string,mixed>> $pages
+     * @return array{0:int,1:string}|null
      */
-    private static function routeVariantTwin(array $parts, array $variant): ?int
+    private static function routeVariantTwin(array $parts, array $variant, array $pages): ?array
     {
-        foreach ($parts as $key => $part) {
-            if ('route_variant' === ($part['provenance']['reason'] ?? null) && $variant['area'] === ($part['area'] ?? null) && $variant['canonical_block_markup'] === ($part['canonical_block_markup'] ?? null)) return $key;
+        $markup = (string) $variant['canonical_block_markup'];
+        $twins = array_filter($parts, static fn(array $part): bool => 'route_variant' === ($part['provenance']['reason'] ?? null) && $variant['area'] === ($part['area'] ?? null));
+        foreach ($twins as $key => $part) if ($markup === ($part['canonical_block_markup'] ?? null)) return array($key, $markup);
+        $resting = self::restingVariantMarkup($variant, $pages);
+        if (null === $resting) return null;
+        $identity = self::withOrderedNavigationItems($resting);
+        foreach ($twins as $key => $part) {
+            $shared = self::restingVariantMarkup($part, $pages);
+            if (null !== $shared && $identity === self::withOrderedNavigationItems($shared)) return array($key, $shared);
         }
+        return null;
+    }
+
+    /**
+     * Markup whose menu items list their attributes and classes in one order.
+     * A rested current item takes them from its peers, in the peers' order.
+     */
+    private static function withOrderedNavigationItems(string $markup): string
+    {
+        return preg_replace_callback('/(<!--\s*wp:navigation-(?:link|submenu)\s+)(\{.*?\})(\s*\/?-->)/s', static function (array $match): string {
+            $attrs = json_decode($match[2], true);
+            if (!is_array($attrs)) return $match[0];
+            if (is_string($attrs['className'] ?? null)) {
+                $classes = preg_split('/\s+/', $attrs['className'], -1, PREG_SPLIT_NO_EMPTY) ?: array();
+                sort($classes, SORT_STRING);
+                $attrs['className'] = implode(' ', $classes);
+            }
+            ChromeIdentity::ksortRecursive($attrs);
+            return $match[1] . BlockAttributes::encode($attrs) . $match[3];
+        }, $markup) ?? $markup;
+    }
+
+    /**
+     * A route variant with no menu item current. Null where a plain link is
+     * marked current: the theme restores the current item of navigation
+     * blocks only, so a shared part would lose that mark.
+     *
+     * @param array<string,mixed> $part @param array<int,array<string,mixed>> $pages
+     */
+    private static function restingVariantMarkup(array $part, array $pages): ?string
+    {
+        $markup = (string) ($part['canonical_block_markup'] ?? '');
+        if (1 === preg_match('/<a\b[^>]*\saria-current\s*=/i', $markup)) return null;
+        $source = $part['placement']['source_paths'][0] ?? null;
+        foreach ($pages as $page) if ($source === $page['source_path']) return self::withoutEdgeCurrentState($markup, $page);
         return null;
     }
 
