@@ -48,14 +48,14 @@ $assert('200 sheets per pack.' === ($products['yellow-tickets']['description'] ?
 $assert(! isset($products['white-tickets']['description']) && ! isset($products['cash-drawer']['description']), 'The caption is no product\'s description');
 
 // A card with a text of its own before the caption does not hide the caption,
-// and a description after the caption is still the description.
+// and a later text (here a stock count) does not become the description.
 [$products, $grids] = $compile(array('tickets.html' => $page(
     str_replace('<p class="price">', '<p>New shade.</p><p class="price">', $card('Yellow Tickets', 'Excl. tax'))
-    . str_replace('<button', '<p>Plain shelf tickets.</p><button', $card('White Tickets', 'Excl. tax'))
+    . str_replace('<button', '<p>9993 In Stock</p><button', $card('White Tickets', 'Excl. tax'))
     . $card('Green Tickets', 'Excl. tax')
 )));
 $assert(
-    array('New shade.', 'Plain shelf tickets.', null) === array($products['yellow-tickets']['description'] ?? null, $products['white-tickets']['description'] ?? null, $products['green-tickets']['description'] ?? null),
+    array('New shade.', null, null) === array($products['yellow-tickets']['description'] ?? null, $products['white-tickets']['description'] ?? null, $products['green-tickets']['description'] ?? null),
     'Each product is described by its own text only: ' . json_encode(array_column($products, 'description', 'slug'))
 );
 

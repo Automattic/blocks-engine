@@ -1840,15 +1840,9 @@ final class CommerceStructureRecognizer
      */
     private function productDescriptionText(DOMElement $card, string $name): ?string
     {
-        return self::firstDescription($this->descriptionParagraphs($card, $name));
-    }
+        $text = $this->descriptionParagraphs($card, $name)[0] ?? null;
 
-    /** @param array<int, string> $paragraphs */
-    private static function firstDescription(array $paragraphs): ?string
-    {
-        $text = reset($paragraphs);
-
-        return false === $text ? null : (mb_strlen($text) > 280 ? mb_substr($text, 0, 277) . '...' : $text);
+        return null !== $text && mb_strlen($text) > 280 ? mb_substr($text, 0, 277) . '...' : $text;
     }
 
     /**
@@ -1885,8 +1879,9 @@ final class CommerceStructureRecognizer
 
     /**
      * Take the texts every card of a grid shows ("Excl. tax") out of its
-     * products' descriptions: they are the card's own captions. A lone product,
-     * or copies of one, cannot tell a caption from a description.
+     * products' descriptions: they are the card's own captions. No later text
+     * takes their place, as a stock count would. A lone product, or copies of
+     * one, cannot tell a caption from a description.
      *
      * @param list<array{0: DOMElement, 1: array<string, mixed>|null}> $cards
      * @return array{cards: list<array{0: DOMElement, 1: array<string, mixed>|null}>, captions: list<string>}
@@ -1902,10 +1897,8 @@ final class CommerceStructureRecognizer
             }
         }
         $captions = 1 < count($names) ? array_values(array_unique(array_intersect(...array_values($paragraphs)))) : array();
-        if ( array() !== $captions ) {
-            foreach ( $paragraphs as $index => $texts ) {
-                $cards[$index][1]['description'] = self::firstDescription(array_diff($texts, $captions));
-            }
+        foreach ( $paragraphs as $index => $texts ) {
+            if ( in_array($texts[0] ?? null, $captions, true) ) $cards[$index][1]['description'] = null;
         }
 
         return array('cards' => $cards, 'captions' => $captions);
