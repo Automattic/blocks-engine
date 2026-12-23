@@ -1152,6 +1152,34 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * Where the element sits down the page at every captured viewport it
+     * rendered a box at, keyed by that viewport's width: its position, its
+     * border box's top, bottom and width, and the top of its content box.
+     * Null when the element has no evidence.
+     *
+     * @return array<int, array{position: string, top: float, bottom: float, width: float, content_top: float}>|null
+     */
+    public function renderedPlacement(DOMElement $element): ?array
+    {
+        $rendered = $this->renderedBoxes($element);
+        $node = $this->node($element);
+        if (null === $rendered || null === $node) return null;
+        $placement = array();
+        foreach ($this->viewports as $viewport) {
+            $width = $this->viewportWidths[$viewport] ?? null;
+            $observation = self::observation($node, $viewport);
+            if (null === $observation || ! in_array($width, array_column($rendered, 'viewport'), true)) continue;
+            $box = $observation['border_box'];
+            $styles = $observation['used_styles'];
+            $placement[(int) round($width)] = array(
+                'position' => self::style($styles, 'position'), 'top' => $box['y'], 'bottom' => $box['y'] + $box['height'], 'width' => $box['width'],
+                'content_top' => $box['y'] + (self::pixels(self::borderWidth(self::style($styles, 'border-top'))) ?? 0.0) + (self::pixels(self::style($styles, 'padding-top')) ?? 0.0),
+            );
+        }
+        return $placement;
+    }
+
+    /**
      * The element's content box (its border box less its horizontal borders
      * and padding) at every captured viewport it has a box at, keyed by that
      * viewport's width; null when the element has no evidence. A viewport

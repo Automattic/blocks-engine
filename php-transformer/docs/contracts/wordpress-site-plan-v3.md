@@ -516,6 +516,17 @@ are first scaled to the same total (1,000,000), so every route counts the
 same: one long route in its own style cannot outweigh the shared header and
 footer and the other routes.
 
+`header_overlay` lists, per viewport, where a fixed or absolute site header ends
+(`header_bottom`) and where the page's first heading or paragraph below it
+starts (`text_top`). The templates the import generates (`404`, `index`, new
+pages, and `single` when no post was captured) take that start as the top
+padding of their content group, so the header does not cover their title: the
+position at least two captured pages share at the widest viewport, and never
+less than the header's height at any viewport. Without a shared position it is
+the header's height. Captured pages keep the space in their own content. A
+header in normal flow, a sticky one, and one whose wrapper reserves its height
+add nothing (`WordPressSitePlan\HeaderClearance`).
+
 Clustering is deterministic:
 
 - A preset binding never changes a painted colour: a block attribute, stylesheet declaration or element style binds a colour only to a token whose value is that exact colour, so an import paints 1:1. A near shade the palette omits follows its group's representative through stylesheets instead: the rule keeps the literal, and a copy under `@supports (color:rgb(from red r g b))` right after it restates the shade relative to the representative preset (`rgb(from var(--wp--preset--color--base) calc(r - 8) calc(g - 8) calc(b - 11))`), which paints the exact source value at the default palette and moves with the representative when a site owner edits it. Block attributes never carry a derivation (WordPress's safecss strips relative colours and `color-mix()` from inline styles), so a block's text in a near shade (an inline text colour, or the colour its author class list renders) names a derived palette token instead: `<representative>-shade-<hex as letters>`, whose value is that same derivation, so the block owns its text colour through its native colour support without adding an independent colour. A near-shade background the block carries in its own style names the same kind of derived token, so it follows a palette edit too, including when an author class also paints it: the block's inline declaration would otherwise mask the class rule's derivation. Other near shades (a background only a class paints, borders) stay with their class rules in the theme stylesheet, which carry the derivation. Theme.json styles keep the literal too, since they have no fallback slot.
