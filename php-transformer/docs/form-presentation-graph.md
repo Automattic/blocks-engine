@@ -12,6 +12,26 @@ stylesheet diagnostics. Existing presentation graph diagnostic bounds still
 apply. Diagnostic deduplication does not change styles, provenance, variants
 or compiled blocks.
 
+The presentation graph also states what those selectors set, in an optional
+`unsupported_rules` list next to `diagnostics`:
+
+```json
+"diagnostics": ["unsupported_selector:.action:hover"],
+"unsupported_rules": [
+  { "selector": ".action:hover", "properties": ["background", "border-color"] }
+]
+```
+
+- `selector` is the text after `unsupported_selector:` in one diagnostic.
+- `properties` is the sorted union of the property names authored under that
+  selector, across all its rules and conditions. Shorthands are not expanded
+  and names the graph does not otherwise report are included. `all` can change
+  any property except custom properties, and a custom property can change any
+  value that reads it.
+- A diagnostic without a row means the properties are not known (for example,
+  more than 64 of them), not that none are set. The list is omitted when it
+  would be empty.
+
 ## Native button chrome
 
 For a native `<button>` or `<input type="button|submit|reset">` with no author
@@ -65,11 +85,14 @@ array{
     source_css: array{state: 'known', styles: array<string,string>, provenance: list<Provenance>}|array{state: 'unknown'}
   }>,
   variants: list<array{index: int, role: 'control'|'label'|'required_marker'|'visual_part', part_id?: string, condition: Condition, style_patch: array<string,string>, precedence: array<string,array>, provenance: list<Provenance>}>,
-  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>
+  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>,
+  unsupported_rules?: list<array{selector: string, properties: list<string>}>
 }
 ```
 
 `visual_parts` contains only drawable SVG descendants that pass `SourceDom::isSafeInlineSvgMarkup()`. `source_selector` identifies the source descendant and `index` links it to the source control order. `label_side` records whether the SVG precedes or follows the control's first non-whitespace text node in document order, defaulting to `'before'` when there is no text. `source_css.state: 'unknown'` means no unconditional source-CSS facts were matched. Responsive facts can still be present in `variants`; consumers evaluate those conditions rather than treating an unknown base as missing presentation. Consumers must not infer a role or layout from SVG shape or order.
+
+A purchase region's `control_rows` entry with `flow: stacked` also reports the vertical space around each member as `margin_top` and `margin_bottom` in pixels, with `control_row_item` variants where a media condition changes it. The space is the sum of the margins on the member and on the wrappers between it and its controls. Margins that collapse in the source are already collapsed, so a provider that prints its own markup adds one member's `margin_bottom` to the next member's `margin_top`. Wrapper padding is not included. A side whose margin cannot be resolved to pixels is left out.
 
 A radio or checkbox control role (and its `control` variants) may also report the paint-visibility facts of the input's own element: `opacity`, `visibility`, `clip`, and `clip_path`. A source that hides the native dot or box this way and lets its label paint the choice (a star rating, a styled consent box) is reported as such, next to the label role's carried typography and the group's `control_rows` entry. No other role or control type carries these facts, except `opacity` and `visibility` below.
 

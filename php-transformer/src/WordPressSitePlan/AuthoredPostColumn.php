@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 
@@ -26,8 +27,57 @@ final class AuthoredPostColumn
     );
 
     /**
+     * The text width more than half of the captured posts state, with the
+     * gutters most of those posts keep; null when no width has a majority.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $documents
+     * @return array{width:float,gutters:array{float,float}}|null
+     */
+    public static function shared(array $pages, array $documents): ?array
+    {
+        $posts = array();
+        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['source_path'])) $posts[$page['source_path']] = true;
+        $widths = array();
+        foreach ($documents as $document) {
+            $usage = ArrayField::array($document, 'design_usage');
+            if (!isset($posts[$document['source_path'] ?? ''], $usage['prose_width_px'])) continue;
+            $gutters = self::gutters($usage);
+            $width = &$widths[(string) $usage['prose_width_px']];
+            $width['posts'] = ($width['posts'] ?? 0) + 1;
+            $width['gutters'][json_encode($gutters)] = 1 + ($width['gutters'][json_encode($gutters)] ?? 0);
+            unset($width);
+        }
+        foreach ($widths as $value => $width) {
+            if (2 * $width['posts'] <= count($posts)) continue;
+            arsort($width['gutters']);
+            return array('width' => (float) $value, 'gutters' => json_decode((string) array_key_first($width['gutters']), true));
+        }
+        return null;
+    }
+
+    /**
+     * The declared insets, or the smaller ones text keeps at the narrowest
+     * captured viewport: a wide column's inset may shrink on phones.
+     *
+     * @param array<string,mixed> $usage
+     * @return array{float,float}
+     */
+    private static function gutters(array $usage): array
+    {
+        $gutters = array_map(floatval(...), $usage['prose_padding_px'] ?? array(0, 0));
+        $boxes = array_filter(ArrayField::array($usage, 'prose_column_candidates'), static fn(array $box): bool => $box['viewport'] < $usage['prose_width_px']);
+        if (array() === $boxes) return $gutters;
+        $narrowest = min(array_column($boxes, 'viewport'));
+        $boxes = array_filter($boxes, static fn(array $box): bool => $narrowest === $box['viewport']);
+        $left = min(array_column($boxes, 'left'));
+        $right = min(array_map(static fn(array $box): float => $narrowest - $box['left'] - $box['width'], $boxes));
+        return array(min($gutters[0], max(0.0, (float) $left)), min($gutters[1], max(0.0, $right)));
+    }
+
+    /**
      * @param array<int,array<string,mixed>> $templates
-     * @param array{prose_width:float|int,prose_padding:?list<float|int>}|null $column
+     * @param array{width:float,gutters:array{float,float}}|null $column
      * @return array<int,array<string,mixed>>
      */
     public static function project(array $templates, ?array $column): array
@@ -41,8 +91,8 @@ final class AuthoredPostColumn
             if (1 !== preg_match_all('/<!-- wp:post-content\s[^\n]*?\/-->/', $markup, $slots, PREG_OFFSET_CAPTURE)) continue;
             [$source, $offset] = $slots[0][0];
             if (!isset(self::SLOTS[$source]) || self::isNested($markup, $offset)) continue;
-            $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($column['prose_width'])));
-            $padding = $column['prose_padding'] ?? array(0, 0);
+            $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($column['width'])));
+            $padding = $column['gutters'];
             if ($padding[0] > 0 || $padding[1] > 0) $layout['style'] = array('spacing' => array('padding' => array('left' => self::px($padding[0]), 'right' => self::px($padding[1]))));
             $slot = '<!-- wp:post-content ' . BlockAttributes::encode(self::SLOTS[$source] + array('metadata' => array(self::MARKER => $layout))) . ' /-->';
             $template['canonical_block_markup'] = substr_replace($markup, $slot, $offset, strlen($source));

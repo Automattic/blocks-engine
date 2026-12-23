@@ -111,6 +111,7 @@ final class PresetBlockBinding
             return null;
         }
         [$tagStart, $tagEnd, $html] = $tag;
+        $source = substr($markup, $tagStart, $tagEnd - $tagStart);
         $classes = (string) PresetMarkup::attribute($html, 'class');
         $declarations = PresetValues::declarationPairs((string) PresetMarkup::attribute($html, 'style'));
         $tokens = $this->cascade->tagTokens($html, $classes . ' ' . (is_string($attributes->className ?? null) ? $attributes->className : ''), true);
@@ -133,7 +134,8 @@ final class PresetBlockBinding
             if ($bindWrapperOrLink) $this->bindSpacing($d);
         }
         if (0 === $d->bound) return null;
-        return $this->boundBlock($d, $authoredKeys, $tagStart, $tagEnd);
+        [$delimiter, $boundTag] = $this->boundBlock($d, $authoredKeys);
+        return array($delimiter, $tagStart, $tagEnd, str_replace($html, $boundTag, $source));
     }
 
     /**
@@ -337,20 +339,22 @@ final class PresetBlockBinding
     }
 
     /**
-     * A link colour control equal to a palette preset names that preset.
+     * A link colour control, at rest or on hover, equal to a palette preset names that preset.
      * Core prints the control as its own elements rule, never in the saved
      * markup, so the reference paints the same value from the same rule.
      */
     private function bindLinkColor(PresetBlockDraft $d): void
     {
-        $color = $d->style->elements->link->color ?? null;
-        $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
-        if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
-        $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
-        $derived = null === $slug ? $this->system->derivedColorSlug($this->values->resolve($literal)) : null;
-        if (null === $slug && null === $derived) return;
-        $color->text = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var:preset|color|' . $slug;
-        ++$d->bound;
+        $link = $d->style->elements->link ?? null;
+        foreach (array($link->color ?? null, $link->{':hover'}->color ?? null) as $color) {
+            $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
+            if (!is_string($literal) || str_starts_with($literal, 'var:')) continue;
+            $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
+            $derived = null === $slug ? $this->system->derivedColorSlug($this->values->resolve($literal)) : null;
+            if (null === $slug && null === $derived) continue;
+            $color->text = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var:preset|color|' . $slug;
+            ++$d->bound;
+        }
     }
 
     /**
@@ -567,7 +571,7 @@ final class PresetBlockBinding
      * @param list<string> $authoredKeys
      * @return array{0:string,1:int,2:int,3:string}
      */
-    private function boundBlock(PresetBlockDraft $d, array $authoredKeys, int $tagStart, int $tagEnd): array
+    private function boundBlock(PresetBlockDraft $d, array $authoredKeys): array
     {
         $name = $d->name;
         $html = $d->html;
@@ -585,11 +589,13 @@ final class PresetBlockBinding
             $newHtml = PresetMarkup::withAttribute($newHtml, 'class', implode(' ', array_values(array_unique(array_filter(array_merge($current, $d->addClasses), static fn(string $class): bool => '' !== $class)))));
         }
         $delimiter = '<!-- wp:' . $name . (array() === get_object_vars($attributes) ? '' : ' ' . BlockAttributes::encode($attributes)) . ' -->';
-        return array($delimiter, $tagStart, $tagEnd, $newHtml);
+        return array($delimiter, $newHtml);
     }
 
     /**
-     * The opening tag that carries the block's style support output.
+     * The opening tag that carries the block's style support output, and the
+     * range of markup to rewrite it in: core/tab-list repeats one tag for
+     * every tab.
      *
      * @return array{0:int,1:int,2:string}|null
      */
@@ -600,6 +606,11 @@ final class PresetBlockBinding
             // child, before any nested block delimiter.
             if (1 !== preg_match('/\G\s*<div\b[^>]*>\s*(<(?:a|button)\b[^>]*\bwp-block-button__link\b[^>]*>)/', $markup, $match, PREG_OFFSET_CAPTURE, $after)) return null;
             return array($match[1][1], $match[1][1] + strlen($match[1][0]), $match[1][0]);
+        }
+        if ('tab-list' === $name) {
+            $end = strpos($markup, '<!-- /wp:tab-list -->', $after);
+            if (false === $end || 1 !== preg_match('/\G\s*<div\b[^>]*>\s*(<button\b[^>]*>)/', $markup, $match, PREG_OFFSET_CAPTURE, $after)) return null;
+            return array($match[1][1], $end, $match[1][0]);
         }
         if (1 !== preg_match('/\G\s*(<[a-z][a-z0-9-]*\b[^>]*>)/i', $markup, $match, PREG_OFFSET_CAPTURE, $after)) return null;
         return array($match[1][1], $match[1][1] + strlen($match[1][0]), $match[1][0]);

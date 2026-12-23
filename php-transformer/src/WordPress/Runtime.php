@@ -205,7 +205,10 @@ final class Runtime
         // consumed into block attributes, leaving only the carrier to hold
         // the authored value. Keep these values on the link and do not
         // duplicate them in the carrier fallback.
-        $this->filterStyleGroup($style, $fallback, $supports, 'color', array( 'text' => 'text', 'background' => 'background', 'gradient' => 'gradients' ), true, 'core/button' === $blockName);
+        // core/tab-list's save() writes its colours on its buttons, so only the
+        // text colour, which they would inherit from the list, is the same there.
+        if ( 'core/tab-list' === $blockName ) $this->filterStyleGroup($style, $fallback, $supports, 'color', array( 'background' => 'background', 'gradient' => 'gradients' ), true);
+        else $this->filterStyleGroup($style, $fallback, $supports, 'color', array( 'text' => 'text', 'background' => 'background', 'gradient' => 'gradients' ), true, 'core/button' === $blockName);
         $this->filterBorder($style, $fallback, $supports, 'core/button' === $blockName);
         if ( isset($style['shadow']) && ! $this->supportsFeature($supports, 'shadow', 'shadow') ) { $fallback['shadow'] = $style['shadow']; unset($style['shadow']); }
         if ( array() === $style ) unset($attrs['style']); else $attrs['style'] = $style;

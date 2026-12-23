@@ -15,7 +15,7 @@ $graph = $result['fallbacks'][0]['layout_graph'];
 if (count($graph['diagnostics']) > 9 || !in_array('unsupported_selectors:500', $graph['diagnostics'], true)) throw new RuntimeException('Stylesheet diagnostics must contain one count and at most eight samples.');
 FormLayoutGraphBuilder::assertValid($graph);
 $strip = static function (array $value) use (&$strip): array {
-    unset($value['diagnostics'], $value['metrics']);
+    unset($value['diagnostics'], $value['unsupported_rules'], $value['metrics']);
     foreach ($value as &$item) if (is_array($item)) $item = $strip($item);
     return $value;
 };

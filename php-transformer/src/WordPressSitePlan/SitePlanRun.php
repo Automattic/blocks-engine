@@ -219,7 +219,8 @@ final class SitePlanRun
         $carried = array();
         foreach ($this->initialDocuments as $document) {
             if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = self::proseColumn($document))) continue;
-            $key = json_encode($observed);
+            // Pages that share a column can wrap it differently.
+            $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true)), $observed['prose_columns'])) + $observed);
             $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0);
             ++$shared[$key]['pages'];
             $carried[] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
@@ -247,23 +248,6 @@ final class SitePlanRun
         $best = null;
         foreach ($shared as $candidate) if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
         return $best;
-    }
-
-    /**
-     * The centred column a post authored after the import sets its text in.
-     * Captured post bodies carry their own column, so a bare body has none:
-     * it takes the one more than half of the captured posts share.
-     *
-     * @param array<int,array<string,mixed>> $pages
-     * @return array{prose_width:float|int,prose_padding:?list<float|int>}|null
-     */
-    private function authoredPostColumn(array $pages): ?array
-    {
-        $posts = array();
-        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['source_path'])) $posts[$page['source_path']] = true;
-        $best = $this->siblingColumn($posts);
-        if (null === $best || null === $best['column']['prose_width'] || 2 * $best['pages'] <= count($posts)) return null;
-        return array('prose_width' => $best['column']['prose_width'], 'prose_padding' => $best['column']['prose_padding']);
     }
 
     /**
@@ -488,7 +472,7 @@ final class SitePlanRun
         // markup for the template units that replace them.
         $pageSourceMarkup = array_column($pages, '_projected_source_block_markup', 'source_path');
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
-        $authoredPostColumn = $this->authoredPostColumn($pages);
+        $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
         $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
@@ -600,6 +584,8 @@ final class SitePlanRun
         $pruned = self::withoutUnreferencedEngineClasses(array('pages' => $pages, 'parts' => $parts, 'templates' => $templates, 'synced_patterns' => $syncedPatterns, 'menus' => $menus, 'entities' => $taxonomyProjection['entities']), $hookReferences, $runtimeDeclarations, $runtimeEntityRecords);
         if (null !== $pruned) {
             ['pages' => $pages, 'parts' => $parts, 'templates' => $templates, 'synced_patterns' => $syncedPatterns, 'menus' => $menus, 'entities' => $taxonomyProjection['entities'], 'declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = $pruned;
+            // Two frames that differed only in a dropped hook are now one.
+            $templates = ThemeTemplates::withoutRedundant($templates, $pages);
         }
         // Match extracted layouts after selector delivery and marker pruning have
         // settled. Variable chrome keeps the styling of its original route.

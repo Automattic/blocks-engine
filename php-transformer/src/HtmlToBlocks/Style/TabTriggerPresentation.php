@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use DOMElement;
 
 /**
@@ -17,7 +18,9 @@ use DOMElement;
  * trigger classes are dropped and every author rule addressing them is left
  * with nothing to match. The look is carried as CSS keyed on a class the tab
  * list carries: the unselected trigger's paint on every button and only the
- * selected trigger's differences on the selected one.
+ * selected trigger's differences on the selected one. The unselected text
+ * colour is the block's own: core/tab-list saves its text colour on every
+ * button, so its colour control edits the tabs.
  */
 final class TabTriggerPresentation
 {
@@ -56,7 +59,8 @@ final class TabTriggerPresentation
     /**
      * Registers the trigger look plus `$listRule` (declarations for the tab
      * list itself, and `$conditionalWrap` its per-query `flex-wrap`) and
-     * returns the class the tab list carries, or '' when nothing is carried.
+     * returns `$attributes`, the tab list's, with the class and the text
+     * colour that carry the look.
      *
      * `$restingIndex` names the trigger of the member visible at rest, for a
      * source that marks selection only with classes; null when the triggers
@@ -65,11 +69,13 @@ final class TabTriggerPresentation
      * @param list<DOMElement> $triggers
      * @param array<string, string> $listRule
      * @param array<string, string> $conditionalWrap
+     * @param array<string, mixed> $attributes
+     * @return array<string, mixed>
      */
-    public function className(array $triggers, ?int $restingIndex, array $listRule = array(), array $conditionalWrap = array()): string
+    public function withLook(array $attributes, array $triggers, ?int $restingIndex, array $listRule = array(), array $conditionalWrap = array()): array
     {
         if (array() === $triggers) {
-            return '';
+            return $attributes;
         }
         // The source marks the selected trigger with state attributes its own CSS
         // keys on (aria-selected, data-state). Carry the unselected look to every
@@ -115,8 +121,16 @@ final class TabTriggerPresentation
         // only do so through the tab list element itself.
         [$declarations, $listFlex] = $this->splitInheritedFlex($declarations);
         $listRule = array_merge($listRule, $listFlex);
+        if (isset($declarations['color']) && ! CssValueInspector::isImportant($declarations['color'])) {
+            $attributes['style'] = array_replace_recursive(ArrayField::array($attributes, 'style'), array('color' => array('text' => $declarations['color'])));
+            unset($declarations['color']);
+            // The colour is inline on every button, the selected one too.
+            if (isset($activeDeclarations['color']) && ! CssValueInspector::isImportant($activeDeclarations['color'])) {
+                $activeDeclarations['color'] .= ' !important';
+            }
+        }
         if (array() === $listRule && array() === $declarations && array() === $activeDeclarations) {
-            return '';
+            return $attributes;
         }
         // Core marks the selected tab with a `::before` underline the source's
         // selected trigger never drew; a carried trigger look replaces it.
@@ -140,19 +154,22 @@ final class TabTriggerPresentation
             $css[] = '.wp-block-tab-list.' . $className . ' button[aria-selected="true"]::before{display:none}';
         }
         $this->session->layoutGeometryState()->registerRule($className, implode("\n", $css));
+        $attributes['className'] = trim((string) ($attributes['className'] ?? '') . ' ' . $className);
 
-        return $className;
+        return $attributes;
     }
 
     /**
-     * The look of a tablist's own triggers, {@see className()}, with the row's
+     * The look of a tablist's own triggers, {@see withLook()}, with the row's
      * wrapping. Core's tab list is a wrapping flex row, so a source row that is
      * flex at some width must bring its own `flex-wrap`. A row that is a block
      * at another width wraps its triggers as text there, as core's does.
      *
+     * @param array<string, mixed> $attributes
      * @param list<DOMElement> $triggers
+     * @return array<string, mixed>
      */
-    public function tabListClassName(array $triggers, int $activeIndex, DOMElement $row): string
+    public function withTabListLook(array $attributes, array $triggers, int $activeIndex, DOMElement $row): array
     {
         $declarations = $this->presentation->presentationDeclarations($row);
         $display = $this->presentation->conditionalStyle()->declaredPresentation($row, 'display');
@@ -162,11 +179,11 @@ final class TabTriggerPresentation
         ));
         $flex = array_filter($values, static fn (string $value): bool => str_contains($value, 'flex'));
         if (array() === $flex || array() !== array_filter($values, static fn (string $value): bool => 1 !== preg_match('/flex|grid|^none$/', $value))) {
-            return $this->className($triggers, $activeIndex);
+            return $this->withLook($attributes, $triggers, $activeIndex);
         }
         [$wrap, $conditionalWrap] = $this->rowFlexWrap($row, $declarations);
 
-        return $this->className($triggers, $activeIndex, array('flex-wrap' => $wrap), $conditionalWrap);
+        return $this->withLook($attributes, $triggers, $activeIndex, array('flex-wrap' => $wrap), $conditionalWrap);
     }
 
     /**

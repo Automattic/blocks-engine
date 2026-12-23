@@ -742,7 +742,7 @@ $untitledTitles = array('a' => 'Alpha notes', 'b' => 'Beta notes', 'u' => '');
 $variantHeroes = array('alpha' => true, 'beta' => true, 'gamma' => false, 'delta' => false);
 $uniformHeroes = array('alpha' => true, 'beta' => true, 'gamma' => true);
 $wrapperOptions = array('artifact' => array('block_namespace' => 'ssi-example-journal'));
-$wrapperExpect = array('templateMarkup' => array('<!-- wp:post-content', '<!-- wp:post-title', '<!-- wp:ssi-example-journal/layout-shell'));
+$wrapperExpect = array('templateMarkup' => array('<!-- wp:post-content', '<!-- wp:post-title', '<!-- wp:group {"className":"col-main'));
 $landmarkExpect = array('posts' => 3, 'templates' => 1);
 $optionalExpect = array('posts' => 4);
 $labelledAnchor = 'body';
