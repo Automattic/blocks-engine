@@ -140,6 +140,12 @@ final class AuthorStylesheetProjector
             fn (\DOMElement $element): array => $context->sourceStyles->matchingRules($element, 'static-conditional')
         );
         $projected = $this->buttonLinkWidthRules($projected, $context);
+        if ( NativeImageLeafPresentation::replaysPicture($context->emittedMarkup) ) {
+            $projected = (new CssStylesheetTransformer())->transformStyleRules($projected, static function (string $prelude, string $body): string {
+                $arms = str_contains($prelude, '.wp-block-image') ? CssStylesheetTransformer::splitSelectorList($prelude) : null;
+                return (null === $arms ? $prelude : implode(',', NativeImageLeafPresentation::withReplayedPictureLeaves($arms))) . '{' . $body . '}';
+            });
+        }
         if ( str_contains($context->emittedMarkup, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // A materialized background is paint, not another author subject.
             // Exclude both its synthetic wrapper and leaf without changing the
@@ -978,7 +984,7 @@ final class AuthorStylesheetProjector
                 $imageRule .= implode(',', $inlineSelectors) . '{display:' . ($declarations['display'] ?? 'inline')
                     . ';max-width:' . ($declarations['max-width'] ?? 'none') . ';vertical-align:' . ($declarations['vertical-align'] ?? 'baseline') . '}';
             }
-            $imageRule .= $this->lineImageFigureRule($imagePrelude, $declarations, $context);
+            $imageRule .= $this->lineImageFigureRule($imagePrelude, $this->withSourceParentDisplay($prelude, $declarations, $context), $context);
             // Any inline-flow image aligns on its line as the source declared,
             // not at the bottom where core's Image rule would put it.
             $lineFigures = array_filter(
@@ -2953,7 +2959,9 @@ final class AuthorStylesheetProjector
         if ( ! isset($declarations['display']) || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             return '';
         }
-        $boxed = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ',.' . SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS . ')';
+        $boxed = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ',.' . SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS . ')'
+            // A figure drawn from a source SVG is not an `img` subject.
+            . $this->selectors->sourceImageTypeGuard($context, true);
         $arms = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
@@ -3706,6 +3714,39 @@ final class AuthorStylesheetProjector
         }
 
         return false;
+    }
+
+    /**
+     * `display:inherit` reads the parent, and on a leaf that parent is now the
+     * box-less figure: `contents` on an image paints nothing. Name the display
+     * the source parent has, when every image this rule reaches agrees on it.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private function withSourceParentDisplay(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( 'inherit' !== CssValueInspector::comparable($declarations['display'] ?? '') ) {
+            return $declarations;
+        }
+        $displays = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            foreach ( $parsed['supported'] ? $this->selectors->matchingSourceElements($selector, $parsed, $context) : array() as $element ) {
+                $parent = $element->parentNode;
+                if ( 'img' === strtolower($element->tagName) && $parent instanceof DOMElement ) {
+                    $authored = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($parent, array( 'display' ))['display'] ?? array();
+                    $displays[] = array() === $authored ? array( $this->styleResolver->defaultTagDisplay($parent) ) : $authored;
+                }
+            }
+        }
+        $displays = array_values(array_unique(array_map(CssValueInspector::comparable(...), array_merge(...$displays))));
+        if ( 1 !== count($displays) || in_array($displays[0], array( 'inherit', 'contents', 'none' ), true) ) {
+            return $declarations;
+        }
+        $important = 1 === preg_match('/!\s*important\s*$/i', $declarations['display']);
+
+        return array( 'display' => $displays[0] . ( $important ? '!important' : '' ) ) + $declarations;
     }
 
     /**

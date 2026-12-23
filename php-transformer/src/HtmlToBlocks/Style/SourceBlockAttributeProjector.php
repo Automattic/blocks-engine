@@ -733,8 +733,8 @@ final class SourceBlockAttributeProjector
     }
 
     /**
-     * A group whose links one rule paints through it, or a paragraph made
-     * from a link, owns that colour as its link colour control
+     * A group whose links one rule paints through it, a paragraph made from a
+     * link, or a text block with links owns that colour as its link control
      * ({@see ContainerLinkColorOwnership}).
      *
      * @param array<string, mixed> $attrs
@@ -743,10 +743,18 @@ final class SourceBlockAttributeProjector
     private function withContainerOwnedLinkColor(string $name, array $attrs, DOMElement $sourceElement, string $sourceTagName, SourceBlockAttributeProjectionFacts $facts, SourceBlockAttributeProjectionContext $context): array
     {
         $carriedLink = 'core/paragraph' === $name && $facts->isInlineSourceElement && 'a' === $sourceTagName;
-        if ( ( 'core/group' !== $name && ! $carriedLink ) || isset($attrs['style']['elements']['link']['color']['text']) ) {
+        if ( ! in_array($name, array( 'core/group', 'core/heading', 'core/paragraph' ), true) || isset($attrs['style']['elements']['link']['color']['text']) ) {
             return $attrs;
         }
         $ownership = new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections);
+        if ( 'core/group' !== $name && ! $carriedLink ) {
+            $control = $ownership->claimTextLinks($sourceElement);
+            if ( array() !== $control ) {
+                $attrs['style']['elements']['link'] = $control;
+            }
+
+            return $attrs;
+        }
         $color = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claim($sourceElement);
         if ( '' !== $color ) {
             $attrs['style']['elements']['link']['color']['text'] = $color;
@@ -821,7 +829,10 @@ final class SourceBlockAttributeProjector
         return $attrs;
     }
 
-    /** Whitespace-only nodes are discarded by convertChildren(), not by the browser. */
+    /**
+     * Whitespace before an image is discarded by convertChildren(), or trimmed
+     * off the end of the text run before it, but not by the browser.
+     */
     private function hasCollapsedImageGap(DOMElement $image): bool
     {
         $item = $image;
@@ -830,15 +841,20 @@ final class SourceBlockAttributeProjector
         }
         $sibling = $item->previousSibling;
         $space = false;
+        $text = false;
         while ( $sibling instanceof \DOMText || $sibling instanceof \DOMComment ) {
             if ( $sibling instanceof \DOMText ) {
-                if ( ! preg_match('/^[\x20\t\r\n\f]*$/D', $sibling->textContent) ) return false;
+                if ( ! preg_match('/^[\x20\t\r\n\f]*$/D', $sibling->textContent) ) {
+                    $space = $space || 1 === preg_match('/[\x20\t\r\n\f]$/D', $sibling->textContent);
+                    $text = true;
+                    break;
+                }
                 $space = $space || '' !== $sibling->textContent;
             }
             $sibling = $sibling->previousSibling;
         }
-        if ( ! $space || ! $sibling instanceof DOMElement ) return false;
-        foreach ( array($item, $sibling) as $element ) {
+        if ( ! $space || ( ! $text && ! $sibling instanceof DOMElement ) ) return false;
+        foreach ( $text ? array($item) : array($item, $sibling) as $element ) {
             $tag = strtolower($element->tagName);
             if ( 'img' !== $tag && ('a' !== $tag || 1 !== $element->getElementsByTagName('img')->length || '' !== trim($element->textContent)) ) return false;
             $declarations = $this->styleResolver->resolvedPresentationDeclarations($element);

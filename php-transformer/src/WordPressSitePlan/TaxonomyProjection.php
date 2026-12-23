@@ -6,7 +6,6 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeclaredContent;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
 /** Recognizes captured category and tag collections from reciprocal links or WordPress body identity. */
 final class TaxonomyProjection
@@ -94,7 +93,7 @@ final class TaxonomyProjection
             // leads with it, as CMS term archives title themselves.
             if (1 === count($labels)) {
                 $label = (string) array_key_first($labels);
-                if (in_array($label, self::collectionNames((string) ($archive['html'] ?? '')), true) || ('' === $heading && self::titleLeadsWith(self::documentTitle($archive), $label))) $name = $label;
+                if (in_array($label, self::collectionNames($archive), true) || ('' === $heading && self::titleLeadsWith(self::documentTitle($archive), $label))) $name = $label;
             }
             $members = array();
             $paginationSources = array();
@@ -425,8 +424,8 @@ final class TaxonomyProjection
         return 1 === count($shared) ? (string) $shared[0] : '';
     }
 
-    /** Only explicit CollectionPage names can corroborate a descriptive heading. */
-    private static function collectionNames(string $html): array
+    /** Only explicit CollectionPage names can corroborate a descriptive heading. @param array<string,mixed> $archive */
+    private static function collectionNames(array $archive): array
     {
         $names = array();
         $collect = static function (mixed $value) use (&$collect, &$names): void {
@@ -435,9 +434,7 @@ final class TaxonomyProjection
             if (in_array('CollectionPage', $types, true) && is_string($value['name'] ?? null)) $names[] = trim(preg_replace('/\s+/u', ' ', $value['name']) ?? '');
             foreach ($value as $child) if (is_array($child)) $collect($child);
         };
-        foreach (HtmlMarkupParser::htmlMarkupNodes($html) as $node) {
-            if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) $collect(json_decode($node['content'], true));
-        }
+        foreach (JsonLd::records($archive) as $record) $collect($record);
         return array_values(array_unique($names));
     }
 

@@ -414,7 +414,7 @@ store( 'blocks-engine/carousel', {
             } );
             window.addEventListener( 'resize', resize );
             root.addEventListener( 'blocks-engine-carousel-select', select );
-            if ( 'slideshow' === context.presentation && context.playing ) startAutoplay( root, context );
+            if ( context.playing ) startAutoplay( root, context );
             return () => { window.removeEventListener( 'resize', resize ); root.removeEventListener( 'touchstart', touchStart ); root.removeEventListener( 'touchend', touchEnd ); root.removeEventListener( 'blocks-engine-carousel-select', select ); stopAutoplay( root ); };
         },
     },
@@ -1074,6 +1074,7 @@ JS;
         $showDots = $paginationCount >= 2 || $this->hasSlideIndexControl($element) || count($this->paginationControls($element)) >= 2 || array() !== $bullets;
 
         [$transitionDuration, $autoplayInterval] = $this->slideTimings($items);
+        $declaredInterval = $this->declaredAutoplayInterval($element);
 
         $geometryList = $localList instanceof DOMElement ? $localList : $list;
         $geometryDeclarations = $styleResolver->structuralPresentationDeclarations($geometryList);
@@ -1151,8 +1152,8 @@ JS;
             'sourceCustomProperties' => $sourceScope['customProperties'],
             'previousControlClasses' => $controlClasses['previous'],
             'nextControlClasses' => $controlClasses['next'],
-            'previousControlVisual' => $sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous']) : '',
-            'nextControlVisual' => $sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next']) : '',
+            'previousControlVisual' => $sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous'], $styleResolver) : '',
+            'nextControlVisual' => $sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next'], $styleResolver) : '',
             'previousControlPresentation' => $sourceControls['previous'] instanceof DOMElement ? $this->resolvedControlPresentation($sourceControls['previous'], $styleResolver) : array(),
             'previousControlOrientation' => 'slideshow' === $presentation && '' === $controlsTopology && $sourceControls['previous'] instanceof DOMElement ? $this->sourceControlOrientation($sourceControls['previous'], $styleResolver) : array(),
             'nextControlPresentation' => $sourceControls['next'] instanceof DOMElement ? $this->resolvedControlPresentation($sourceControls['next'], $styleResolver) : array(),
@@ -1164,13 +1165,16 @@ JS;
             'initialSlide' => $initialSlide,
             'viewportHeight' => 'slideshow' === $presentation ? $viewportHeight : 0,
             'stageMinHeight' => 'slideshow' === $presentation ? $stageMinHeight : '',
-            'sourceControlArtwork' => '' !== ($sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous']) : '') || '' !== ($sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next']) : ''),
+            'sourceControlArtwork' => '' !== ($sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous'], $styleResolver) : '') || '' !== ($sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next'], $styleResolver) : ''),
             'stageWrappers' => $this->stageWrappers($element, $geometryList, $styleResolver, $items),
             'stageTrackClassName' => $styleResolver->safeTrackClassName($geometryList, $items),
             'stageGap' => $styleResolver->carouselTrackGap($items),
             'sourceRootGeometry' => $this->sourceRootGeometry($element, $styleResolver),
             'transitionDuration' => 'slideshow' === $presentation ? $transitionDuration : 300,
-            'autoplayInterval' => !$capturedGallery && 'slideshow' === $presentation ? $autoplayInterval : 0,
+            // A declared interval is the source's own setting, whatever moves the
+            // slides. One read from animation durations is only evidence of a
+            // slideshow, and never of a captured cycle's timing.
+            'autoplayInterval' => 0 < $declaredInterval ? $declaredInterval : (!$capturedGallery && 'slideshow' === $presentation ? $autoplayInterval : 0),
             // A captured gallery paints its counter unless the source's only
             // status is a silent live region, which has no visible box.
             'showStatus' => $status instanceof DOMElement || ($capturedGallery && ! $this->hasSilentLiveRegion($element, $list)),
@@ -1727,6 +1731,21 @@ JS;
     }
 
     /**
+     * The autoplay interval the source declares on the carousel itself, in
+     * milliseconds: `data-autoplay="true"` with its `data-delay`. Autoplay
+     * without a readable delay, or with a limit after which the source stops
+     * advancing, stays held rather than guessed.
+     */
+    private function declaredAutoplayInterval(DOMElement $element): int
+    {
+        if ( 'true' !== strtolower(trim(SourceDom::attr($element, 'data-autoplay'))) || 0 < (int) SourceDom::attr($element, 'data-autoplay-limit') ) {
+            return 0;
+        }
+        $delay = trim(SourceDom::attr($element, 'data-delay'));
+        return 1 === preg_match('/^[1-9][0-9]{2,5}$/D', $delay) ? (int) $delay : 0;
+    }
+
+    /**
      * The stage's positioning, pixel height, minimum height, and whether the
      * root bleeds past its container.
      *
@@ -2044,7 +2063,7 @@ JS;
                 $class[] = self::SOURCE_PAINTED_CONTROL_CLASS;
             }
             $direction = $controls[$key]['next'];
-            return $this->navigationButtonMarkup($direction, implode(' ', $class), $this->sourceControlVisual($control), $this->resolvedControlPresentation($control, $styleResolver), $control);
+            return $this->navigationButtonMarkup($direction, implode(' ', $class), $this->sourceControlVisual($control, $styleResolver), $this->resolvedControlPresentation($control, $styleResolver), $control);
         }
         $tag = strtolower($element->tagName);
         if (!in_array($tag, array('div', 'span', 'nav', 'ul', 'ol', 'li', 'section'), true)) {
@@ -2677,10 +2696,10 @@ JS;
      */
     private function sourcePaintsControlArtwork(DOMElement $control, StyleResolver $styleResolver): bool
     {
-        return '' === $this->sourceControlVisual($control) && $styleResolver->paintsGeneratedContent($control);
+        return '' === $this->sourceControlVisual($control, $styleResolver) && $styleResolver->paintsGeneratedContent($control);
     }
 
-    private function sourceControlVisual(DOMElement $control): string
+    private function sourceControlVisual(DOMElement $control, StyleResolver $styleResolver): string
     {
         $parts = array();
         foreach ($control->childNodes as $child) {
@@ -2694,7 +2713,10 @@ JS;
             $class = strtolower(SourceDom::attr($child, 'class'));
             // An arrow drawn by an image is the control's artwork just as an
             // inline SVG is; without it the rebuilt button paints nothing.
-            if (in_array(strtolower($child->tagName), array('span', 'svg', 'img'), true) || $child->getElementsByTagName('svg')->length > 0 || $child->getElementsByTagName('img')->length > 0 || str_contains($class, 'background')) {
+            if (in_array(strtolower($child->tagName), array('span', 'svg', 'img'), true) || $child->getElementsByTagName('svg')->length > 0 || $child->getElementsByTagName('img')->length > 0 || str_contains($class, 'background')
+                // So is an element whose arrow is an icon-font glyph the author
+                // stylesheet paints as its generated content.
+                || $styleResolver->paintsGeneratedContent($child)) {
                 $parts[] = $this->serializeSafeControlNode($child);
             }
         }

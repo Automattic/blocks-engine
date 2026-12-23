@@ -47,7 +47,7 @@ final class GeneratedSupportStylesheetState
 
     /** @var array<string, string> */
     private array $accordionTitlePresentation = array();
-    /** @var array<string, string> */
+    /** @var array<string, array<int, string>> */
     private array $accordionHeadingBoxes = array();
     /** @var array<string, array<string, string>> */
     private array $accordionIconPresentation = array();
@@ -378,7 +378,8 @@ final class GeneratedSupportStylesheetState
         $this->accordionSummaries[$className] = array('hasMarker' => $hasMarker, 'hasIcon' => $hasIcon);
     }
 
-    public function registerAccordionHeadingBox(string $className, string $declarations): void
+    /** @param array<int, string> $declarations By the viewport width they start at, narrowest first. */
+    public function registerAccordionHeadingBox(string $className, array $declarations): void
     {
         $this->accordionHeadingBoxes[$className] = $declarations;
     }
@@ -630,9 +631,11 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $condition . '{' . $selector . '{' . $declarations . '}' . str_repeat('}', substr_count($condition, '{') + 1);
             }
         }
-        foreach ($this->accordionHeadingBoxes as $className => $declarations) {
-            if (str_contains($serializedBlocks, $className)) {
-                $parts[] = '.wp-block-accordion-heading.' . $className . '{' . $declarations . '}';
+        foreach ($this->accordionHeadingBoxes as $className => $boxes) {
+            if (!str_contains($serializedBlocks, $className)) continue;
+            foreach ($boxes as $width => $declarations) {
+                $rule = '.wp-block-accordion-heading.' . $className . '{' . $declarations . '}';
+                $parts[] = 0 === $width ? $rule : '@media (min-width:' . $width . 'px){' . $rule . '}';
             }
         }
         foreach ($this->accordionTitlePresentation as $className => $declarations) {

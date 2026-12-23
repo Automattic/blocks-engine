@@ -257,7 +257,7 @@ final class InlineContentElementConverter implements ElementConverter
         if ( ! $this->runtime->hasVisibleText($content) ) {
             $children = $this->context->convertChildren($element, $fallbacks);
             if ( 1 === count($children) && array() === $this->styleResolver->presentationAttributes($element) ) {
-                return ConversionOutcome::handled($children[0]);
+                return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
             }
             if ( array() !== $children ) {
                 return ConversionOutcome::handled($this->group($element, $children));

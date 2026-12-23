@@ -257,6 +257,43 @@ final class ThemeTemplates
         return false;
     }
 
+    /**
+     * The content box, per viewport, of the innermost group a frame leaves
+     * open around its content. A group is matched to the elements around the
+     * column by landmark, ID or source classes, which its block keeps. The
+     * outermost match is the frame's: the page's own content can repeat a
+     * class inside it. Null when no group is found around both columns.
+     *
+     * @param array<string,mixed> $first
+     * @param array<string,mixed> $last
+     * @return array<int,array{left:float,width:float}>|null
+     */
+    private static function frameContentBoxes(string $opening, array $first, array $last): ?array
+    {
+        $open = array();
+        preg_match_all('~<!--\s+(/?)wp:([a-z][a-z0-9/-]*)\s+(\{.*?\}\s+)?(/?)-->~s', $opening, $blocks, PREG_SET_ORDER);
+        foreach ($blocks as $block) {
+            if ('/' === $block[1]) array_pop($open);
+            elseif ('/' !== $block[4]) $open[] = '' === trim($block[3]) ? array() : (json_decode($block[3], true) ?? array());
+        }
+        foreach (array_reverse($open) as $group) {
+            $classes = preg_split('/\s+/', (string) ($group['className'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            $boxes = array();
+            foreach (array($first, $last) as $column) {
+                foreach ($column['wrappers'] ?? array() as $wrapper) {
+                    $same = 'main' === ($group['tagName'] ?? 'div') || 'main' === $wrapper['tag']
+                        ? ($group['tagName'] ?? 'div') === $wrapper['tag']
+                        : ('' !== $wrapper['id'] && $wrapper['id'] === ($group['anchor'] ?? '')) || (array() !== $wrapper['classes'] && array() === array_diff($wrapper['classes'], $classes));
+                    if (!$same) continue;
+                    $boxes[$column['viewport']] = array('left' => $wrapper['left'], 'width' => $wrapper['width']);
+                    continue 2;
+                }
+            }
+            if (isset($boxes[$first['viewport']], $boxes[$last['viewport']])) return $boxes;
+        }
+        return null;
+    }
+
     private static function px(float $value): string
     {
         return round($value, 3) . 'px';
@@ -323,9 +360,10 @@ final class ThemeTemplates
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
      *        than a lone entry page render through page.html.
+     * @param array<string,array{page:float,main:float}> $headerClearances Space the content of a generated template needs below an out-of-flow header, by header part slug.
      * @return array<int,array<string,mixed>>
      */
-    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false): array
+    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array()): array
      {
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
@@ -354,9 +392,10 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances): string {
              $before = ''; $after = '';
              $container = null;
+             $clearance = null;
              $listingFallback = in_array($templateSlug, self::LISTING_TEMPLATES, true) ? $fallbackShells : array();
              foreach (array_merge($bound, $listingFallback) as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug) || in_array($part, $listingFallback, true)
                  || ('archive' === $templateSlug && 'header' === $part['area'] && in_array('index', $part['placement']['template_slugs'] ?? array(), true) && !in_array($part['slug'], $frames['archive']['shells'] ?? array(), true))) {
@@ -376,6 +415,7 @@ final class ThemeTemplates
                  $wrapper = $part['placement']['template_wrappers'][$templateSlug] ?? null;
                  if (is_array($wrapper) && is_string($wrapper['opening'] ?? null) && is_string($wrapper['closing'] ?? null)) $reference = $wrapper['opening'] . "\n" . $reference . $wrapper['closing'] . "\n";
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
+                 $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
               if (in_array($templateSlug, self::LISTING_TEMPLATES, true)) {
                   // Each title renders only in its own context, so one listing
@@ -418,13 +458,12 @@ final class ThemeTemplates
                     $offset = $start - $slope * $first['viewport'];
                     return 'clamp(' . min($start, $end) . 'px,calc(' . round(100 * $slope, 6) . 'vw + ' . round($offset, 6) . 'px),' . max($start, $end) . 'px)';
                 };
-                // Columns are measured from the viewport. A frame that is the
-                // page's main landmark already insets its content by the
-                // main's padding, so the margins count from its content box.
-                $inMain = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] && str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')
-                    && isset($first['main'], $last['main']);
-                $start = static fn(array $column): float => $inMain ? $column['left'] - $column['main']['left'] : $column['left'];
-                $end = static fn(array $column): float => $inMain ? $column['main']['left'] + $column['main']['width'] - $column['left'] - $column['width'] : $column['viewport'] - $column['left'] - $column['width'];
+                // Columns are measured from the viewport. The frame's innermost
+                // group already insets its content, so the margins count from
+                // that group's content box.
+                $frame = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
+                $start = static fn(array $column): float => null === $frame ? $column['left'] : $column['left'] - $frame[$column['viewport']]['left'];
+                $end = static fn(array $column): float => (null === $frame ? $column['viewport'] : $frame[$column['viewport']]['left'] + $frame[$column['viewport']]['width']) - $column['left'] - $column['width'];
                 $left = $margin($start($first), $start($last));
                 // A column resolved at one viewport keeps its left edge and
                 // width there; elsewhere its right margin yields to what the
@@ -438,13 +477,21 @@ final class ThemeTemplates
             if ($hasCommentForm && !str_contains($content, '<!-- wp:post-comments-form') && ('single' === $templateSlug || str_starts_with($templateSlug, 'single-'))) {
                 $content .= "\n" . '<!-- wp:comments --><div class="wp-block-comments"><!-- wp:post-comments-form /--></div><!-- /wp:comments -->';
             }
+            $framed = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'];
+            if ($framed) foreach ($frames[$templateSlug]['shells'] as $shell) $clearance ??= $headerClearances[$shell] ?? null;
+            // Captured content already starts below the header.
+            $generated = 'single' === $templateSlug ? !$hasCapturedPosts : !isset($postTemplates[$templateSlug]);
             // Keep each lifecycle's native content inside the shared app frame.
-            if (isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells']) {
+            if ($framed) {
                 if ('<!-- wp:post-content /-->' === $content) $content = '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
                 // A frame that is the page's main landmark already holds the
                 // lifecycle content; a document has one main.
                 if (str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')) $content = str_replace(array('<!-- wp:group {"tagName":"main",', '<main class="wp-block-group">', '</main>'), array('<!-- wp:group {', '<div class="wp-block-group">', '</div>'), $content);
+                // The captured main landmark insets its content by its own padding.
+                if ($generated && null !== $clearance) $content = HeaderClearance::pad($content, str_contains($frames[$templateSlug]['opening'], '"tagName":"main"') ? $clearance['main'] : $clearance['page']);
                 $content = $frames[$templateSlug]['opening'] . $content . $frames[$templateSlug]['closing'];
+            } elseif ($generated && null !== $clearance) {
+                $content = HeaderClearance::pad($content, $clearance['page']);
             }
             if (is_array($container) && is_string($container['opening'] ?? null) && is_string($container['closing'] ?? null)) return $container['opening'] . $before . $content . "\n" . $container['closing'] . $after;
             return $before . $content . "\n" . $after;
@@ -582,7 +629,9 @@ final class ThemeTemplates
             $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
-                if (str_contains($box, '{{') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
+                // An image URL resolves the same in a part as in a template;
+                // any other token stands for the template's own route.
+                if (str_contains(str_replace(WordPressSitePlan::TOKEN_PREFIX, '', $box), '{{') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
                 // A layer may carry shell part references, never another part,
                 // and a bare reference stays the template's own.
                 preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);

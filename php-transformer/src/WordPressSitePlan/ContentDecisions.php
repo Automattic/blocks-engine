@@ -8,7 +8,6 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 use InvalidArgumentException;
 
@@ -544,7 +543,7 @@ final class ContentDecisions
             if (isset($declaredByIndex[$index]['title'])) continue;
             // The page's own article headline is authored title evidence; a
             // body H1 that contradicts it is content, not the post's name.
-            $headline = self::conflictingArticleHeadline((string) ($document['html'] ?? ''), $routes[$index], ArrayField::array($document, 'document_metadata'), mb_strtolower($headline, 'UTF-8')) ?? $headline;
+            $headline = self::conflictingArticleHeadline($document, $routes[$index], ArrayField::array($document, 'document_metadata'), mb_strtolower($headline, 'UTF-8')) ?? $headline;
             // Preserve equivalent existing labels (including their casing).
             if ($headline !== (string) ($document['title'] ?? '')) $document['title'] = $headline;
         }
@@ -643,9 +642,7 @@ final class ContentDecisions
             foreach ($value as $child) if ('' !== ($date = $find($child))) return $date;
             return '';
         };
-        foreach (HtmlTagScanner::scan(ArrayField::string($document, 'html'), 'script') as $script) {
-            if ('application/ld+json' === strtolower(trim(HtmlTagScanner::attribute($script['tag'], 'type'))) && '' !== ($date = $find(json_decode($script['content'], true)))) return $date;
-        }
+        foreach (JsonLd::records($document) as $record) if ('' !== ($date = $find($record))) return $date;
         return '';
     }
 
@@ -655,10 +652,11 @@ final class ContentDecisions
     }
 
     /**
+     * @param array<string,mixed> $document
      * @param array<string,mixed> $metadata
      * @return string|null The page's own article headline when it names the post otherwise than its H1.
      */
-    private static function conflictingArticleHeadline(string $html, string $route, array $metadata, string $headingKey): ?string
+    private static function conflictingArticleHeadline(array $document, string $route, array $metadata, string $headingKey): ?string
     {
         $pageRoutes = array($route);
         foreach ($metadata['links'] ?? array() as $link) {
@@ -689,9 +687,7 @@ final class ContentDecisions
             $collect($value['@graph'] ?? null);
             $collect($value['mainEntity'] ?? null);
         };
-        foreach (HtmlTagScanner::scan($html, 'script') as $script) {
-            if ('application/ld+json' === strtolower(trim(HtmlTagScanner::attribute($script['tag'], 'type')))) $collect(json_decode($script['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         // Without a route claim, only a lone unscoped article can name the page.
         if (array() === $matching && 1 === count($unscoped)) $matching = $unscoped;
         foreach ($matching as $headline) {
@@ -756,9 +752,7 @@ final class ContentDecisions
             if (array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $types) && is_string($value['description'] ?? null) && '' !== trim($value['description'])) $descriptions[] = trim($value['description']);
             foreach ($value as $child) if (is_array($child)) $collect($child);
         };
-        foreach (HtmlMarkupParser::htmlMarkupNodes((string) ($document['html'] ?? '')) as $node) {
-            if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) $collect(json_decode($node['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         return 1 === count($descriptions) ? $descriptions[0] : null;
     }
 
@@ -783,9 +777,7 @@ final class ContentDecisions
             }
             if (isset($value['@graph'])) $collect($value['@graph']);
         };
-        foreach (HtmlMarkupParser::htmlMarkupNodes((string) ($document['html'] ?? '')) as $node) {
-            if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) $collect(json_decode($node['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         return count($identities['url']) > 1 || count($identities['datePublished']) > 1;
     }
 
@@ -800,9 +792,7 @@ final class ContentDecisions
             }
             foreach ($value as $child) if (is_array($child)) $collect($child);
         };
-        foreach (HtmlMarkupParser::htmlMarkupNodes((string) ($document['html'] ?? '')) as $node) {
-            if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) $collect(json_decode($node['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         return array_values(array_unique($types));
     }
 
@@ -821,7 +811,7 @@ final class ContentDecisions
         };
         foreach (($document['document_metadata']['meta'] ?? array()) as $meta) if (is_array($meta) && is_string($meta['content'] ?? null) && in_array(strtolower((string) ($meta['property'] ?? $meta['name'] ?? '')), array('article:published_time', 'article:published', 'pubdate', 'publishdate', 'date', 'dc.date.issued', 'dc.date', 'parsely-pub-date', 'releasedate'), true)) if (null !== ($date = $timestamp($meta['content']))) $add($evidence, 'meta:' . strtolower((string) ($meta['property'] ?? $meta['name'])), $date);
         foreach (HtmlMarkupParser::htmlMarkupNodes($html) as $node) if ('tag' === ($node['kind'] ?? null)) { $attributes = $node['attributes']; if ('time' === ($node['name'] ?? null) && is_string($attributes['datetime'] ?? null)) $timestamp(html_entity_decode($attributes['datetime'], ENT_QUOTES | ENT_HTML5, 'UTF-8')); if (preg_match('~\b(?:Article|BlogPosting)\b~', (string) ($attributes['itemtype'] ?? ''))) $add($evidence, 'microdata:itemtype'); if ('datePublished' === ($attributes['itemprop'] ?? null)) foreach (array('datetime', 'content') as $key) if (is_string($attributes[$key] ?? null) && null !== ($date = $timestamp(html_entity_decode($attributes[$key], ENT_QUOTES | ENT_HTML5, 'UTF-8')))) { $add($evidence, 'microdata:datePublished', $date); break; } }
-        foreach (HtmlMarkupParser::htmlMarkupNodes($html) as $node) if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) foreach (self::jsonLdPublicationEvidence(json_decode($node['content'], true), $timestamp) as $row) $add($evidence, $row['source'], $row['publication_timestamp'] ?? null);
+        foreach (JsonLd::records($document) as $record) foreach (self::jsonLdPublicationEvidence($record, $timestamp) as $row) $add($evidence, $row['source'], $row['publication_timestamp'] ?? null);
         $route = is_string($document['metadata']['route_path'] ?? null) ? $document['metadata']['route_path'] : PageRoute::fromSource((string) $document['source_path'], PageRoute::entryRoot(array($document)));
         if (preg_match('~/(?:[0-9]{4})/(?:0[1-9]|1[0-2])(?:/|$)~', $route)) $add($evidence, 'route:dated');
         foreach (self::visiblePublicationEvidence($html, $route, $timestamp, $dateSlots) as $row) {
