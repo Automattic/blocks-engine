@@ -2321,8 +2321,17 @@ final class PostChrome
         if (!preg_match('/^\s*<!--\s*wp:.*?-->\s*(<(?!!)[^>]*>)/s', $slice, $match)) {
             return false;
         }
-        $attributes = HtmlTagScanner::attributes($match[1]);
-        if (preg_match('/^<dialog\b/i', $match[1])) {
+        return self::isClosedDialog(preg_match('/^<dialog\b/i', $match[1]) ? 'dialog' : '', HtmlTagScanner::attributes($match[1]));
+    }
+
+    /**
+     * Whether an element is a dialog that is hidden until opened.
+     *
+     * @param array<string,string> $attributes Values by lowercase attribute name.
+     */
+    public static function isClosedDialog(string $tagName, array $attributes): bool
+    {
+        if ('dialog' === strtolower($tagName)) {
             return !array_key_exists('open', $attributes);
         }
         if (!array_key_exists('hidden', $attributes) && 'true' !== strtolower($attributes['aria-hidden'] ?? '')) {

@@ -1941,6 +1941,7 @@ final class ShellExtraction
             unset($frame['route_footer']);
             $split[$index] = self::withSharedDialogId($frame, $parts);
         }
+        $split = $this->discovery->closedDialogTails->withRouteDialogsInContent($split);
         $split = RouteShellVariants::withoutRouteListViewNames($split);
         // Frames that differ only by each route's own container identity are
         // one layout; RouteFrameIdentities::stylesheets() follows the rename.
