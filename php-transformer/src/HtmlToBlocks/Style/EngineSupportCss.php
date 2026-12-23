@@ -1029,6 +1029,9 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-columns:where(.blocks-engine-layout-table-table),:root .wp-block-group:where(.blocks-engine-layout-table-table){display:table;margin:0}'
                 . "\n" . ':where(.blocks-engine-layout-table-table){border-collapse:separate;border-spacing:2px}'
                 . "\n" . ':root .wp-block-columns:where(.blocks-engine-layout-table-row){display:table-row;margin:0}'
+                // A caption box is as wide as its table and takes no column.
+                . "\n" . ':root .wp-block-columns:where(.' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '){display:table-caption;caption-side:bottom}'
+                . "\n" . ':root .' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '>.blocks-engine-layout-table-cell{display:block}'
                 . "\n" . '.blocks-engine-layout-table-cell{display:table-cell;box-sizing:content-box;word-break:normal;overflow-wrap:normal}'
                 . "\n" . ':where(.blocks-engine-layout-table-cell){vertical-align:middle;padding:1px}'
                 . "\n" . ':root .blocks-engine-layout-table-cell .blocks-engine-synthetic-image-figure-inline{display:contents;margin:0}'

@@ -38,6 +38,9 @@ final class LayoutTableLowering
      */
     public const LAYOUT_TABLE_ROOT_CLASS = 'blocks-engine-layout-table-root';
 
+    /** A last row whose one cell spans every column of its table. */
+    public const LAYOUT_TABLE_SPANNING_ROW_CLASS = 'blocks-engine-layout-table-spanning-row';
+
     public function __construct(
         private readonly SourceBlockCreator $blocks,
         private readonly HtmlTransformerSession $session,
@@ -669,6 +672,7 @@ final class LayoutTableLowering
     public function mediaLayoutTableColumnsBlock(DOMElement $table, array &$fallbacks): array
     {
         $rows = array();
+        $spanningRows = $this->layoutTableUsesAutoTracks($table) ? $this->trailingFullSpanRows($table) : array();
         foreach ($table->getElementsByTagName('tr') as $row) {
             if (! $row instanceof DOMElement || ! SourceDom::belongsToTable($row, $table)) {
                 continue;
@@ -687,7 +691,11 @@ final class LayoutTableLowering
                 );
             }
             if (array() !== $columns) {
-                $rows[] = $this->blocks->createBlock('core/columns', $this->layoutTableColumnsAttributes($row), $columns, $row);
+                $attrs = $this->layoutTableColumnsAttributes($row);
+                if (in_array($row, $spanningRows, true)) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::LAYOUT_TABLE_SPANNING_ROW_CLASS);
+                }
+                $rows[] = $this->blocks->createBlock('core/columns', $attrs, $columns, $row);
             }
         }
 
@@ -716,5 +724,40 @@ final class LayoutTableLowering
         }
 
         return $this->blocks->createBlock('core/group', $this->layoutTableRootAttributes($tableAttributes), $captionAfterRows ? array_merge($rows, $captionBlocks) : array_merge($captionBlocks, $rows), $table);
+    }
+
+    /**
+     * The last rows of a table that each hold one cell across every column.
+     *
+     * CSS has no `colspan`, so such a cell would sit in the first column and
+     * widen it. After every shared row it needs no column at all: it is as wide
+     * as the table. A caption would share that place, so it leaves none.
+     *
+     * @return list<DOMElement>
+     */
+    private function trailingFullSpanRows(DOMElement $table): array
+    {
+        if (0 < $table->getElementsByTagName('caption')->length) {
+            return array();
+        }
+        $rows = array();
+        foreach ($table->getElementsByTagName('tr') as $row) {
+            if ($row instanceof DOMElement && SourceDom::belongsToTable($row, $table)) {
+                $cells = array_values(array_filter(iterator_to_array($row->childNodes), static fn (\DOMNode $cell): bool => $cell instanceof DOMElement && in_array(strtolower($cell->tagName), array('td', 'th'), true)));
+                $rows[] = array($row, count($cells), array_sum(array_map(static fn (DOMElement $cell): int => max(1, (int) $cell->getAttribute('colspan')), $cells)));
+            }
+        }
+        $columns = max(array(0, ...array_column($rows, 2)));
+        $spanning = array();
+        while (array() !== $rows) {
+            list($row, $cells, $width) = array_pop($rows);
+            if (1 !== $cells || $columns !== $width || 2 > $columns) {
+                return $spanning;
+            }
+            array_unshift($spanning, $row);
+        }
+
+        // Nothing but full-width rows: the table has one real column.
+        return array();
     }
 }
