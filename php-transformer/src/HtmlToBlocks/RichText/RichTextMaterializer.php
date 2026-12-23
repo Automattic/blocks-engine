@@ -130,7 +130,9 @@ final class RichTextMaterializer implements RichTextMaterialization
 
     /**
      * RichText treats a lone or trailing break as padding. Keep an editable
-     * space on each authored line, without touching mixed text or attributes.
+     * character on each authored line, without touching mixed text or
+     * attributes. It has no width, as the break had none: a wider one does
+     * not fit beside a float that fills the row.
      * @param array<int, string> $excludedTags
      */
     private function preserveBreakOnlyRun(DOMElement $root, array $excludedTags): void
@@ -156,10 +158,10 @@ final class RichTextMaterializer implements RichTextMaterialization
         foreach ( $comments as $comment ) $comment->parentNode?->removeChild($comment);
         $last = array_pop($breaks);
         foreach ( $breaks as $break ) {
-            $break->parentNode?->insertBefore($root->ownerDocument->createEntityReference('nbsp'), $break);
+            $break->parentNode?->insertBefore($root->ownerDocument->createTextNode("\u{200B}"), $break);
             $break->parentNode?->replaceChild($root->ownerDocument->createElement('br'), $break);
         }
-        $last->parentNode?->replaceChild($root->ownerDocument->createEntityReference('nbsp'), $last);
+        $last->parentNode?->replaceChild($root->ownerDocument->createTextNode("\u{200B}"), $last);
     }
 
     /** @param array<int, string> $excludedTags */
