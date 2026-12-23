@@ -466,7 +466,7 @@ final class PresetBinding
         if (!is_string($literal) || str_starts_with($literal, 'var')) return null;
         $slug = null;
         foreach ($this->system->fontSizes as $preset) if (0 === $preset['weight'] && $preset['size'] === $literal) $slug = $preset['slug'];
-        $slug ??= $this->values->exactFontSizeSlug($this->values->resolve($literal));
+        $slug ??= $this->values->exactFontSizeSlug($this->values->keywordFontSize($this->values->resolve($literal)));
         if (null === $slug) return null;
         $tokens = $this->cascade->tagTokens('<nav>', is_string($attributes->className ?? null) ? $attributes->className : '');
         if ($this->cascade->safe('font-size', $tokens, array('has-' . $slug . '-font-size'))) {

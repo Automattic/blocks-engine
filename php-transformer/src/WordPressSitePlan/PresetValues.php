@@ -34,18 +34,49 @@ final class PresetValues
      * or unknown roots, so a rem value names no token.
      */
     private ?float $rootPx = null;
+    /** @var array<string,true> Documents that render text in the bare `monospace` family. */
+    private array $monospaceDocuments = array();
+    /** Whether the markup being bound may render bare `monospace` text. */
+    private bool $rendersMonospace = false;
 
     /** @param array<string,array<string,mixed>> $usageBySource */
     public function __construct(private readonly DesignSystem $system, array $usageBySource)
     {
         $this->documentRoots = DesignSystem::renderedRoots($usageBySource);
         $this->siteRootPx = $this->rootPx = array() === $this->documentRoots ? $this->system->rootPx : $this->rootOf(array_map('strval', array_keys($this->documentRoots)));
+        foreach ($usageBySource as $source => $usage) {
+            foreach ($usage['text'] ?? array() as $row) {
+                if ('monospace' === DesignSystem::familyKey((string) ($row['font_family'] ?? ''))) $this->monospaceDocuments[(string) $source] = true;
+            }
+        }
+        $this->selectMonospace(array());
     }
 
     /** @param list<string> $sources */
     public function selectRoot(array $sources = array()): void
     {
         $this->rootPx = $this->rootOf($sources);
+        $this->selectMonospace($sources);
+    }
+
+    /** @param list<string> $sources Documents rendering the markup; every document when empty. */
+    private function selectMonospace(array $sources): void
+    {
+        $this->rendersMonospace = array() !== (array() === $sources ? $this->monospaceDocuments : array_intersect_key($this->monospaceDocuments, array_flip($sources)));
+    }
+
+    /**
+     * A font size with an absolute-size keyword (`x-small`) as the pixels it
+     * renders, so it matches the preset the collector measured from it. Any
+     * other value is returned as written. Browsers size keywords from a
+     * smaller table in the bare `monospace` family, where a pixel preset
+     * would change the text, so a keyword stays as written if the documents
+     * being bound render that family.
+     */
+    public function keywordFontSize(string $value): string
+    {
+        $px = CssLength::FONT_SIZE_KEYWORDS[strtolower(self::withoutImportant($value))] ?? null;
+        return null === $px || $this->rendersMonospace ? $value : CssLength::format($px);
     }
 
     public function hasVariable(string $name): bool
