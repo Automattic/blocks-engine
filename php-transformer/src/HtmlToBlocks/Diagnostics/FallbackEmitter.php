@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructu
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\ReusableComponentState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\RuntimeDomState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\RuntimeSelectorState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DomHelpersTrait;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -99,7 +100,8 @@ final class FallbackEmitter
     public function __construct(
         private readonly Runtime $runtime,
         private readonly SourceElementDescription $sourceElementDescription,
-        private readonly ?ReusableComponentState $reusableComponents = null
+        private readonly ?ReusableComponentState $reusableComponents = null,
+        private readonly ?AuthorSelectorProjectionState $selectorProjections = null
     ) {
         $this->classifier     = new SubtreeClassifier();
         $this->blockGenerator = new CustomBlockGenerator();
@@ -200,6 +202,16 @@ final class FallbackEmitter
                 // Diagnostic-only; stripped before the payload reaches SSI.
                 'signature'  => $signature,
             ));
+        }
+
+        // The stored content keeps the source's own elements, so author rules
+        // that reach them keep their selectors. Without this, a rule for a
+        // control moves to the native button the control did not become.
+        if ( null !== $this->selectorProjections ) {
+            if ( $preserveRoot ) $this->selectorProjections->markRetainedSourcePath($element->getNodePath() ?? '');
+            foreach ( $element->getElementsByTagName('*') as $descendant ) {
+                $this->selectorProjections->markRetainedSourcePath($descendant->getNodePath() ?? '');
+            }
         }
 
         return array(
