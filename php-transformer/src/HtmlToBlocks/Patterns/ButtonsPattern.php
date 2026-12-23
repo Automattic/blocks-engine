@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -91,7 +92,7 @@ final class ButtonsPattern
         }
 
         $text = $this->buttonText($anchor, $buttons->richTextInnerHtml($anchor), $buttons);
-        if ( ( '' !== $this->plainText($text) || $this->requiresAccessibleLinkSurface($anchor) ) && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text) ) {
+        if ( ( '' !== $this->plainText($text) || $this->requiresAccessibleLinkSurface($anchor) ) && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text) && ! $this->coreButtonHoldsNamedLink($anchor, $buttons) ) {
             // A named graphic that cannot lower to a RichText image (an author
             // web font, for one, needs the page document) keeps its source SVG
             // rather than leaving the link empty.
@@ -356,6 +357,7 @@ final class ButtonsPattern
     {
         $text = $this->buttonText($anchor, $this->buttonHtml($anchor, $buttons), $buttons);
         $title = $this->buttonTitleForAnchor($anchor, $text);
+        $ariaLabel = $this->buttonAriaLabel($anchor, $text, $buttons);
         // Core's title attribute names icon-only links without a companion block.
         // Empty controls also need non-empty RichText or core/button omits them.
         if ( '' === trim($text) && '' !== $this->buttonAccessibleTitle($anchor) ) {
@@ -396,6 +398,9 @@ final class ButtonsPattern
             unset($labelAttrs['style']['color']['background']);
         }
         $attrs = $buttons->withLabelInset($presentationElement, $text, array_replace_recursive($attrs, $labelAttrs));
+        if ( '' !== $ariaLabel && $presentationElement === $anchor ) {
+            $attrs = $buttons->withInlineFormattingContext($anchor, $attrs);
+        }
         if ( $nativeWrapper instanceof DOMElement ) {
             // The saved wrapper owns width/alignment, while descendant author
             // rules paint the link. Neither is an authored outer Group.
@@ -413,6 +418,7 @@ final class ButtonsPattern
             'text'       => $text,
             'url'        => UrlSafety::sanitize($buttons->attribute($anchor, 'href'), wordpressProtocols: true),
             'title'      => $title,
+            'ariaLabel'  => $ariaLabel,
             'linkTarget' => $buttons->attribute($anchor, 'target'),
             'rel'        => $buttons->attribute($anchor, 'rel'),
         )), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== $value), array(), $presentationElement, $anchor);
@@ -781,6 +787,56 @@ final class ButtonsPattern
             }
         }
         return $svg->getElementsByTagName('title')->length > 0 || $svg->getElementsByTagName('desc')->length > 0;
+    }
+
+    /** The accessible name core/button saves beside a different visible label, where the destination supports it. */
+    private function buttonAriaLabel(DOMElement $anchor, string $text, ButtonPatternContext $buttons): string
+    {
+        return $buttons->destinationSupports('core/button', 'ariaLabel')
+            && '' !== $this->plainText($text)
+            && '' !== UrlSafety::sanitize($buttons->attribute($anchor, 'href'), wordpressProtocols: true)
+            && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text)
+            ? trim($anchor->getAttribute('aria-label'))
+            : '';
+    }
+
+    /**
+     * Whether core/button can hold a link whose name differs from its visible
+     * label: every link attribute has a core/button attribute, and the saved
+     * label keeps the link's artwork and its descendants' own attributes.
+     */
+    private function coreButtonHoldsNamedLink(DOMElement $anchor, ButtonPatternContext $buttons): bool
+    {
+        if ( ! $buttons->destinationSupports('core/button', 'ariaLabel') || $this->requiresAccessibleLinkSurface($anchor) ) {
+            return false;
+        }
+        $text = $this->buttonText($anchor, $this->buttonHtml($anchor, $buttons), $buttons);
+        if ( '' === $this->buttonAriaLabel($anchor, $text, $buttons) ) {
+            return false;
+        }
+        foreach ( $anchor->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->nodeName), array( 'href', 'target', 'rel', 'title', 'aria-label', 'id', 'class', 'style', BoxTree::NODE_ATTRIBUTE ), true) ) {
+                return false;
+            }
+        }
+        $artwork = 0;
+        foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
+            if ( SourceDom::hasAncestorTag($descendant, array( 'svg' )) ) {
+                continue;
+            }
+            if ( in_array(strtolower($descendant->tagName), array( 'svg', 'img' ), true) ) {
+                ++$artwork;
+                continue;
+            }
+            foreach ( $descendant->attributes as $attribute ) {
+                if ( ! in_array(strtolower($attribute->nodeName), array( 'class', 'style', BoxTree::NODE_ATTRIBUTE ), true)
+                    && ! str_contains($text, HtmlSerialization::attributes(array( $attribute->nodeName => (string) $attribute->nodeValue ))) ) {
+                    return false;
+                }
+            }
+        }
+
+        return $artwork === substr_count(strtolower($text), '<img');
     }
 
     private function hasMateriallyDifferentAccessibleLabel(DOMElement $anchor, string $text): bool

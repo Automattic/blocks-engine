@@ -94,6 +94,12 @@ final class ButtonPatternContext
         return false;
     }
 
+    /** Whether the destination declares a core block support beyond the engine's baseline. */
+    public function destinationSupports(string $blockName, string $support): bool
+    {
+        return in_array($support, $this->session?->destinationBlockSupports()[$blockName] ?? array(), true);
+    }
+
     /** @return array<string, string> */
     public function resolvedDeclarations(DOMElement $element): array
     {
@@ -426,6 +432,35 @@ final class ButtonPatternContext
             $css .= 0.0 === (float) $width ? $rule : '@media (min-width:' . $width . 'px){' . $rule . '}';
         }
         $this->session->generatedSupportStylesheetState()->registerNativeButton($marker, $css);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+
+        return $attrs;
+    }
+
+    /**
+     * Keep a flex or grid box the source declares inline on the saved link.
+     * Class rules reach the link through projected author selectors, but the
+     * geometry carrier styles the wrapper, whose child is the link, so the
+     * link's label items would lose their row, gap and alignment.
+     *
+     * @param array<string, mixed> $attrs core/button attributes.
+     * @return array<string, mixed>
+     */
+    public function withInlineFormattingContext(DOMElement $control, array $attrs): array
+    {
+        $declarations = array_intersect_key(SourceDeclarations::inline($control), array_flip(array(
+            'display', 'flex-direction', 'flex-wrap', 'flex-flow', 'align-items', 'align-content',
+            'justify-content', 'justify-items', 'gap', 'row-gap', 'column-gap',
+        )));
+        if ( ! in_array(CssValueInspector::declared($declarations, 'display'), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || null === $this->session ) {
+            return $attrs;
+        }
+        $css = '';
+        foreach ( $declarations as $property => $value ) {
+            $css .= $property . ':' . CssValueInspector::withoutImportant($value) . '!important;';
+        }
+        $marker = 'blocks-engine-button-inline-layout-' . substr(hash('sha256', $css), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeButton($marker, '.' . $marker . '.' . $marker . '>.wp-block-button__link{' . rtrim($css, ';') . '}');
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
 
         return $attrs;
