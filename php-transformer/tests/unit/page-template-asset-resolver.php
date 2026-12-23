@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message): void {
@@ -41,5 +42,34 @@ $assert(isset($tokens['media/hero.png']) && !str_contains($functions, $tokens['m
 // A plan whose documents carry no asset token keeps a resolver-free bootstrap.
 [, $functions] = $bootstrap('<h1>About</h1><p>Plain text.</p>');
 $assert(!str_contains($functions, '$blocks_engine_template_asset_tokens'), 'A plan without asset tokens emits no template-asset resolver.');
+
+// The generated resolver looks up only the assets its content uses.
+$lookups = array();
+function add_action(...$args): void {}
+function add_filter(...$args): void {}
+function remove_action(...$args): void {}
+function wp_get_attachment_url(int $id): string|false { $GLOBALS['lookups'][] = $id; return 13 === $id ? false : 'https://example.test/uploads/' . $id . '.png'; }
+function get_theme_file_uri(string $path): string { $GLOBALS['lookups'][] = $path; return 'https://example.test/theme/' . $path; }
+$paths = array('mug' => 'assets/mug.png', 'bowl' => 'assets/bowl.png', 'gone' => 'assets/gone.png', 'sale' => 'assets/50% off+new.png');
+$token = static fn(string $name): string => WordPressSitePlan::TOKEN_PREFIX . $name . '}}';
+$all = implode(' ', array_map($token, array_keys($paths)));
+$functions = ThemeBootstrap::functionsPhp(array(), tokens: array_map(static fn(string $name, string $path): array => array('token' => $name, 'target_path' => $path), array_keys($paths), $paths), templates: array(array('slug' => 'index', 'canonical_block_markup' => $all)));
+$idLine = '$blocks_engine_template_attachment_ids = array();';
+$assert(1 === substr_count($functions, $idLine), 'The bootstrap keeps the attachment ID line the importer rewrites.');
+$ids = array($token('mug') => 11, $token('bowl') => 12, $token('gone') => 13);
+eval(substr(str_replace($idLine, '$blocks_engine_template_attachment_ids = ' . var_export($ids, true) . ';', $functions), 5));
+$full = array($token('mug') => 'https://example.test/uploads/11.png', $token('bowl') => 'https://example.test/uploads/12.png', $token('gone') => '', $token('sale') => 'https://example.test/theme/assets/50%25%20off%2Bnew.png');
+foreach (array(
+    'one attachment, used twice' => array('<img src="' . $token('mug') . '"><img src="' . $token('mug') . '">', array(11)),
+    'no asset' => array('<p>Plain text.</p>', array()),
+    'an unknown asset' => array('<img src="' . $token('other') . '">', array()),
+    'a missing attachment' => array('<img src="' . $token('gone') . '">', array(13)),
+    'a theme file' => array('<img src="' . $token('sale') . '">', array($paths['sale'])),
+    'every asset' => array($all, array(11, 12, 13, $paths['sale'])),
+) as $case => [$content, $expected]) {
+    $lookups = array();
+    $assert(strtr($content, $full) === $blocks_engine_resolve_template_assets($content), 'The resolved content equals the full replacement: ' . $case . '.');
+    $assert($expected === $lookups, 'Only the assets in the content are looked up: ' . $case . '.');
+}
 
 echo "page template asset resolver: ok\n";
