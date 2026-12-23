@@ -43,11 +43,18 @@ final class HeadingElementStyles
         'arial', 'arial black', 'courier', 'courier new', 'georgia', 'helvetica', 'helvetica neue', 'impact', 'segoe ui', 'tahoma', 'times', 'times new roman', 'trebuchet ms', 'verdana',
     );
 
+    /** The WCAG ratio large text needs. */
+    private const READABLE_CONTRAST = 3.0;
+
+    /** Heading attributes that style it, rather than place or name one heading. */
+    private const LOOK_ATTRIBUTES = array('className' => true, 'textColor' => true, 'fontSize' => true, 'fontFamily' => true, 'textAlign' => true);
+
     /**
      * @param array<string,mixed> $theme theme.json with the heading elements stated.
      * @param array<string,array<string,array<string,array<string,string>>>> $pins Values a document's headings keep, by source path, heading key, viewport (`` or a theme.json state) and field.
+     * @param array<string,true> $unreadable Heading keys whose colour does not read on the theme background.
      */
-    private function __construct(public readonly array $theme, private readonly array $pins)
+    private function __construct(public readonly array $theme, private readonly array $pins, private readonly array $unreadable)
     {
     }
 
@@ -67,6 +74,11 @@ final class HeadingElementStyles
             if (!is_array($row['presentation'] ?? null)) continue;
             $level = (int) $row['level'];
             $headings[$level][(string) $source][] = array('key' => self::key($level, (string) ($row['classes'] ?? '')), 'presentation' => $row['presentation']);
+        }
+        $background = self::literal((string) ($theme['styles']['color']['background'] ?? '#ffffff'), $theme);
+        $unreadable = array();
+        foreach ($headings[1] ?? array() as $rows) foreach ($rows as $row) foreach ($row['presentation']['color'] as [, $color]) {
+            if (null !== $color && (CssColor::contrastRatio($color, $background) ?? 21) < self::READABLE_CONTRAST) $unreadable[$row['key']] = true;
         }
         $pins = array();
         foreach ($headings as $level => $sources) {
@@ -92,7 +104,7 @@ final class HeadingElementStyles
                 }
             }
         }
-        return new self($theme, $pins);
+        return new self($theme, $pins, $unreadable);
     }
 
     /**
@@ -125,6 +137,42 @@ final class HeadingElementStyles
             if (array() !== $declarations) $tag = PresetMarkup::withAttribute($tag, 'style', PresetValues::declarationText($declarations));
             return '<!-- wp:heading ' . BlockAttributes::encode($attributes) . ' -->' . $match['gap'] . $tag;
         }, $markup);
+    }
+
+    /**
+     * The look of the page title most captured pages share: the attributes
+     * and class of their first `h1` block. The title of a page the source
+     * never had takes it, so it looks like its siblings'. Null when no two
+     * pages agree, or when the title only reads on the band it sits on.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array{attributes:array<string,mixed>,tag:string}|null
+     */
+    public function pageTitle(array $pages): ?array
+    {
+        $looks = $counts = array();
+        foreach ($pages as $page) {
+            if ('page' !== ($page['post_type'] ?? 'page') || !empty($page['synthetic'])) continue;
+            preg_match_all(self::HEADING_BLOCK, (string) ($page['canonical_block_markup'] ?? ''), $blocks, PREG_SET_ORDER);
+            foreach ($blocks as $block) {
+                if ('1' !== $block[4]) continue;
+                $attributes = json_decode($block[1], true);
+                $attributes = is_array($attributes) ? $attributes : array();
+                $look = array('level' => 1) + array_intersect_key($attributes, self::LOOK_ATTRIBUTES);
+                $style = $attributes['style'] ?? array();
+                if (is_array($style) && array() !== $style) $look['style'] = $style;
+                $tag = (string) preg_replace('/\s(?!class=|style=)[\w:-]+="[^"]*"/', '', $block[3]) . '>';
+                $identity = json_encode(array($look, $tag));
+                $looks[$identity] = array('attributes' => $look, 'tag' => $tag);
+                $counts[$identity] = ($counts[$identity] ?? 0) + 1;
+                break;
+            }
+        }
+        if (array() === $counts) return null;
+        arsort($counts, SORT_NUMERIC);
+        $look = $looks[array_key_first($counts)];
+        if (reset($counts) < 2 || reset($counts) === next($counts)) return null;
+        return isset($this->unreadable[self::key(1, (string) ($look['attributes']['className'] ?? ''))]) ? null : $look;
     }
 
     private const HEADING_BLOCK = '/<!-- wp:heading (?:(\{(?:(?!-->).)*\}) )?-->(?<gap>\s*)(<h([1-6])\b[^>]*)>/s';
@@ -260,7 +308,7 @@ final class HeadingElementStyles
         $background = self::literal((string) ($theme['styles']['color']['background'] ?? '#ffffff'), $theme);
         $text = CssColor::hex(self::literal((string) ($theme['styles']['color']['text'] ?? '#000000'), $theme));
         if (null === CssColor::hex($background) || ($stated[''] ?? null) === $text) return array();
-        foreach ($stated as $color) if ((CssColor::contrastRatio($color, $background) ?? 0) < 3) return array();
+        foreach ($stated as $color) if ((CssColor::contrastRatio($color, $background) ?? 0) < self::READABLE_CONTRAST) return array();
         return $stated;
     }
 

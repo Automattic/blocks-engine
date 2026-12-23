@@ -11,7 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
-$css = '@font-face{font-family:Brand;src:url(brand.woff2) format("woff2")}'
+$css = '*{box-sizing:border-box}.container{max-width:1280px;margin-left:auto;margin-right:auto;padding-left:20px;padding-right:20px}@font-face{font-family:Brand;src:url(brand.woff2) format("woff2")}'
     . 'body{font-family:Brand,sans-serif;font-size:16px;color:#000;background:#fff}'
     . 'h1{font-family:Phantomhead;font-size:67px;font-weight:400;line-height:1.1}'
     . 'h2{font-family:Phantomhead;font-size:41px;font-weight:400;line-height:1.2}'
@@ -19,8 +19,8 @@ $css = '@font-face{font-family:Brand;src:url(brand.woff2) format("woff2")}'
     . '.page-title{font-family:Brand,sans-serif;font-size:56px;font-weight:600;color:#0152db;text-align:center}'
     . '.section-title{font-family:Brand,sans-serif;font-weight:600}'
     . '@media (max-width:767px){h1{font-size:48px}.page-title{font-size:35px}}'
-    . '@media (max-width:991px){.lead{padding:4px}.lead-b{margin:3px}}@media (max-width:767px){.lead{padding:2px}.lead-b{margin:1px}}';
-$page = static fn(string $title, string $body): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/site.css"></head><body><main>' . $body . '<p class="lead lead-b">Some words about the topic of this page.</p></main></body></html>';
+    . '@media (max-width:991px){.cards{grid-template-columns:1fr 1fr;gap:20px;padding:12px}.split{flex-direction:column;width:100%}}@media (max-width:767px){.cards{grid-template-columns:1fr;gap:10px;padding:8px}.split{display:block;margin:0}}';
+$page = static fn(string $title, string $body): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/site.css"></head><body><main><section><div class="container">' . $body . '<div class="cards"><p>One</p><p>Two</p></div><p class="split">Some words about the topic of this page.</p></div></section></main></body></html>';
 $files = array('site.css' => $css, 'brand.woff2' => 'wOF2');
 $files['index.html'] = $page('Home', '<h1 class="page-title">Home</h1><h2 class="section-title">First</h2><h5>Note</h5>');
 foreach (array('about', 'team', 'terms') as $slug) $files[$slug . '/index.html'] = $page(ucfirst($slug), '<h1 class="page-title">' . ucfirst($slug) . '</h1><h2 class="section-title">More</h2>');
@@ -54,5 +54,14 @@ $assert('400' === ($plain['style']['typography']['fontWeight'] ?? null), 'and it
 $family = $plain['fontFamily'] ?? null;
 $assert('Phantomhead' === ($families[$family] ?? $plain['style']['typography']['fontFamily'] ?? null), 'and its family: ' . json_encode($plain));
 $assert('#000000' === $value($plain['textColor'] ?? $plain['style']['color']['text'] ?? null) || str_starts_with((string) ($presets[$plain['textColor'] ?? ''] ?? ''), '#000'), 'and the colour it inherited: ' . json_encode($plain));
-$assert(!isset($heading('About', 'About')['style']['typography']), 'A heading its class styles is left alone: ' . json_encode($heading('About', 'About')));
+$assert(array() === array_intersect_key($heading('About', 'About')['style']['typography'] ?? array(), array('fontSize' => true, 'fontWeight' => true, 'lineHeight' => true, 'fontFamily' => true)), 'A heading its class styles is left alone: ' . json_encode($heading('About', 'About')));
+
+// Titles the source never had take the look its page titles share.
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug') + array_column($plan['template_parts'], 'canonical_block_markup', 'slug');
+$assert(1 === preg_match('/<!-- wp:heading (\{.*?\}) --><h1 class="([^"]*)"[^>]*>Page not found</s', $templates['404'], $match), 'The 404 has a title: ' . $templates['404']);
+$captured = $heading('About', 'About');
+$assert($captured['className'] === json_decode($match[1], true)['className'] && in_array('page-title', explode(' ', $match[2]), true), 'The 404 title takes the class page titles share: ' . $match[0]);
+$assert(1 === preg_match('/<!-- wp:post-title (\{.*?\}) \/-->/s', $templates['authored-page'] . ($templates['authored-title'] ?? ''), $match), 'A new page has a title: ' . $templates['authored-page']);
+$title = json_decode($match[1], true);
+$assert(1 === $title['level'] && $captured['className'] === ($title['className'] ?? null) && ($captured['style'] ?? null) === ($title['style'] ?? null), 'A new page title takes the look page titles share: ' . $match[1]);
 echo "Heading element captured look passed\n";
