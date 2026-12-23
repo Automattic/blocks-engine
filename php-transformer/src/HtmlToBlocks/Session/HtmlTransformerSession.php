@@ -67,11 +67,11 @@ final class HtmlTransformerSession
     public function __construct(Runtime $runtime, SourceElementDescription $sourceElementDescription)
     {
         $this->reusableComponentState = new ReusableComponentState();
-        $this->fallbackEmitter = new FallbackEmitter($runtime, $sourceElementDescription, $this->reusableComponentState);
         $this->presentationResolutionCache = new PresentationResolutionCache();
         $this->sourceStyleResolutionState = new SourceStyleResolutionState();
         $this->runtimeDomState = new RuntimeDomState();
         $this->authorSelectorProjectionState = new AuthorSelectorProjectionState();
+        $this->fallbackEmitter = new FallbackEmitter($runtime, $sourceElementDescription, $this->reusableComponentState, $this->authorSelectorProjectionState);
         $this->generatedSupportStylesheetState = new GeneratedSupportStylesheetState();
         $this->transformationProvenanceState = new TransformationProvenanceState();
         $this->transformationEvidenceState = new TransformationEvidenceState();
