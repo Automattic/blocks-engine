@@ -984,6 +984,7 @@ final class AuthorStylesheetProjector
                     . '{vertical-align:' . $declarations['vertical-align'] . '}';
             }
             $imageRule .= $this->flexItemImageBoxRule($prelude, $imagePrelude, $declarations, $context);
+            $imageRule .= $this->hiddenImageFigureDisplayRule($prelude, $declarations, $context);
         }
         // Keep the normal bridge defaults, then the authored replaced-box
         // declarations at this rule's cascade position. Do not promote them
@@ -2928,6 +2929,53 @@ final class AuthorStylesheetProjector
 
         return implode(',', array_unique($arms)) . '{display:' . ( $hides ? 'none' : 'contents' )
             . ( 1 === preg_match('/!\s*important\s*$/i', $display) ? '!important' : '' ) . '}';
+    }
+
+    /**
+     * A rule naming the image by class moves to its figure; one naming it as
+     * `img` stays on the leaf. When they disagree about `display` on one
+     * image, `.photo{display:none}` hides the figure while the author's
+     * heavier `.slide img{display:block}` shows only the leaf inside it. Let
+     * the `img` rule take part on the figure too, at its authored weight, for
+     * an image some rule hides. Box-less figures have their own visibility
+     * rule ({@see self::boxlessFigureVisibilityRule()}).
+     *
+     * @param array<string, string> $declarations
+     */
+    private function hiddenImageFigureDisplayRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        if ( ! isset($declarations['display']) || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
+            return '';
+        }
+        $boxed = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ',.' . SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS . ')';
+        $arms = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            // A state of the image itself is not a state of its figure.
+            if ( ! $parsed['supported'] || null !== $parsed['pseudo_state_suffix_span'] || ! $this->subjectStaysOnImage($selector, $context) ) {
+                continue;
+            }
+            foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
+                $displays = 'img' === strtolower($element->tagName)
+                    ? $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
+                    : array();
+                if ( ! in_array('none', array_map(CssValueInspector::comparable(...), $displays), true) ) {
+                    continue;
+                }
+                foreach ( CssStylesheetTransformer::splitSelectorList($this->projectAuthorImageSelectorPrelude($selector, $context)) ?? array() as $leaf ) {
+                    foreach ( array_reverse(NativeImageLeafPresentation::LEAF_PATHS) as $path ) {
+                        $end = strrpos($leaf, $path);
+                        if ( false !== $end ) {
+                            $arms[] = ':where(' . trim(substr($leaf, 0, $end)) . $boxed . ')' . $this->selectors->selectorSpecificityShims($parsed, $context, true);
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+
+        return array() === $arms ? '' : implode(',', array_unique($arms)) . '{display:' . $declarations['display'] . '}';
     }
 
     /**
