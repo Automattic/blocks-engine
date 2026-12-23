@@ -60,4 +60,23 @@ foreach (array('issue fixture' => $fixture, 'renamed indicator' => str_replace(a
     $assert(null === $rule($openIcon . '::before'), 'unchanged bar states no open rule');
 }
 
+// Two icon font glyphs without `aria-hidden`, one per state. The slot paints
+// them, so the label must not, and it draws them in their own font.
+$row = static fn (string $name): string => '<div class="item"><h3><button type="button" aria-expanded="false" aria-controls="' . $name . '">' . $name . ' <i class="glyph up"></i> <i class="glyph down"></i></button></h3><div id="' . $name . '" class="panel" hidden><p>Body</p></div></div>';
+$html = '<style>.glyph{font-family:"Icon Font";font-weight:900;line-height:1}.down:before{content:"\25BC"}.up:before{content:"\25B2"}.list i{font-size:24px}'
+    . '.list button[aria-expanded=false] .up,.list button[aria-expanded=true] .down{display:none}.panel[hidden]{display:none}</style>'
+    . '<main><div class="list accordion">' . $row('One') . $row('Two') . '</div></main>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+$css = implode("\n", array_column($result['assets'], 'content'));
+$glyph = static fn (string $state): string => 1 === preg_match('/__toggle' . preg_quote($state, '/') . '>\.wp-block-accordion-heading__toggle-icon::before\{([^}]*)\}/', $css, $found) ? $found[1] : '';
+if (!str_contains((string) $result['serialized_blocks'], '__toggle-title">One</span>')) {
+    throw new RuntimeException('the label holds only its text; the slot paints the icon');
+}
+foreach (array('content:"\25BC"', 'font-family:"Icon Font"', 'font-weight:900', 'font-size:24px', 'line-height:1') as $declaration) {
+    if (!str_contains($glyph(''), $declaration)) throw new RuntimeException('closed glyph restates ' . $declaration . ', got ' . $glyph(''));
+}
+if ('content:"\25B2"' !== $glyph('[aria-expanded="true"]')) {
+    throw new RuntimeException('the open state shows the source open glyph, got ' . $glyph('[aria-expanded="true"]'));
+}
+
 echo "accordion painted indicator ok\n";

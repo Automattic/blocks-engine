@@ -67,12 +67,14 @@ final class NavigationPatternContext
 
         $hasPadding = false;
         $seen = array();
+        $moved = array();
         foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($anchor) as $rule) {
             foreach ($rule['selectors'] as $record) {
                 $class = RuleMatchSelectorCompilation::compiledClassName($record['selector']);
                 if (null === $class || !in_array($class, $matches, true)) continue;
                 $seen[$class] = true;
                 foreach ($rule['declarations'] as $property => $value) {
+                    $moved[$property] = true;
                     if ('padding' === $property || str_starts_with($property, 'padding-')) {
                         $hasPadding = true;
                         continue;
@@ -83,7 +85,18 @@ final class NavigationPatternContext
                 }
             }
         }
-        return $hasPadding && count($seen) === count($matches) ? array_values($matches) : array();
+        if (!$hasPadding || count($seen) !== count($matches)) return array();
+
+        // A link taller than its text places that text with its own flex
+        // layout. When another rule supplies that layout it stays on the list
+        // item, so the height must stay there too.
+        if (isset($moved['min-height'])) {
+            $style = SourceDeclarations::parse($this->resolvedStyle($anchor));
+            $display = CssValueInspector::comparable((string) ($style['display'] ?? ''));
+            if (in_array($display, array('flex', 'inline-flex', 'grid', 'inline-grid'), true)
+                && (!isset($moved['display']) || (isset($style['align-items']) && !isset($moved['align-items'])))) return array();
+        }
+        return array_values($matches);
     }
 
     public function isHiddenPresentationScaffolding(DOMElement $element): bool
@@ -2014,6 +2027,30 @@ final class NavigationPatternContext
     public function isOutOfFlow(DOMElement $element): bool
     {
         return in_array(CssValueInspector::declared(SourceDeclarations::parse($this->resolvedStyle($element)), 'position'), array( 'fixed', 'absolute', 'sticky' ), true);
+    }
+
+    /**
+     * Whether the landmark scrolls sideways, at any viewport, over a list that
+     * states its own width. The two widths differ by design: the landmark's is
+     * the visible strip and the list's (`min-width:fit-content`) is the content
+     * that overflows it. One box holding both grows to its content and widens
+     * the page instead of scrolling, so the list needs its own host.
+     */
+    public function scrollsSizedList(DOMElement $landmark, ?DOMElement $list): bool
+    {
+        if ( ! $list instanceof DOMElement || $list->isSameNode($landmark) ) {
+            return false;
+        }
+        $conditional = $this->styleResolver->conditionalStyle();
+        $states = static fn (DOMElement $element, array $properties, string $pattern): bool => array() !== preg_grep(
+            $pattern,
+            array_map(CssValueInspector::comparable(...), array_merge(array(), ...array_values($conditional->authorDeclaredValuesAtAnyViewport($element, $properties))))
+        );
+
+        // The first keyword of the shorthand is the horizontal axis. A list no
+        // wider than its landmark (`width:100%`, `min-width:0`) can share its box.
+        return $states($landmark, array( 'overflow', 'overflow-x' ), '/^(?:auto|scroll)(?![\w-])/')
+            && $states($list, array( 'width', 'min-width' ), '/^(?!(?:auto|0(?:px)?|100%|initial|unset)(?:\s*!\s*important)?$)/');
     }
 
     /**

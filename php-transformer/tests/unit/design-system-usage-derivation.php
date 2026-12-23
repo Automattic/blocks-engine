@@ -92,8 +92,8 @@ $neutralElements = $neutralTheme['styles']['elements'];
 $assert(!isset($neutralElements['h1']['typography']['lineHeight']) && !str_starts_with($neutralElements['h1']['typography']['fontSize'] ?? '', 'var:preset|') && !isset($neutralElements['h1']['typography']['fontWeight']), 'contextual heading: no dominant sibling typography leaks into an inherited heading');
 $assert(!isset($neutralElements['h3']['typography']['lineHeight']), 'class-owned size does not prove ownership of inherited line height');
 
-// Solved-site promotion regression: baseline presets are byte-identical to
-// trunk; h1's matched .hero h1 rule alone proves weight and leading.
+// Solved-site promotion regression: baseline steps keep their slug, name and
+// size. Steps no block carries give their place to sizes blocks do. h1's matched .hero h1 rule alone proves weight and leading.
 $solvedRoot = dirname(__DIR__, 3) . '/fixtures/solved/89-static-site-importer-architecture';
 $solvedFiles = array();
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($solvedRoot)) as $file) {
@@ -104,7 +104,9 @@ $trunkSizes = array();
 foreach (array('xx-small' => '12.48px', 'x-small' => '13.12px', 'small' => '13.76px', 'medium' => '16px', 'large' => '16.8px', 'x-large' => '18.72px', 'xx-large' => '20px', 'xxx-large' => '24px') as $slug => $size) {
     $trunkSizes[] = array('slug' => $slug, 'name' => ucwords(str_replace('-', ' ', preg_replace_callback('/^x+(?=-)/', static fn(array $m): string => strtoupper($m[0]), $slug))), 'size' => $size);
 }
-$assert(json_encode($trunkSizes) === json_encode(array_slice($solvedTheme['settings']['typography']['fontSizes'], 0, 8)), 'solved architecture: original body presets remain byte-identical to trunk');
+$solvedSizes = $solvedTheme['settings']['typography']['fontSizes'];
+$keptSteps = array_values(array_filter($trunkSizes, static fn(array $size): bool => in_array($size['slug'], array('x-small', 'small', 'medium', 'xx-large'), true)));
+$assert(8 === count($solvedSizes) && json_encode($keptSteps) === json_encode(array_slice($solvedSizes, 0, 4)), 'solved architecture: the baseline steps that keep a place are unchanged: ' . json_encode($solvedSizes));
 $solvedTypography = array();
 foreach ($solvedTheme['styles']['elements'] as $level => $element) {
     if (1 !== preg_match('/^h[1-6]$/', $level)) continue;

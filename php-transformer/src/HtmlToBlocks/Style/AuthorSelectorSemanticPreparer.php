@@ -486,19 +486,16 @@ final class AuthorSelectorSemanticPreparer
             if ( ! CssSelectorCompoundInspector::containsDataAttribute($rightmost) ) {
                 continue;
             }
-            foreach ( $this->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
-                $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
-                $hasBoxGeometry = array() !== array_intersect_key($declarations, array_flip(array(
-                    'display', 'position', 'inset', 'top', 'right', 'bottom', 'left',
-                    'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height',
-                    'margin', 'padding', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'grid', 'grid-area',
-                )));
-                if ( null === $pseudoHost && ! $hasBoxGeometry
-                    && ! isset($markerSelectors[$authorSelector['selector']])
-                    && 'img' !== strtolower($element->tagName)
-                ) {
-                    continue;
-                }
+            // The rule compiles to the marker only when every match carries it.
+            // A marker on some of them would drop their attribute from the
+            // output while the rule still asks for it.
+            $matches = $this->matchingSourceElements($authorStyles, $selector, $parsed);
+            if ( null === $pseudoHost && ! isset($markerSelectors[$authorSelector['selector']])
+                && array() === array_filter($matches, fn (DOMElement $element): bool => 'img' === strtolower($element->tagName) || $this->hasBoxGeometry($element))
+            ) {
+                continue;
+            }
+            foreach ( $matches as $element ) {
                 $path = $element->getNodePath() ?? '';
                 if ( '' !== $path ) {
                     $marker = $projections->ensureAttributeMarker($path, $selector);
@@ -506,6 +503,15 @@ final class AuthorSelectorSemanticPreparer
                 }
             }
         }
+    }
+
+    private function hasBoxGeometry(DOMElement $element): bool
+    {
+        return array() !== array_intersect_key($this->styleResolver->structuralPresentationDeclarations($element), array_flip(array(
+            'display', 'position', 'inset', 'top', 'right', 'bottom', 'left',
+            'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height',
+            'margin', 'padding', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'grid', 'grid-area',
+        )));
     }
 
     /**

@@ -16,7 +16,7 @@
     "content": "<html><head><style>.h-10{height:2.5rem}.w-auto{width:auto}.max-w-\\[200px\\]{max-width:200px}.object-contain{object-fit:contain}.h-8{height:2rem}.max-w-\\[160px\\]{max-width:160px}</style></head><body><figure><img src=\"https://example.com/logo.png\" width=\"1536\" height=\"1024\" alt=\"Logo\" class=\"h-10 w-auto max-w-[200px] object-contain\"></figure><figure><a href=\"/\"><img src=\"https://example.com/footer-logo.png\" width=\"1200\" height=\"800\" alt=\"Footer logo\" class=\"h-8 w-auto max-w-[160px] object-contain\"></a></figure></body></html>"
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/image", "attrs": { "className": "h-10 w-auto max-w-[200px] object-contain is-resized", "url": "https://example.com/logo.png", "alt": "Logo", "height": "2.5rem" } },
+    { "path": "blocks.0", "name": "core/image", "attrs": { "className": "h-10 w-auto max-w-[200px] object-contain is-resized blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf", "url": "https://example.com/logo.png", "alt": "Logo", "height": "2.5rem" } },
     { "path": "blocks.1", "name": "core/image", "attrs": { "className": "h-8 w-auto max-w-[160px] object-contain is-resized blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf blocks-engine-inline-image-link", "url": "https://example.com/footer-logo.png", "alt": "Footer logo", "href": "/", "linkDestination": "custom", "height": "2rem" } }
   ],
   "expected_fallbacks": [],

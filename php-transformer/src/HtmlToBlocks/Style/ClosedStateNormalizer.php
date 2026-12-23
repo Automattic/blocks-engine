@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MediaPlayerControls;
 use DOMElement;
 
 /**
@@ -127,7 +128,7 @@ final class ClosedStateNormalizer
 
     public function isDecorativeHiddenElement(DOMElement $element, callable $attr): bool
     {
-        if ( $this->isAccessibilityBoundaryMarker($element, $attr) || $this->isMediaPlayerChrome($element, $attr) ) {
+        if ( $this->isAccessibilityBoundaryMarker($element, $attr) || $this->isMediaPlayerChrome($element) ) {
             return true;
         }
 
@@ -175,35 +176,12 @@ final class ClosedStateNormalizer
      * check at the content-bearing boundary so all closed-state properties and
      * nested control layers retain their authored idle presentation.
      */
-    private function isMediaPlayerChrome(DOMElement $element, callable $attr): bool
+    private function isMediaPlayerChrome(DOMElement $element): bool
     {
         for ( $region = $element; $region instanceof DOMElement; $region = $region->parentNode ) {
-            if ( 'group' !== strtolower(trim((string) $attr($region, 'role'))) ) {
-                continue;
-            }
-            $label = strtolower(trim((string) $attr($region, 'aria-label')));
-            if ( 1 !== preg_match('/\b(?:video|audio|media|player) controls\b/', $label) ) {
-                continue;
-            }
-
             // A label alone is not enough: require actual playback controls
             // and a media element in the same local player container.
-            $hasRange = false;
-            foreach ( $region->getElementsByTagName('input') as $input ) {
-                if ( 'range' === strtolower(trim((string) $attr($input, 'type'))) ) {
-                    $hasRange = true;
-                    break;
-                }
-            }
-            $hasMediaButton = false;
-            foreach ( $region->getElementsByTagName('button') as $button ) {
-                $buttonLabel = (string) $attr($button, 'aria-label') . ' ' . $button->textContent;
-                if ( 1 === preg_match('/\b(?:play|pause|mute|unmute)\b/i', $buttonLabel) ) {
-                    $hasMediaButton = true;
-                    break;
-                }
-            }
-            if ( ! $hasRange || ! $hasMediaButton ) {
+            if ( ! MediaPlayerControls::isControlGroup($region) ) {
                 continue;
             }
             // Canva can wrap the controls separately from the media. Search

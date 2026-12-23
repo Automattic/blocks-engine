@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
@@ -128,6 +129,8 @@ final class FormPresentationGraphBuilder
         'address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure',
         'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul',
     );
+    /** Declared displays that open a block box in block flow. */
+    private const BLOCK_DISPLAYS = array('block', 'flex', 'grid', 'flow-root', 'list-item', 'table');
     private const CONTROL_CONTAINER_PROPERTIES = array(
         'background', 'background-color', 'border', 'border-color', 'border-style', 'border-width',
         'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
@@ -649,9 +652,10 @@ final class FormPresentationGraphBuilder
         $this->diagnostics = array();
         $this->truncated = false;
         $this->unrepresentable = array();
+        $isPurchaseForm = 'form' === strtolower($form->tagName) && ('commerce_add_to_cart' === FormRuntimeRequirementAnalyzer::formIntent($form) || FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form));
         $groupCaptions = $this->captionElements($form);
         $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements']);
-        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? array('float') : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -894,7 +898,7 @@ final class FormPresentationGraphBuilder
             }
         }
 
-        $controlRows = $this->controlRows($form, $analysis['rules'], $customPropertyAnalysis['rules'], $variants);
+        $controlRows = $this->controlRows($form, $analysis['rules'], $customPropertyAnalysis['rules'], $variants, $isPurchaseForm);
         $diagnostics = array_values(array_unique(array_merge($this->diagnostics, $this->stylesheetDiagnostics())));
         // Unsupported selectors can fill the diagnostic budget before the
         // actual bound that made this graph unsafe to publish. Keep that cause
@@ -1650,10 +1654,11 @@ final class FormPresentationGraphBuilder
     }
 
     /** Nearest shared ancestor per control pair, never a site wrapper outside the form. */
-    private function controlRows(DOMElement $form, array $rules, array $customRules, array &$variants): array
+    private function controlRows(DOMElement $form, array $rules, array $customRules, array &$variants, bool $isPurchaseForm): array
     {
         $candidates = array();
-        foreach (array_slice($this->controls($form), 0, self::MAX_CONTROLS) as $index => $control) {
+        $controls = array_slice($this->controls($form), 0, self::MAX_CONTROLS);
+        foreach ($controls as $index => $control) {
             if (!str_starts_with($control->getNodePath(), $form->getNodePath() . '/')) continue;
             $item = $control;
             for ($depth = 0, $parent = $item->parentNode; $parent instanceof DOMElement && $depth < self::MAX_ROW_ANCESTORS; ++$depth, $item = $parent, $parent = $parent->parentNode) {
@@ -1691,7 +1696,14 @@ final class FormPresentationGraphBuilder
                 $layout = $layout || in_array($patch['display'] ?? '', array('flex', 'inline-flex', 'grid', 'inline-grid'), true);
             }
             // A <form>'s own flow is the default field stacking every consumer renders; wrappers make it a fact.
-            $flow = !$layout && $isNearest && 'form' !== strtolower($element->tagName) ? $this->blockFlow($element, $members, $rules, $customRules) : null;
+            // A purchase form has no such default: its provider puts quantity and button on one line.
+            // A quantity that already has its own row (a stepper) keeps that one row as its evidence.
+            $flow = null;
+            $inputHasRow = array() !== array_filter(array_merge(array(), ...array_map(static fn (array $row): array => array_column($row['members'], 'index'), $rows)), static fn (int $index): bool => FormControlClassifier::isDataEntryControl($controls[$index]));
+            if (!$layout && $isNearest) {
+                if ('form' !== strtolower($element->tagName)) $flow = $this->blockFlow($element, $members, $rules, $customRules);
+                elseif ($isPurchaseForm && !$inputHasRow && $this->membersKeepOwnLines($members, $rules, $customRules)) $flow = 'stacked';
+            }
             if (!$layout && null === $flow) continue;
             if (count($rows) >= self::MAX_CONTROLS) { $this->truncated = true; $this->diagnostics[] = 'control_row_limit'; break; }
             $rowIndex = count($rows);
@@ -1707,6 +1719,39 @@ final class FormPresentationGraphBuilder
     }
 
     /**
+     * Whether every two neighbouring members of a block container sit on
+     * separate lines at every width: one of the two is an in-flow block box.
+     *
+     * @param array<int, DOMElement> $members
+     */
+    private function membersKeepOwnLines(array $members, array $rules, array $customRules): bool
+    {
+        $previous = null;
+        $previousIsBlock = false;
+        foreach ($members as $item) {
+            if (null !== $previous && $previous->isSameNode($item)) continue;
+            $matched = $this->matched($item, $rules, true, array('float'));
+            $box = array('display' => true, 'float' => true, 'position' => true);
+            $base = $this->styles(array_intersect_key($matched['base'], $box), $item, null, $customRules);
+            $states = array($base);
+            foreach ($this->effectiveConditional($matched['conditional'], $matched['base']) as $encoded => $facts) {
+                $states[] = array_merge($base, $this->styles(array_intersect_key($facts, $box), $item, json_decode($encoded, true), $customRules));
+            }
+            $isBlock = true;
+            foreach ($states as $state) {
+                // Floated and out-of-flow boxes leave the line to their neighbour.
+                if (!in_array($state['float'] ?? 'none', array('none', 'initial', 'unset'), true) || in_array($state['position'] ?? '', array('absolute', 'fixed'), true)) return false;
+                $display = $state['display'] ?? null;
+                $isBlock = $isBlock && (null === $display ? in_array(strtolower($item->tagName), self::BLOCK_FLOW_TAGS, true) : in_array($display, self::BLOCK_DISPLAYS, true));
+            }
+            if (null !== $previous && !$previousIsBlock && !$isBlock) return false;
+            $previous = $item;
+            $previousIsBlock = $isBlock;
+        }
+        return true;
+    }
+
+    /**
      * A block container lays its children out line by line: one block-level
      * member breaks the shared line, so the controls are stacked. Otherwise,
      * inline-level members share a line in a plain block container.
@@ -1719,7 +1764,7 @@ final class FormPresentationGraphBuilder
         if (null !== $own && !in_array($own, array('block', 'flow-root', 'list-item'), true)) return null;
         foreach ($members as $item) {
             $display = $this->styles(array_intersect_key($this->matched($item, $rules, true)['base'], array('display' => true)), $item, null, $customRules)['display'] ?? null;
-            if (null === $display ? in_array(strtolower($item->tagName), self::BLOCK_FLOW_TAGS, true) : in_array($display, array('block', 'flex', 'grid', 'flow-root', 'list-item', 'table'), true)) return 'stacked';
+            if (null === $display ? in_array(strtolower($item->tagName), self::BLOCK_FLOW_TAGS, true) : in_array($display, self::BLOCK_DISPLAYS, true)) return 'stacked';
         }
         // With no block-level member, a plain block container shares an inline line.
         return null !== $own || in_array(strtolower($element->tagName), self::BLOCK_FLOW_TAGS, true) ? 'inline' : null;

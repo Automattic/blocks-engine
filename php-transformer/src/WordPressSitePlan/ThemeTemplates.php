@@ -398,12 +398,15 @@ final class ThemeTemplates
             $title = $authored && $authoredTitle ? '<!-- wp:post-title {"level":1} /-->' : '';
             if ($authored && null !== $fallbackProseWidth && '<!-- wp:post-content /-->' === $content) {
                 $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($fallbackProseWidth)));
+                // The slot constrains its blocks itself. Without the size they
+                // take the theme's content width, not the title's column.
+                $slot = BlockAttributes::encode($layout);
                 $style = '';
                 if ($fallbackProsePadding[0] > 0 || $fallbackProsePadding[1] > 0) {
                     $layout = array('style' => array('spacing' => array('padding' => array('left' => self::px($fallbackProsePadding[0]), 'right' => self::px($fallbackProsePadding[1]))))) + $layout;
                     $style = ' style="padding-right:' . self::px($fallbackProsePadding[1]) . ';padding-left:' . self::px($fallbackProsePadding[0]) . '"';
                 }
-                $content = '<!-- wp:group ' . BlockAttributes::encode($layout) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content {"layout":{"type":"constrained"}} /--></div><!-- /wp:group -->';
+                $content = '<!-- wp:group ' . BlockAttributes::encode($layout) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content ' . $slot . ' /--></div><!-- /wp:group -->';
             }
             if ($authored && array() !== $fallbackProseColumns && !isset($postTemplates['page'])) {
                 usort($fallbackProseColumns, static fn(array $a, array $b): int => $a['viewport'] <=> $b['viewport']);
@@ -790,13 +793,14 @@ final class ThemeTemplates
 
     /**
      * A captured archive restores extracted chrome, not the generic archive's
-     * fallback. A route population's part binds its member routes' override
-     * templates; a member that projects onto an archive renders through its
-     * archive template instead, which restores the population's part.
+     * fallback. The part of a route population, or of one route's device
+     * copies, binds its routes' override templates; a route that projects onto
+     * an archive renders through its archive template instead, which restores
+     * that part.
      */
     private static function archiveOwnsBoundShell(string $sourcePath, array $part): bool
     {
-        return (in_array('archive', $part['placement']['template_slugs'] ?? array(), true) || 'route_population' === ($part['provenance']['reason'] ?? null))
+        return (in_array('archive', $part['placement']['template_slugs'] ?? array(), true) || in_array($part['provenance']['reason'] ?? null, array('route_population', 'route_device_bundle'), true))
             && 'native_template_fallback' !== ($part['provenance']['reason'] ?? null)
             && isset($part['provenance']['sources'][$sourcePath]);
     }

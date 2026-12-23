@@ -136,6 +136,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->conditionalStyle()->conditionedCustomProperties(...),
             $this->stylesheetRuleAnalyzer()->cssDeclarationString(...),
             $this->authorNormalDeclarationSpecificity(...),
+            $this->authorImportantDeclarationSpecificity(...),
             $this->authorDeclaredPropertyValues(...),
             $this->geometryStructuralPath(...),
             $this->conditionalStyle()->conditionsApplyAtReferenceViewport(...)

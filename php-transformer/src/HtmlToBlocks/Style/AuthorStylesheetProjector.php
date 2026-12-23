@@ -51,6 +51,10 @@ final class AuthorStylesheetProjector
     private readonly ButtonDeclarationRouting $buttonDeclarationRouting;
 
     private ?string $layoutMarkup = null;
+
+    /** The parsed `$layoutMarkup`. */
+    private ?\DOMDocument $layoutDocument = null;
+
     /** @var array{index: CssElementCandidateIndex, classes: array<int, array<string, int>>, names: list<string>}|null */
     private ?array $layoutSubjects = null;
 
@@ -109,6 +113,7 @@ final class AuthorStylesheetProjector
     {
         $bridges = array();
         $layoutSubjects = $this->implicitLayoutSubjects($context->emittedMarkup);
+        $emittedDocument = $this->layoutDocument;
         $navigationHosts = array();
         $navigationRoots = $this->navigationContainerScope->navigationRootClassLists($context->emittedMarkup);
         $clips = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips::replacements($context->authorStyles->sourceBody(), $this->styleResolver);
@@ -160,7 +165,7 @@ final class AuthorStylesheetProjector
         }
         // Engine class tokens must not satisfy an authored class substring.
         $projected = $context->authorStyles->classAttributeSelectors()->stylesheet($projected);
-        $projected = BlockOwnedImportantGuard::stylesheet($projected, $context->emittedMarkup);
+        $projected = BlockOwnedImportantGuard::stylesheet($projected, $emittedDocument);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
         $projected = EngineMarker::compactDeviceScope($projected);
         if ( array() !== $ids ) {
@@ -387,6 +392,7 @@ final class AuthorStylesheetProjector
             }
         }
         $this->layoutMarkup = $markup;
+        $this->layoutDocument = $document;
         return $this->layoutSubjects = array() === $subjects ? null : array(
             'index' => new CssElementCandidateIndex($subjects),
             'classes' => $classesByElement,
@@ -992,7 +998,7 @@ final class AuthorStylesheetProjector
         $svgLeafDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_diff_key($this->imageApplicableSvgDeclarations($declarations), $svgFigureBox));
         $svgImageRule = '' === $svgImagePrelude
             ? ''
-            : $svgImagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, true, ! $this->everySubjectStaysOnImage($prelude, $context)) . ('' === $svgLeafDeclarations ? '' : ';' . $svgLeafDeclarations) . '}'
+            : $svgImagePrelude . '{' . implode(';', array_filter(array( $this->imageProjectionBridgeDeclarations($declarations, true, ! $this->everySubjectStaysOnImage($prelude, $context)), $svgLeafDeclarations ))) . '}'
                 . $this->lineImageFigureRule($svgImagePrelude, $declarations, $context);
         $svgImageRule .= $this->syntheticSvgParagraphImageRule($prelude, $declarations, $context);
         $svgImageRule .= $this->flexItemImageBoxRule(
@@ -3721,9 +3727,11 @@ final class AuthorStylesheetProjector
             return '';
         }
 
-        $rule = str_replace('.wp-block-image', '.wp-block-image:where(.' . implode(',.', $figures) . ')', $imagePrelude)
-            . '{display:' . ($declarations['display'] ?? 'inline')
-            . ( isset($declarations['vertical-align']) ? ';vertical-align:' . $declarations['vertical-align'] : '' ) . '}';
+        // The inline default belongs to the figure's own support rule; restate
+        // only what this rule declares, so it cannot undo another rule's.
+        $line = array_intersect_key($declarations, array( 'display' => true, 'vertical-align' => true ));
+        $rule = array() === $line ? '' : str_replace('.wp-block-image', '.wp-block-image:where(.' . implode(',.', $figures) . ')', $imagePrelude)
+            . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($line) . '}';
         // The inline synthetic figure is display:contents, so class-owned
         // dimensions cannot size it. Keep the replaced box on the image,
         // after the generic 100% bridge and at the author's cascade position
@@ -3840,7 +3848,8 @@ final class AuthorStylesheetProjector
             return $rule;
         }
         $boxlessFill = array() === $moved ? '' : $this->boxlessFigureFillRule($imagePrelude, $declarations, $context);
-        $rule = $boxlessFill . $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved, '' === $boxlessFill, false) . '}';
+        $bridge = $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved, '' === $boxlessFill, false);
+        $rule = $boxlessFill . ('' === $bridge ? '' : $imagePrelude . '{' . $bridge . '}');
         $movedPrelude = array() === $moved ? '' : $this->projectAuthorImageSelectorPrelude(implode(',', $moved), $context);
 
         return '' === $movedPrelude ? $rule : $rule . $movedPrelude . '{border-radius:inherit;object-fit:inherit;object-position:inherit' . $fillBody . '}';
@@ -3966,7 +3975,12 @@ final class AuthorStylesheetProjector
     /** @param array<string, string> $declarations */
     private function imageProjectionBridgeDeclarations(array $declarations, bool $preserveObjectFit = false, bool $inheritRadius = true, bool $fillPercentageBox = false, bool $projectDimensions = true, bool $fillFigureBox = true, bool $inheritCrop = true): string
     {
-        $bridge = array( 'display:block' );
+        // The bridge's block display is a default, stated once at zero weight
+        // ({@see EngineSupportCss::beforeAuthorCss()}). Only a rule that sets
+        // the image's display restates it: at the weight of an unrelated rule
+        // it would outrank the author's own `display:none`.
+        $display = CssValueInspector::declared($declarations, 'display');
+        $bridge = in_array($display, array( '', 'none' ), true) ? array() : array( 'display:block' );
         $position = strtolower(trim((string) ($declarations['position'] ?? '')));
         $width = strtolower(trim((string) ($declarations['width'] ?? '')));
         $height = strtolower(trim((string) ($declarations['height'] ?? '')));

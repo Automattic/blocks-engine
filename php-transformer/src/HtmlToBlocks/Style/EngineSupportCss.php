@@ -20,6 +20,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 
 /**
@@ -87,6 +88,7 @@ final class EngineSupportCss
      */
     private const DOCUMENT_ZERO_MARGIN_BOX_CLASSES = array(
         SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS,
+        SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS,
     );
 
     /**
@@ -98,7 +100,7 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,
             // including when core/image inserts an anchor around the image.
-            $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){max-width:100%}';
+            $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){display:block;max-width:100%}';
         }
         $sourceSizeClass = ImageLowering::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS;
         if (str_contains($serializedBlocks, $sourceSizeClass)) {
@@ -348,6 +350,11 @@ final class EngineSupportCss
                 . ':where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '){object-fit:contain}'
                 . '.wp-block-video.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '>video{object-fit:inherit}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS) ) {
+            // Core's `.wp-block-video video{vertical-align:middle}` closes the
+            // descent an inline source <video> leaves below its baseline.
+            $parts[] = '.wp-block-video:where(.' . SourceBlockAttributeProjector::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS . ')>video{vertical-align:baseline}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FILL_EMBED_FIGURE_CLASS) ) {
             // The source frame covered its positioned containing block, which
             // the converted ancestors keep. The figure takes over that layer,
@@ -482,6 +489,12 @@ final class EngineSupportCss
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover,.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain)>a{display:block;width:100%;height:100%}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover) img{width:100%;height:100%;object-fit:cover}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain) img{width:100%;height:100%;object-fit:contain}';
+        }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CELL_CLASS) ) {
+            // An empty table cell takes no part in its row's baseline. The
+            // image that now fills it would, and would push the row's other
+            // cells down to its bottom edge. An authored alignment still wins.
+            $parts[] = ':where(:has(>.' . ImageLowering::BACKGROUND_IMAGE_CELL_CLASS . ')){vertical-align:top}';
         }
         if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
             // The figure is the source background host's own box: author CSS
@@ -862,6 +875,9 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '){margin:0}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS) ) {
+            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS . '){margin:0}';
+        }
         if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_PARAGRAPH_CLASS) ) {
             $parts[] = ':root :where(p.' . HtmlCompilation::LOWERED_PARAGRAPH_CLASS . '){margin-block-start:0;margin-block-end:0}';
         }
@@ -1020,6 +1036,9 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-columns:where(.blocks-engine-layout-table-table),:root .wp-block-group:where(.blocks-engine-layout-table-table){display:table;margin:0}'
                 . "\n" . ':where(.blocks-engine-layout-table-table){border-collapse:separate;border-spacing:2px}'
                 . "\n" . ':root .wp-block-columns:where(.blocks-engine-layout-table-row){display:table-row;margin:0}'
+                // A caption box is as wide as its table and takes no column.
+                . "\n" . ':root .wp-block-columns:where(.' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '){display:table-caption;caption-side:bottom}'
+                . "\n" . ':root .' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '>.blocks-engine-layout-table-cell{display:block}'
                 . "\n" . '.blocks-engine-layout-table-cell{display:table-cell;box-sizing:content-box;word-break:normal;overflow-wrap:normal}'
                 . "\n" . ':where(.blocks-engine-layout-table-cell){vertical-align:middle;padding:1px}'
                 . "\n" . ':root .blocks-engine-layout-table-cell .blocks-engine-synthetic-image-figure-inline{display:contents;margin:0}'
@@ -1331,8 +1350,13 @@ final class EngineSupportCss
             // menu. Core's generated desktop submenu extends outside that
             // box, so release only converted Group ancestors that contain it.
             // Zero specificity lets an authored !important overflow remain
-            // authoritative, and leaves Core's mobile overlay untouched.
-            $parts[] = ':where(.wp-block-group:has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            // authoritative, and leaves Core's mobile overlay untouched. A
+            // landmark that scrolls its menu keeps its clip: released, the row
+            // widens the page.
+            $released = str_contains($serializedBlocks, NavigationPattern::SCROLLING_LANDMARK_CLASS)
+                ? '.wp-block-group:not(.' . NavigationPattern::SCROLLING_LANDMARK_CLASS . ')'
+                : '.wp-block-group';
+            $parts[] = ':where(' . $released . ':has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
         }
 
         return array_map(

@@ -21,6 +21,9 @@ return array(
 .main-menu a{white-space:nowrap;font-weight:700}
 </style></head><body><header class="site-header"><div class="header-top"><div class="menu main-menu"><ul>' . $items . '</ul></div></div></header><main><h1>Home</h1><p>Body text.</p></main></body></html>',
     'scroller' => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Nav scroller</title><style>.strip > ul{display:flex;overflow-x:scroll;gap:24px;list-style:none;margin:0;padding:0}.strip a{white-space:nowrap}</style></head><body><nav class="strip"><ul>' . $scrollItems . '</ul></nav></body></html>',
+    // The landmark scrolls; its list's own width is the content that overflows it.
+    // A submenu must not release the landmark's overflow.
+    'scrolling-landmark' => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Nav scrolling landmark</title><style>.strip{width:100%;display:flex;overflow-x:scroll}.strip-list{display:flex;min-width:fit-content;list-style:none;margin:0;padding:0}.strip a{white-space:nowrap;padding:0 12px}.strip-list ul{display:none;position:absolute}.strip-list li:hover>ul{display:block}</style></head><body><nav class="strip"><ul class="strip-list">' . $scrollItems . '<li><a href="/more">More</a><ul><li><a href="/more/first">First</a></li></ul></li></ul></nav></body></html>',
     // A block list whose inline items flow in rows stays a native row.
     'inline-rows' => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Nav rows</title><style>.links{width:430px}.links > ul{display:block;list-style:none;margin:0;padding:0}.links li{display:inline-block;margin:0 12px 8px 0}</style></head><body><footer><nav class="links"><ul>' . $rowItems . '</ul></nav></footer></body></html>',
     // A block list that flows its items in columns (#3159): a general menu row

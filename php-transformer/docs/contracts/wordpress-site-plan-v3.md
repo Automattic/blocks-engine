@@ -59,6 +59,13 @@ slot is then a native `core/post-featured-image` carrying the source width,
 height, scale and class, so each post renders its own image. A card image that
 is not a plan-owned asset is not handed off.
 
+An article that opens with its own photo as a Group background hands that image
+off the same way, when the article is factored in place and some peer article
+does not carry the image. The template's Group keeps its native background
+settings, names no image, and is marked
+`metadata.blocksEngineFeaturedBackground`; the theme reads the viewed post's
+featured image into it on render. A post without a featured image shows none.
+
 `metadata.post_meta` is an optional map of nonempty string keys to string values.
 Consumers pass the map through native `meta_input` with the same WordPress
 slashing contract. Linked listing metadata uses these post-owned fields through
@@ -101,7 +108,10 @@ and dated `/{YYYY}/{MM}/` routes infer `post`; unresolved documents default to
 `page`. Publication timestamps are RFC3339 UTC strings in
 `publication_timestamp` and evidence rows. Evidence accepts only complete
 `YYYY-MM-DD` dates or ISO datetimes with an explicit `Z` or numeric offset, so
-projection never depends on the runtime clock or timezone.
+projection never depends on the runtime clock or timezone. A structured timestamp,
+declared `published` dates included, that two or more posts share to the second does
+not date a post whose own byline names a different day: that post's `html:visible-date`
+row comes first and supplies its `publication_timestamp`.
 
 Routes remain canonical source-document and link-reference paths. Page routes
 form page hierarchy and may receive synthetic parents. Post routes never create
@@ -511,7 +521,7 @@ Clustering is deterministic:
 - A preset binding never changes a painted colour: a block attribute, stylesheet declaration or element style binds a colour only to a token whose value is that exact colour, so an import paints 1:1. A near shade the palette omits follows its group's representative through stylesheets instead: the rule keeps the literal, and a copy under `@supports (color:rgb(from red r g b))` right after it restates the shade relative to the representative preset (`rgb(from var(--wp--preset--color--base) calc(r - 8) calc(g - 8) calc(b - 11))`), which paints the exact source value at the default palette and moves with the representative when a site owner edits it. Block attributes never carry a derivation (WordPress's safecss strips relative colours and `color-mix()` from inline styles), so a block's text in a near shade (an inline text colour, or the colour its author class list renders) names a derived palette token instead: `<representative>-shade-<hex as letters>`, whose value is that same derivation, so the block owns its text colour through its native colour support without adding an independent colour. A near-shade background the block carries in its own style names the same kind of derived token, so it follows a palette edit too, including when an author class also paints it: the block's inline declaration would otherwise mask the class rule's derivation. Other near shades (a background only a class paints, borders) stay with their class rules in the theme stylesheet, which carry the derivation. Theme.json styles keep the literal too, since they have no fallback slot.
 - Opaque colours within CIE76 ΔE 2.3 (one just-noticeable difference) group together for ranking.
 - Colours are ranked by prominence: the mean of their share of the document's text and background area and their share of its coloured runs (text runs and painted elements). A colour reached through an authored custom property (`color:var(--cyan)`) counts like a literal. An accent on many small elements (bullets, eyebrow labels) therefore ranks beside a grey on a few long paragraphs, though it covers far less area.
-- The palette holds at most 12 colours and the type scale 8 sizes, whatever adds to them (`DesignSystem::withinOwnerScale()`): the colours and sizes covering the most of the pages first, then exact block values and heading sizes while there is room, derived tints and shades last. A value without room stays the exact literal on its block or in its stylesheet. A tint or shade of a palette colour moves to `settings.custom.color`, reported as `derived_colors`; the block reads `var(--wp--custom--color--<slug>)`, so it still follows its palette colour but does not appear in the colour picker.
+- The palette holds at most 12 colours and the type scale 8 sizes, whatever adds to them (`DesignSystem::withinOwnerScale()`): past that, `base`, `contrast`, `primary`, `secondary` and the body size always keep their place, values that blocks or theme-wide styles use come next, and values only stylesheets paint last, each by how much of the pages they cover. Derived tints and shades only take the room plain colours leave; a block that uses one uses the colour it follows. A value without room stays the exact literal on its block or in its stylesheet. A tint or shade of a palette colour moves to `settings.custom.color`, reported as `derived_colors`; the block reads `var(--wp--custom--color--<slug>)`, so it still follows its palette colour but does not appear in the colour picker.
 - A group within ΔE 5 of a more prominent one joins it however much it is used, so a near-duplicate (`#1a1a1a` beside `#212121`, ΔE 3.5) does not compete with a distinct colour for a role. Roles (`base`, `contrast`, `primary`, `secondary`) take each group's heaviest colour, and other distinct groups take `accent-N` tokens by painted weight, heaviest first. A near shade in a group (`#ffffff` cards on a `#f7fafc` page, `#f6f8fa` sections beside a `#ffffff` card) does not get a token of its own: it keeps its exact source value, stylesheet rules derive it from its group's representative (above), and it is reported in the design-system report's `literal_colors` and `near_shades` (shade => representative). Omitted shades still reserve their `accent-N` slot, so surviving slugs are stable.
 - Font sizes within 0.5px merge. The scale keeps the 8 heaviest steps.
 - Spacing merges only identical pixel lengths and keeps 10 steps.
