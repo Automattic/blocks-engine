@@ -139,6 +139,8 @@ final class WholePageWrappers
         if (null === $header) return false;
         $declarations = $this->declarations($wrapper, $styles);
         if ('relative' !== self::settled($declarations, 'position') || !self::isPlain($declarations)) return false;
+        // Without a box it places nothing.
+        foreach ($declarations as $declaration) if ('display' === $declaration['name'] && 'contents' === $declaration['value']) return false;
         for ($inner = $wrapper; 'body' !== $inner->tagName; $inner = $outer) {
             $outer = $inner->parentNode;
             if (!$outer instanceof DOMElement) return false;
@@ -209,8 +211,8 @@ final class WholePageWrappers
         foreach ($declarations as ['name' => $name, 'value' => $value]) {
             $plain = match (true) {
                 'position' === $name => true,
-                // A device document hides at the other device's widths.
-                'display' === $name => 1 === preg_match('/^(?:block|flex|grid|flow-root|none)$/', $value),
+                // A device document hides at the other device's widths, and has no box of its own as `contents`.
+                'display' === $name => 1 === preg_match('/^(?:block|flex|grid|flow-root|none|contents)$/', $value),
                 in_array($name, array('top', 'right', 'bottom', 'left', 'z-index'), true) => 'auto' === $value,
                 str_starts_with($name, 'overflow') => 'visible' === $value,
                 in_array($name, array('width', 'height'), true) => in_array($value, array('auto', '100%'), true),
@@ -279,15 +281,8 @@ final class WholePageWrappers
     {
         if (null === $this->styles) {
             $positions = false;
-            $rules = array_values(array_filter(MarkedRender::rules($this->assets) ?? array(), static function (array $rule) use (&$positions): bool {
-                $places = false;
-                foreach ($rule['declarations'] as $declaration) {
-                    if (1 !== preg_match(self::PLACING, strtolower($declaration['name']))) continue;
-                    $places = true;
-                    $positions = $positions || ('position' === strtolower($declaration['name']) && str_starts_with(strtolower(trim($declaration['value'])), 'absolute'));
-                }
-                return $places;
-            }));
+            $rules = MarkedRender::rules($this->assets, self::PLACING) ?? array();
+            foreach ($rules as $rule) foreach ($rule['declarations'] as $declaration) $positions = $positions || ('position' === strtolower($declaration['name']) && str_starts_with(strtolower(trim($declaration['value'])), 'absolute'));
             $this->styles = $positions ? CssSubjectIndex::build($rules) : array();
         }
         return $this->styles;
