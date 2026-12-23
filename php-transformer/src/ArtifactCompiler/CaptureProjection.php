@@ -15,6 +15,8 @@ final class CaptureProjection
     {
         $runtimeOwned = (new RuntimeOwnedRegionProjector())->project($files);
         $dialogs = (new CapturedDialogProjector())->project($runtimeOwned['files']);
+        // After dialogs, which mark the links that open one.
+        $dialogs['files'] = BrandPlaceholderLink::project($dialogs['files']);
         $collections = (new CapturedCollectionProjector())->project($dialogs['files']);
         $selectableSets = (new CapturedSelectableSetProjector())->project($collections['files'], $collections['consumed_selectable_bindings'] ?? array());
         $choiceGroups = (new CapturedChoiceGroupProjector())->project($selectableSets['files']);

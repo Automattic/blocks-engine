@@ -18,7 +18,7 @@ use DOMXPath;
  */
 final class DocumentTitles
 {
-    private const DOCUMENT_TITLE_SEPARATOR = '/\s+[|\x{2013}\x{2014}\x{00B7}\x{2022}:-]\s+/u';
+    public const DOCUMENT_TITLE_SEPARATOR = '/\s+[|\x{2013}\x{2014}\x{00B7}\x{2022}:-]\s+/u';
 
     /** Display values that put an inline element on a line of its own. */
     private const BLOCK_LINE_DISPLAY = '/^(?:block|flex|grid|list-item|table)\b/i';

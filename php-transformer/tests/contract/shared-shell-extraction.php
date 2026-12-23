@@ -6,6 +6,7 @@ require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autol
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\ContentRoundTripReporter;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RestingNavigation;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
@@ -45,6 +46,15 @@ $artifact = array('entrypoint' => 'index.html', 'files' => array(
     'guides/about.html' => '<!doctype html><html><body><a class="skip-link" href="#content">Skip to content</a><div id="site-chrome" class="site-header" style="border-top:3px solid #111" role="banner"><nav><a href="../index.html">Home</a><a href="about.html">About</a></nav></div><main><h1 id="content">About</h1><article><header><p>About article header</p></header><footer><p>About article footer</p></footer></article></main><footer><p>About footer</p></footer></body></html>',
     'guides/team.html' => '<!doctype html><html><body><a class="skip-link" href="#content">Skip to content</a>' . $sharedHeader('../index.html', 'about.html') . '<main><h1 id="content">Team</h1><article><header><p>Team article header</p></header><footer><p>Team article footer</p></footer></article></main><footer><p>Team footer</p></footer></body></html>',
 ));
+
+$onePage = static fn(string $header, string $footer): array => array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>Acme Home &mdash; Design</title></head><body><header>' . $header . '</header><main><section id="work">Work <a class="logo" href="#">Acme Home</a></section></main><footer>' . $footer . '</footer></body></html>'));
+$signup = static fn(string $note): string => '<form action="/subscribe" method="post"><label>Email <input type="email" name="email"></label><button type="submit">Subscribe</button><p>' . $note . '.</p></form>';
+/** @return list<string> Every link of the shared footer, header and menus. */
+$shellLinks = static function (array $plan): array {
+    $parts = array_map(static fn(array $link): string => HtmlTagScanner::attribute($link['tag'], 'href'), HtmlTagScanner::scan(implode('', array_column($plan['template_parts'], 'canonical_block_markup')), 'a'));
+    preg_match_all('~"url":"([^"]*)"~', implode('', array_column($plan['menus'], 'block_markup')), $menu);
+    return array_merge($parts, $menu[1]);
+};
 
 $cases += array(
     'route-edge header and skip link' => array(
@@ -193,6 +203,83 @@ $cases += array(
             $assert(str_contains($fragmentChrome, 'href="/#top"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"href":"/#top"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"url":"/#menu"') && str_contains(str_replace('\\/', '/', $fragmentChrome), '"url":"/#visit"') && str_contains($fragmentChrome, 'href="#site-nav"') && 1 === preg_match_all('/href="#|"(?:url|href)":"#/', $fragmentChrome), 'Entry chrome qualifies same-page fragment links, including a block\'s href attribute, to the route that owns the target section, keeping targets inside the chrome itself: ' . $fragmentChrome);
             $pageMenus = implode('', array_map(static fn(array $menu): string => (string) ($menu['block_markup'] ?? ''), array_filter($fragmentSingle['menus'], static fn(array $menu): bool => 'index.html' === $menu['source_path'])));
             $assert(str_contains($pageMenus, '"url":"#visit"'), 'Fragment links inside page content stay same-page links.');
+        },
+    ),
+
+    'entry chrome brand link to the page itself' => array(
+        array_merge_recursive($onePage(
+            '<a class="brand" href="#"><h2>Acme <span>Home</span></h2></a><a class="wordmark" title=\'Not href="#"\' aria-label="Acme Home home" href=\'#\'>A</a><a class="brand" href="#\'s">Acme Home</a><nav><ul><li><a class="nav-logo" href="#">Acme Home</a></li><li><a class="brand" href=#work>Acme</a></li><li><a href="#">Blog</a></li></ul></nav>',
+            '<a class="footer-logo-link" href="#"><img src="https://example.com/logo.png" alt="Acme Home logo"></a><a class="logo" href="#"><img src="https://example.com/design.png" alt="Design logo"></a>'
+        ), array('files' => array('parts/note.html' => '<p>A part file is not a page.</p>'))),
+        static function (TransformerResult $result, Closure $assert, array $input) use ($shellLinks): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $links = $shellLinks($plan);
+            // The footer's logo and a partner; the header's name, wordmark and a longer fragment; then the menu.
+            $assert(array('/', '#', '/', '/', "#'s", '/', '/#work', '#') === $links, 'Only the brand links go to the source page on every route.', $links);
+            $assert(str_contains($plan['pages'][0]['canonical_block_markup'], '<a class="logo" href="#">Acme Home</a>'), 'A link in the content of the page stays on its page.');
+            $header = array_column($plan['template_parts'], 'canonical_block_markup', 'area')['header'] ?? '';
+            $assert(str_contains($header, '"href":"/"'), 'A brand wrapper saves the link its markup has, so the editor keeps the block valid.', $header);
+            $compiler = new ArtifactCompiler();
+            $encoded = array('entrypoint' => 'index.html', 'files' => array_map(static fn(string $path, string $html): array => array('path' => $path, 'encoding' => 'base64', 'content_base64' => base64_encode($html)), array_keys($input['files']), $input['files']));
+            $shared = $compiler->prepareShared($encoded);
+            $staged = $compiler->compose($shared, $compiler->compilePreparedPages($shared, $compiler->preparePages($encoded, $shared)))->toArray();
+            $assert($links === $shellLinks($staged['source_reports']['wordpress_site_plan']), 'A staged compile of a base64 page gives the same links.');
+        },
+    ),
+
+    'entry chrome brand names that are not the brand link' => array(
+        $onePage(
+            '<a class="brand" href="#">Menu</a><a class="logo" href="#"><svg viewBox="0 0 1 1"></svg></a><a class="brand" href="#" id="site-menu">Acme Home</a><a class="brand" href="#" aria-expanded="false">Acme Home</a><a class="brand" href="#" data-bs-toggle="dropdown">Acme Home</a>',
+            '<p class="brand"><a href="#">Acme Home</a></p><a class="social-logo" href="#">Acme Home</a><a class="brand-600" href="#">Acme Home</a><a class="logo" href="#">Acme</a><a class="logo" href="#" aria-label="Acme Home on Instagram">IG</a><a class="footer-logo-link" href="#">Acme Home Press Kit</a><a class="logo" href="#"><img src="https://example.com/co.png" alt="Design Co"></a>'
+        ),
+        static function (TransformerResult $result, Closure $assert) use ($shellLinks): void {
+            $links = $shellLinks($result->toArray()['source_reports']['wordpress_site_plan']);
+            $assert(12 === count($links) && array('#') === array_values(array_unique($links)), 'A brand class without the whole site name, the site name without its own brand class, and a link that opens something stay inert.', $links);
+        },
+    ),
+
+    'entry chrome logo on a page without a title' => array(
+        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head></head><body><header><a class="logo" href="#"><svg viewBox="0 0 1 1"><title>Instagram</title></svg></a></header><main>Home</main><footer>Foot</footer></body></html>')),
+        static function (TransformerResult $result, Closure $assert) use ($shellLinks): void {
+            $links = $shellLinks($result->toArray()['source_reports']['wordpress_site_plan']);
+            $assert(array('#') === $links, 'The title of an icon is not the name of the site.', $links);
+        },
+    ),
+
+    'entry chrome form keeps its runtime binding when its links change' => array(
+        $onePage('Site', $signup('By <a class="logo" href="#">Acme Home</a>, see <a data-url="/#work" href="#work">our work</a>') . $signup('By <a class="logo" href="#">Acme Home</a>, see <a data-url="#work" href="#work">our work</a>')),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $footer = array_column($plan['template_parts'], 'canonical_block_markup', 'area')['footer'] ?? '';
+            $assert(2 === substr_count($footer, '<a class="logo" href="/">Acme Home</a>, see <a data-url="/#work" href="/#work">'), 'Links inside a bound form change with the rest of the footer.', $footer);
+            $bindings = array_merge(...array_column(array_merge(...array_column(array_column($plan['runtime_declarations'], 'payload'), 'entities')), 'bindings'));
+            $assert(2 === count($bindings) && array(1, 2) === array_column($bindings, 'occurrence'), 'Each form keeps its binding and its place.', $bindings);
+            foreach ($bindings as $binding) {
+                $assert($binding['search_block_markup'] === substr($footer, $binding['position']['offset'], $binding['position']['length']), 'A binding names the block the footer really has.', $binding);
+            }
+            $assert(!in_array('runtime_entity_binding_unanchored', array_column($plan['diagnostics'], 'code'), true), 'No binding is dropped.', $plan['diagnostics']);
+        },
+    ),
+
+    'brand placeholder in a capture with a copy per device' => array(
+        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>Acme Home</title></head><body>' . implode('', array_map(
+            static fn(string $device): string => '<div class="data-blocks-engine-capture-' . $device . '-document" data-blocks-engine-capture-document-scope=""><header><a class="brand" href="#">Acme Home</a>' . $signup('Hi') . '</header><main>' . $device . '</main><footer>Foot</footer></div>',
+            array('desktop', 'mobile')
+        )) . '</body></html>')),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'] ?? array('pages' => array(array('canonical_block_markup' => '')));
+            $assert(2 === substr_count($plan['pages'][0]['canonical_block_markup'], 'href="#"'), 'Both copies stay as captured, so they still match and the page compiles.', $result->toArray()['diagnostics']);
+        },
+    ),
+
+    'brand placeholder on a site with more pages' => array(
+        array('entrypoint' => 'index.html', 'files' => array(
+            'index.html' => $onePage('<a class="brand" href="#">Acme Home</a>', 'Foot')['files']['index.html'],
+            '2025/01/hello.html' => $onePage('Site', '<p>Post foot</p><a class="brand" href="#">Acme Home</a><a href="#work">More</a>')['files']['index.html'],
+        )),
+        static function (TransformerResult $result, Closure $assert): void {
+            $markup = json_encode($result->toArray()['source_reports']['wordpress_site_plan'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $assert(str_contains($markup, 'class=\"brand\" href=\"#\"') && !str_contains($markup, 'class=\"brand\" href=\"/'), 'With more pages in the source, a bare # is the page\'s own choice.');
         },
     ),
 
@@ -2038,6 +2125,28 @@ $cases += array(
         },
     ),
 );
+
+// Placeholders a review found going home: a brand color, a partner's logo and a social network are not the brand.
+foreach (array(
+    'brand color on a menu link' => array('<nav><a class="hover:text-brand" href="#">Blog</a><a href="#work">Work</a></nav>', 'Foot'),
+    'brand shade on a menu link' => array('<nav><a class="text-gray-500 hover:text-brand-600" href="#">Careers</a><a href="#work">Work</a></nav>', 'Foot'),
+    'brand color on a button' => array('<a class="btn bg-brand" href="#">Get started</a>', 'Foot'),
+    'brand color on legal links' => array('Site', '<p><a class="hover:text-brand" href="#">Privacy</a> <a class="hover:text-brand" href="#">Terms</a></p>'),
+    'logo of a partner' => array('Site', '<div class="partners"><a class="partner-logo" href="#"><img src="https://example.com/visa.png" alt="Visa"></a></div>'),
+    'logo of a partner named in the title' => array('<template><a class="logo" href="#">Design</a></template><a class="brand" href="#top">Acme Home</a>', '<a class="logo" href="#">Design</a>'),
+    'logo of a network named by its label' => array('Site', '<p><a class="logo" aria-label="Instagram" href="#">IG</a></p>'),
+    'brand color inside a bound form' => array('Site', $signup('Agree to our <a class="text-brand underline" href="#">Privacy Policy</a>')),
+) as $name => [$header, $footer]) {
+    $cases['entry chrome placeholder: ' . $name] = array(
+        $onePage($header, $footer),
+        static function (TransformerResult $result, Closure $assert) use ($shellLinks): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $links = $shellLinks($plan);
+            $assert(in_array('#', $links, true) && !in_array('/', $links, true), 'The placeholder stays inert.', $links);
+            $assert(!in_array('runtime_entity_binding_unanchored', array_column($plan['diagnostics'], 'code'), true), 'No runtime binding is dropped.', $plan['diagnostics']);
+        },
+    );
+}
 
 $runCases($cases);
 echo "shared-shell-extraction: ok\n";

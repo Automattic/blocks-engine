@@ -1216,6 +1216,8 @@ final class ShellExtraction
                 $pages[$index]['canonical_block_markup'] = $withoutShell;
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($withoutShell);
             }
+            // The part's links change below, so its bindings are anchored on the changed blocks.
+            if (null !== $bindingHoist && $singlePage && !$inlineShell) $bindingHoist = ShellRuntimeBindings::hoistOntoRewrittenPart($bindingHoist, $this->links->qualifyShellFragments((string) $first['template_part_markup'], $sourcePath));
             if (null !== $bindingHoist) $runtimeDeclarations = ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $bindingHoist, $sourcePath . '#' . $area);
             $runtimeDeclarations = $this->withReanchoredPageBindings($runtimeDeclarations, $beforeShells, array_column(array_intersect_key($pages, $withoutShells), 'canonical_block_markup', 'source_path'));
             foreach ($runtimeDeclarations as &$declaration) unset($declaration['reconciliation_identity'], $declaration['payload_hash'], $declaration['content_hash']); unset($declaration);

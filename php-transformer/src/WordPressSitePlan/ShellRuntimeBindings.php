@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 
@@ -177,6 +178,27 @@ final class ShellRuntimeBindings
     }
 
     /**
+     * The hoist for a part whose links were rewritten after it was computed.
+     * Links change inside blocks and never move one, so each binding keeps its
+     * block index and takes that block's new markup.
+     *
+     * @param array{keep:list<array<string,mixed>>,drop:list<array{declaration:int|string,entity:int|string}>} $hoist
+     * @return array{keep:list<array<string,mixed>>,drop:list<array{declaration:int|string,entity:int|string}>}
+     */
+    public static function hoistOntoRewrittenPart(array $hoist, string $partMarkup): array
+    {
+        $ranges = (new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($partMarkup))->ranges();
+        foreach ($hoist['keep'] as &$ref) {
+            $range = $ranges[$ref['position']['block_index']];
+            $ref['search_block_markup'] = substr($partMarkup, $range['offset'], $range['length']);
+            // Two blocks can become equal once their links change.
+            $ref['occurrence'] = HtmlTagScanner::occurrenceAtOffset($partMarkup, $ref['search_block_markup'], $range['offset']);
+            $ref['position'] = array_merge($ref['position'], $range);
+        }
+        return $hoist;
+    }
+
+    /**
      * Re-anchor the kept bindings on the shared part and drop the duplicate
      * entities the other pages carried for the same chrome.
      *
@@ -190,6 +212,7 @@ final class ShellRuntimeBindings
             $entity = &$declarations[$ref['declaration']]['payload']['entities'][$ref['entity']];
             $binding = &$entity['bindings'][$ref['binding']];
             $binding['source_path'] = $partSourcePath;
+            $binding['search_block_markup'] = $ref['search_block_markup'] ?? $binding['search_block_markup'];
             $binding['occurrence'] = $ref['occurrence'];
             $binding['position'] = $ref['position'];
             unset($binding['projected_anchor']);
