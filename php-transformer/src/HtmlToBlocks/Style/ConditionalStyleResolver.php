@@ -123,11 +123,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function classOwnedResponsiveDeclarations(DOMElement $element, array $declarations): array
     {
-        if (array() === $declarations || array() === $this->session->sourceStyleResolutionState()->conditionalRules()) {
+        if (array() === $declarations) {
             return $declarations;
         }
 
-        $conditionalFamilies = $this->conditionalFamiliesInPlay($element);
+        $conditionalFamilies = array() === $this->session->sourceStyleResolutionState()->conditionalRules()
+            ? array()
+            : $this->conditionalFamiliesInPlay($element);
+        // A sheet the capture limits to one device is conditional too, although
+        // its rules carry no condition of their own. Margins and paddings are
+        // read per side, so a side every device agrees on stays native.
+        foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
+            if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property)) {
+                unset($declarations[$property]);
+            } else {
+                $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
+            }
+        }
 
         if (array() === $conditionalFamilies) {
             return $declarations;
