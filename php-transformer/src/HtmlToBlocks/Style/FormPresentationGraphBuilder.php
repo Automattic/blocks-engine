@@ -100,6 +100,10 @@ final class FormPresentationGraphBuilder
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
     );
+    /** The text and box a text field paints itself, so its size can differ between captured devices. */
+    private const FIELD_DEVICE_PROPERTIES = array(
+        ...self::TYPOGRAPHY_PROPERTIES, 'height', 'min-height', ...self::CAPTION_BOX_PROPERTIES,
+    );
     /** The text properties a visible group caption reports; a legend needs typography, not the wrapper's box. */
     private const GROUP_CAPTION_PROPERTIES = array(
         'color', 'font', 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight',
@@ -703,7 +707,7 @@ final class FormPresentationGraphBuilder
                 $labelRows[] = $labelRow;
             }
             $labelGapFact = null;
-            $deviceTypography = array();
+            $deviceStyles = array();
             if ( null !== $this->requiredMarker && ($marker = ($this->requiredMarker)($control)) instanceof DOMElement ) {
                 $roles['required_marker'] = $marker;
                 $hasRequiredMarker = true;
@@ -735,7 +739,9 @@ final class FormPresentationGraphBuilder
                     foreach ($this->customProperties->conditionsChanging($fact['value'], $element, $customPropertyAnalysis['rules'], true) as $condition) $conditional[json_encode($condition)][$property] ??= $fact;
                 }
                 if ( 'label' === $role ) {
-                    $deviceTypography = $this->deviceTypography($matched['base'], $element, $customPropertyAnalysis['rules']);
+                    $deviceStyles[$role] = $this->deviceStyles($matched['base'], $element, $customPropertyAnalysis['rules']);
+                } elseif ( 'control' === $role && FormControlClassifier::isDataEntryControl($element) && ! self::isChoiceControl($element) ) {
+                    $deviceStyles[$role] = $this->deviceStyles($matched['base'], $element, $customPropertyAnalysis['rules'], self::FIELD_DEVICE_PROPERTIES);
                 }
                 $carried = array();
                 $labelInset = null;
@@ -759,7 +765,7 @@ final class FormPresentationGraphBuilder
                         [$styles, $provenance] = $this->withCarriedTypography($styles, $provenance, $carried);
                     }
                     if ( 'label' === $role ) {
-                        $deviceTypography = ($carried['device_typography'] ?? array()) + array_diff_key($deviceTypography, $carried['styles'] ?? array());
+                        $deviceStyles[$role] = ($carried['device_typography'] ?? array()) + array_diff_key($deviceStyles[$role], $carried['styles'] ?? array());
                     }
                     foreach ( $carried['conditional'] ?? array() as $encoded => $patch ) {
                         $conditional[$encoded] ??= array();
@@ -902,8 +908,10 @@ final class FormPresentationGraphBuilder
                 }
             }
             // Last, so every pass above measured the resolved values.
-            if ( isset($row['label']) ) {
-                $row['label']['styles'] = array_replace($row['label']['styles'], array_intersect_key($deviceTypography, $row['label']['styles']));
+            foreach ( $deviceStyles as $role => $styles ) {
+                if ( isset($row[$role]) ) {
+                    $row[$role]['styles'] = array_replace($row[$role]['styles'], array_intersect_key($styles, $row[$role]['styles']));
+                }
             }
             if ( count($row) > 1 ) {
                 $controls[] = $row;
@@ -1608,18 +1616,19 @@ final class FormPresentationGraphBuilder
     }
 
     /**
-     * Text values another captured device's own stylesheets change, kept as a
+     * Values another captured device's own stylesheets change, kept as a
      * live reference with the desktop value as fallback. Colour stays resolved
      * because a provider saves it as a block setting.
      *
      * @param array<string, array<string, mixed>> $facts
      * @param list<array<string, mixed>> $customRules
+     * @param list<string> $properties
      * @return array<string, string>
      */
-    private function deviceTypography(array $facts, DOMElement $element, array $customRules): array
+    private function deviceStyles(array $facts, DOMElement $element, array $customRules, array $properties = self::TYPOGRAPHY_PROPERTIES): array
     {
         $result = array();
-        foreach ( array_intersect_key($facts, array_flip(array_diff(self::TYPOGRAPHY_PROPERTIES, array( 'color' )))) as $property => $fact ) {
+        foreach ( array_intersect_key($facts, array_flip(array_diff($properties, array( 'color' )))) as $property => $fact ) {
             // A media condition that changes the value is already a variant of it.
             if ( array() !== $this->customProperties->conditionsChanging($fact['value'], $element, $customRules, true) ) continue;
             $value = $this->customProperties->deviceReference($fact['value'], $element, $customRules);
@@ -1670,7 +1679,7 @@ final class FormPresentationGraphBuilder
                     array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles)))
                 );
                 $styles += $this->styles($facts, $row['element'], $condition, $customPropertyRules, null === $condition);
-                if ( null === $condition ) $device += $this->deviceTypography($facts, $row['element'], $customPropertyRules);
+                if ( null === $condition ) $device += $this->deviceStyles($facts, $row['element'], $customPropertyRules);
                 $provenance = array_merge($provenance, $this->provenance($facts, $condition));
                 $precedence += $this->precedence($facts);
             }
