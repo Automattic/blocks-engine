@@ -53,7 +53,8 @@ final class DetailsPattern implements PatternRecognizerInterface
                         ? array_filter(array( $converter->element($sibling, $fallbacks, true) ))
                         : $converter->text(trim($sibling->textContent ?? ''));
                 },
-                $context->renderedWithControl(...)
+                $context->renderedWithControl(...),
+                $context->sourceElementStartsHidden(...)
             );
         }
 
@@ -201,15 +202,20 @@ final class DetailsPattern implements PatternRecognizerInterface
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
      * @param (callable(\DOMNode): array<int, array<string, mixed>>)|null $convertSibling Lowers content beside the disclosure.
      * @param (callable(DOMElement, DOMElement, DOMElement): bool)|null $panelRendered Whether the capture painted the panel wherever it painted its toggle.
+     * @param (callable(DOMElement): bool)|null $startsHidden Whether the source keeps an element undisplayed.
      * @return array<string, mixed>|null
      */
-    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null, ?callable $convertSibling = null, ?callable $panelRendered = null): ?array
+    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null, ?callable $convertSibling = null, ?callable $panelRendered = null, ?callable $startsHidden = null): ?array
     {
         if ( $this->hasRuntimeHeavyDescendant($element) ) {
             return null;
         }
 
         $toggles = $this->disclosureToggles($element);
+        $standIn = null === $startsHidden ? null : $this->standInToggle($toggles, $startsHidden);
+        if ( $standIn instanceof DOMElement ) {
+            $toggles = array_values(array_filter($toggles, static fn (DOMElement $candidate): bool => ! $candidate->isSameNode($standIn)));
+        }
         if ( 1 !== count($toggles) ) {
             return null;
         }
@@ -218,7 +224,13 @@ final class DetailsPattern implements PatternRecognizerInterface
 
         $summaryHtml = $innerHtml($toggle);
         if ( '' === trim(strip_tags($summaryHtml)) ) {
-            return null;
+            // The stand-in proves what an icon-only toggle opens; its own
+            // accessible name is then the summary's label.
+            $label = $standIn instanceof DOMElement ? $this->accessibleName($toggle) : '';
+            if ( '' === $label ) {
+                return null;
+            }
+            $summaryHtml .= SourceDom::visuallyHiddenLabel($label);
         }
 
         $header = $this->headerForToggle($element, $toggle);
@@ -226,7 +238,9 @@ final class DetailsPattern implements PatternRecognizerInterface
             return null;
         }
 
-        $panel = $this->disclosurePanel($element, $toggle, $header);
+        $panel = $standIn instanceof DOMElement
+            ? SourceDom::controlledPanel($standIn, $element)
+            : $this->disclosurePanel($element, $toggle, $header);
         if ( ! $panel instanceof DOMElement || $this->isNavigationLandmark($panel) ) {
             return null;
         }
@@ -342,6 +356,34 @@ final class DetailsPattern implements PatternRecognizerInterface
         }
 
         return $toggles;
+    }
+
+    /**
+     * The empty, undisplayed trigger a collapse library renders when the page
+     * supplies its own button. It names the panel; the page's button, which
+     * names none, is the control the reader sees.
+     *
+     * @param array<int, DOMElement> $toggles
+     * @param callable(DOMElement): bool $startsHidden
+     */
+    private function standInToggle(array $toggles, callable $startsHidden): ?DOMElement
+    {
+        if ( 2 !== count($toggles) ) {
+            return null;
+        }
+        foreach ( array( $toggles, array_reverse($toggles) ) as [$standIn, $control] ) {
+            if (
+                '' !== $this->trimmedAttribute($standIn, 'aria-controls')
+                && '' === $this->trimmedAttribute($control, 'aria-controls')
+                && ! $this->isSiblingContent($standIn)
+                && $startsHidden($standIn)
+                && ! $startsHidden($control)
+            ) {
+                return $standIn;
+            }
+        }
+
+        return null;
     }
 
     /**

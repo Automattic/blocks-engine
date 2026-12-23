@@ -17,9 +17,22 @@ final class BoxTreeIndex
         foreach ($files as $file) {
             $content = $file['content'] ?? null;
             if (!is_string($content) || strlen($content) > BoxTree::MAX_BYTES || !BoxTree::isSidecarPath((string) ($file['path'] ?? ''))) continue;
-            $path = json_decode($content, true)['source_path'] ?? null;
-            if (is_string($path)) $this->sidecars[$path][] = $content;
+            $path = self::sourcePath($content);
+            if (null !== $path) $this->sidecars[$path][] = $content;
         }
+    }
+
+    /**
+     * The document a sidecar names. A sidecar can hold a megabyte of nodes, so
+     * one that spells the key once, with a plain value, is not decoded for it.
+     * forSource() decodes the bound sidecar and checks the name it declares.
+     */
+    private static function sourcePath(string $content): ?string
+    {
+        $at = strpos($content, '"source_path"');
+        if (false !== $at && false === strpos($content, '"source_path"', $at + 1) && 1 === preg_match('/\G"source_path"\s*:\s*"([^"\\\\]*+)"/', $content, $match, 0, $at)) return $match[1];
+        $path = json_decode($content, true)['source_path'] ?? null;
+        return is_string($path) ? $path : null;
     }
 
     public function hasSource(string $path): bool
@@ -55,7 +68,7 @@ final class BoxTreeIndex
             $named = array_filter($intake, static fn (string $hash): bool => str_contains($content, $hash) || str_contains($content, strtoupper($hash)));
             if (array() === $named) continue;
             $tree = BoxTree::read(json_decode($content, true));
-            if (null === $tree) continue;
+            if (null === $tree || $sourcePath !== ($tree['source_path'] ?? null)) continue;
             foreach ($named as $key => $hash) {
                 if (!is_string($tree[$key] ?? null) || !hash_equals($hash, strtolower($tree[$key]))) continue;
                 if (array() !== $found) return array();
