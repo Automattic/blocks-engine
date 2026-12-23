@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /** Shares single layouts already split at a proven microformat article boundary. */
@@ -16,9 +17,10 @@ final class EntryContentTemplates
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $templates
      * @param array<string,true> $extracted
+     * @param array<int,array<string,mixed>> $assets
      * @return array<string,true> Overrides ready to share.
      */
-    public static function project(array &$pages, array &$templates, array $extracted): array
+    public static function project(array &$pages, array &$templates, array $extracted, array $assets): array
     {
         if (array() === $extracted) return array();
         $bySlug = array_flip(array_column($templates, 'slug'));
@@ -34,7 +36,10 @@ final class EntryContentTemplates
         }
         $projected = array();
         foreach ($groups as $type => $layouts) {
-            $groups[$type] = array_filter($layouts, static fn(array $group): bool => count($group) > 1);
+            $groups[$type] = array_map(
+                static fn(array $group): array => self::shareBodyBox($group, $pages, $assets),
+                array_filter($layouts, static fn(array $group): bool => count($group) > 1),
+            );
             self::shareWithNewEntries($type, $pages, $templates, $groups[$type]);
         }
         foreach (array_merge(...array_values(array_map(array_values(...), $groups))) as $group) {
@@ -44,11 +49,60 @@ final class EntryContentTemplates
                 $projected[$templates[$j]['slug']] = true;
                 $templates[$j]['canonical_block_markup'] = $markup;
                 $templates[$j]['content_hash'] = WordPressSitePlan::contentHash($markup);
+                if (isset($candidate['content'])) {
+                    $pages[$i]['canonical_block_markup'] = $candidate['content'];
+                    $pages[$i]['content_hash'] = WordPressSitePlan::contentHash($candidate['content']);
+                }
                 if (null !== $candidate['title']) $pages[$i]['title'] = $candidate['title'];
                 if (array() !== $candidate['fragments']) $pages[$i]['metadata']['post_meta'][self::META] = (string) json_encode($candidate['fragments'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             }
         }
         return $projected;
+    }
+
+    /**
+     * The box every entry of a design wraps its body in belongs to the design:
+     * it can offset the body from the title or set its line height, and an
+     * entry written later has no such box in its content. The template takes
+     * it when the boxes differ only in an identity nothing refers to.
+     *
+     * @param array<int,array{markup:string,template:int}> $group By page index.
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<int,array{markup:string,template:int,content?:string}>
+     */
+    private static function shareBodyBox(array $group, array $pages, array $assets): array
+    {
+        $box = null;
+        $contents = array();
+        foreach (array_keys($group) as $i) {
+            $markup = trim($pages[$i]['canonical_block_markup']);
+            // A block a runtime entity binds is found by its place in the page.
+            if (isset($pages[$i]['_projected_source_block_markup'])) return $group;
+            $top = (new BlockMarkupIndex($markup))->topLevel();
+            if (1 !== count($top) || strlen($markup) !== $top[0]['length'] || 'group' !== PostBlocks::sourceBlockName($markup)) return $group;
+            if (1 !== preg_match('~\A(<!-- wp:group (?:\{.*?\} )?-->\s*<div\b[^<>]*>)(.*)(</div>\s*<!-- /wp:group -->)\z~s', $markup, $match)) return $group;
+            $opening = $match[1];
+            $anchor = (string) (PostBlocks::sourceAttributes($markup)['anchor'] ?? '');
+            if ('' !== $anchor) {
+                foreach ($pages as $page) if (str_contains((string) ($page['canonical_block_markup'] ?? ''), '#' . $anchor)) return $group;
+                // A stylesheet or script can name the box too.
+                foreach ($assets as $asset) if (is_string($asset['content'] ?? null) && 1 === preg_match('~\.(?:css|m?js)$~D', (string) ($asset['target_path'] ?? $asset['source_path'] ?? '')) && str_contains($asset['content'], $anchor)) return $group;
+                $opening = str_replace(array('"anchor":"' . $anchor . '",', ' id="' . $anchor . '"', ' ' . EngineMarker::EDITOR_ANCHOR_PREFIX . $anchor), '', $opening);
+                if (str_contains($opening, $anchor)) return $group;
+            }
+            $box ??= $opening . "\0" . $match[3];
+            if ($box !== $opening . "\0" . $match[3]) return $group;
+            $contents[$i] = $match[2];
+        }
+        // The marked slot renders only the entry's blocks, so they stay direct
+        // children of the box.
+        $slot = str_replace("\0", '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->', (string) $box);
+        foreach ($group as $i => $candidate) {
+            $group[$i]['markup'] = str_replace('<!-- wp:post-content /-->', $slot, $candidate['markup']);
+            $group[$i]['content'] = $contents[$i];
+        }
+        return $group;
     }
 
     /**
