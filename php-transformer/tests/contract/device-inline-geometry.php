@@ -83,4 +83,18 @@ foreach (array('differing' => array('79px', false), 'agreeing' => array('176px',
     $assert(str_contains($css, 'height:' . $mobileHeight), "{$case}: the mobile stylesheet keeps its height.");
 }
 
+// The device runtime removes a declaration by replacing the style attribute; a
+// carrier rule has to stop matching there, or it freezes the default's value.
+$result = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html lang="en"><head><title>Dropped device inline</title>'
+        . '<script data-blocks-engine-capture-device-selection="">document.documentElement.setAttribute("data-blocks-engine-capture-selected-document","desktop")</script></head>'
+        . '<body><main><h1>Title</h1><div id="line" style="min-height:40px;animation-name:none !important" data-blocks-engine-capture-device-inline="{&quot;mobile&quot;:&quot;&quot;,&quot;tablet&quot;:&quot;min-height:20px&quot;}"><p>Line</p></div></main></body></html>'),
+))->toArray();
+$css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+$not = static fn (string $device): string => ':not([data-blocks-engine-capture-selected-document="' . $device . '"])';
+$assert(1 === preg_match('/([^{}]*)\{animation-name:none !important\}/', $css, $rule), 'The default inline animation override is carried by its own rule.');
+$assert(str_starts_with(trim($rule[1]), ':where(:root' . $not('mobile') . $not('tablet') . ') .be-inline-geometry-'), 'A declaration both devices drop applies on neither: ' . $rule[1]);
+$assert(1 === preg_match('/([^{}]*)\{min-height:40px\}/', $css, $rule) && str_starts_with(trim($rule[1]), ':root:where(' . $not('mobile') . ') '), 'A declaration one device restates is scoped away only from the device that drops it.');
+
 fwrite(STDOUT, "Device inline geometry contract passed\n");
