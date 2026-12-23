@@ -219,7 +219,8 @@ final class SitePlanRun
         $carried = array();
         foreach ($this->initialDocuments as $document) {
             if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = self::proseColumn($document))) continue;
-            $key = json_encode($observed);
+            // Pages that share a column can wrap it differently.
+            $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true)), $observed['prose_columns'])) + $observed);
             $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0);
             ++$shared[$key]['pages'];
             $carried[] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');

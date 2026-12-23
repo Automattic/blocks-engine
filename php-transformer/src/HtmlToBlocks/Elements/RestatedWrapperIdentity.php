@@ -188,12 +188,7 @@ final class RestatedWrapperIdentity
      */
     private function languageIsInherited(DOMElement $wrapper): bool
     {
-        $language = $wrapper->getAttribute('lang');
-        for ($ancestor = $wrapper->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-            if (! $ancestor->hasAttribute('lang')) continue;
-            return 0 === strcasecmp($language, $ancestor->getAttribute('lang')) && array() === $this->attributeSelectorReaders('lang', $language);
-        }
-        return false;
+        return ! isset(FoldedWrapperLanguage::declaredBy($wrapper)['lang']) && array() === $this->attributeSelectorReaders('lang', $wrapper->getAttribute('lang'));
     }
 
     /**

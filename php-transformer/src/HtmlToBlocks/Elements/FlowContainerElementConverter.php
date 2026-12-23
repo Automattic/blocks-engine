@@ -474,7 +474,7 @@ final class FlowContainerElementConverter implements ElementConverter
                 $this->session->wrapperRefusalLedger()->record($element, WrapperDecision::PATH_WRAPPER_RETENTION, $retention, $this->context->wrapperRetentionRefusals($element, $authorOwnedLayoutChild));
                 return ConversionOutcome::handled($this->group($element, $children));
             }
-            return ConversionOutcome::handled($children[0]);
+            return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
         }
         if ( array() !== $children ) {
             return ConversionOutcome::handled($this->group($element, $children));

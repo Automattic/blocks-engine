@@ -90,15 +90,7 @@ final class ContainerLinkColorOwnership
             }
         }
 
-        $color = $this->blockColor($value, $links[0]);
-        if ( '' === $color ) {
-            return '';
-        }
-        foreach ( $links as $anchor ) {
-            $this->projections->recordContainerOwnedLinkColor($anchor->getNodePath() ?? '', $value);
-        }
-
-        return $color;
+        return $this->own($links, $value);
     }
 
     /**
@@ -107,35 +99,164 @@ final class ContainerLinkColorOwnership
      *
      * The link is the paragraph's only content, so whatever rule paints the
      * link (`.nav .logo{color:#fff}`) is the colour the paragraph's link
-     * control stands for. It owns it only when that rule is the link's
-     * winning colour at every screen width, with no inline or `!important`
-     * colour, and when no other rule that paints the link could outrank the
-     * control's `.wp-elements-* a:where(...)` selector once the winner yields.
+     * control stands for ({@see self::controllableRule()}).
      */
     public function claimCarriedLink(DOMElement $anchor): string
     {
+        $rule = $this->controllableRule($anchor);
+
+        return null === $rule ? '' : $this->own(array( $anchor ), $rule['value']);
+    }
+
+    /**
+     * Records and returns the link control of a heading or paragraph for the
+     * links in its text (`.card .title a{color:#333}`), as the value of
+     * `style.elements.link`; empty when it owns none.
+     *
+     * Every link must take the same colour from a rule the control can stand
+     * for, and that rule must select plain links inside this text. A rule for
+     * all links, for a container around the text, or for a link's own class
+     * describes the theme, that container or that link.
+     *
+     * @return array<string, mixed>
+     */
+    public function claimTextLinks(DOMElement $text): array
+    {
+        $links = array();
+        $value = null;
+        $holdsHover = false;
+        foreach ( $text->getElementsByTagName('a') as $anchor ) {
+            $rule = $this->controllableRule($anchor);
+            if ( null === $rule || ( null !== $value && $rule['value'] !== $value ) ) {
+                return array();
+            }
+            $selector = $this->projections->sourceSelector($rule['selector']);
+            if ( ! $this->selectsWithinText($selector, $anchor, $text) ) {
+                return array();
+            }
+            $hover = $this->hoverHeldByRest($anchor, $selector);
+            if ( null === $hover ) {
+                return array();
+            }
+            $holdsHover = $holdsHover || $hover;
+            $value = $rule['value'];
+            $links[] = $anchor;
+        }
+        $color = null === $value ? '' : $this->own($links, $value);
+        if ( '' === $color ) {
+            return array();
+        }
+        $control = array( 'color' => array( 'text' => $color ) );
+
+        return $holdsHover ? $control + array( ':hover' => $control ) : $control;
+    }
+
+    /** Whether the arm selects a plain link through the text block or an element inside it. */
+    private function selectsWithinText(string $selector, DOMElement $anchor, DOMElement $text): bool
+    {
+        $parsed = CssSelectorMatcher::parse($selector);
+        $compounds = $parsed['compounds'] ?? array();
+        $span = $parsed['rightmost_compound_span'] ?? null;
+        if ( ! ( $parsed['supported'] ?? false ) || 2 > count($compounds) || ! is_array($span)
+            || ! self::isBareLinkCompound($compounds[ count($compounds) - 1 ]) ) {
+            return false;
+        }
+        $holder = CssSelectorMatcher::parse(rtrim(substr($selector, 0, (int) $span['start']), " \t\r\n\f>"));
+        if ( ! ( $holder['supported'] ?? false ) ) {
+            return false;
+        }
+        for ( $ancestor = $anchor->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            if ( CssSelectorMatcher::matches($ancestor, $holder)['matches'] ) {
+                return true;
+            }
+            if ( $ancestor->isSameNode($text) ) {
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the resting rule `$selector` also keeps its colour on hover over
+     * a hover rule (`a:hover`) that could outrank the control: the control then
+     * has to name the hover colour too. Null when the control cannot say what
+     * the link's states show.
+     */
+    private function hoverHeldByRest(DOMElement $anchor, string $selector): ?bool
+    {
+        $rest = array_values(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($selector)));
+        $held = false;
+        $tied = false;
+        $replaced = false;
+        foreach ( $this->styles->conditionalStyle()->stateAndPseudoElementDeclarations($anchor) as $key => $declarations ) {
+            $color = (string) ( $declarations['color'] ?? '' );
+            $rule = (array) json_decode((string) $key, true);
+            // Three parts name a generated box (`::before`), not a state.
+            if ( '' === $color || CssValueInspector::isImportant($color) || 2 !== count($rule) ) {
+                continue;
+            }
+            $state = $this->projections->sourceSelector((string) $rule[0]);
+            $rank = array_values(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($state)));
+            if ( $rank < self::LINK_CONTROL_SPECIFICITY ) {
+                continue;
+            }
+            if ( array() !== $rule[1] || ! str_ends_with($state, ':hover') ) {
+                return null;
+            }
+            $replaced = $replaced || $rank > $rest;
+            $tied = $tied || $rank === $rest;
+            $held = $held || $rank < $rest;
+        }
+        // A stronger hover rule decides the hover colour and still outranks the resting control.
+        if ( $replaced ) {
+            return false;
+        }
+
+        return $tied ? null : $held;
+    }
+
+    /**
+     * The rule whose colour a link control can stand for: the link's winning
+     * colour at every screen width, with no inline or `!important` colour, and
+     * with no other rule that paints the link and could outrank the control's
+     * `.wp-elements-* a:where(...)` selector once the winner yields.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function controllableRule(DOMElement $anchor): ?array
+    {
         $path = $anchor->getNodePath() ?? '';
         if ( '' === $path || $this->projections->isButtonPresentationPath($path) || isset(SourceDeclarations::inline($anchor)['color']) ) {
-            return '';
+            return null;
         }
         $rules = $this->styles->conditionalStyle()->declaringRules($anchor, 'color');
         if ( array() === $rules ) {
-            return '';
+            return null;
         }
         $winner = array_pop($rules);
         if ( $winner['important'] || array() !== $winner['queries'] ) {
-            return '';
+            return null;
         }
         foreach ( $rules as $rule ) {
             $parsed = CssSelectorMatcher::parse($this->projections->sourceSelector($rule['selector']));
             if ( array() !== $rule['queries'] || ! ($parsed['supported'] ?? false)
                 || array_values(CssSelectorMatcher::specificityCounts($parsed)) >= self::LINK_CONTROL_SPECIFICITY ) {
-                return '';
+                return null;
             }
         }
-        $color = $this->blockColor($winner['value'], $anchor);
+
+        return $winner;
+    }
+
+    /** @param non-empty-list<DOMElement> $links */
+    private function own(array $links, string $value): string
+    {
+        $color = $this->blockColor($value, $links[0]);
         if ( '' !== $color ) {
-            $this->projections->recordContainerOwnedLinkColor($path, $winner['value']);
+            foreach ( $links as $anchor ) {
+                $this->projections->recordContainerOwnedLinkColor($anchor->getNodePath() ?? '', $value);
+            }
         }
 
         return $color;

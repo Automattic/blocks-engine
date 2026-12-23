@@ -98,6 +98,26 @@ foreach (array(
     $assert(1 === count(array_unique($identities)), 'every route shares one menu identity: ' . $case, implode("\n", array_unique($identities)));
 }
 
+// A menu of cards holds two looks: an image link and a styled button. The card
+// of the served route rests as its sibling cards do, button and image alike,
+// also where the capture gave every element its own counterpart class.
+foreach (array( 'desktop' => false, 'paired device copy' => true ) as $case => $paired) {
+    $cards = static function (string $served) use ($paired): string {
+        $markup = '';
+        foreach (array( '/fuel', '/liquor', '/grocery' ) as $card => $url) {
+            foreach (array( array( 'Card', 'card-link', null ), array( 'Text', 'card-link', null ), array( 'Read more', 'btn btn-primary', array( 'typography' => array( 'fontWeight' => '700' ) ) ) ) as $position => [ $label, $class, $style ]) {
+                $attrs = array( 'label' => $label, 'url' => $url, 'className' => $class . ($paired ? ' data-blocks-engine-capture-responsive-counterpart-' . substr(md5($card . '-' . $position), 0, 12) : '') . ($url === $served ? ' blocks-engine-current-navigation-item' : '') );
+                if (null !== $style) $attrs['style'] = $style;
+                $markup .= '<!-- wp:navigation-link ' . json_encode($attrs) . ' /-->';
+            }
+        }
+        return '<!-- wp:navigation {"className":"menu"} -->' . $markup . '<!-- /wp:navigation -->';
+    };
+    $identities = array_map(static fn (string $served): string => ChromeIdentity::markup($cards($served)), array( '/about', '/fuel', '/liquor', '/grocery' ));
+    $assert(1 === count(array_unique($identities)), 'a served card rests as its sibling cards: ' . $case, implode("\n", array_unique($identities)));
+    $assert(3 === substr_count(RestingNavigation::markup($cards('/liquor')), '"fontWeight":"700"'), 'the shared part keeps the served card\'s button type: ' . $case);
+}
+
 // Exercise the emitted runtime, including the importer seam for non-page
 // documents. The native page route deliberately disagrees with the filter.
 // The source has a submenu, so the submenu item pass is emitted too.
