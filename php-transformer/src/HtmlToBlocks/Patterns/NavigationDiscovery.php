@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 use DOMElement;
 
 /** Finds source landmarks, rows, menu chrome, and owned submenu shapes. @internal */
@@ -2146,6 +2147,33 @@ final class NavigationDiscovery
         }
 
         return false;
+    }
+
+    /**
+     * Whether every link prints a date and a separate title, as a list of
+     * posts does. The date must be a text of its own: a menu label that only
+     * mentions a date, or is one (a date archive), stays a menu item.
+     */
+    public function listsDatedEntries(DOMElement $element): bool
+    {
+        $links = $element->getElementsByTagName('a');
+        if ( 0 === $links->length ) {
+            return false;
+        }
+        foreach ( $links as $link ) {
+            $dates = 0;
+            $texts = 0;
+            foreach ( $link->getElementsByTagName('*') as $part ) {
+                if ( 0 !== $part->childElementCount || '' === trim($part->textContent) ) {
+                    continue;
+                }
+                null === PublicationDate::fromVisibleText($part->textContent) ? ++$texts : ++$dates;
+            }
+            if ( 1 !== $dates || 0 === $texts ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

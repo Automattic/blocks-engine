@@ -24,7 +24,7 @@ $css = '.recent{list-style:none;margin:0;padding:0}.thumb{float:left;width:110px
     . '.lead{color:#333}.lead img{position:relative;top:2px;border:1px solid #000}';
 $html = '<!doctype html><html><head><title>Post</title><link rel="stylesheet" href="site.css"></head><body><main>'
     . '<p class="lead" style="text-align:center"><img src="avatar.png" alt="A"></p>'
-    . '<aside><nav><ul class="recent"><li><a href="post.html"><div><div role="img" class="thumb"></div></div><p class="title">Post title</p><p class="date">9 Feb 2025</p></a></li></ul></nav></aside>'
+    . '<aside><nav><ul class="recent"><li><a href="post.html"><div><div role="img" class="thumb"></div></div><p class="title">Post title</p><p class="date">5 min read</p></a></li></ul></nav></aside>'
     . '</main></body></html>';
 $plan = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',

@@ -10,7 +10,10 @@ $cases = array(
     'body runs'          => array('A<br>B<br><font size="-1">C</font><br><br>D', '>A<br></p>|>B<br></p>|</mark><br><br></p>|>D</p>'),
     'blank lines'        => array('<table><tr><td width="561">A<br>　　<br>　　</td></tr></table>', '>A<br></p>|>　　<br></p>|>　　</p>'),
     'anchor run'         => array('x<a href="/a">L</a><br>y', '<a href="/a">L</a><br></p>'),
-    'flex items'         => array('<div style="display:flex">A<br>B</div>', '>A</p>|>B</p>'),
+    // A flex or grid parent wraps contiguous text and its breaks in one anonymous item.
+    'flex item'          => array('<div style="display:flex">A<br>B</div>', '>A<br>B</p>'),
+    'grid item'          => array('<style>.quote{display:grid}</style><div class="quote">Fast &amp; kind.<br>Ann Lee<br><br>Owner</div>', '>Fast &amp; kind.<br>Ann Lee<br><br>Owner</p>'),
+    'items around a run' => array('<div style="display:flex">A <b>x</b><br>B<p>P</p>C</div>', '>A</p>|<b>x</b></p>|><br>B</p>|<p>P</p>|>C</p>'),
 );
 foreach ($cases as $label => [$html, $expected]) {
     $result = (new HtmlTransformer())->transform($html)->toArray();

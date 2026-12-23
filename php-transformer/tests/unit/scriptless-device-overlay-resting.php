@@ -85,8 +85,9 @@ $assert(2 === substr_count($markup, '"blocksEngineDialog"'), 'each device docume
 $assert(!str_contains($themeCss, '2754.11px'), 'the opened overlay height does not ship as a resting class rule', $themeCss);
 $assert(!preg_match('/visibility:\s*visible\s*!important/', $themeCss), 'the opened overlay visibility does not ship as a resting class rule');
 $assert(!str_contains($markup, CaptureEvidence::EXISTING_PANEL), 'the capture snapshot is consumed, not shipped');
+$published = render_core_dialogs($markup);
 foreach (array('desktop', 'mobile') as $device) {
-    $assert(1 === substr_count($markup, 'aria-controls="site-menu-' . $device . '"'), "the {$device} trigger keeps controlling its own overlay", $markup);
+    $assert(1 === substr_count($published, 'aria-controls="site-menu-' . $device . '"'), "the {$device} trigger keeps controlling its own overlay", $published);
 }
 
 // Model Core rendering the saved menu and the device documents' runtime

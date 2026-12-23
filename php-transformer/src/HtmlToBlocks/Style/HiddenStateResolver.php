@@ -21,6 +21,9 @@ final class HiddenStateResolver
 {
     private ?ClosedStateNormalizer $closedStateNormalizer = null;
 
+    /** @var \WeakMap<\DOMDocument, array<string, bool>>|null */
+    private ?\WeakMap $repairsOpeningKeptHidden = null;
+
     /** @var \WeakMap<\DOMDocument, list<DOMElement>>|null */
     private ?\WeakMap $unrepairableElements = null;
 
@@ -88,6 +91,30 @@ final class HiddenStateResolver
      */
     public function stripFrozenHiddenState(DOMElement $element, array $declarations): array
     {
+        $normalized = $this->openedState($element, $declarations);
+        if ( array() !== $normalized['stripped'] ) {
+            $this->session->transformationEvidenceState()->recordFrozenHiddenState(array(
+                'tag'          => strtolower($element->tagName),
+                'selector'     => SourceDom::elementSelector($element),
+                'editor_selector' => $this->repairSelector($element, $normalized['stripped']),
+                'declarations' => $normalized['stripped'],
+                'placed'       => ($this->inlineStyle)()->hasInlinePlacementTransform($element),
+                'offset'       => ! in_array(CssValueInspector::declared($declarations, 'transform'), array( '', 'none' ), true),
+            ));
+        }
+
+        return $normalized['declarations'];
+    }
+
+    /**
+     * The element's declarations without the closed state the import cannot
+     * reopen, and the hidden declarations that were dropped.
+     *
+     * @param array<string, string> $declarations
+     * @return array{declarations: array<string, string>, stripped: list<string>}
+     */
+    private function openedState(DOMElement $element, array $declarations): array
+    {
         if (
             array() === $declarations
             || $this->isDecorativeHiddenElement($element)
@@ -101,7 +128,7 @@ final class HiddenStateResolver
             || $this->isNativeNavigationDropdownPanel($element)
             || ($this->declaresHiddenState($declarations) && $this->hasRevealedTwin($element))
         ) {
-            return $declarations;
+            return array( 'declarations' => $declarations, 'stripped' => array() );
         }
 
         $responsiveDisplay = null;
@@ -127,18 +154,8 @@ final class HiddenStateResolver
         if ( null !== $responsiveDisplay ) {
             $normalized['declarations']['display'] = $responsiveDisplay;
         }
-        if ( array() !== $normalized['stripped'] ) {
-            $this->session->transformationEvidenceState()->recordFrozenHiddenState(array(
-                'tag'          => strtolower($element->tagName),
-                'selector'     => SourceDom::elementSelector($element),
-                'editor_selector' => $this->repairSelector($element),
-                'declarations' => $normalized['stripped'],
-                'placed'       => ($this->inlineStyle)()->hasInlinePlacementTransform($element),
-                'offset'       => ! in_array(CssValueInspector::declared($declarations, 'transform'), array( '', 'none' ), true),
-            ));
-        }
 
-        return $normalized['declarations'];
+        return $normalized;
     }
 
     /** @param array<string, string> $declarations */
@@ -187,8 +204,10 @@ final class HiddenStateResolver
      * that also matches an element the source keeps hidden, or one whose
      * viewport entrance replays from its hidden pose, would reveal that element
      * too, so such a repair targets this element alone.
+     *
+     * @param list<string> $stripped
      */
-    private function repairSelector(DOMElement $element): string
+    private function repairSelector(DOMElement $element, array $stripped): string
     {
         $selector = $this->editorStaticStateSelector($element);
         if ( ! str_starts_with($selector, '.') ) {
@@ -199,8 +218,50 @@ final class HiddenStateResolver
                 return '.' . $this->session->authorSelectorProjectionState()->ensureSemanticMarker($element->getNodePath() ?? '');
             }
         }
+        if ( $this->opensElementKeptHidden($element, $selector, $stripped) ) {
+            return '.' . $this->session->authorSelectorProjectionState()->ensureSemanticMarker($element->getNodePath() ?? '');
+        }
 
         return $selector;
+    }
+
+    /**
+     * Whether the repair would open another element the selector matches: one
+     * hidden by a declaration the repair overrides, with no way to open it at
+     * the source. A footer list that reuses the header submenu's class outside
+     * the menu whose hover opens it is the common case. A shared shell cannot
+     * see the rest of its pages, so its repair is always taken to reach one.
+     *
+     * @param list<string> $stripped
+     */
+    private function opensElementKeptHidden(DOMElement $element, string $selector, array $stripped): bool
+    {
+        $document = $element->ownerDocument;
+        if ( null === $document || ! in_array('display:none', $stripped, true) ) {
+            return false;
+        }
+        if ( $this->session->compilesSharedShell() ) {
+            return true;
+        }
+        $this->repairsOpeningKeptHidden ??= new \WeakMap();
+        $known = $this->repairsOpeningKeptHidden[$document] ?? array();
+        if ( ! isset($known[$selector]) ) {
+            $known[$selector] = false;
+            foreach ( $document->getElementsByTagName('*') as $candidate ) {
+                if ( ! $this->session->sourceStyleResolutionState()->matches($candidate, $selector) ) {
+                    continue;
+                }
+                $declarations = $this->hiddenStateDeclarations($candidate);
+                if ( 'none' === CssValueInspector::declared($declarations, 'display')
+                    && ! in_array('display:none', $this->openedState($candidate, $declarations)['stripped'], true) ) {
+                    $known[$selector] = true;
+                    break;
+                }
+            }
+            $this->repairsOpeningKeptHidden[$document] = $known;
+        }
+
+        return $known[$selector];
     }
 
     /** @return list<DOMElement> */
@@ -508,13 +569,19 @@ final class HiddenStateResolver
             if ( ! $element instanceof DOMElement ) {
                 continue;
             }
-            $declarations = array();
-            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'hidden-state') as $rule ) {
-                $declarations = SourceDeclarations::merge($declarations, $rule['declarations']);
-            }
-            $declarations = SourceDeclarations::merge($declarations, SourceDeclarations::inline($element));
-            $this->stripFrozenHiddenState($element, $declarations);
+            $this->stripFrozenHiddenState($element, $this->hiddenStateDeclarations($element));
         }
+    }
+
+    /** @return array<string, string> */
+    private function hiddenStateDeclarations(DOMElement $element): array
+    {
+        $declarations = array();
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'hidden-state') as $rule ) {
+            $declarations = SourceDeclarations::merge($declarations, $rule['declarations']);
+        }
+
+        return SourceDeclarations::merge($declarations, SourceDeclarations::inline($element));
     }
 
     /** @return array<int, array{selector:string,declarations:array<string,string>}> */

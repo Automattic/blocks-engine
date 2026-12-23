@@ -43,4 +43,34 @@ $figure = (new DOMXPath($dom))->query('//figure[img]')->item(0);
 if ('none' !== ((new StaticCssCascade($dom, $css))->resolve($figure, array('display'), array())['display'] ?? '')) {
     throw new RuntimeException('An image hidden by a class rule under a media query must hide its box-less figure.');
 }
+// A class rule moves to the image's figure and an `img` rule stays on the
+// leaf. The author's cascade between them decides whether the figure shows.
+$shown = static function (string $css, string $markup): string {
+    $out = (new HtmlTransformer())->transform('<style>' . $css . '</style><main>' . $markup . '</main>')->toArray();
+    $dom = new DOMDocument();
+    @$dom->loadHTML($out['serialized_blocks']);
+    $cascade = new StaticCssCascade($dom, implode("\n", array_column($out['assets'], 'content')));
+    $image = $dom->getElementsByTagName('img')->item(0);
+    for ($node = $image; $node instanceof DOMElement && 'main' !== $node->tagName; $node = $node->parentNode) {
+        if ('none' === ($cascade->resolve($node, array('display'), array())['display'] ?? '')) {
+            return 'hidden by ' . $node->tagName;
+        }
+    }
+    return $image instanceof DOMElement ? 'shown' : 'missing';
+};
+$plain = '<div class="slide"><img class="photo" src="photo.jpg" width="600" height="600" alt="Photo"></div>';
+$linked = '<div class="slide"><a href="#"><img class="photo" src="photo.jpg" width="600" height="600" alt="Photo"></a></div>';
+foreach (array(
+    'linked image shown by a heavier img rule' => array('.slide img{display:block}.photo{width:100%;display:none}', $linked, true),
+    'plain image shown by a heavier img rule' => array('.slide img{display:block}.photo{width:100%;display:none}', $plain, true),
+    'image shown by a later lighter important rule' => array('.photo{width:100%;display:none}img{display:block!important}', $plain, true),
+    'image hidden by a heavier class rule' => array('.slide img{display:block}.slide .photo{width:100%;display:none}', $plain, false),
+    'image hidden by a class rule over a bare img rule' => array('img{display:block}.photo{width:100%;display:none}', $linked, false),
+    'image only its class rule hides' => array('.photo{width:100%;display:none}', $linked, false),
+) as $case => [$css, $markup, $visible]) {
+    $actual = $shown($css, $markup);
+    if ($visible !== ('shown' === $actual)) {
+        throw new RuntimeException($case . ': ' . $actual);
+    }
+}
 echo "Linked image inline display contract passed.\n";

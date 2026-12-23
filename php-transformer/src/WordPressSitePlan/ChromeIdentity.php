@@ -212,14 +212,19 @@ final class ChromeIdentity
         $subjects = array_fill_keys(array_map(static fn(string $class): string => EngineMarker::subjectClassClass($class), array_unique($matches[0])), true);
         $classes = static fn(string $value): string => implode(' ', array_filter(preg_split('/\s+/', trim((string) preg_replace(self::RULE_MATCH_CLASS, '', $value)), -1, PREG_SPLIT_NO_EMPTY) ?: array(), static fn(string $class): bool => !isset($subjects[$class])));
         $named = static fn(string $value): bool => str_contains($value, BoxTree::RULE_MATCH_CLASS_PREFIX) || array() !== array_intersect_key($subjects, array_flip(preg_split('/[\s"]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()));
+        $html = static fn(string $value): string => preg_replace_callback('/\sclass="([^"]*)"/', static fn(array $match): string => !$named($match[1]) ? $match[0] : ('' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"'), $value) ?? $value;
         // An attribute map left holding only empty values once its compiled
         // classes are gone was written for those classes alone.
-        $walk = static function (array $attrs) use (&$walk, $classes): ?array {
+        $walk = static function (array $attrs) use (&$walk, $classes, $named, $html): ?array {
             $stripped = false;
             foreach ($attrs as $key => $value) {
-                if ('className' === $key && is_string($value) && $value !== $classes($value)) {
+                // `class` holds a source element's own class list (a control box).
+                if (in_array($key, array('className', 'class'), true) && is_string($value) && $value !== $classes($value)) {
                     $stripped = true;
                     if ('' === $classes($value)) unset($attrs[$key]); else $attrs[$key] = $classes($value);
+                } elseif (is_string($value) && str_contains($value, '<') && $named($value)) {
+                    // Source markup kept whole, such as inline SVG artwork.
+                    $attrs[$key] = $html($value);
                 } elseif (is_array($value)) {
                     $walked = $walk($value);
                     if (null === $walked || (array() === $walked && array() !== $value)) { unset($attrs[$key]); $stripped = true; } else $attrs[$key] = $walked;
@@ -234,7 +239,7 @@ final class ChromeIdentity
             $encoded = array() === $attrs ? '' : BlockAttributes::encode($attrs);
             return '<!-- wp:' . $match[1] . ('' === $encoded ? '' : ' ' . $encoded) . ' ' . ($match[3] ? '/' : '') . '-->';
         }, $markup) ?? $markup;
-        return preg_replace_callback('/\sclass="([^"]*)"/', static fn(array $match): string => !$named($match[1]) ? $match[0] : ('' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"'), $markup) ?? $markup;
+        return $html($markup);
     }
 
     /**

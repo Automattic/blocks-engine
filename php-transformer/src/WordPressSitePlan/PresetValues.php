@@ -336,6 +336,25 @@ final class PresetValues
         return true;
     }
 
+    /**
+     * Rewrites an inline tint or near shade the palette has no room for to
+     * its custom property (DesignSystem::derivedColorSlug()), in its cascade
+     * slot, so the block still follows the palette colour it derives from.
+     * The attribute holds the CSS variable: core's style engine resolves the
+     * `var:` syntax for presets only.
+     *
+     * @param list<array{0:string,1:string}> $declarations
+     */
+    public function inlineDerivedColor(\stdClass $group, string $key, array &$declarations, string $property, string $literal): bool
+    {
+        $slug = $this->system->derivedColorSlug(self::withoutImportant($this->resolve($literal)));
+        if (null === $slug) return false;
+        $variable = 'var(--wp--custom--color--' . $slug . ')' . (self::isImportant($literal) ? ' !important' : '');
+        if (!self::replaceDeclaration($declarations, $property, $literal, $variable)) return false;
+        $group->{$key} = $variable;
+        return true;
+    }
+
     public static function isImportant(string $value): bool
     {
         return 1 === preg_match('/!\s*important\s*$/i', $value);

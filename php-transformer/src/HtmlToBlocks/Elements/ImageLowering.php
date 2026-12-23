@@ -1043,6 +1043,11 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $boxCarrier);
         }
 
+        $paddedCap = $this->styleResolver->imageBox()->paddedFigureImageCapClassName($image);
+        if ( '' !== $paddedCap ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $paddedCap);
+        }
+
         $frameOverflow = $this->styleResolver->imageBox()->flattenedImageFrameOverflowClassName($image, $foldedFrameFigure);
         if ( '' !== $frameOverflow ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $frameOverflow);

@@ -72,6 +72,11 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
     $plan = $compiler->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
     $fallbacks = array_column(array_filter($plan['diagnostics'], static fn(array $row): bool => 'wordpress_site_plan_post_device_chrome_retained' === $row['code']), null, 'source_path');
+    // Read each template as it renders: chrome several article templates
+    // repeat is stored in a part they reference.
+    $articleChrome = array();
+    foreach ($plan['template_parts'] as $part) if (str_starts_with($part['slug'], 'article-chrome')) $articleChrome['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->'] = $part['canonical_block_markup'];
+    $templates = array_map(static fn(string $markup): string => strtr($markup, $articleChrome), $templates);
     $single = $templates['single'];
     $assert = static function (bool $condition, string $message) use ($case): void {
         if (!$condition) throw new RuntimeException($case . ': ' . $message);
