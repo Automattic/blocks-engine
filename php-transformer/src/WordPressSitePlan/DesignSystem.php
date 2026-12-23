@@ -885,7 +885,11 @@ final class DesignSystem
         $colors = array_slice($ordered, 0, self::PRIMARY_COLORS);
         if (count($ordered) === count($colors) && count($this->fontSizes) <= self::MAX_FONT_SIZES) return $this;
         $derivedColors = array();
-        foreach (array_slice($ordered, self::PRIMARY_COLORS) as $color) if (str_contains($color['color'], 'var(')) $derivedColors[$color['slug']] = $color['color'];
+        $kept = array_fill_keys(array_column($colors, 'slug'), true);
+        foreach (array_slice($ordered, self::PRIMARY_COLORS) as $color) {
+            // A derivation whose own colour is dropped has nothing to follow.
+            if (1 === preg_match('/var\(--wp--preset--color--([a-z0-9-]+)\)/', $color['color'], $base) && isset($kept[$base[1]])) $derivedColors[$color['slug']] = $color['color'];
+        }
         return new self($colors, array_slice($this->fontSizes, 0, self::MAX_FONT_SIZES), $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients, $derivedColors);
     }
 

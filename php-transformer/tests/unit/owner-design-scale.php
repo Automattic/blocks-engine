@@ -75,4 +75,11 @@ foreach (array('Shade panel.' => 'rgb(from var(--wp--preset--color--base) calc(r
 }
 $assert(1 !== preg_match('/has-base-(?:shade|alpha)-/', $markup), 'No block names a preset class the theme does not define.');
 
+// A tint of a colour the palette drops follows nothing: it stays a literal.
+$many = array_map(static fn(int $i): array => array('slug' => 'accent-' . $i, 'name' => 'Accent ' . $i, 'color' => sprintf('#%02x0000', $i), 'role' => 'accent', 'weight' => 1), range(1, 13));
+foreach (array(1, 13) as $i) $many[] = array('slug' => 'accent-' . $i . '-alpha-40', 'name' => 'Tint ' . $i, 'color' => 'color-mix(in srgb, var(--wp--preset--color--accent-' . $i . ') 40%, transparent)', 'role' => 'tint', 'weight' => 0);
+$bounded = (new DesignSystem($many, array(), array(), array(), array(), array(), array()))->withinOwnerScale();
+$assert(array('accent-1-alpha-40') === array_keys($bounded->derivedColors), 'Only tints of palette colours are derived (' . json_encode($bounded->derivedColors) . ').');
+$assert('accent-1-alpha-40' === $bounded->derivedColorSlug('rgba(1,0,0,.4)') && null === $bounded->derivedColorSlug('rgba(13,0,0,.4)'), 'A tint of a dropped colour binds to nothing.');
+
 echo "Owner design scale passed.\n";
