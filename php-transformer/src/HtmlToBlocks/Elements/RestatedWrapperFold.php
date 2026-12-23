@@ -596,7 +596,7 @@ final class RestatedWrapperFold
         $frame = $evidence->isPassThroughFrame($wrapper, $child);
         $insetContainer = $inset && ! self::observedEverywhere($evidence, $child, 'display', array('block'));
         if ($inset) {
-            $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child)
+            $failure = $this->insetFailure($wrapperRules, $childRules, $wrapper, $child, $evidence)
                 ?? ($insetContainer ? $this->insetContainerFailure($wrapperRules, $childRules, $wrapper, $evidence) : null);
             if (null !== $failure) return $failure;
         }
@@ -711,6 +711,7 @@ final class RestatedWrapperFold
                     if (! $this->containerTypeRestatesOnChild($comparable, $wrapper, $child, $wrapperRules, $childRules, $competitors, $evidence)) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property);
                     continue;
                 }
+                if (array() === $overlapping && $this->isOverruled($property, $value, $entry, $wrapperRules)) continue;
                 if (! $this->restatesOnChild($property, $comparable, $wrapper, $child, $evidence, $competitors)) {
                     return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property);
                 }
@@ -727,13 +728,15 @@ final class RestatedWrapperFold
      *   (size, padding, margin, border, position, paint) or hides it, which
      *   would leave the wrapper's padding behind. A rule the wrapper takes
      *   too counts: both boxes had its padding, and the fold keeps one;
+     *   A relative position is no such box when nothing below the child can be
+     *   placed against it, under any rule;
      * - a wrapper that sizes itself keeps its box sizing on the child.
      *
      * @param array<string, array<string, mixed>> $wrapperRules
      * @param array<string, array<string, mixed>> $childRules
      * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
      */
-    private function insetFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child): ?array
+    private function insetFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
         $wrapperDeclarations = self::boxDeclarations($wrapperRules, $wrapper);
         $wrapperSized = array() !== array_filter($wrapperDeclarations, static fn (array $declaration): bool => in_array($declaration[0], self::SIZE_PROPERTIES, true) && ! self::isInitialSize($declaration[1]));
@@ -746,6 +749,10 @@ final class RestatedWrapperFold
         // `border: none` resets the width to `medium`, which a style then draws.
         if (in_array(array('border', 'none'), array_map(static fn (array $declaration): array => array($declaration[0], $declaration[1]), $childDeclarations), true)) $borderless = false;
         foreach ($childDeclarations as [$property, $value]) {
+            if ('position' === $property && 'relative' === $value) {
+                if ($this->mayPlaceAbsoluteBoxes($child, $evidence)) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset');
+                continue;
+            }
             if ('box-sizing' === $property) {
                 if ($wrapperSized && array($value) !== array_values(array_unique($wrapperSizing))) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset');
                 continue;
@@ -759,6 +766,32 @@ final class RestatedWrapperFold
             return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset');
         }
         return null;
+    }
+
+    /**
+     * Whether, at some width, a rule may place a box below `$element`, or one
+     * it generates, against `$element`'s padding box. An element below a
+     * positioned one is placed against that instead.
+     */
+    private function mayPlaceAbsoluteBoxes(DOMElement $element, BoxTreeWrapperEvidence $evidence): bool
+    {
+        $viewports = array_keys($evidence->usedValues($element, 'position') ?? array());
+        if (array() === $viewports) return true;
+        foreach (array_merge(array($element), SourceDom::descendantElements($element)) as $node) {
+            $enclosed = $node !== $element;
+            foreach ($enclosed ? $viewports : array() as $viewport) {
+                $enclosed = $enclosed && $evidence->enclosedByPositioned($node, $element, (string) $viewport);
+            }
+            if ($enclosed) continue;
+            foreach ($this->matched($node, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+                if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+                foreach ($entry['declarations'] as $property => $value) {
+                    if ('position' === strtolower((string) $property) && ! in_array(self::plainValue((string) $value), array('static', 'relative', 'sticky'), true)) return true;
+                }
+            }
+            if ($node !== $element && 1 === preg_match('/position\s*:\s*(?!static|relative|sticky)/i', SourceDom::attr($node, 'style'))) return true;
+        }
+        return false;
     }
 
     /**
@@ -1090,6 +1123,25 @@ final class RestatedWrapperFold
     }
 
     /**
+     * Whether another rule of the wrapper sets `$property` at every width and
+     * in every state, and wins. Both land on the child, which declares
+     * nothing of its own there, so the losing value still never applies.
+     *
+     * @param array<string, mixed> $entry
+     * @param array<string, array<string, mixed>> $wrapperRules
+     */
+    private function isOverruled(string $property, string $value, array $entry, array $wrapperRules): bool
+    {
+        foreach ($wrapperRules as $other) {
+            if ($other === $entry || ! isset($other['declarations'][$property]) || self::INLINE_RULE === $other['key']
+                || ! self::isPlainSelector((string) $other['selector']) || ! $this->isUnconditional((int) $other['rule_order'])
+                || isset($this->rulesByOrder()[(int) $other['rule_order']]['layer']) || isset($this->rulesByOrder()[(int) $entry['rule_order']]['layer'])) continue;
+            if (self::outranks(array('value' => (string) $other['declarations'][$property], 'precedence' => self::precedence($other), 'inline' => false), self::precedence($entry), $value)) return true;
+        }
+        return false;
+    }
+
+    /**
      * Whether a box declaration the child does not contest lands on the child without changing what it renders.
      *
      * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
@@ -1136,6 +1188,8 @@ final class RestatedWrapperFold
             || ($evidence->bordersAndPaddingAreZero($child) && $evidence->boxSizingChangeIsInert($child, $value));
         if (1 === preg_match('/^margin(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?$/', $property)) return true;
         if (in_array($property, self::ITEM_PROPERTIES, true)) return true;
+        // Hiding the wrapper hides the child, which no rule of its own shows.
+        if ('display' === $property && 'none' === $value) return true;
         if ('display' === $property) return 'block' === $value && self::observedEverywhere($evidence, $child, 'display', array('block'));
         if (in_array($property, self::CONTAINER_PROPERTIES, true)) return self::observedEverywhere($evidence, $child, 'display', array('block', 'flow-root'));
         if (1 === preg_match('/^padding(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?$/', $property)) return 1 === preg_match('/^(?:0(?:px)?\s*){1,4}$/', $value) || $evidence->insetTransfersTo($wrapper, $child);
