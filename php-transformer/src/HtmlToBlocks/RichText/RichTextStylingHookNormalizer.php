@@ -8,7 +8,6 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
-use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
@@ -350,7 +349,7 @@ final class RichTextStylingHookNormalizer
         // can win and freeze a value the first pass deliberately left to the
         // author's class rules (a responsive padding, say). Keep it as is.
         if ( $this->isMaterializedRichTextCarrier($element) ) {
-            $this->carryDeclarationsIntoDeviceStyles($element, array_intersect_key(SourceDeclarations::inline($element), array( '--blocks-engine-richtext-marker' => true )));
+            $this->richTextMaterializer->carryDeclarationsIntoDeviceStyles($element, array_intersect_key(SourceDeclarations::inline($element), array( '--blocks-engine-richtext-marker' => true )));
             return true;
         }
 
@@ -471,7 +470,7 @@ final class RichTextStylingHookNormalizer
         if ( '' !== $style ) {
             $mark->setAttribute('style', $style);
         }
-        $this->carryDeclarationsIntoDeviceStyles($mark, $carrierDeclarations);
+        $this->richTextMaterializer->carryDeclarationsIntoDeviceStyles($mark, $carrierDeclarations);
         if ( ! $sourceTagWasMark ) {
             $mark->setAttribute('role', 'none');
         }
@@ -507,34 +506,6 @@ final class RichTextStylingHookNormalizer
         $element->removeAttribute('style');
         $element->appendChild($mark);
         return true;
-    }
-
-    /**
-     * The capture's device runtime replaces the whole style attribute with the
-     * recorded device style. That style describes the source element, so it
-     * must also state what the carrier added, or the swap drops the marker
-     * projected rules select by and exposes the user-agent mark paint.
-     *
-     * @param array<string, string> $carrierDeclarations
-     */
-    private function carryDeclarationsIntoDeviceStyles(DOMElement $mark, array $carrierDeclarations): void
-    {
-        $deviceStyles = json_decode($mark->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
-        if ( ! is_array($deviceStyles) || array() === $deviceStyles || array() === $carrierDeclarations ) {
-            return;
-        }
-        foreach ( $deviceStyles as $device => $style ) {
-            if ( ! is_string($style) ) {
-                continue;
-            }
-            $declared = SourceDeclarations::parse($style);
-            if ( isset($declared['background']) ) {
-                $declared['background-color'] = $declared['background'];
-            }
-            $added = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_diff_key($carrierDeclarations, $declared));
-            $deviceStyles[$device] = implode(';', array_filter(array( rtrim(trim($style), '; '), $added ), static fn (string $part): bool => '' !== $part));
-        }
-        $mark->setAttribute(CaptureEvidence::DEVICE_INLINE, json_encode($deviceStyles, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**
