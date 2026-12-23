@@ -17,6 +17,9 @@ final class PresetBlockBinding
     /** core/button serializes colour and padding on its inner link. */
     public const LINK_BLOCKS = array('button');
 
+    /** Blocks whose text colour support serializes on an element inside the wrapper: core/table's `<table>`. */
+    private const INNER_COLOR_BLOCKS = array('table');
+
     /**
      * Blocks that serialize font-size and font-family support on their
      * wrapper but have no colour-wrapper, border or spacing binding here.
@@ -40,6 +43,7 @@ final class PresetBlockBinding
         'columns' => array('text', 'background', 'padding'),
         'column' => array('text', 'background', 'padding'),
         'button' => array('text', 'background', 'padding'),
+        'table' => array('text'),
     );
 
     /** Attributes binding writes, in the one order it emits them (see withBoundOrder()). */
@@ -175,7 +179,7 @@ final class PresetBlockBinding
                 ++$d->bound;
                 continue;
             }
-            if (!in_array($name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) {
+            if (!in_array($name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS, self::INNER_COLOR_BLOCKS), true)) {
                 // Observed paint can reach any block after authored-style
                 // projection. Bind only a proven inline literal here: unlike
                 // adding a preset class, this preserves its cascade slot and
@@ -605,6 +609,10 @@ final class PresetBlockBinding
             // The wrapper div comes first; the styled link must be its first
             // child, before any nested block delimiter.
             if (1 !== preg_match('/\G\s*<div\b[^>]*>\s*(<(?:a|button)\b[^>]*\bwp-block-button__link\b[^>]*>)/', $markup, $match, PREG_OFFSET_CAPTURE, $after)) return null;
+            return array($match[1][1], $match[1][1] + strlen($match[1][0]), $match[1][0]);
+        }
+        if ('table' === $name) {
+            if (1 !== preg_match('/\G\s*<figure\b[^>]*>\s*(<table\b[^>]*>)/', $markup, $match, PREG_OFFSET_CAPTURE, $after)) return null;
             return array($match[1][1], $match[1][1] + strlen($match[1][0]), $match[1][0]);
         }
         if ('tab-list' === $name) {
