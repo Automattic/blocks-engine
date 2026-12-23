@@ -74,4 +74,14 @@ $merged = (new ReflectionMethod(PostChrome::class, 'mergeDesign'))->invoke(null,
 $kept = (string) ($merged['factored']['single'] ?? '');
 $assert(!str_contains($kept, 'dialog-trigger'), 'A button stays with the panel it opens: ' . $kept);
 
+// Markers hashed from each document's own CSS do not make a hero different.
+$layouts = array();
+foreach (array('c45280762f4f' => 'media', '109665e800fb' => 'media empty') as $hash => $class) {
+    $template = '<!-- wp:group --><div class="wp-block-group"><!-- wp:group {"className":"menu-icon blocks-engine-semantic-' . $hash . '-0"} --><div class="wp-block-group menu-icon blocks-engine-semantic-' . $hash . '-0"></div><!-- /wp:group --><!-- wp:post-title /--><!-- wp:group {"className":"' . $class . '"} --><div class="wp-block-group ' . $class . '"></div><!-- /wp:group --><!-- wp:post-content /--></div><!-- /wp:group -->';
+    $layouts[] = array('scope' => '', 'members' => array(), 'factored' => array('single' => $template, 'pages' => array($hash => array('canonical_block_markup' => '')), 'post_templates' => array($hash => $template)));
+}
+$merged = (new ReflectionMethod(PostChrome::class, 'mergeDesign'))->invoke(null, $layouts);
+$kept = (string) ($merged['factored']['single'] ?? '');
+$assert(str_contains($kept, '<!-- wp:post-title /-->') && str_contains($kept, 'blocks-engine-semantic-c45280762f4f-0'), 'A hero with per-document semantic markers stays shared: ' . $kept);
+
 echo "post-design-merge-capture-evidence: ok\n";
