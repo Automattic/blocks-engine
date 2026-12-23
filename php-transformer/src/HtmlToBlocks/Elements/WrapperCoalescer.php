@@ -707,7 +707,9 @@ final class WrapperCoalescer
         $resolution = $this->decision()->resolve($element, $childBlock);
         if ( ! $resolution['disposition']->isCoalesce() ) {
             return $this->absorbedPaddingShell($element, $childBlock)
-                ?? $this->restatedWrapperFold($element, $childBlock);
+                ?? $this->restatedWrapperFold($element, $childBlock)
+                // The box around a child that states only padding takes the padding.
+                ?? ($this->paddingOnlyChildren ??= new PaddingOnlyChildFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         }
         $proof = $resolution['proof'];
         $attrs = $resolution['attrs'];
@@ -770,6 +772,8 @@ final class WrapperCoalescer
     private ?TextMeasureFrameFold $textMeasureFrames = null;
 
     private ?PaintedTextFrameFold $paintedTextFrames = null;
+
+    private ?PaddingOnlyChildFold $paddingOnlyChildren = null;
 
     private ?RestatedWrapperFold $restatementProof = null;
 
