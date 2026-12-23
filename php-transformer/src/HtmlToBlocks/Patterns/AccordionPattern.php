@@ -177,7 +177,7 @@ final class AccordionPattern implements PatternRecognizerInterface
             }
         }
 
-        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml);
+        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml, $toggle['iconElements']);
         if ( '' === trim(strip_tags($titleHtml)) ) {
             return null;
         }
