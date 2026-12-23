@@ -62,6 +62,8 @@ final class PresetCascade
 
     /** @var array<string,array<string,list<string>>> Unconditional single-class colour and font-size declarations. */
     private array $classColors = array();
+    /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
+    private array $deviceClassColors = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
     private array $subjectBuckets = array();
 
@@ -141,6 +143,43 @@ final class PresetCascade
                 }
             }
         }
+    }
+
+    /**
+     * Record the text colour a device stylesheet gives a plain class.
+     *
+     * @param list<string> $ancestors
+     * @param array<string,array<string,true>> $devices Devices the stylesheet renders on, by document.
+     */
+    public function indexDeviceClassColors(string $prelude, string $body, array $ancestors, array $devices): void
+    {
+        $color = array() === $ancestors ? PresetValues::declared(PresetValues::declarationPairs($body), 'color') : null;
+        if (null === $color) return;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+            // Projection adds zero-specificity scopes and role conditions
+            // around the author's class.
+            if (1 !== preg_match('/^(?::where\([^()]*\)\s+)?\.([\w-]+)(?::where\([^()]*\)|:not\(:where\([^()]*\)\))*$/', trim($selector), $match)) continue;
+            foreach ($devices as $source => $named) {
+                foreach ($named as $device => $_) $this->deviceClassColors['class:' . $match[1]][$source][$device] = $color;
+            }
+        }
+    }
+
+    /**
+     * Whether the device stylesheets of some document give one of these
+     * classes different text colours, or only some of them give it one.
+     *
+     * @param array<string,true> $tokens
+     * @param array<string,array<string,true>> $devices Every captured device by document.
+     */
+    public function colorVariesByDevice(array $tokens, array $devices): bool
+    {
+        foreach (array_intersect_key($this->deviceClassColors, $tokens) as $documents) {
+            foreach ($documents as $source => $colors) {
+                if (1 !== count(array_unique($colors)) || array() !== array_diff_key($devices[$source] ?? array(), $colors)) return true;
+            }
+        }
+        return false;
     }
 
     public function safe(string $property, array $tokens, array $addedClasses, bool $staysInline = false, bool $addsDeclaration = false, ?string &$reason = null, bool $statesRendered = false, bool $preservesStyleText = false): bool
