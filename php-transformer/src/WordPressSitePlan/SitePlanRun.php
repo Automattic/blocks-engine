@@ -482,6 +482,9 @@ final class SitePlanRun
         $templates = $articleChrome['templates'];
         // Templates that now render an article's own captured chrome.
         $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
+        // So do the per-route templates of entries laid out by microformats.
+        $articleTemplates += array_intersect_key($blockThemeChrome['microformats'], array_flip(array_column($templates, 'slug')));
+        $articlePages = array_filter($pages, static fn(array $page): bool => isset($articleTemplates[TemplateSlugs::forPage($page)]));
         $parts = $articleChrome['parts'];
         $runtimeDeclarations = $articleChrome['runtime_declarations'];
         $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
@@ -598,6 +601,12 @@ final class SitePlanRun
         // settled. Variable chrome keeps the styling of its original route.
         $projectedSingles = EntryContentTemplates::project($pages, $templates, $blockThemeChrome['microformats']);
         if (array() !== $projectedSingles) $sharedTemplateTitles += ThemeTemplates::shareOverrides($pages, $parts, $templates, $projectedSingles);
+        // Entries sharing a design moved to another template with their chrome.
+        $templateSlugs = array_column($templates, 'slug');
+        foreach (array_intersect_key($pages, $articlePages) as $page) {
+            $slug = TemplateSlugs::forPage($page);
+            $articleTemplates[in_array($slug, $templateSlugs, true) ? $slug : TemplateSlugs::genericForPage($page, $templateSlugs)] = true;
+        }
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
         ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array(), $pages);
