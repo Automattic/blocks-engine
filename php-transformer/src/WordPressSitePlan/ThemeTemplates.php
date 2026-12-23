@@ -398,12 +398,15 @@ final class ThemeTemplates
             $title = $authored && $authoredTitle ? '<!-- wp:post-title {"level":1} /-->' : '';
             if ($authored && null !== $fallbackProseWidth && '<!-- wp:post-content /-->' === $content) {
                 $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($fallbackProseWidth)));
+                // The slot constrains its blocks itself. Without the size they
+                // take the theme's content width, not the title's column.
+                $slot = BlockAttributes::encode($layout);
                 $style = '';
                 if ($fallbackProsePadding[0] > 0 || $fallbackProsePadding[1] > 0) {
                     $layout = array('style' => array('spacing' => array('padding' => array('left' => self::px($fallbackProsePadding[0]), 'right' => self::px($fallbackProsePadding[1]))))) + $layout;
                     $style = ' style="padding-right:' . self::px($fallbackProsePadding[1]) . ';padding-left:' . self::px($fallbackProsePadding[0]) . '"';
                 }
-                $content = '<!-- wp:group ' . BlockAttributes::encode($layout) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content {"layout":{"type":"constrained"}} /--></div><!-- /wp:group -->';
+                $content = '<!-- wp:group ' . BlockAttributes::encode($layout) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content ' . $slot . ' /--></div><!-- /wp:group -->';
             }
             if ($authored && array() !== $fallbackProseColumns && !isset($postTemplates['page'])) {
                 usort($fallbackProseColumns, static fn(array $a, array $b): int => $a['viewport'] <=> $b['viewport']);
