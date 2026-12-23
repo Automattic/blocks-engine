@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 
 /** Semantic identity shared by shell hoisting and template variant folding. */
 final class EntityEquivalence
@@ -17,6 +18,7 @@ final class EntityEquivalence
         if (!is_array($bindings) || 1 !== count($bindings) || !empty($entity['superseded_scripts'])) return null;
         $role = (string) ($bindings[array_key_first($bindings)]['role'] ?? '');
         unset($entity['bindings'], $entity['reconciliation_identity'], $entity['fallback_identity'], $entity['replaced_fallback_identities']);
+        $entity = self::withoutResponsiveCorrespondence($entity);
         // External metric IDs are transport identities, but their provenance
         // establishes trust: retain kind, repository revision and source path.
         if ('external_metrics' === $type && is_array($entity['source'] ?? null) && isset($entity['metric'], $entity['aggregation'], $entity['fallback'])) {
@@ -24,6 +26,33 @@ final class EntityEquivalence
             return $role . "\0" . EngineMarker::withoutDocumentSeeds(RuntimeDeclarations::canonicalJson($entity));
         }
         return $role . "\0" . EngineMarker::withoutDocumentSeeds(RuntimeDeclarations::canonicalJson(self::withoutSourcePaths($entity)));
+    }
+
+    /**
+     * `$entity` under `$canonical`'s form id, when the two ids differ only in
+     * their one number. A framework numbers a page's forms in render order, so
+     * the same footer form is `form1` on one route and `form3` on a route with
+     * more forms before it. Only for entities bound at the same place of one
+     * shell cluster: its identity has already compared these ids, and keeps
+     * apart routes whose id a stylesheet or a reference names
+     * ({@see RouteShellVariants::canonicalizeRouteNumberedShellIds()}).
+     *
+     * @param array<string,mixed> $entity
+     * @param array<string,mixed> $canonical
+     * @return array<string,mixed>
+     */
+    public static function underFormIdOf(array $entity, array $canonical): array
+    {
+        $from = $entity['form']['id'] ?? null;
+        $to = $canonical['form']['id'] ?? null;
+        if (!is_string($from) || !is_string($to) || $from === $to) return $entity;
+        $stem = static fn (string $id): ?string => 1 === preg_match('/^([^0-9]*)[0-9]+([^0-9]*)$/', $id, $match) ? $match[1] . '#' . $match[2] : null;
+        if (null === $stem($from) || $stem($from) !== $stem($to)) return $entity;
+        $entity['form']['id'] = $to;
+        foreach ($entity['layout_graph']['nodes'] ?? array() as $index => $node) {
+            if ($from === ($node['source']['id'] ?? null)) $entity['layout_graph']['nodes'][$index]['source']['id'] = $to;
+        }
+        return $entity;
     }
 
     /**
@@ -74,6 +103,37 @@ final class EntityEquivalence
             return $list ? array_values($value) : $value;
         };
         return $key === self::key($reduce($canonical), $type);
+    }
+
+    /**
+     * The entity without the capture's device pairing: the class that pairs an
+     * element with its other-device copy, the subject class restating it and
+     * the attribute naming its source. The pairing hashes the nearest id and
+     * the element's position under it, so it changes with a numbered form id.
+     *
+     * @param array<string,mixed> $entity
+     * @return array<string,mixed>
+     */
+    private static function withoutResponsiveCorrespondence(array $entity): array
+    {
+        $subjects = array();
+        array_walk_recursive($entity, static function (mixed $value) use (&$subjects): void {
+            if (is_string($value)) $subjects += ShellLandmarkPolicy::responsiveCounterpartSubjectClasses($value);
+        });
+        if (array() === $subjects) return $entity;
+        $strip = static function (array $value) use (&$strip, $subjects): array {
+            $list = array_is_list($value);
+            foreach ($value as $name => $child) {
+                if (is_array($child)) $value[$name] = $strip($child);
+                if (!is_string($child) || '' === $child) continue;
+                $kept = ShellLandmarkPolicy::withoutResponsiveCorrespondenceMarkup(ShellLandmarkPolicy::withoutSubjectClasses($child, $subjects));
+                if ($kept === $child) continue;
+                if ('' === trim($kept)) unset($value[$name]);
+                else $value[$name] = trim($kept);
+            }
+            return $list ? array_values($value) : $value;
+        };
+        return $strip($entity);
     }
 
     /**

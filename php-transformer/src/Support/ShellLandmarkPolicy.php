@@ -256,6 +256,29 @@ final class ShellLandmarkPolicy
         return $markup;
     }
 
+    /**
+     * Subject classes restating a responsive correspondence class of the text.
+     *
+     * @return array<string,true>
+     */
+    public static function responsiveCounterpartSubjectClasses(string $text): array
+    {
+        if (!preg_match_all('/(?:' . preg_quote(CaptureEvidence::RESPONSIVE_COUNTERPART_CLASS_PREFIX, '/') . '|be-responsive-counterpart-)[a-f0-9]+/', $text, $classes)) return array();
+        $subjects = array();
+        foreach (array_unique($classes[0]) as $class) $subjects[EngineMarker::subjectClassClass($class)] = true;
+        return $subjects;
+    }
+
+    /** @param array<string,true> $subjects Subject classes to drop from the text. */
+    public static function withoutSubjectClasses(string $text, array $subjects): string
+    {
+        if (array() === $subjects) return $text;
+        // One fixed pattern for the subject-class token shape and a set lookup:
+        // an alternation of every subject class outgrows PCRE's pattern size on
+        // large sites.
+        return preg_replace_callback('/\s*(' . preg_quote(EngineMarker::SUBJECT_CLASS_PREFIX, '/') . '[a-f0-9]{12})(?![\w-])/', static fn(array $match): string => isset($subjects[$match[1]]) ? '' : $match[0], $text) ?? $text;
+    }
+
     private static function templatePartKind(string $path, string $role): string
     {
         if ( preg_match('/\b(header|footer|sidebar|navigation)\b/i', $path . ' ' . $role, $match) ) {
