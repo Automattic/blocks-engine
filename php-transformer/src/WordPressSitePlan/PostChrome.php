@@ -828,13 +828,15 @@ final class PostChrome
         usort($variants, static fn(array $a, array $b): int => count($b) <=> count($a));
         $rest = array_diff_key($layout['factored']['post_templates'], $variants[0]);
         if (count($variants[0]) <= count($rest)) return array($layout);
-        return array_map(static function (array $templates) use ($layout): array {
+        return array_map(static function (array $templates, bool $majority) use ($layout): array {
             $layout['members'] = array_intersect_key($layout['members'], $templates);
             $layout['factored']['pages'] = array_intersect_key($layout['factored']['pages'], $templates);
             $layout['factored']['post_templates'] = $templates;
             $layout['factored']['single'] = reset($templates);
+            // The identity names the template file: each part needs its own.
+            if (!$majority) $layout['identity'] .= "\0" . $layout['factored']['single'];
             return $layout;
-        }, array($variants[0], $rest));
+        }, array($variants[0], $rest), array(true, false));
     }
 
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */

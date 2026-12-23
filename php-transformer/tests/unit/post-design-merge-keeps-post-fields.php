@@ -32,6 +32,7 @@ $merge = static fn(array $layouts): array => (new ReflectionMethod(PostChrome::c
 $check = static function (array $merged, array $sizes, string $case) use ($assert): void {
     $actual = array_map(static fn(array $layout): int => count($layout['members']), $merged);
     $assert($sizes === $actual, $case . ': layouts of ' . json_encode($actual));
+    $assert(count($merged) === count(array_unique(array_column($merged, 'identity'))), $case . ': each layout names its own template');
     foreach ($merged as $layout) {
         $assert(array_keys($layout['members']) === array_keys($layout['factored']['pages']), $case . ': each layout keeps its own pages');
         foreach (array('title', 'date', 'featured-image') as $field) $assert(str_contains($layout['factored']['single'], '<!-- wp:post-' . $field), $case . ': the template renders the ' . $field);
