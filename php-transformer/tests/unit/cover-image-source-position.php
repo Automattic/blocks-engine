@@ -47,6 +47,12 @@ foreach ( $cases as $name => [$css, $expectedFocus, $expectedRule] ) {
     }
 }
 
+// An offset image leaves part of the box bare: the source's colour shows there.
+$json = json_encode((new HtmlTransformer())->transform('<main><div style="min-height:400px;color:#fff;background:#293945 url(a.jpg) 0% 400px/cover no-repeat"><h2>One</h2><p>Words here.</p></div></main>')->toArray(), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+if ( 1 !== preg_match('/\.blocks-engine-cover-position-[a-f0-9]+\{background-color:#293945\}/', $json) ) {
+    $failures[] = 'the colour behind an offset image is kept';
+}
+
 // A media rule that centres the image overrides an offset by length.
 $json = json_encode((new HtmlTransformer())->transform('<style>.b{min-height:400px;color:#fff;background:url(a.jpg) 0 40px/cover}@media(max-width:600px){.b{background-position:center}}</style><main><div class="b"><h2>One</h2><p>Words here.</p></div></main>')->toArray(), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 if ( 1 !== preg_match('/image-background\{object-position:0 40px\}.*@media\s*\(max-width:600px\)\{\.blocks-engine-cover-position-[a-f0-9]+>\.wp-block-cover__image-background\{object-position:50% 50%!important\}\}/s', $json) ) {

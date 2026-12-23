@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -232,6 +233,28 @@ final class CoverStyleResolver
         return in_array(count(CssValueSplitter::splitTopLevelWhitespace($position)), array( 1, 2, 4 ), true)
             ? CssValueInspector::carriableDeclarationValue($position)
             : '';
+    }
+
+    /**
+     * The colour the source painted behind the image, from the later of the
+     * longhand and the `background` shorthand's last layer. Empty when none.
+     */
+    public function backgroundColorFromStyle(string $style): string
+    {
+        foreach ( array_reverse($this->declarations($style)) as $name => $value ) {
+            if ( 'background-color' !== $name && 'background' !== $name ) {
+                continue;
+            }
+            $layers = CssValueSplitter::splitTopLevel($value, array( ',' ));
+            foreach ( CssValueSplitter::splitTopLevelWhitespace((string) end($layers)) as $token ) {
+                if ( null !== CssColor::parse($token) ) {
+                    return $token;
+                }
+            }
+            return '';
+        }
+
+        return '';
     }
 
     /**

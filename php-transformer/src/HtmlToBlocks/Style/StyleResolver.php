@@ -2228,6 +2228,10 @@ final class StyleResolver implements ElementPresentationResolver
         // focal point still wins over this rule.
         if ('' !== $base && '50% 50%' !== $base && null === $resolver->focalPointFromStyle($style)) {
             $rules[] = '.%s>.wp-block-cover__image-background{object-position:' . $base . '}';
+            // An offset by length can move the image off part of the box,
+            // where the source painted its background colour.
+            $color = $resolver->backgroundColorFromStyle($style);
+            if ('' !== $color) $rules[] = '.%s{background-color:' . $color . '}';
         }
         foreach ($conditional as $entry) {
             $position = $resolver->objectPositionFromStyle($style . ';background-position:' . $entry['value']);
@@ -2240,7 +2244,7 @@ final class StyleResolver implements ElementPresentationResolver
         }
         if (array() === $rules) return '';
         $className = 'blocks-engine-cover-position-' . substr(hash('sha256', serialize($rules)), 0, 12);
-        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s>', '.' . $className . '>', implode("\n", $rules)));
+        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s', '.' . $className, implode("\n", $rules)));
         return $className;
     }
 
