@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMElement;
 use DOMText;
 
@@ -30,6 +31,9 @@ final class SocialSourceStyleProjector
 
     /** Transient attribute: the pixel size of an icon drawn at its image file's size. Never serialized. */
     public const IMAGE_SIZE = 'imageSize';
+
+    /** Transient attribute: that file's SVG markup, when the glyph's mask can paint its drawing. Never serialized. */
+    public const IMAGE_ARTWORK = 'imageArtwork';
 
     /** Marks a native social list whose icons keep their image files' sizes until a preset is chosen. */
     public const IMAGE_SIZE_CLASS = 'blocks-engine-social-source-image-size';
@@ -52,7 +56,8 @@ final class SocialSourceStyleProjector
     {
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
         $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
-        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE]);
+        $imageArtwork = SvgDocument::parse((string) ($attrs[self::IMAGE_ARTWORK] ?? ''))?->documentElement;
+        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK]);
         $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
         $attrs = $this->projectPadding($attrs, $anchor, $marker, $author, $targets);
         $originalAttrs = $attrs;
@@ -120,6 +125,7 @@ final class SocialSourceStyleProjector
             && array() !== $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, array('color'));
         if ($imageIcon) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . '>a', 'color:inherit!important');
         if (0.0 < $imageSize) $this->projectSize(SourceDom::elementSelector($anchor), $marker, $imageSize, $imageSize, $targets);
+        if (null !== $imageArtwork) $this->projectArtwork($imageArtwork, SourceDom::elementSelector($anchor), $marker, $targets, false, 'currentColor');
         if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {
@@ -184,7 +190,7 @@ final class SocialSourceStyleProjector
                 unset($inline['color']);
             }
             if (array() !== $inline) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . $nativeGlyph . $scope, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
-            if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, $marker, $targets, $glyphOwnsColor || 'inherit' === $artworkPaint, in_array($artworkPaint, array('', 'inherit'), true) ? 'currentColor' : $artworkPaint);
+            if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, SourceDom::elementSelector($glyph), $marker, $targets, $glyphOwnsColor || 'inherit' === $artworkPaint, in_array($artworkPaint, array('', 'inherit'), true) ? 'currentColor' : $artworkPaint);
         }
         $separator = '';
         for ($node = $anchor->nextSibling; $node instanceof DOMText; $node = $node->nextSibling) $separator .= $node->textContent;
@@ -269,9 +275,8 @@ final class SocialSourceStyleProjector
         return strtolower(trim($node->getAttribute($property)));
     }
 
-    private function projectArtwork(DOMElement $svg, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor, string $paint): void
+    private function projectArtwork(DOMElement $svg, string $source, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor, string $paint): void
     {
-        $source = SourceDom::elementSelector($svg);
         // The class sits on the li on the frontend and on the button in the editor.
         $glyph = ':root :is(.' . $marker . '>a,button.' . $marker . ')>svg';
         $mask = 'url("data:image/svg+xml,' . rawurlencode($this->artworkMarkup($svg, true)) . '") center/100% 100% no-repeat';
