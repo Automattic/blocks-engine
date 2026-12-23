@@ -4,7 +4,8 @@
  *
  * Each script runs as if it were its own process and signals failure with a
  * nonzero exit code. Files ending in `-fixture.php` are builders that tests
- * require, not tests, and are skipped. Files ending in `-scaling.php` compare their own
+ * require, not tests, and are skipped, as is the `tests/contract/run.php` entry
+ * point. Files ending in `-scaling.php` compare their own
  * timings, so they run one at a time after the parallel batch. The parallel
  * batch starts unmeasured tests first, then the longest measured tests, using
  * timings saved in the system temp directory for this checkout, else those in
@@ -80,7 +81,7 @@ $tests = array();
 foreach ( $dirs as $dir ) {
     $absolute = str_starts_with($dir, '/');
     foreach ( glob(($absolute ? rtrim($dir, '/') : $root . '/' . trim($dir, '/')) . '/*.php') ?: array() as $file ) {
-        if ( !str_ends_with($file, '-fixture.php') ) {
+        if ( !str_ends_with($file, '-fixture.php') && 'run.php' !== basename($file) ) {
             $tests[] = str_starts_with($file, $root . '/') ? substr($file, strlen($root) + 1) : $file;
         }
     }
