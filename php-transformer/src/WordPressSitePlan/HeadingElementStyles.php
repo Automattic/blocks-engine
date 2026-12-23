@@ -6,7 +6,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 
 /**
  * Heading element styles that state what the captured pages render.
@@ -69,6 +71,7 @@ final class HeadingElementStyles
     {
         $viewports = self::viewports($theme);
         $loaded = self::loadedFamilies($documents, $assets);
+        $switched = self::switched($assets);
         $headings = array();
         foreach ($usageBySource as $source => $usage) foreach ($usage['heading_typography'] ?? array() as $row) {
             if (!is_array($row['presentation'] ?? null)) continue;
@@ -83,7 +86,8 @@ final class HeadingElementStyles
         $pins = array();
         foreach ($headings as $level => $sources) {
             $element = 'h' . $level;
-            foreach (self::FIELDS as $field => [$group, $name]) {
+            foreach (self::FIELDS as $field => [$group, $name, $property]) {
+                if (isset($switched[$level][$property])) continue;
                 $stated = self::majority($sources, $field, $viewports);
                 $before = $theme['styles']['elements'][$element][$group][$name] ?? $theme['styles']['elements']['heading'][$group][$name] ?? null;
                 if ('font_family' === $field) {
@@ -93,6 +97,8 @@ final class HeadingElementStyles
                 }
                 if ('color' === $field) $stated = self::readable($stated, $theme);
                 if (!isset($stated['']) || '' === $stated['']) continue;
+                // Core headings are bold already.
+                if ('font_weight' === $field && null === $before && array('' => '700') === $stated) continue;
                 $references = array_map(static fn(string $value): string => self::reference($field, $value, $system), $stated);
                 if (array('' => $before) === $references) continue;
                 $kept = self::kept($sources, $field, $stated, $viewports, $markups, $level);
@@ -346,6 +352,30 @@ final class HeadingElementStyles
             }
         }
         return $loaded;
+    }
+
+    /**
+     * Heading properties a stylesheet the visitor can switch declares. An
+     * element style would outrank whichever set is on.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<int,array<string,true>> By level and CSS property.
+     */
+    private static function switched(array $assets): array
+    {
+        $switched = array();
+        $visitor = new CssStylesheetTransformer();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            if (StylesheetActivation::active($asset) && '' === ($asset['stylesheet_activation']['title'] ?? '')) continue;
+            $visitor->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$switched): void {
+                if (0 === preg_match_all('/(?<![\w.#-])h([1-6])\b/i', $prelude, $levels)) return;
+                foreach (PresetValues::declarationPairs($body) as [$name]) foreach ($levels[1] as $level) {
+                    foreach ('font' === $name ? array('font-family', 'font-size', 'font-weight', 'line-height') : array($name) as $property) $switched[(int) $level][$property] = true;
+                }
+            });
+        }
+        return $switched;
     }
 
     /** @param array<string,mixed> $theme */

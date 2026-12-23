@@ -882,7 +882,9 @@ final class DesignUsageCollector
 
     /**
      * One heading value as a block attribute or element style can state it,
-     * or null when it depends on something neither can follow.
+     * or null when it depends on something neither can follow. A family or
+     * line height the heading inherits is null as well: it follows the root
+     * style, which a stated value would stop.
      *
      * @param array<string,mixed> $parent
      */
@@ -892,12 +894,11 @@ final class DesignUsageCollector
         if (null !== $value && (str_contains($value, 'var(') || self::schemeDependent($value) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($property)))) return null;
         $inherits = null === $value ? !in_array($property, array('font-size', 'font-weight'), true) : in_array(strtolower($value), array('inherit', 'unset', 'currentcolor'), true);
         if ($inherits) {
+            if ('font-family' === $property || 'line-height' === $property) return null;
             if (in_array($property, $parent['conditional'], true)) return null;
             $inherited = match ($property) {
-                'font-family' => $parent['family'],
                 'font-size' => $parent['size_known'] ? CssLength::format((float) $parent['size']) : null,
                 'font-weight' => (string) $parent['weight'],
-                'line-height' => $parent['line_height'],
                 default => $parent['color'],
             };
             return is_string($inherited) && '' !== $inherited ? $inherited : null;
