@@ -165,10 +165,10 @@ final class RuntimeEntityCollector
     }
 
     /**
-     * A text every card of a grid shows ("Excl. tax") is the card's caption,
-     * not a description of each product. Leave it in the card template and out
-     * of the products. A grid of one product cannot tell the two apart, so it
-     * follows what the site's other grids show.
+     * A grid of one product cannot tell its card's caption ("Excl. tax") from
+     * the product's description, so it follows what the site's other grids
+     * show on every card: such a text stays in the card template and out of
+     * the product.
      *
      * @param array<int,mixed> $fallbacks
      * @return array<int,mixed>
@@ -178,12 +178,7 @@ final class RuntimeEntityCollector
         $isGrid = static fn (mixed $fallback): bool => is_array($fallback) && 'html_product_grid_fallback' === ($fallback['diagnostic_code'] ?? $fallback['kind'] ?? null);
         $captions = array();
         foreach ( array_filter($fallbacks, $isGrid) as $fallback ) {
-            $products = array_filter(ArrayField::array($fallback, 'products'), 'is_array');
-            $texts = array_map(static fn (array $product): string => ArrayField::string($product, 'description'), $products);
-            // Copies of one product repeat its real description.
-            if ( 1 < count(array_unique(array_column($products, 'name'))) && 1 === count(array_unique($texts)) && '' !== reset($texts) ) {
-                $captions[reset($texts)] = true;
-            }
+            $captions += array_fill_keys(ArrayField::array($fallback, 'card_captions'), true);
         }
         if ( array() === $captions ) return $fallbacks;
 
