@@ -765,8 +765,7 @@ final class PostChrome
             // (a per-post hero image), so each post keeps its own values.
             $varies = static fn(array $layout): bool => count(array_unique(array_map(self::markerNeutral(...), $layout['factored']['post_templates'] ?? array()))) > 1;
             // A few members that render the same layout differently would move
-            // post fields into every member's content. They leave the layout
-            // when most of its members agree on one template.
+            // post fields into every member's content. Split those layouts.
             $agreed = array();
             foreach ($section as $layout) array_push($agreed, ...($varies($layout) ? self::splitDissenters($layout) : array($layout)));
             $section = $agreed;
@@ -813,8 +812,8 @@ final class PostChrome
     }
 
     /**
-     * The layout, or the majority that shares one template and the remaining
-     * members, when merging them would drop a post field from the template.
+     * The layout, or its members in groups that each merge without dropping a
+     * post field from the template, largest first.
      *
      * @param array{members:array,factored:array,scope:string,identity:string,merge_only:bool} $layout
      * @return non-empty-list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}>
@@ -825,18 +824,39 @@ final class PostChrome
         if (null !== $own && self::keepsPostFields($own['factored']['single'], $layout['factored']['single'])) return array($layout);
         $variants = array();
         foreach ($layout['factored']['post_templates'] as $index => $template) $variants[self::markerNeutral($template)][$index] = $template;
+        // Templates that are mostly per-post leave no design to share.
+        if (count($variants) * 2 > count($layout['factored']['post_templates']) + 1) return array($layout);
         usort($variants, static fn(array $a, array $b): int => count($b) <=> count($a));
-        $rest = array_diff_key($layout['factored']['post_templates'], $variants[0]);
-        if (count($variants[0]) <= count($rest)) return array($layout);
-        return array_map(static function (array $templates, bool $majority) use ($layout): array {
+        $part = static function (array $templates) use ($layout): array {
             $layout['members'] = array_intersect_key($layout['members'], $templates);
             $layout['factored']['pages'] = array_intersect_key($layout['factored']['pages'], $templates);
             $layout['factored']['post_templates'] = $templates;
             $layout['factored']['single'] = reset($templates);
-            // The identity names the template file: each part needs its own.
-            if (!$majority) $layout['identity'] .= "\0" . $layout['factored']['single'];
             return $layout;
-        }, array($variants[0], $rest), array(true, false));
+        };
+        // Each variant joins the first group it merges with; one post stands
+        // for each variant in the trials.
+        $groups = array();
+        foreach ($variants as $variant) {
+            $sample = array_slice($variant, 0, 1, true);
+            foreach ($groups as &$group) {
+                $trial = self::mergeDesign(array($part($group['samples'] + $sample)));
+                if (null === $trial || !self::keepsPostFields($trial['factored']['single'], reset($group['samples']))) continue;
+                $group['samples'] += $sample;
+                $group['templates'] += $variant;
+                continue 2;
+            }
+            unset($group);
+            $groups[] = array('samples' => $sample, 'templates' => $variant);
+        }
+        unset($group);
+        $parts = array();
+        foreach ($groups as $position => $group) {
+            $parts[$position] = $part($group['templates']);
+            // The identity names the template file: each part needs its own.
+            if ($position > 0) $parts[$position]['identity'] .= "\0" . $parts[$position]['factored']['single'];
+        }
+        return $parts;
     }
 
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */

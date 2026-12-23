@@ -45,5 +45,12 @@ $check($merge(array($layout(array(1 => $ada, 2 => $ada, 3 => $ada, 4 => $templat
 $grace = $template('Grace', 'page');
 $check($merge(array($layout(array(1 => $ada, 2 => $ada, 3 => $ada)), $layout(array(5 => $grace, 6 => $grace)))), array(3, 2), 'two authors');
 $check($merge(array($layout(array(1 => $ada, 2 => $ada, 3 => $ada)), $layout(array(5 => $grace, 6 => $grace, 7 => $template('Grace', 'page wide'))))), array(3, 2, 1), 'two authors and another wrapper');
+// No majority: two wrappers in equal parts, each with several image widths.
+$wide = static fn(string $markup, int $width): string => str_replace('post-featured-image /', 'post-featured-image {"width":"' . $width . 'px"} /', $markup);
+$shell = $template('Ada', 'page wide');
+$check($merge(array($layout(array(1 => $wide($ada, 800), 2 => $wide($ada, 800), 3 => $wide($ada, 894), 4 => $wide($ada, 894), 5 => $wide($shell, 800), 6 => $wide($shell, 800), 7 => $wide($shell, 894), 8 => $wide($shell, 894))))), array(2, 2, 2, 2), 'two wrappers with two image widths');
+// Differences outside the post fields still share one template per wrapper.
+$note = static fn(string $markup, string $text): string => str_replace('<!-- wp:post-content /-->', '<!-- wp:post-content /--><!-- wp:paragraph --><p>' . $text . '</p><!-- /wp:paragraph -->', $markup);
+$check($merge(array($layout(array(1 => $note($ada, 'Visit us.'), 2 => $note($ada, 'Visit us.'), 3 => $note($ada, 'Write to us.'), 4 => $note($ada, 'Write to us.'), 5 => $note($shell, 'Visit us.'), 6 => $note($shell, 'Visit us.'), 7 => $note($shell, 'Write to us.'), 8 => $note($shell, 'Write to us.'))))), array(4, 4), 'two wrappers with two notes');
 
 echo "post-design-merge-keeps-post-fields: ok\n";
