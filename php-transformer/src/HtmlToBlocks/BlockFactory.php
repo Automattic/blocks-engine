@@ -519,10 +519,15 @@ final class BlockFactory
         }
 
         if ( 'core/tab-list' === $name ) {
+            // Core saves the block's text colour on every button, not on the list.
+            $textColor = array_intersect_key(ArrayField::array(ArrayField::array($attrs, 'style'), 'color'), array( 'text' => true ));
+            unset($attrs['style']['color']['text']);
+            $buttonAttributes = $this->blockSupportAttrs(array( 'textColor' => $attrs['textColor'] ?? '', 'style' => array( 'color' => $textColor ) ));
+            unset($attrs['textColor']);
             $buttons = '';
             foreach ( ArrayField::array($attrs, 'tabs') as $tab ) {
                 $label = is_array($tab) ? (string) ($tab['label'] ?? '') : '';
-                $buttons .= '<button type="button" role="tab">' . $this->preserveRichTextPunctuation($label) . '</button>';
+                $buttons .= '<button' . $buttonAttributes . ' type="button" role="tab">' . $this->preserveRichTextPunctuation($label) . '</button>';
             }
             // Layout renders blockGap as scoped CSS, not a saved inline gap.
             // Retain the attribute for the editor and server layout engine.

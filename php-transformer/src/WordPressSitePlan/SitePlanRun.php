@@ -251,23 +251,6 @@ final class SitePlanRun
     }
 
     /**
-     * The centred column a post authored after the import sets its text in.
-     * Captured post bodies carry their own column, so a bare body has none:
-     * it takes the one more than half of the captured posts share.
-     *
-     * @param array<int,array<string,mixed>> $pages
-     * @return array{prose_width:float|int,prose_padding:?list<float|int>}|null
-     */
-    private function authoredPostColumn(array $pages): ?array
-    {
-        $posts = array();
-        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['source_path'])) $posts[$page['source_path']] = true;
-        $best = $this->siblingColumn($posts);
-        if (null === $best || null === $best['column']['prose_width'] || 2 * $best['pages'] <= count($posts)) return null;
-        return array('prose_width' => $best['column']['prose_width'], 'prose_padding' => $best['column']['prose_padding']);
-    }
-
-    /**
      * Whether a page sets body text in a column at every viewport the column
      * is resolved at, within the rounding of laid-out boxes.
      *
@@ -489,7 +472,7 @@ final class SitePlanRun
         // markup for the template units that replace them.
         $pageSourceMarkup = array_column($pages, '_projected_source_block_markup', 'source_path');
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
-        $authoredPostColumn = $this->authoredPostColumn($pages);
+        $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
         $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);

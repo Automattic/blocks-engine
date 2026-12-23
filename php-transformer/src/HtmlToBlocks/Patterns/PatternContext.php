@@ -57,15 +57,17 @@ final class PatternContext
     }
 
     /**
-     * Class carrying the source tab triggers' look onto core/tab-list, which
-     * saves bare buttons, and the wrapping of their `$row`. `$activeIndex` is
-     * the trigger selected at rest.
+     * The core/tab-list `$attributes` with the source tab triggers' look, which
+     * its bare buttons lose, and the wrapping of their `$row`. `$activeIndex`
+     * is the trigger selected at rest.
      *
+     * @param array<string, mixed> $attributes
      * @param list<DOMElement> $triggers
+     * @return array<string, mixed>
      */
-    public function tabTriggerClass(array $triggers, int $activeIndex, DOMElement $row): string
+    public function withTabTriggerLook(array $attributes, array $triggers, int $activeIndex, DOMElement $row): array
     {
-        return $this->tabTriggers?->tabListClassName($triggers, $activeIndex, $row) ?? '';
+        return $this->tabTriggers?->withTabListLook($attributes, $triggers, $activeIndex, $row) ?? $attributes;
     }
 
     /** Class giving a tab panel its source hides at rest the display of the panel it shows. */

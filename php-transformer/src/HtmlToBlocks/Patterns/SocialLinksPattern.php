@@ -816,8 +816,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
                 if ( 0.0 === $width && 0.0 === $height && 'img' === $tagName ) {
                     // Nothing sizes the image, so it renders at its file's size.
                     $file = $context->assetMetadata(trim(SourceDom::attr($icon, 'src')))['image_dimensions'] ?? array();
-                    $width = (float) ($file['width'] ?? 0);
-                    $height = (float) ($file['height'] ?? 0);
+                    // A narrow mark (a letter) fills its file; core draws every
+                    // glyph in a square, so the longer side sizes it.
+                    $width = $height = (float) max($file['width'] ?? 0, $file['height'] ?? 0);
                 }
                 if ( 0 < $width && 0 < $height ) {
                     $dimensions[] = min($width, $height);
