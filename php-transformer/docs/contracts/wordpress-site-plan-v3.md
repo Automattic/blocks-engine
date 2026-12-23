@@ -528,6 +528,14 @@ the header's height. Captured pages keep the space in their own content. A
 header in normal flow, a sticky one, and one whose wrapper reserves its height
 add nothing (`WordPressSitePlan\HeaderClearance`).
 
+`phone_text` is the box a page's body paragraphs span together at the narrowest
+viewport below 600px they are measured at, with the content box of the body
+(`page`) and of each named element around them (`wrappers`). The same generated
+templates take the gutter more than half of the captured pages keep there as the
+side padding of their content group. It counts from the innermost box the
+template's own frame, or else the body, already gives, so a gutter is never
+added twice (`WordPressSitePlan\PageGutter`).
+
 Clustering is deterministic:
 
 - A preset binding never changes a painted colour: a block attribute, stylesheet declaration or element style binds a colour only to a token whose value is that exact colour, so an import paints 1:1. A near shade the palette omits follows its group's representative through stylesheets instead: the rule keeps the literal, and a copy under `@supports (color:rgb(from red r g b))` right after it restates the shade relative to the representative preset (`rgb(from var(--wp--preset--color--base) calc(r - 8) calc(g - 8) calc(b - 11))`), which paints the exact source value at the default palette and moves with the representative when a site owner edits it. Block attributes never carry a derivation (WordPress's safecss strips relative colours and `color-mix()` from inline styles), so a block's text in a near shade (an inline text colour, or the colour its author class list renders) names a derived palette token instead: `<representative>-shade-<hex as letters>`, whose value is that same derivation, so the block owns its text colour through its native colour support without adding an independent colour. A near-shade background the block carries in its own style names the same kind of derived token, so it follows a palette edit too, including when an author class also paints it: the block's inline declaration would otherwise mask the class rule's derivation. Other near shades (a background only a class paints, borders) stay with their class rules in the theme stylesheet, which carry the derivation. Theme.json styles keep the literal too, since they have no fallback slot.

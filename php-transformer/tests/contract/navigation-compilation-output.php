@@ -39,7 +39,8 @@ $hash   = hash('sha256', serialize($output));
 // So do the compact stylesheet tables (#4550).
 // A toggle probe no longer leaves a list-box arm that no emitted navigation carries.
 // So does the presentation donor of generated views (#9379).
-if ('a7cb18aa9fa278df35c4c21e6fbe7bf73549a8d35afe6b265cb1acd153b1da1f' !== $hash) {
+// Generated templates keep the page's 10px phone gutter (#9443).
+if ('ffb2c26ac788c027fb1c137e0e6d40f2ec9112a5e19d74f168e5f0e07445a4cc' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");
