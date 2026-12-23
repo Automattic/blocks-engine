@@ -761,6 +761,34 @@ final class TypographyResolver implements TypographyPresentation
     }
 
     /**
+     * The font size an element computes to, as a value that means the same
+     * anywhere in the document: the nearest declared one, or px when that is
+     * relative to its parent or absent. '' when it cannot be resolved.
+     */
+    public function inheritedFontSize(DOMElement $element): string
+    {
+        $value = $this->resolvedInheritedTypographyValue($element, 'font-size');
+        if ( '' !== $value && 1 !== preg_match('/[\d.](?:%|em|ex|ch)(?![a-z])|^(?:larger|smaller)$/i', $value) ) {
+            return $value;
+        }
+        $chain = array();
+        for ( $node = $element; $node instanceof DOMElement && 'html' !== strtolower($node->tagName); $node = $node->parentNode ) {
+            $chain[] = $node;
+        }
+        $root = $size = $this->documentRootFontSize($element);
+        foreach ( array_reverse($chain) as $node ) {
+            $declared = $this->decidedTypographyValue(SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($node)), 'font-size');
+            if ( null === $root || null === $size || null === $declared ) {
+                return '';
+            }
+            $own = $this->resolvedTypographyDeclaration(array( 'font-size' => $declared ), 'font-size', $node);
+            $size = '' === $own ? $size : self::fontSizePx($own, $root, $size);
+        }
+
+        return null === $size ? '' : $size . 'px';
+    }
+
+    /**
      * Resolve the CSS root font size, in px, that `rem` lengths in the source
      * use. Body-only analysis documents do not retain the `html` element, so
      * `html` rules resolve against a detached root element through the same

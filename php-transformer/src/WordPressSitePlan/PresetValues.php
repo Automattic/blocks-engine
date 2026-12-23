@@ -22,6 +22,8 @@ final class PresetValues
     private array $rootVariables = array();
     /** @var array<string,array<string,true>> Values custom properties take outside the root. */
     private array $scopedVariables = array();
+    /** @var array<string,array<string,array<string,array<string,true>>>> Devices whose stylesheets set a root property, by name, value and document. */
+    private array $deviceVariables = array();
     /** @var array<string,string> Custom properties every definition, all outside the root, sets to one value. */
     private array $uniformVariables = array();
     /** @var array<string,?float> The root font size each document renders (DesignSystem::renderedRoots()). */
@@ -84,9 +86,21 @@ final class PresetValues
         return array_key_exists($name, $this->variables);
     }
 
-    /** Finalize the variable index after visiting the source stylesheets. */
-    public function finishVariables(): void
+    /**
+     * Finalize the variable index after visiting the source stylesheets.
+     *
+     * @param array<string,array<string,true>> $devices Every captured device by document.
+     */
+    public function finishVariables(array $devices = array()): void
     {
+        // One device's stylesheets apply at a time. A root value they all
+        // set is as unconditional as one in an ordinary stylesheet.
+        foreach ($this->deviceVariables as $name => $values) {
+            if (1 !== count($values) || isset($this->rootVariables[$name])) continue;
+            $covered = reset($values);
+            foreach ($covered as $source => $named) if (array() !== array_diff_key($devices[$source] ?? array(), $named)) continue 2;
+            $this->rootVariables[$name] = array((string) array_key_first($values));
+        }
         foreach ($this->rootVariables as $name => $definitions) {
             $values = array_values(array_unique($definitions));
             if (false !== ($this->variables[$name] ?? null)) $this->variables[$name] = 1 === count($values) ? $values[0] : false;
@@ -292,8 +306,13 @@ final class PresetValues
         return $value;
     }
 
-    /** @param list<string> $ancestors @param array<int,array<string,mixed>> $scopes */
-    public function indexVariables(string $prelude, string $body, array $ancestors, array $scopes): void
+    /**
+     * @param list<string> $ancestors
+     * @param array<int,array<string,mixed>> $scopes
+     * @param array<string,array<string,true>>|null $devices For a device stylesheet, the devices it
+     *                                                      renders on at every width, by document.
+     */
+    public function indexVariables(string $prelude, string $body, array $ancestors, array $scopes, ?array $devices = null): void
     {
         $declarations = CssRuleAnalyzer::customProperties($body);
         if (array() === $declarations) return;
@@ -303,7 +322,11 @@ final class PresetValues
             // Only the same unconditional selector and applicability has a
             // source-order winner. Other selectors and at-rules still compete.
             if (str_contains(strtolower($value), '!important')) $this->variables[$name] = false;
-            if ($root) {
+            if ($root && null !== $devices) {
+                // Also a scoped value until finishVariables() proves coverage.
+                $this->scopedVariables[$name][$value] = true;
+                foreach ($devices as $source => $named) $this->deviceVariables[$name][$value][$source] = ($this->deviceVariables[$name][$value][$source] ?? array()) + $named;
+            } elseif ($root) {
                 $context = implode(',', $selectors) . "\n" . json_encode($scopes);
                 if (array() === $ancestors) $this->rootVariables[$name][$context] = $value;
                 else $this->rootVariables[$name][$context . "\n" . json_encode($ancestors) . "\n" . $value] = $value;

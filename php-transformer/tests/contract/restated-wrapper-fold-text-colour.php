@@ -105,4 +105,16 @@ foreach (array(
     rwftc_assert('' === $color, "$case should stay in the stylesheet: " . json_encode($attrs));
 }
 
+// So does a wrapper that only hands its text styles down, folded without
+// box evidence: every fold ends with the block naming its colour.
+$handedDown = static function (string $rule = ''): array {
+    $html = '<!doctype html><html><head><style>body{margin:0;color:#222}.tone{color:#614b54;text-align:center}.lead{font-weight:500}' . $rule . '</style></head><body><main><h1>Steps</h1>'
+        . '<section class="band"><div class="tone"><p class="lead">Some words here</p></div><p>More.</p></section></main></body></html>';
+    $markup = (string) (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan']['pages'][0]['canonical_block_markup'];
+    rwftc_assert(1 === preg_match('/<!-- wp:paragraph (\{[^\n]*?\}) --><p [^>]*>Some words here/', $markup, $match) && ! str_contains($markup, 'wp-block-group tone'), "the text wrapper should fold: $markup");
+    return json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+};
+$attrs = $handedDown();
+rwftc_assert(isset($attrs['textColor']) || isset($attrs['style']['color']['text']), 'a folded text wrapper should leave its colour on the paragraph: ' . json_encode($attrs));
+
 echo "restated-wrapper-fold-text-colour: ok\n";

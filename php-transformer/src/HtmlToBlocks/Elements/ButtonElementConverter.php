@@ -14,6 +14,9 @@ final class ButtonElementConverter implements ElementConverter
     /** Largest used size, in CSS pixels, still read as an icon rather than content media. */
     private const ICON_SCALE_MAX_PX = 64.0;
 
+    /** Elements that hold nothing of their own, so an empty one is only a decoration hook. */
+    private const DECORATION_TAGS = array('div', 'span', 'i', 'b', 'em', 'strong', 'small');
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier $sourceElementClassifier,
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock,
@@ -273,7 +276,7 @@ final class ButtonElementConverter implements ElementConverter
             // (a hamburger drawn as stacked empty <div> bars, say). They need
             // the same native host as image/SVG icons, not core/button's
             // text-only label (which WordPress suppresses when empty).
-            if ( $this->isEmptyDecoration($child) || $this->isWrappedArtwork($child) ) {
+            if ( $this->isEmptyDecoration($child) || $this->isWrappedArtwork($child) || $this->isDrawnStructure($child) ) {
                 $hasArtwork = true;
                 continue;
             }
@@ -317,7 +320,7 @@ final class ButtonElementConverter implements ElementConverter
 
     private function isEmptyDecoration(DOMElement $element): bool
     {
-        if ( ! in_array(strtolower($element->tagName), array('div', 'span', 'i', 'b', 'em', 'strong', 'small'), true)
+        if ( ! in_array(strtolower($element->tagName), self::DECORATION_TAGS, true)
             || '' !== trim($element->textContent ?? '') ) {
             return false;
         }
@@ -327,6 +330,26 @@ final class ButtonElementConverter implements ElementConverter
             }
         }
         return true;
+    }
+
+    /**
+     * Whether a textless list or paragraph is itself the drawing, such as a
+     * "more" icon whose dots are the items' `::before` boxes. Unlike a bare
+     * decoration element, this markup counts only when a style paints it.
+     */
+    private function isDrawnStructure(DOMElement $element): bool
+    {
+        if ( '' !== trim($element->textContent ?? '') ) {
+            return false;
+        }
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            if ( ! in_array(strtolower($node->tagName), array('ul', 'ol', 'li', 'p', ...self::DECORATION_TAGS), true)
+                || array() !== SourceDom::eventMetadata($node) ) {
+                return false;
+            }
+        }
+
+        return $this->context->isDrawnByStyles($element);
     }
 
     private function preservesUnsafeInlineHandler(DOMElement $element): bool

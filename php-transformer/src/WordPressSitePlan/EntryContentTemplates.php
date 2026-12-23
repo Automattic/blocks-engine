@@ -18,9 +18,10 @@ final class EntryContentTemplates
      * @param array<int,array<string,mixed>> $templates
      * @param array<string,true> $extracted
      * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $parts
      * @return array<string,true> Overrides ready to share.
      */
-    public static function project(array &$pages, array &$templates, array $extracted, array $assets): array
+    public static function project(array &$pages, array &$templates, array $extracted, array $assets, array $parts): array
     {
         if (array() === $extracted) return array();
         $bySlug = array_flip(array_column($templates, 'slug'));
@@ -35,9 +36,11 @@ final class EntryContentTemplates
             $groups[$page['post_type']][$identity][$i] = $candidate + array('template' => $j);
         }
         $projected = array();
+        // Any of these can link to a place inside an entry.
+        $documents = array_column(array_merge($pages, $templates, $parts), 'canonical_block_markup');
         foreach ($groups as $type => $layouts) {
             $groups[$type] = array_map(
-                static fn(array $group): array => self::shareBodyBox($group, $pages, $assets),
+                static fn(array $group): array => self::shareBodyBox($group, $pages, $assets, $documents),
                 array_filter($layouts, static fn(array $group): bool => count($group) > 1),
             );
             self::shareWithNewEntries($type, $pages, $templates, $groups[$type]);
@@ -69,9 +72,10 @@ final class EntryContentTemplates
      * @param array<int,array{markup:string,template:int}> $group By page index.
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $assets
+     * @param list<string> $documents Markup of every page, template and part.
      * @return array<int,array{markup:string,template:int,content?:string}>
      */
-    private static function shareBodyBox(array $group, array $pages, array $assets): array
+    private static function shareBodyBox(array $group, array $pages, array $assets, array $documents): array
     {
         $box = null;
         $contents = array();
@@ -85,7 +89,9 @@ final class EntryContentTemplates
             $opening = $match[1];
             $anchor = (string) (PostBlocks::sourceAttributes($markup)['anchor'] ?? '');
             if ('' !== $anchor) {
-                foreach ($pages as $page) if (str_contains((string) ($page['canonical_block_markup'] ?? ''), '#' . $anchor)) return $group;
+                // Block attributes hold a double hyphen escaped.
+                $links = array('#' . $anchor, '#' . str_replace('--', '\\u002d\\u002d', $anchor));
+                foreach ($documents as $document) foreach ($links as $link) if (str_contains($document, $link)) return $group;
                 // A stylesheet or script can name the box too.
                 foreach ($assets as $asset) if (is_string($asset['content'] ?? null) && 1 === preg_match('~\.(?:css|m?js)$~D', (string) ($asset['target_path'] ?? $asset['source_path'] ?? '')) && str_contains($asset['content'], $anchor)) return $group;
                 $opening = str_replace(array('"anchor":"' . $anchor . '",', ' id="' . $anchor . '"', ' ' . EngineMarker::EDITOR_ANCHOR_PREFIX . $anchor), '', $opening);

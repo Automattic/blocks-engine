@@ -962,7 +962,7 @@ final class DisclosureControlPresentation
             ));
         }
         foreach ( $properties as $property ) {
-            foreach ( $this->styles->conditionalStyle()->declaredPresentation($control, $property)->conditional() as $condition => $value ) {
+            foreach ( $this->styles->conditionalStyle()->restatableConditionalValues($control, $property, $properties) as $condition => $value ) {
                 $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array($property => $this->styles->customProperties->resolve($value, $control)));
                 $rules[$condition] = array_merge($rules[$condition] ?? array(), $declarations);
             }

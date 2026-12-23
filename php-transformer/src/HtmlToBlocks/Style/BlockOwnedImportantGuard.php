@@ -7,13 +7,14 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
 
 /**
- * Lets a block's own colour, font size and text or button padding win over an `!important` rule.
+ * Lets a block's own colour, font size and text, button or group padding win over an `!important` rule.
  *
  * The editor saves a block's text colour, background colour and font size as
  * an inline declaration (custom value) or a preset class, and marks colours
@@ -34,9 +35,9 @@ use DOMXPath;
  * A button's imported padding does not count when every important rule reaching
  * the button gives that same value: whichever of them yields, it renders alike.
  *
- * Padding is guarded per side, on paragraphs, headings and button links only:
- * container padding is also handed from the stylesheet to the block
- * (PresetCascade), and a guard there would take that handoff away.
+ * Padding is guarded per side, on paragraphs, headings, button links and
+ * groups. A group's guard names the group itself, so everything else the rule
+ * selects keeps it as authored.
  */
 final class BlockOwnedImportantGuard
 {
@@ -63,6 +64,7 @@ final class BlockOwnedImportantGuard
         'padding-left' => '//*[contains(@style, "padding-left")]',
         self::TEXT_TAGS => '//p|//h1|//h2|//h3|//h4|//h5|//h6',
         self::BUTTON_LINK => '//*[contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")]',
+        self::GROUP => '//*[contains(concat(" ", normalize-space(@class), " "), " wp-block-group ")]',
     );
 
     /** The text blocks whose padding is guarded. */
@@ -70,6 +72,9 @@ final class BlockOwnedImportantGuard
 
     /** The element core/button saves its padding on, guarded as well. */
     private const BUTTON_LINK = '.wp-block-button__link';
+
+    /** The container whose padding is guarded. */
+    private const GROUP = '.wp-block-group';
 
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
@@ -167,8 +172,8 @@ final class BlockOwnedImportantGuard
     }
 
     /**
-     * Important padding, guarded side by side on the text blocks and button
-     * links the rule can select and as authored on everything else; null when it stays whole.
+     * Important padding, guarded side by side on the text blocks, button links
+     * and groups the rule can select and as authored on everything else; null when it stays whole.
      *
      * @param list<array{0:string,1:string}> $declarations
      */
@@ -187,6 +192,7 @@ final class BlockOwnedImportantGuard
         }
         $owned = array();
         $other = array();
+        $groups = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm ) {
             $arm = trim($arm);
             $span = self::restingSubject($arm);
@@ -207,30 +213,49 @@ final class BlockOwnedImportantGuard
                 null === $tag ? array( self::TEXT_TAGS, self::BUTTON_LINK ) : array( self::BUTTON_LINK ),
                 fn (string $blocks): bool => $this->reachesOwner($arm, $blocks)
             );
+            $rest = $arm;
             if ( array() === $reached ) {
-                $other[] = $arm;
+                // Only groups are left to guard, below.
             } elseif ( str_contains($subject, self::BUTTON_LINK) ) {
                 $owned[] = $arm;
+                continue;
             } else {
                 $scope = static fn (string $condition): string => substr($arm, 0, $span['end']) . $condition . substr($arm, $span['end']);
                 foreach ( $reached as $blocks ) $owned[] = $scope(':where(' . $blocks . ')');
-                $other[] = $scope(':where(:not(' . implode(',', $reached) . '))');
+                $rest = $scope(':where(:not(' . implode(',', $reached) . '))');
+            }
+            // A guard on a subject that names nothing (`.card>:first-child`) could
+            // read any group, which would stop them all taking that side as a setting.
+            $named = 1 === preg_match('/^[a-z.#]/i', $subject);
+            $free = array_filter(array_keys($sides), fn (string $side): bool => $named && ! $this->reachesOwner($arm, $side, true));
+            if ( array() !== $free && $this->reachesOwner($arm, self::GROUP) ) {
+                $groups[] = array( $rest, $free );
+            } else {
+                $other[] = $rest;
             }
         }
-        if ( array() === $owned ) {
+        if ( array() === $owned && array() === $groups ) {
             return null;
         }
         $css = array() === $other ? '' : implode(',', $other) . '{' . implode(';', array_map(static fn (array $declaration): string => implode(':', $declaration), $declarations)) . '}';
         foreach ( $sides as $side => $values ) {
-            $css .= self::prelude(implode(',', $owned), $side, fn (string $arm): bool => $this->reachesOwner($arm, $side)) . '{' . implode(';', array_map(static fn (string $value): string => $side . ':' . $value, $values)) . '}';
+            $arms = array() === $owned ? array() : array( self::prelude(implode(',', $owned), $side, fn (string $arm): bool => $this->reachesOwner($arm, $side)) );
+            foreach ( $groups as [ $arm, $free ] ) {
+                $end = (int) ( self::restingSubject($arm)['end'] ?? strlen($arm) );
+                $arms[] = in_array($side, $free, true) ? substr($arm, 0, $end) . ':where(:not(' . self::GROUP . '[style*="' . $side . '"]))' . substr($arm, $end) : $arm;
+            }
+            $css .= implode(',', $arms) . '{' . implode(';', array_map(static fn (string $value): string => $side . ':' . $value, $values)) . '}';
         }
         return $css;
     }
 
-    /** Whether the arm can reach an emitted element that already sets `$property`; unknown counts as yes. */
-    private function reachesOwner(string $arm, string $property): bool
+    /** Whether the arm can reach an emitted element, or `$groupsOnly` a group, that already sets `$property`; unknown counts as yes. */
+    private function reachesOwner(string $arm, string $property, bool $groupsOnly = false): bool
     {
         $owners = $this->owners($property);
+        if ( $groupsOnly ) {
+            $owners = array_values(array_filter($owners, static fn (DOMElement $owner): bool => SourceDom::hasClass($owner, ltrim(self::GROUP, '.'))));
+        }
         if ( array() === $owners ) {
             return false;
         }

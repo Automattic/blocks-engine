@@ -901,7 +901,8 @@ final class AuthorStylesheetProjector
 
     /**
      * The selectors of `$prelude` that may reach an element of this document.
-     * A selector the matcher cannot evaluate is kept: it may.
+     * A pseudo-element reaches what its originating element reaches. A selector
+     * the matcher cannot evaluate is kept: it may.
      */
     private function matchedSelectorPrelude(string $prelude, AuthorStylesheetProjectionContext $context): string
     {
@@ -910,6 +911,10 @@ final class AuthorStylesheetProjector
             return $prelude;
         }
         $matched = array_filter($selectors, function (string $selector) use ($context): bool {
+            $host = CssSelectorMatcher::pseudoElementHost($selector);
+            if ( null !== $host ) {
+                $selector = 1 === preg_match('/[\s>+~]$/', $host['selector']) ? $host['selector'] . '*' : $host['selector'];
+            }
             $parsed = $context->sourceStyles->parsedSelector($selector);
             return ! ($parsed['supported'] ?? false) || array() !== $this->selectors->matchingSourceElements($selector, $parsed, $context);
         });

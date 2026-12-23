@@ -136,7 +136,7 @@ See [Captured image galleries](../captured-galleries.md).
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-captured-slide` | attribute | integer | Index of an observed slideshow slide. |
-| `data-blocks-engine-capture-carousel-views` | attribute on the slide list | JSON list of `{width, framesPerView, start}` | What a track carousel shows at rest from `width` px up to the next wider entry: how many slides, and the index of the first. |
+| `data-blocks-engine-capture-carousel-views` | attribute on the slide list | JSON list of `{width, framesPerView, start, states?}` | What a track carousel shows at rest from `width` px up to the next wider entry: how many slides, and the index of the first. `states` lists the slide classes in effect at that width that mark a slide by its place in the window. The slides carry them, the stylesheet limits each to its widths, and the carousel moves them with the window. |
 | `data-blocks-engine-capture-gallery` | attribute (flag) | ignored | A captured gallery root. |
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |
@@ -400,6 +400,25 @@ markup count too: each reaches every matching page or none, and omissions are
 reported as `captured_interaction_shared_limit_exceeded`. Sharing never drops a
 component its own page captured. A sidecar over 16 MiB or 500 pages is rejected
 whole.
+
+#### Box trees of opened states
+
+A state may name an entry of the report's top-level `stateBoxTrees` table with
+`boxTree.ref`. The entry is a box tree whose `source_hash` or
+`scriptless_source_hash` digests the state's exact markup (`evidence.dialog.html`,
+else the state's `html`), checked before node ids are removed or URLs rebased.
+Its node ids are `state-<hash>:n<index>`. An entry with another hash, a page
+document's ids, or another entry's id prefix is no evidence, and a table of more
+than 1,024 entries is ignored. The output is then the same as without a table.
+
+Verified dialog entries let a neutral wrapper inside the projected dialog fold
+under the rules for page content. The dialog's content takes the state's ids
+only where it is the same markup, so an unnumbered replay copy qualifies and a
+changed one does not. The page's own sidecar names the viewports a proof must
+cover: opened boxes count only at a viewport of the same name and size, and one
+the state was not observed at is missing. Where the page shows part of the
+dialog at rest, the page's observations stand. Without a page sidecar, state
+trees have no effect.
 
 This is a breaking, lockstep replacement of the retired flat interaction reader.
 Refs Automattic/blocks-engine#3709. This change must ship together with

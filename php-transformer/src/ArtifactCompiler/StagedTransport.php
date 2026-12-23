@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJour
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\MemoryChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
+use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
@@ -1300,7 +1301,9 @@ trait StagedTransport
     /**
      * Name a shared file instead of repeating its text: selector evidence is
      * mostly whole capture reports the shared files already carry, and a
-     * serialized copy doubled the plan every worker reads.
+     * serialized copy doubled the plan every worker reads. The reports of
+     * page-owned documents have no shared file to name; their JSON travels
+     * condensed to what the pruner can ask of it.
      *
      * @param list<string> $evidence @param array<int,array<string,mixed>> $files
      * @return list<string|array{file:string}>
@@ -1316,7 +1319,10 @@ trait StagedTransport
             if (null !== $path) $text = array('file' => $path);
         }
         unset($text);
-        return $evidence;
+        // The small texts lead: a search for a common name then ends before the
+        // whole reports. Order never changes what the evidence contains.
+        $texts = array_values(array_filter($evidence, 'is_string'));
+        return array_merge(UnreachableSelectorPruner::condensedEvidence($texts), array_values(array_filter($evidence, 'is_array')));
     }
 
     /** @param array<string,mixed> $normalized @return array<string,mixed> */

@@ -35,6 +35,7 @@ final class SitePlanRun
     private readonly DocumentHeads $heads;
     private readonly ?DesignSystem $designSystem;
     private readonly ?PresetBinding $presetBinding;
+    private ?HeadingElementStyles $headingStyles = null;
     private readonly MissingMediaRecovery $missingMedia;
     private readonly array $compiled;
     private readonly array $editabilityPolicy;
@@ -125,7 +126,7 @@ final class SitePlanRun
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
         $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups)->withinOwnerScale($markups, $usageBySource);
-        $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))));
+        $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))), PageStylesheets::deviceSheets($assets, $documents));
         $this->timer?->start('compose.site_plan.routes');
         $tokens = $this->tokens($assets);
         $this->surfaces = TemplateSurfaces::select($documents);
@@ -364,6 +365,8 @@ final class SitePlanRun
         $projector = new ThemeJsonProjection();
         $themeProjection = $projector->project($assets, array_column($pages, 'source_path'), $this->designSystem, array(), array_column(array_filter($pages, static fn(array $page): bool => true === ($page['synthetic'] ?? false)), 'source_path'));
         $assets = $themeProjection['assets'];
+        if (null !== $this->designSystem) $this->headingStyles = HeadingElementStyles::decide($themeProjection['theme'], DesignSystem::usageBySource($this->initialDocuments), array_column($pages, 'canonical_block_markup', 'source_path'), $this->initialDocuments, $this->initialAssets, $this->designSystem);
+        if (null !== $this->headingStyles) $themeProjection['theme'] = $this->headingStyles->theme;
         $this->presetBinding?->useThemeDefaults($themeProjection['theme']);
         $pages = $this->presetBoundPages($pages, $documents);
         // A form provider renders a fallback's readable blocks in place of the
@@ -422,6 +425,8 @@ final class SitePlanRun
             'target_path' => $collision['target_path'],
             'resolved_target_path' => $collision['resolved_target_path'],
         ));
+        // Shared chrome is paired: device variants no longer pair by their shells.
+        ['pages' => $pages, 'parts' => $parts, 'assets' => $assets] = DeviceVariantGroups::project($pages, $parts, $assets, array($shellDeclarations, $runtimeEntityRecords), $this->input->runtimeIslandPackage, fn(string $markup, string $source): string => $this->presetBinding?->bind($markup, $source) ?? $markup);
         $assets = PageStylesheets::withFrameFallbacks($assets, $shellFrames, $parts, $pages);
         $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 0, 1);
         $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer, $shellDiagnostics);
@@ -475,7 +480,7 @@ final class SitePlanRun
         $pageSourceMarkup = array_column($pages, '_projected_source_block_markup', 'source_path');
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
         $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
-        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments));
+        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments), $this->headingStyles?->pageTitle($pages));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
         $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
@@ -605,7 +610,7 @@ final class SitePlanRun
         }
         // Match extracted layouts after selector delivery and marker pruning have
         // settled. Variable chrome keeps the styling of its original route.
-        $projectedSingles = EntryContentTemplates::project($pages, $templates, $blockThemeChrome['microformats'], $assets);
+        $projectedSingles = EntryContentTemplates::project($pages, $templates, $blockThemeChrome['microformats'], $assets, $parts);
         if (array() !== $projectedSingles) $sharedTemplateTitles += ThemeTemplates::shareOverrides($pages, $parts, $templates, $projectedSingles);
         // Entries sharing a design moved to another template with their chrome.
         $templateSlugs = array_column($templates, 'slug');
@@ -929,6 +934,12 @@ final class SitePlanRun
         unset($diagnostic);
         return $diagnostics;
     }
+    /** Page markup bound to presets, with the heading values the theme no longer states. */
+    private function boundHeadings(string $markup, string $source): ?string
+    {
+        return $this->presetBinding?->bind($this->headingStyles?->pin($markup, $source) ?? $markup, $source);
+    }
+
     /**
      * Binds each page's markup to the design-system presets. Font binding
      * waited for the scoped defaults, so a block is not pinned to a preset
@@ -944,14 +955,14 @@ final class SitePlanRun
     {
         $documentsBySource = array_column($documents, null, 'source_path');
         foreach ($pages as &$page) {
-            $bound = $this->presetBinding?->bind($page['canonical_block_markup'], $page['source_path']);
+            $bound = $this->boundHeadings($page['canonical_block_markup'], $page['source_path']);
             if (null === $bound || $bound === $page['canonical_block_markup']) continue;
             $page['canonical_block_markup'] = $bound;
             $page['content_hash'] = WordPressSitePlan::contentHash($bound);
             $document = $documentsBySource[$page['source_path']] ?? null;
             if (!is_array($document) || !isset($page['shell_candidates'])) continue;
             foreach ($document['shell_artifacts'] ?? array() as $key => $artifact) {
-                if (is_array($artifact) && is_string($artifact['block_markup'] ?? null)) $document['shell_artifacts'][$key]['block_markup'] = $this->presetBinding->bind($artifact['block_markup'], $page['source_path']);
+                if (is_array($artifact) && is_string($artifact['block_markup'] ?? null)) $document['shell_artifacts'][$key]['block_markup'] = $this->boundHeadings($artifact['block_markup'], $page['source_path']);
             }
             $page['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $this->references, $bound);
         }
@@ -1078,7 +1089,10 @@ final class SitePlanRun
         $shells['pages'] = $footerContent['pages'];
         $shells['parts'] = $footerContent['parts'];
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $footerContent['diagnostics']);
-        $parts = array_merge($existingParts, $inlineShells['parts'], $shells['parts']);
+        $sharedVariants = RouteShellVariants::sharedAcrossBoxTrees($shells['pages'], array_merge($inlineShells['parts'], $shells['parts']), $shells['runtime_declarations'], $assets);
+        $shells['pages'] = $sharedVariants['pages'];
+        $shells['diagnostics'] = array_merge($shells['diagnostics'], $sharedVariants['diagnostics']);
+        $parts = array_merge($existingParts, $sharedVariants['parts']);
         $documentChrome = $this->shellExtraction->discovery->separateCaptureDocumentChrome($shells['pages'], $shells['runtime_declarations'], $runtimeEntityRecords);
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $documentChrome['diagnostics']);
         $leadingChrome = $this->shellExtraction->withLeadingBoundChromeInHeader($documentChrome['pages'], $parts, $shells['runtime_declarations'], $assets);

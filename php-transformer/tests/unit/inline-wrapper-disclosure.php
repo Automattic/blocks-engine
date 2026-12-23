@@ -94,6 +94,20 @@ $missing = array_values(array_filter($parity['findings'] ?? array(), static fn (
 $assert(str_contains((string) ($artifact['serialized_blocks'] ?? ''), '<!-- wp:details'), 'artifact: the widget is a native details block', (string) ($artifact['serialized_blocks'] ?? ''));
 $assert(array() === $missing, 'artifact: the capture runtime selector is superseded, not a missing target', (string) json_encode($missing));
 
+// A collapse library given a custom button leaves its own trigger empty and
+// undisplayed. That trigger still names the panel; the icon-only button after
+// it is the control. Trigger and button visible together stay two controls.
+$collapse = static fn (string $triggerStyle): string => '<div class="card"><h2>Starter</h2><div class="extras"><div class="collapse">'
+    . '<span id="trigger-1" role="button" aria-expanded="false" aria-controls="content-1" style="' . $triggerStyle . '"></span>'
+    . '<div id="content-1" role="region" aria-labelledby="trigger-1" style="height:0px;overflow:hidden"><ul><li>Order by mail</li></ul></div></div>'
+    . '<div class="more"><button type="button" class="more-toggle" aria-label="Show extras" aria-expanded="false">' . $trailingIcon . '</button></div></div></div>';
+$standInBlocks = (string) ($transform($collapse('display:none'))['serialized_blocks'] ?? '');
+$assert(1 === preg_match('/<details(?![^>]*\sopen[\s>=])[^>]*><summary>(.*?)<\/summary>(.*?)<\/details>/s', $standInBlocks, $standIn), 'undisplayed trigger: the section is a closed core/details', $standInBlocks);
+$assert(str_contains($standIn[1] ?? '', 'chevron-icon') && str_contains($standIn[1] ?? '', '>Show extras</span>'), 'undisplayed trigger: the visible button is the summary, named by its label', $standInBlocks);
+$assert(str_contains($standIn[2] ?? '', 'Order by mail') && 1 === substr_count($standInBlocks, 'Order by mail'), 'undisplayed trigger: the text is inside the details, once', $standInBlocks);
+$assert(! str_contains($standInBlocks, '<button') && ! str_contains($standInBlocks, 'trigger-1'), 'undisplayed trigger: neither source control is left behind', $standInBlocks);
+$assert(! str_contains((string) ($transform($collapse('display:block'))['serialized_blocks'] ?? ''), '<!-- wp:details'), 'displayed trigger: two visible controls are not one disclosure');
+
 if ( $failures > 0 ) {
     exit(1);
 }

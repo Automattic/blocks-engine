@@ -109,6 +109,8 @@ final class RestatedWrapperIdentity
         if (CaptureEvidence::RESPONSIVE_FRAGMENT === $name) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
+        // An empty style, left when nothing it stated applies, states nothing.
+        if ('style' === $name && '' === trim($wrapper->getAttribute('style')) && array() === $this->attributeSelectorReaders('style', '')) return array(self::DROP, $name);
         // An ordinary inline style goes where the wrapper's classes go; the
         // fold's declaration proof reads it as the wrapper's strongest rule.
         if ('style' === $name && $childTakesClass && null !== self::provableInlineDeclarations($wrapper)) return array(self::DROP, $name);
@@ -418,6 +420,17 @@ final class RestatedWrapperIdentity
         }
         $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
         return '' !== $script && '' !== $fragment && str_contains($script, $fragment) ? 'script' : null;
+    }
+
+    /**
+     * Whether `$name` is an authored `data-*` attribute that author CSS
+     * selectors read and nothing else known to this compile does: no script
+     * selector, and no script text it was given.
+     */
+    public function isReadByAuthorCssOnly(string $name, string $value): bool
+    {
+        return str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') && ! str_starts_with($name, 'data-wp-')
+            && array('css') === $this->dataAttributeReaders($name, $value);
     }
 
     /** @return list<string> What reads a `data-*` attribute carrying `$value`, of `css`, `runtime_selector` and `script`; empty when nothing does. */

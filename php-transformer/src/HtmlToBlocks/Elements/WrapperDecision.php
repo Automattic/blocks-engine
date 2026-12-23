@@ -168,21 +168,27 @@ final class WrapperDecision
     }
 
     /**
-     * Whether a preflight refusal rests only on capture records of the child
-     * that do not depend on its wrapper: the classes a script had added at
+     * Whether a preflight refusal rests only on attributes of the child that
+     * do not depend on its wrapper: the classes a script had added at
      * capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}), kept for chrome
-     * comparison, and the original id hash links name
+     * comparison; the original id hash links name
      * ({@see CaptureEvidence::RESPONSIVE_FRAGMENT}), which the runtime only
      * scrolls to: the fold keeps the child and its box, so a link still lands
-     * there. Neither restores an entrance or interaction state. Every other
-     * preflight guard must still pass without them.
+     * there; and an authored `data-*` attribute only author CSS reads
+     * ({@see RestatedWrapperIdentity::isReadByAuthorCssOnly()}), which the
+     * child keeps, and whose selectors the fold proves with every other. None
+     * restores an entrance or interaction state. Every other preflight guard
+     * must still pass without them.
      *
      * @param array<string, mixed> $childBlock
      */
-    public function onlyCaptureRecordsKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock): bool
+    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity): bool
     {
-        if ('child_has_runtime_attributes' !== $refusal->reason
-            || array() !== array_diff(array_keys($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']), array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT))) return false;
+        if ('child_has_runtime_attributes' !== $refusal->reason) return false;
+        foreach ($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] as $name => $value) {
+            if (! in_array($name, array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT), true)
+                && ! (is_string($value) && $identity->isReadByAuthorCssOnly((string) $name, $value))) return false;
+        }
         unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
         return null === $this->preflight($wrapper, $childBlock);
     }
@@ -1152,6 +1158,9 @@ final class WrapperDecision
             // child is laid out in, even when their boxes coincide.
             array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
                 if ($inlineShell()) return false;
+                // The declaration proof decides whether a column of one block dissolves.
+                $item = $this->signals->soleElementChildOf($wrapper);
+                if ($item instanceof DOMElement && $evidence->isColumnOfOneBlock($wrapper, $item)) return false;
                 foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
                     if ('block' === $display) continue;
                     // Hidden, it is laid out as the peer that is shown.
@@ -1292,10 +1301,12 @@ final class WrapperDecision
         // alone does not need a layout shell.
         // A captured document root still does, and so does a variant holding
         // a page landmark: shared chrome pairs those variants by their shell.
+        // Once it has, the site plan lowers the ones it left in place
+        // (DeviceVariantGroups).
         $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
-            && !self::holdsGlobalShellLandmark($element);
+            && !($signals->pairsLandmarkVariants() && self::holdsGlobalShellLandmark($element));
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));

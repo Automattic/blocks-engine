@@ -7,7 +7,8 @@ declare(strict_types=1);
  * box is an ordinary group, so it lowers to core/group carrying the tag as a
  * device class, with the generated rule that hides it. A variant holding a
  * page landmark keeps its layout shell: shared chrome pairs those variants by
- * the shell the capture's visibility CSS selects.
+ * the shell the capture's visibility CSS selects. The site plan lowers the ones
+ * left in place afterwards (device-variant-shell-in-page.php).
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';

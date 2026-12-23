@@ -41,6 +41,35 @@ try {
         assert.deepEqual(actual, expected, `${width}px: the running carousel opens on the captured view`);
         await page.close();
     }
+
+    // The source raises the middle slide of three from 1000px up and no slide
+    // below. The capture scopes the class to those widths and names it on the
+    // view. Without the names, the block goes by what a class is called.
+    const raised = (states, name) => source.replace('</style>', `.card p{margin:0;height:20px;scale:.75}@media (min-width:1000px){.card.${name} p{scale:1.2}}</style>`)
+        .replace(JSON.stringify(views), JSON.stringify(views.map((view, index) => ({...view, ...(states ? {states: index ? [] : [name]} : {})}))))
+        .replace(/class="card"(?=[^>]*><a href="\/story-2")/, `class="card ${name}"`);
+    const scales = page => page.evaluate(() => [...document.querySelectorAll('.card p')].map(text => Number(getComputedStyle(text).scale)));
+    const at = (...positions) => [1, 2, 3, 4, 5, 6].map(n => positions.includes(n) ? 1.2 : 0.75);
+    for (const [label, states, name, afterNext] of [['named by the capture', true, 'at-wide-is-raised', 3], ['older capture, telling name', false, 'is-center', 3], ['older capture, other name', false, 'is-raised', 2]]) {
+        const built = JSON.parse(execFileSync('php', ['-r', transform], {input: raised(states, name), encoding: 'utf8'}));
+        for (const width of [1440, 768, 390]) {
+            const page = await browser.newPage({viewport: {width, height: 600}});
+            await page.setContent(`<style>${blockLibrary}</style><style>${built.blockCss}</style><style>${built.css}</style>${built.blocks}`);
+            const wide = 1440 === width;
+            assert.deepEqual(await scales(page), at(...(wide ? [2] : [])), `${label}, ${width}px: the static page`);
+            await page.addScriptTag({content: `{${runtime.replace(result.script.replace(/^import .*$/m, ''), () => built.script.replace(/^import .*$/m, ''))} window.carousel = registered.actions;}`});
+            assert.deepEqual(await scales(page), at(...(wide ? [2] : [])), `${label}, ${width}px: at rest`);
+            await page.evaluate(() => window.carousel.next());
+            const next = await scales(page);
+            console.log(JSON.stringify({label, width, next}));
+            assert.deepEqual(next, at(...(wide ? [afterNext] : [])), `${label}, ${width}px: after Next`);
+            // The state belongs to the width, also when the window is resized.
+            await page.setViewportSize({width: wide ? 390 : 1440, height: 600});
+            await page.waitForTimeout(100);
+            assert.equal((await scales(page)).filter(scale => 1.2 === scale).length, wide ? 0 : 1, `${label}, ${width}px: after a resize`);
+            await page.close();
+        }
+    }
 } finally {
     await browser.close();
 }

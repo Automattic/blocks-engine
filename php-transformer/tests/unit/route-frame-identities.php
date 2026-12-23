@@ -45,4 +45,37 @@ foreach ($inner as $slug => $rows) {
 preg_match('/([^{}]*)\\{outline:3px solid #c03\\}/', $css, $motion) || $fail('the about frame keeps its attribute rule');
 preg_match_all('/be-r-[0-9a-f]+/', $motion[1], $gated);
 if (array() !== array_diff(array($route('a'), $route('b')), $gated[0]) || in_array($route('about'), $gated[0], true) || !str_contains($motion[1], ':not(')) $fail('the about-only attribute rule is gated off the other inner routes, got ' . $motion[1]);
+
+// The page's own backdrop names the route token in ids and in a class that no
+// id spells out, which its per-device class record repeats as escaped JSON.
+// The pages still share one template and each keeps its own backdrop colour. A
+// page whose link or script names its backdrop, or whose frame has another
+// box, keeps a template of its own.
+$backdrop = static fn(string $title, string $token, string $color, string $content = '', string $extra = ''): string => '<!doctype html><html><head><title>' . $title . '</title><style>.backdrop_' . $token . '{position:fixed;inset:0}#canvas_' . $token . '{background:' . $color . ';height:100%}.site{padding:8px}.badge{padding:4px}</style></head><body><div id="root"><div class="backdrop_' . $token . ' layer" data-blocks-engine-capture-device-class="{&quot;desktop&quot;:&quot;backdrop_' . $token . ' layer&quot;,&quot;mobile&quot;:&quot;layer&quot;}"><div id="canvas_' . $token . '" class="canvas"><div id="tint_canvas_' . $token . '" class="tint"></div></div></div>' . $extra . '<header class="site">' . $nav . '</header><main id="' . $token . '"><h1>' . $title . '</h1><p>' . $title . ' text.</p>' . $content . '</main><footer class="site"><p>© Co</p></footer></div></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $backdrop('Home', 'hm0aa', '#010101'),
+    'about.html' => $backdrop('About', 'ab1bb', '#020202'),
+    'a.html' => $backdrop('Alpha', 'al2cc', '#030303'),
+    'b.html' => $backdrop('Beta', 'be3dd', '#040404'),
+    'linked.html' => $backdrop('Linked', 'ln4ee', '#050505', '<p><a href="#canvas_ln4ee">Backdrop</a></p>'),
+    'scripted.html' => str_replace('</body>', '<script>document.getElementById("canvas_sc5ff").dataset.ready = "1";</script></body>', $backdrop('Scripted', 'sc5ff', '#060606')),
+    'odd.html' => $backdrop('Odd', 'od6gg', '#070707', '', '<div class="badge"><p>New here</p></div>'),
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$custom = array_values(array_diff(array_keys($templates), WordPressSitePlan::NATIVE_TEMPLATE_SLUGS));
+sort($custom);
+if (array('page-linked', 'page-odd', 'page-scripted') !== $custom) $fail('only pages with a real difference or a used id keep a template, got ' . implode(', ', $custom));
+if (!str_contains($templates['page-linked'], 'id="canvas_ln4ee"') || !str_contains($templates['page-scripted'], 'id="canvas_sc5ff"')) $fail('a linked or scripted id stays on its page');
+$frame = $templates['page'] . implode('', array_column($plan['template_parts'], 'canonical_block_markup'));
+if (1 !== preg_match_all('/id="canvas_(ab1bb|al2cc|be3dd)"/', $frame, $shared)) $fail('the pages share one backdrop');
+$shared = array($shared[0][0], $shared[1][0]);
+if (3 !== preg_match_all('/backdrop_' . $shared[1] . ' layer/', $frame) || 1 === preg_match('/_(?:' . implode('|', array_diff(array('ab1bb', 'al2cc', 'be3dd'), array($shared[1]))) . ')/', $frame)) $fail('the class follows the id it is built with');
+$css = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
+$gates = array();
+foreach (array('about' => '#020202', 'a' => '#030303', 'b' => '#040404') as $slug => $color) {
+    preg_match('/#canvas_' . $shared[1] . ':where\\(:root:(is|not)\\(([^)]*)\\) \\*\\)[^{}]*\\{[^}]*' . $color . '/', $css, $rule) || $fail($slug . ' keeps its own backdrop colour');
+    $gates[$slug] = $rule[1] . ' ' . $rule[2];
+}
+// Route classes follow the source path, so they are the ones read above.
+foreach ($gates as $slug => $gate) if (str_starts_with($gate, 'is ') !== str_contains($gate, $route($slug))) $fail($slug . ' colour is gated to its route, got ' . $gate);
 echo "ok\n";
