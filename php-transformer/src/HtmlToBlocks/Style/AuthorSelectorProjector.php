@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
@@ -2349,7 +2350,70 @@ final class AuthorSelectorProjector
         if ( '' !== $rightmostInsertion ) {
             $replacements[(int) $parsed['rightmost_rewrite_end']] = array( 'end' => (int) $parsed['rightmost_rewrite_end'], 'value' => $rightmostInsertion );
         }
+        $guardOffset = $this->generatedLinkGuardOffset($selector, $context);
+        if ( null !== $guardOffset ) {
+            $guard = ':not(:where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.wp-block-image)>a))';
+            if ( ! isset($replacements[$guardOffset]) ) {
+                $replacements[$guardOffset] = array( 'end' => $guardOffset, 'value' => $guard );
+            } elseif ( $guardOffset === $replacements[$guardOffset]['end'] ) {
+                $replacements[$guardOffset]['value'] .= $guard;
+            }
+        }
         return $this->projectSourceClassSelector($selector, $context, $replacements);
+    }
+
+    /**
+     * Where a link selector excludes the link a card's text now holds; null
+     * when it need not.
+     *
+     * The source link stood around the card. Its destination moved onto a
+     * generated `<a>` inside the card's title ({@see LinkWrapperPropagator::propagateStretchedLink()}),
+     * where an author rule for links inside the card (`.panel a`) reaches it,
+     * although it painted nothing there in the source. The generated link
+     * inherits its text's paint at the weight of core's link colour control,
+     * so only a selector of at least that weight has to step aside. A bare
+     * `a`, with or without a state, is the site's link default and stays as
+     * authored. So do focus rules: the generated link is what takes focus. An
+     * image under a covering link carries that source link itself, not a
+     * generated one, so it is spared.
+     */
+    private function generatedLinkGuardOffset(string $selector, AuthorStylesheetProjectionContext $context): ?int
+    {
+        if ( ! str_contains($context->emittedMarkup, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
+            return null;
+        }
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $last = count($tokens['compounds']) - 1;
+        if ( $last < 1 || ! in_array($tokens['combinators'][$last - 1] ?? null, array( ' ', '>' ), true) ) {
+            return null;
+        }
+        $start = (int) $tokens['compound_spans'][$last]['start'];
+        $subject = CssSelectorMatcher::parse($tokens['compounds'][$last]);
+        $compound = $subject['compounds'][0] ?? array();
+        if ( ! ( $subject['supported'] ?? false ) || 'a' !== strtolower((string) ( $compound['type'] ?? '' ))
+            || array() !== ( $compound['classes'] ?? array() ) || array() !== ( $compound['ids'] ?? array() )
+            || array() !== array_diff(array_column($compound['attributes'] ?? array(), 'name'), array( 'href' ))
+        ) {
+            return null;
+        }
+        $container = rtrim(substr($selector, 0, $start), " \t\n\r\f>");
+        $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $container) ?? $container;
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if ( ! ( $parsed['supported'] ?? false ) ) {
+            return null;
+        }
+        $weight = CssSelectorMatcher::specificityCounts($parsed);
+        if ( 0 === $weight['ids'] && 0 === $weight['classes'] && $resting === $container
+            && 0 === CssSelectorMatcher::specificityCounts($subject)['classes'] ) {
+            return null;
+        }
+        foreach ( $this->matchingSourceElements($resting, $parsed, $context) as $element ) {
+            if ( $context->selectorProjections->holdsStretchedLink($context->authorStyles->sourcePath($element)) ) {
+                return $start + (int) $subject['rightmost_rewrite_end'];
+            }
+        }
+
+        return null;
     }
 
     /**

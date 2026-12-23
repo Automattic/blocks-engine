@@ -883,6 +883,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
         $attrs = $this->styleResolver->presentationAttributes($anchor);
         if ( $stretched ) {
+            $this->session->authorSelectorProjectionState()->recordStretchedLinkCard($anchor->getNodePath() ?? '');
             $id = SourceDom::safeAnchor(SourceDom::attr($anchor, 'id'));
             if ( '' !== $id ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineMarker::editorAnchorClass($id));
