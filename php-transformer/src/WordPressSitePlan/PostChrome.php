@@ -798,6 +798,9 @@ final class PostChrome
         return array_merge(array_values($merged), $result);
     }
 
+    /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
+    private const DIALOG_ID = '/(blocks-engine-dialog-(?:trigger-|close-)?)([a-f0-9]{16})\b/';
+
     /** Whether a layout's template renders nothing but its content slot and wrappers. */
     private static function isBareSlot(array $layout): bool
     {
@@ -816,6 +819,38 @@ final class PostChrome
     }
 
     /**
+     * A template with the capture evidence each document measures or numbers
+     * for itself blanked: richtext marker hashes, generated dialog ids, and the
+     * pixel lengths of an opened panel's snapshot (a menu overlay as tall as
+     * its page). The same menu in two posts differs in nothing else. Block
+     * comments keep their count and order, so a cut maps back by position.
+     */
+    private static function evidenceNeutral(string $template): string
+    {
+        $template = preg_replace(self::DIALOG_ID, '$1', self::markerNeutral($template)) ?? $template;
+        return preg_replace_callback('/"data-blocks-engine-resting-state":"(?:\\\\.|[^"\\\\])*"/', static fn(array $match): string => preg_replace('/\d+(?:\.\d+)?px/', 'px', $match[0]) ?? $match[0], $template) ?? $template;
+    }
+
+    /** Offset in the template of a cut found in its evidence-neutral form. */
+    private static function originalOffset(string $template, string $neutral, int $offset): int
+    {
+        $before = substr($neutral, 0, $offset);
+        // A cut sits before a block comment or right after one.
+        $opens = substr_count($before, '<!-- ');
+        $after = str_ends_with($before, '-->');
+        preg_match_all($after ? '/-->/' : '/<!-- /', $template, $comments, PREG_OFFSET_CAPTURE);
+        return $after ? $comments[0][$opens - 1][1] + 3 : ($comments[0][$opens][1] ?? strlen($template));
+    }
+
+    /** Whether a dialog id occurs on both sides of a cut, so its trigger and panel would part. */
+    private static function splitsDialog(string $chrome, string $body): bool
+    {
+        preg_match_all(self::DIALOG_ID, $chrome, $kept);
+        preg_match_all(self::DIALOG_ID, $body, $moved);
+        return array() !== array_intersect($kept[2], $moved[2]);
+    }
+
+    /**
      * One template for layouts that differ only between their shared leading
      * and trailing chrome; null when the slots or block boundaries disagree.
      *
@@ -827,12 +862,17 @@ final class PostChrome
         // Compare every member's own template: the layout template carries one
         // representative's literal values where its members' values differ.
         $templates = array();
+        $bodies = array();
         foreach ($layouts as $layout) {
-            foreach (array_keys($layout['factored']['pages']) as $index) {
+            foreach ($layout['factored']['pages'] as $index => $page) {
                 if (!isset($layout['factored']['post_templates'][$index])) return null;
+                $bodies[$index] = (string) $page['canonical_block_markup'];
                 $templates[$index] = $layout['factored']['post_templates'][$index];
             }
         }
+        $originals = $templates;
+        $original = reset($originals);
+        $templates = array_map(self::evidenceNeutral(...), $templates);
         $first = reset($templates);
         $slots = array();
         foreach ($templates as $index => $template) {
@@ -844,8 +884,8 @@ final class PostChrome
         $prefix = min(array_column($slots, 'offset'));
         $suffix = min(array_map(static fn(string $template, array $slot): int => strlen($template) - $slot['end'], $templates, $slots));
         foreach ($templates as $template) {
-            $prefix = min($prefix, strspn(self::markerNeutral($template) ^ self::markerNeutral($first), "\0"));
-            $suffix = min($suffix, strspn(strrev(self::markerNeutral($template)) ^ strrev(self::markerNeutral($first)), "\0"));
+            $prefix = min($prefix, strspn($template ^ $first, "\0"));
+            $suffix = min($suffix, strspn(strrev($template) ^ strrev($first), "\0"));
         }
         // A middle is a balanced sequence of sibling blocks: it starts at a
         // block opener and ends after a block closer in every template. Query
@@ -876,11 +916,16 @@ final class PostChrome
                 foreach ($templates as $index => $template) {
                     $middle = substr($template, $prefix, strlen($template) - $cut - $prefix);
                     if (!$balanced($middle)) continue 2;
-                    $middles[$index] = $middle;
+                    $start = self::originalOffset($originals[$index], $template, $prefix);
+                    $end = self::originalOffset($originals[$index], $template, strlen($template) - $cut);
+                    $middles[$index] = substr($originals[$index], $start, $end - $start);
+                    if ($originals[$index] !== $original && self::splitsDialog(substr($originals[$index], 0, $start) . substr($originals[$index], $end), $middles[$index] . $bodies[$index])) continue 2;
                 }
+                $start = self::originalOffset($original, $first, $prefix);
+                $end = self::originalOffset($original, $first, strlen($first) - $cut);
                 $merged = $layouts[0];
                 $merged['merge_only'] = false;
-                $merged['factored']['single'] = substr($first, 0, $prefix) . $slot . (0 === $cut ? '' : substr($first, -$cut));
+                $merged['factored']['single'] = substr($original, 0, $start) . $slot . substr($original, $end);
                 foreach ($layouts as $i => $layout) {
                     if (0 !== $i) $merged['members'] += $layout['members'];
                     foreach ($layout['factored']['pages'] as $index => $page) {

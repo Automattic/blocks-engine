@@ -1,0 +1,111 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
+
+use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+
+/**
+ * The colour and font-size presets that blocks or theme-wide styles would
+ * read, found before binding.
+ *
+ * A block uses a preset through its own style (text, background, border and
+ * link colour, font size), or through the value its author classes render
+ * where binding hands that value to the block. A value that reads a root
+ * custom property uses the preset of the value it resolves to. A tint or near
+ * shade also uses the palette colour it follows. Paint that only reaches the
+ * page through stylesheets is no use, nor is an inline colour in rich text:
+ * conversion restates there what stylesheets paint on the element.
+ *
+ * @internal
+ */
+final class PresetUses
+{
+    /** @var array<string,true> */
+    private array $colors = array();
+    /** @var array<string,true> */
+    private array $fontSizes = array();
+
+    /** @param array<string,mixed> $tokens Root custom properties every document that declares them agrees on. */
+    private function __construct(private readonly DesignSystem $system, private readonly array $tokens)
+    {
+    }
+
+    /**
+     * @param list<string> $markups
+     * @param array<string,array<string,mixed>> $usageBySource
+     * @return array{colors:array<string,true>,font_sizes:array<string,true>} Used preset slugs, as keys.
+     */
+    public static function of(DesignSystem $system, array $markups, array $usageBySource): array
+    {
+        $tokens = array();
+        foreach ($usageBySource as $usage) {
+            foreach (ArrayField::array($usage, 'root_design_tokens') as $name => $value) $tokens[$name] = ($tokens[$name] ?? $value) === $value ? $value : false;
+        }
+        $uses = new self($system, $tokens);
+        foreach (array($system->root, $system->elements, array($system->buttonVariation)) as $styles) $uses->addThemeStyles($styles);
+        $classStyles = PresetCascade::mergeClassStyles($usageBySource);
+        foreach ($markups as $markup) {
+            if (!preg_match_all('/<!-- wp:([a-z0-9\/-]+) (\{.*?\}) \/?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
+            foreach ($blocks as [, $name, $json]) {
+                $attributes = json_decode($json, true);
+                if (is_array($attributes)) $uses->addBlock((string) preg_replace('/^core\//', '', $name), $attributes, $classStyles);
+            }
+        }
+        return array('colors' => $uses->colors, 'font_sizes' => $uses->fontSizes);
+    }
+
+    /** @param array<array-key,mixed> $styles Root or element styles, by field or by element and field. */
+    private function addThemeStyles(array $styles): void
+    {
+        foreach ($styles as $field => $value) {
+            if (is_array($value)) $this->addThemeStyles($value);
+            elseif ('font_size' === $field) $this->addFontSize($value);
+            elseif (1 === preg_match('/(?:^|_)(?:color|background)$/', (string) $field)) $this->addColor($value);
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $attributes
+     * @param array<string,array<string,string>> $classStyles
+     */
+    private function addBlock(string $name, array $attributes, array $classStyles): void
+    {
+        $style = ArrayField::array($attributes, 'style');
+        $rendered = $classStyles[PresetCascade::authoredClassKey(ArrayField::string($attributes, 'className'))] ?? array();
+        $supports = PresetBlockBinding::CLASS_SUPPORTS[$name] ?? array();
+        $own = static fn(mixed $literal, string $support, string $property): mixed => $literal ?? (in_array($support, $supports, true) ? $rendered[$property] ?? null : null);
+
+        $this->addColor($own($style['color']['text'] ?? null, 'text', 'color'));
+        $this->addColor($own($style['color']['background'] ?? null, 'background', 'background-color'));
+        $this->addColor($attributes['customOverlayTextColor'] ?? null);
+        $this->addColor($attributes['customOverlayBackgroundColor'] ?? null);
+        $this->addColor($style['elements']['link']['color']['text'] ?? null);
+        $this->addColor($style['border']['color'] ?? null);
+        foreach (array('top', 'right', 'bottom', 'left') as $side) $this->addColor($style['border'][$side]['color'] ?? null);
+        $this->addFontSize($own($style['typography']['fontSize'] ?? null, 'fontSize', 'font-size'));
+    }
+
+    private function addColor(mixed $value): void
+    {
+        $value = $this->resolve($value);
+        $slug = $this->system->blockColorSlug($value) ?? $this->system->colorSlug($value) ?? $this->system->blockNearShadeSlug($value);
+        if (null === $slug) return;
+        $this->colors[$slug] = true;
+        $base = DesignSystem::derivationBase((string) $this->system->color($slug));
+        if ('' !== $base) $this->colors[$base] = true;
+    }
+
+    private function addFontSize(mixed $value): void
+    {
+        $value = $this->resolve($value);
+        $slug = $this->system->fontSizeSlug($value);
+        foreach ($this->system->fontSizes as $size) if ($size['size'] === $value) $slug = $size['slug'];
+        if (null !== $slug) $this->fontSizes[$slug] = true;
+    }
+
+    private function resolve(mixed $value): string
+    {
+        return is_string($value) ? PresetValues::withoutImportant(RootStyleOwnership::resolve($value, $this->tokens)) : '';
+    }
+}

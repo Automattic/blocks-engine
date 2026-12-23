@@ -49,7 +49,7 @@ $assert(
     $fixture['css']
 );
 $assert(
-    str_contains($fixture['css'], '.divider-layer :where(figure):not(be-t-0).wp-block-image > a > img{display:block;width:100%;height:100%;object-fit:inherit;object-position:inherit;border-radius:inherit}'),
+    str_contains($fixture['css'], '.divider-layer :where(figure):not(be-t-0).wp-block-image > a > img{width:100%;height:100%;object-fit:inherit;object-position:inherit;border-radius:inherit}'),
     '1c: the image fills the figure without restating the percentage height',
     $fixture['css']
 );

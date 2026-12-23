@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
 
 /** Semantic identity shared by shell hoisting and template variant folding. */
 final class EntityEquivalence
@@ -88,11 +89,14 @@ final class EntityEquivalence
      * stylesheet inline writes a shared rule once per document
      * (`:where([…="desktop"]) .a`), where the other routes' shared sheet gates
      * both documents at once; the selected element and declaration agree.
+     * A hidden control's per-request token ({@see RequestToken}) is a new value
+     * on every page view, so it does not tell two forms apart either.
      * Normalize grid area shorthand to the equivalent row/column longhands.
      */
     private static function withoutSourcePaths(array $value): array
     {
         unset($value['source_path'], $value['provenance'], $value['source_order'], $value['diagnostics'], $value['source_contract_losses']);
+        $value = RequestToken::withoutControlValue($value);
         foreach (array('selector', 'source_selector') as $key) {
             if (!is_string($value[$key] ?? null)) continue;
             if (self::isStructuralSelector($value[$key])) unset($value[$key]);

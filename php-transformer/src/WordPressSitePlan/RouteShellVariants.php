@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
+use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 
@@ -177,7 +178,9 @@ final class RouteShellVariants
                 // landmark is when it shares what the site part shows, or when
                 // the site part is the entry route's alone: the two page
                 // landmarks tied, so each is its route's chrome by declaration.
-                $pageChrome = $edgeRow || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
+                // A section or div named footer that ends the page is that
+                // route's footer as a contentinfo landmark is.
+                $pageChrome = $edgeRow || (!empty($row['named_page_footer']) || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''))) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
@@ -356,13 +359,15 @@ final class RouteShellVariants
      * route seed. A marker no stylesheet selector
      * names styles nothing: it is generated noise, not identity, whatever
      * its kind. A marker a selector names stays identity, since the other
-     * route's rules would not reach the shared copy.
+     * route's rules would not reach the shared copy. A hidden input's
+     * per-request token ({@see RequestToken}) differs on every page view.
      *
      * @param array<string,true> $styledMarkers Engine markers a stylesheet selector names.
      */
     private static function sameBundleMarkup(string $markup, string $partMarkup, array $styledMarkers): bool
     {
         if ($markup === $partMarkup) return true;
+        [$markup, $partMarkup] = array(RequestToken::withoutMarkupValues($markup), RequestToken::withoutMarkupValues($partMarkup));
         $pattern = EngineMarker::pattern();
         $neutral = static fn(string $value): string => preg_replace_callback($pattern, static fn(array $match): string => 'blocks-engine-' . EngineMarker::markerKind($match[0]), $value) ?? $value;
         if ($neutral($markup) !== $neutral($partMarkup)) return false;

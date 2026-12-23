@@ -11,7 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 foreach ( array('.photo img', '.photo *', '.photo img,.photo *', '.photo .picture') as $selector ) {
     foreach ( array('width:100%;height:360px', 'height:420px', 'width:50%;height:50%', 'position:absolute;width:80px;height:90px', 'width:auto;height:auto') as $dimensions ) {
         $result = (new HtmlTransformer())->transform(
-            '<style>' . $selector . '{' . $dimensions . ';object-fit:cover}@media (min-width:900px){' . $selector . '{height:420px}}</style>'
+            '<style>' . $selector . '{display:block;' . $dimensions . ';object-fit:cover}@media (min-width:900px){' . $selector . '{height:420px}}</style>'
             . '<section class="panel"><div class="photo"><img class="picture" src="room.jpg" width="1200" height="788" alt="Room"></div></section>',
             array()
         )->toArray();

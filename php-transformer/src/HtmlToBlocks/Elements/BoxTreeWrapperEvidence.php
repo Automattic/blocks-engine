@@ -237,7 +237,7 @@ final class BoxTreeWrapperEvidence
             } elseif ('static' !== $position) {
                 return self::answer(self::LOAD_BEARING, 'position:' . $position);
             }
-            if (! self::sameBox($box, $childObservation['border_box']) && (! $restate || (! $this->isPassThroughFrame($wrapper, $child) && ! $this->isTransparent($wrapper, $child)))) {
+            if (! self::sameBox($box, $childObservation['border_box']) && (! $restate || (! $this->isPassThroughFrame($wrapper, $child) && ! $this->isTransparent($wrapper, $child) && ! $this->isRigidFlexItem($wrapper, $child)))) {
                 $kind = self::geometryKind($styles);
                 if (! $restate || ! $this->insetTransfersTo($wrapper, $child)) {
                     $detail = 'inset' === $kind && $restate ? ':' . $this->insetRefusal($wrapper, $child) : '';
@@ -521,6 +521,77 @@ final class BoxTreeWrapperEvidence
             $filled['x'] -= $left;
             $filled['width'] += $left + $right;
             if (! self::sameBox($filled, $outer['border_box'])) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wrapper is a flex item that is only as large as its child's
+     * margin box, whatever room the line has: a plain block around a box of a
+     * fixed size, such as an icon beside a label. The child then sits where
+     * the wrapper put it when it becomes the flex item itself, except that a
+     * flex item of a fixed width shrinks below it, which the automatic minimum
+     * size of the wrapper did not: the fold must stop it from shrinking. At
+     * every captured viewport:
+     *
+     * - the wrapper is a static block in a flex container, without padding,
+     *   border, clip or generated box, and does not grow;
+     * - the child is an in-flow block-level box without auto or negative
+     *   margins, and its margin box starts at the wrapper's origin and spans
+     *   it on one axis; on the other the wrapper may be stretched.
+     *
+     * A block child must hold nothing whose margin could reach through it
+     * once the wrapper no longer contains it: at most one image, no text.
+     * A wrapper sharing its child's box everywhere is not read as one. What
+     * the author rules do at other widths is {@see RestatedWrapperFold}'s to
+     * prove.
+     */
+    public function isRigidFlexItem(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $parent = $wrapper->parentNode;
+        $wrapperNode = $this->node($wrapper);
+        $childNode = $this->node($child);
+        $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
+        if (null === $wrapperNode || null === $childNode || null === $parentNode || $child->parentNode !== $wrapper
+            || ! $this->bordersAndPaddingAreZero($wrapper) || ! $this->generatedBoxesAreEmpty($wrapper) || ! self::holdsAtMostAnImage($child)) return false;
+        $shared = true;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($wrapperNode, $viewport);
+            $inner = self::observation($childNode, $viewport);
+            $container = self::observation($parentNode, $viewport);
+            if (null === $outer || null === $inner || null === $container) return false;
+            $styles = $outer['used_styles'];
+            $childStyles = $inner['used_styles'];
+            if (! in_array(self::style($container['used_styles'], 'display'), array('flex', 'inline-flex'), true)
+                || 'block' !== self::style($styles, 'display') || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')
+                || 'visible' !== self::style($styles, 'overflow-x') || 'visible' !== self::style($styles, 'overflow-y')
+                || ! in_array(self::style($childStyles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
+                || ! in_array(self::style($childStyles, 'position'), array('static', 'relative'), true) || 'none' !== self::style($childStyles, 'float')) return false;
+            $shared = $shared && self::sameBox($outer['border_box'], $inner['border_box']);
+            $filled = $inner['border_box'];
+            foreach (array('left' => array('x', 'width'), 'right' => array('', 'width'), 'top' => array('y', 'height'), 'bottom' => array('', 'height')) as $side => [$origin, $length]) {
+                $margin = self::pixels(self::style($childStyles, 'margin-' . $side));
+                if (null === $margin || $margin < 0) return false;
+                if ('' !== $origin) $filled[$origin] -= $margin;
+                $filled[$length] += $margin;
+            }
+            $box = $outer['border_box'];
+            $spans = static fn (string $length): bool => abs($filled[$length] - $box[$length]) <= self::BOX_TOLERANCE;
+            if (abs($filled['x'] - $box['x']) > self::BOX_TOLERANCE || abs($filled['y'] - $box['y']) > self::BOX_TOLERANCE
+                || (! $spans('width') && ! $spans('height'))
+                || $filled['width'] > $box['width'] + self::BOX_TOLERANCE || $filled['height'] > $box['height'] + self::BOX_TOLERANCE) return false;
+        }
+        return ! $shared;
+    }
+
+    /** Whether an element holds no text and no element but one `img` or `svg`. */
+    private static function holdsAtMostAnImage(DOMElement $element): bool
+    {
+        $images = 0;
+        foreach ($element->childNodes as $node) {
+            if ($node instanceof DOMText && '' !== trim($node->data)) return false;
+            if (! $node instanceof DOMElement) continue;
+            if (++$images > 1 || ! in_array(strtolower($node->tagName), array('img', 'svg'), true)) return false;
         }
         return true;
     }
