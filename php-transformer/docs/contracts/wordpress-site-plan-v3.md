@@ -108,7 +108,10 @@ and dated `/{YYYY}/{MM}/` routes infer `post`; unresolved documents default to
 `page`. Publication timestamps are RFC3339 UTC strings in
 `publication_timestamp` and evidence rows. Evidence accepts only complete
 `YYYY-MM-DD` dates or ISO datetimes with an explicit `Z` or numeric offset, so
-projection never depends on the runtime clock or timezone.
+projection never depends on the runtime clock or timezone. A structured timestamp,
+declared `published` dates included, that two or more posts share to the second does
+not date a post whose own byline names a different day: that post's `html:visible-date`
+row comes first and supplies its `publication_timestamp`.
 
 Routes remain canonical source-document and link-reference paths. Page routes
 form page hierarchy and may receive synthetic parents. Post routes never create
