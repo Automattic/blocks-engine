@@ -425,6 +425,8 @@ final class SitePlanRun
             'target_path' => $collision['target_path'],
             'resolved_target_path' => $collision['resolved_target_path'],
         ));
+        // Shared chrome is paired: device variants no longer pair by their shells.
+        ['pages' => $pages, 'parts' => $parts, 'assets' => $assets] = DeviceVariantGroups::project($pages, $parts, $assets, array($shellDeclarations, $runtimeEntityRecords), $this->input->runtimeIslandPackage, fn(string $markup, string $source): string => $this->presetBinding?->bind($markup, $source) ?? $markup);
         $assets = PageStylesheets::withFrameFallbacks($assets, $shellFrames, $parts, $pages);
         $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 0, 1);
         $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer, $shellDiagnostics);

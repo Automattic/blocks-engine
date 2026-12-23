@@ -1301,10 +1301,12 @@ final class WrapperDecision
         // alone does not need a layout shell.
         // A captured document root still does, and so does a variant holding
         // a page landmark: shared chrome pairs those variants by their shell.
+        // Once it has, the site plan lowers the ones it left in place
+        // (DeviceVariantGroups).
         $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
-            && !self::holdsGlobalShellLandmark($element);
+            && !($signals->pairsLandmarkVariants() && self::holdsGlobalShellLandmark($element));
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));

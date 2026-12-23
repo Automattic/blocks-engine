@@ -46,6 +46,7 @@ final class HtmlTransformerSession
     private readonly GeneratedSupportStylesheetState $generatedSupportStylesheetState;
     private bool $preserveShellLandmarks = false;
     private bool $fallbackReductionMode = false;
+    private bool $sharedChromePaired = false;
     /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} */
     private array $destinationBlockSupports = array();
     private string $sourcePath = '';
@@ -302,6 +303,12 @@ final class HtmlTransformerSession
         return $this->preserveShellLandmarks;
     }
 
+    /** Whether shared chrome is already paired, so a device variant holding a landmark no longer needs its shell. */
+    public function sharedChromeIsPaired(): bool
+    {
+        return $this->sharedChromePaired;
+    }
+
     public function usesFallbackReductionMode(): bool
     {
         return $this->fallbackReductionMode;
@@ -378,6 +385,7 @@ final class HtmlTransformerSession
         ));
         $this->destinationBlockSupports = TransformOptions::destinationBlockSupports($options);
         $this->configurePolicy(! empty($options['extract_global_shell']), ! empty($options['fallback_reduction_mode']));
+        $this->sharedChromePaired = ! empty($options['shared_chrome_paired']);
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(
             ArrayField::array($options, 'runtime_projection_script_assets')
