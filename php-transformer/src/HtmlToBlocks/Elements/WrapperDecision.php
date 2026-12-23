@@ -168,21 +168,27 @@ final class WrapperDecision
     }
 
     /**
-     * Whether a preflight refusal rests only on capture records of the child
-     * that do not depend on its wrapper: the classes a script had added at
+     * Whether a preflight refusal rests only on attributes of the child that
+     * do not depend on its wrapper: the classes a script had added at
      * capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}), kept for chrome
-     * comparison, and the original id hash links name
+     * comparison; the original id hash links name
      * ({@see CaptureEvidence::RESPONSIVE_FRAGMENT}), which the runtime only
      * scrolls to: the fold keeps the child and its box, so a link still lands
-     * there. Neither restores an entrance or interaction state. Every other
-     * preflight guard must still pass without them.
+     * there; and an authored `data-*` attribute only author CSS reads
+     * ({@see RestatedWrapperIdentity::isReadByAuthorCssOnly()}), which the
+     * child keeps, and whose selectors the fold proves with every other. None
+     * restores an entrance or interaction state. Every other preflight guard
+     * must still pass without them.
      *
      * @param array<string, mixed> $childBlock
      */
-    public function onlyCaptureRecordsKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock): bool
+    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity): bool
     {
-        if ('child_has_runtime_attributes' !== $refusal->reason
-            || array() !== array_diff(array_keys($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']), array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT))) return false;
+        if ('child_has_runtime_attributes' !== $refusal->reason) return false;
+        foreach ($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] as $name => $value) {
+            if (! in_array($name, array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT), true)
+                && ! (is_string($value) && $identity->isReadByAuthorCssOnly((string) $name, $value))) return false;
+        }
         unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
         return null === $this->preflight($wrapper, $childBlock);
     }
