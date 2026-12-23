@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 // An image the author hides on phones stays hidden, whatever other rules style
 // it. The block display that lets an image fill its figure is a default: a rule
-// that never mentions display must not restate it above `display:none`.
+// that never mentions display must not restate it above `display:none`. Shown
+// again with `display:inherit`, it takes its source parent's display.
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
@@ -15,8 +16,10 @@ $html = '<!doctype html><html><head><meta charset="utf-8"><title>Icons</title><s
     . '.icon img{height:80px;width:80px}'
     . '@media (max-width:767px){.icon img{display:none}}'
     . 'main .row .icon img{opacity:.5}'
+    . '@media (max-width:767px){.phone{display:inherit}}@media (min-width:768px){.phone{display:none}}'
     . '</style></head><body><main><div class="row"><div class="icon"><img src="' . $png . '" alt="Icon"></div><p>Text</p></div>'
-    . '<div class="row"><img class="photo" src="' . $png . '" width="60" height="60" alt="Photo"></div></main></body></html>';
+    . '<div class="row"><img class="photo" src="' . $png . '" width="60" height="60" alt="Photo"></div>'
+    . '<div class="row"><img class="phone" src="' . $png . '" width="50" height="50" alt="Phone"><p>Text</p></div></main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
 $markup = '<style>' . $css . '</style>' . preg_replace('/src="[^"]*"/', 'src="' . $png . '"', $result['serialized_blocks']);
@@ -33,8 +36,8 @@ try {
     if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
         throw new RuntimeException('The browser must report the image heights.');
     }
-    if ('[[0,60],[80,60]]' !== $matches[1]) {
-        throw new RuntimeException('The icon must be hidden at 390px and 80px tall at 1200px, beside a 60px photo: ' . $matches[1]);
+    if ('[[0,60,50],[80,60,0]]' !== $matches[1]) {
+        throw new RuntimeException('The icon must be hidden at 390px and 80px tall at 1200px, beside a 60px photo, and the 50px phone image only at 390px: ' . $matches[1]);
     }
 } finally {
     exec('rm -rf ' . escapeshellarg($directory));
