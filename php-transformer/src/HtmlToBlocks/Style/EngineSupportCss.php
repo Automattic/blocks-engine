@@ -710,11 +710,12 @@ final class EngineSupportCss
             // class, so it cannot reach blocks a host adds later.
             $parts[] = ':root :where(.blocks-engine-source-code)>code{display:inline;overflow-wrap:normal;text-align:inherit;white-space:inherit;direction:inherit}';
         }
-        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS) ) {
+        foreach ( array( SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS => 'before', SourceBlockAttributeProjector::SYNTHETIC_TEXT_GAP_CLASS => 'after' ) as $gapClass => $side ) {
+            if ( ! str_contains($serializedBlocks, $gapClass) ) continue;
             // A collapsing space, not an estimated em/ch margin: the browser
             // measures it in the parent font and can discard it at a line edge.
-            $parts[] = ':root .' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS . '{font:inherit;letter-spacing:inherit;word-spacing:inherit}'
-                . ':root .' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS . '::before{content:" ";white-space:normal}';
+            $parts[] = ':root .' . $gapClass . '{font:inherit;letter-spacing:inherit;word-spacing:inherit}'
+                . ':root .' . $gapClass . '::' . $side . '{content:" ";white-space:normal}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::CSS_OWNED_INLINE_FLOW_CLASS) ) {
             // Block delimiters may acquire whitespace when Gutenberg saves the

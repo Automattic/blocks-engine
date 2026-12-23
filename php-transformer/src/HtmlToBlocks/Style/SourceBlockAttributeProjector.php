@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
@@ -80,6 +81,8 @@ final class SourceBlockAttributeProjector
     public const BASELINE_IMAGE_LEAF_CLASS = 'blocks-engine-baseline-image-leaf';
     public const INLINE_IMAGE_LINK_CLASS = 'blocks-engine-inline-image-link';
     public const SYNTHETIC_IMAGE_GAP_CLASS = 'blocks-engine-synthetic-image-gap';
+    /** An inline image whose following text lost its leading space to its own paragraph. */
+    public const SYNTHETIC_TEXT_GAP_CLASS = 'blocks-engine-synthetic-text-gap';
     /** An image unwrapped from a paragraph whose line box it sized in the source. */
     public const PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS = 'blocks-engine-paragraph-line-box-image';
     public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-fill';
@@ -133,6 +136,8 @@ final class SourceBlockAttributeProjector
     public const INLINE_FLOW_WRAPPER_CLASS = 'blocks-engine-inline-flow-wrapper';
     public const LAYOUT_NEUTRAL_BUTTON_CLASS = 'blocks-engine-layout-child-button';
 
+    /** What an element may declare, at any viewport, and still flow inline with its siblings. */
+    private const INLINE_FLOW_DECLARATIONS = array( 'display' => array( '', 'inline' ), 'float' => array( '', 'none' ), 'position' => array( '', 'static', 'relative' ) );
     private const SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX = 'blocks-engine-synthetic-header-anchor-';
     private const EDITOR_CARRIER_BOX_CLASS_PREFIX = 'blocks-engine-editor-carrier-box-';
     /** What places a flex or grid item in its container, rather than inside its own box. */
@@ -189,6 +194,7 @@ final class SourceBlockAttributeProjector
             self::BEHIND_CONTENT_IMAGE_FIGURE_CLASS,
             self::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_IMAGE_GAP_CLASS,
+            self::SYNTHETIC_TEXT_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
         ),
     );
@@ -339,6 +345,9 @@ final class SourceBlockAttributeProjector
                 );
                 if ( $this->hasCollapsedImageGap($sourceElement) ) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_IMAGE_GAP_CLASS);
+                }
+                if ( $this->hasCollapsedTextGap($sourceElement) ) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_TEXT_GAP_CLASS);
                 }
             } elseif ( ! in_array(self::LINK_POSITIONED_IMAGE_FIGURE_CLASS, SourceDom::tokens((string) $attrs['className']), true) && $this->sourceImageFillsParent($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS);
@@ -835,10 +844,7 @@ final class SourceBlockAttributeProjector
      */
     private function hasCollapsedImageGap(DOMElement $image): bool
     {
-        $item = $image;
-        if ( $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) ) {
-            $item = $image->parentNode;
-        }
+        $item = $this->inlineImageItem($image);
         $sibling = $item->previousSibling;
         $space = false;
         $text = false;
@@ -855,12 +861,7 @@ final class SourceBlockAttributeProjector
         }
         if ( ! $space || ( ! $text && ! $sibling instanceof DOMElement ) ) return false;
         foreach ( $text ? array($item) : array($item, $sibling) as $element ) {
-            $tag = strtolower($element->tagName);
-            if ( 'img' !== $tag && ('a' !== $tag || 1 !== $element->getElementsByTagName('img')->length || '' !== trim($element->textContent)) ) return false;
-            $declarations = $this->styleResolver->resolvedPresentationDeclarations($element);
-            $display = CssValueInspector::declared($declarations, 'display');
-            if ( ! in_array($display, array('', 'inline', 'inline-block'), true) ) return false;
-            if ( ! in_array(CssValueInspector::declared($declarations, 'float'), array('', 'none'), true) ) return false;
+            if ( ! $this->isInlineImageItem($element) ) return false;
         }
         // A real space in flex/grid does not create a layout item. Keep it that way.
         $parent = $item->parentNode;
@@ -869,6 +870,69 @@ final class SourceBlockAttributeProjector
             if ( in_array(CssValueInspector::declared($declarations, 'display'), array('flex', 'inline-flex', 'grid', 'inline-grid'), true) ) return false;
         }
         return true;
+    }
+
+    /**
+     * Whitespace between an image and the text after it is trimmed wherever
+     * that text becomes a paragraph. The image's boxless figure restores it,
+     * so the decision does not depend on which converter lowers the text.
+     * SourceInterItemSpaces keeps the space between two elements, but only
+     * when no loose text shares their parent.
+     */
+    private function hasCollapsedTextGap(DOMElement $image): bool
+    {
+        $item = $this->inlineImageItem($image);
+        $parent = $item->parentNode;
+        // A flex or grid container, at any viewport, would make the space an item.
+        if ( ! $parent instanceof DOMElement || ! $this->isInlineImageItem($item)
+            || ! $this->declaresOnlyAtAnyViewport($parent, array( 'display' => array( '', 'block', 'flow-root', 'list-item', 'inline', 'inline-block', 'table-cell' ) ))
+            || ! in_array($this->styleResolver->typography()->authoredInheritedPropertyWinner($parent, 'white-space'), array( '', 'normal', 'nowrap', 'initial' ), true) ) {
+            return false;
+        }
+        $space = false;
+        for ( $node = $item->nextSibling; null !== $node; $node = $node->nextSibling ) {
+            if ( $node instanceof \DOMText ) {
+                $space = $space || 1 === preg_match('/^[\x20\t\r\n\f]/', $node->textContent);
+                if ( 1 !== preg_match('/^[\x20\t\r\n\f]*$/D', $node->textContent) ) return $space;
+            } elseif ( $node instanceof DOMElement ) {
+                // A space inside the element is that element's own content.
+                $tag = strtolower($node->tagName);
+                return $space && $this->hasLooseText($parent)
+                    && ( 'a' === $tag || InlineContentElementConverter::handlesTag($tag) )
+                    && $this->declaresOnlyAtAnyViewport($node, self::INLINE_FLOW_DECLARATIONS);
+            }
+        }
+        return false;
+    }
+
+    private function hasLooseText(DOMElement $parent): bool
+    {
+        foreach ( $parent->childNodes as $child ) {
+            if ( $child instanceof \DOMText && '' !== trim($child->textContent) ) return true;
+        }
+        return false;
+    }
+
+    /** The element that stands on the line for an image: its `<picture>` or link, when it has one. */
+    private function inlineImageItem(DOMElement $image): DOMElement
+    {
+        $item = $image;
+        foreach ( array( 'picture', 'a' ) as $wrapper ) {
+            $parent = $item->parentNode;
+            if ( $parent instanceof DOMElement && $wrapper === strtolower($parent->tagName) ) $item = $parent;
+        }
+        return $item;
+    }
+
+    /** Whether an element is an in-flow inline image, or a `<picture>` or link around only one. */
+    private function isInlineImageItem(DOMElement $element): bool
+    {
+        $tag = strtolower($element->tagName);
+        if ( 'img' !== $tag && (! in_array($tag, array( 'a', 'picture' ), true) || 1 !== $element->getElementsByTagName('img')->length || '' !== trim($element->textContent)) ) return false;
+        $declarations = $this->styleResolver->resolvedPresentationDeclarations($element);
+
+        return in_array(CssValueInspector::declared($declarations, 'display'), array('', 'inline', 'inline-block'), true)
+            && in_array(CssValueInspector::declared($declarations, 'float'), array('', 'none'), true);
     }
 
     private function sourceImageFillsParent(DOMElement $image): bool
@@ -1908,12 +1972,11 @@ final class SourceBlockAttributeProjector
     private function carriesInlineFlowLinkRun(DOMElement $container): bool
     {
         $flow = array( 'display' => array( '', 'block', 'flow-root', 'list-item', 'inline', 'inline-block' ) );
-        $inline = array( 'display' => array( '', 'inline' ), 'float' => array( '', 'none' ), 'position' => array( '', 'static', 'relative' ) );
         $hasLink = false;
         foreach ( $container->childNodes as $child ) {
             if ( ! $child instanceof DOMElement ) continue;
             $hasLink = $hasLink || 'a' === strtolower($child->tagName);
-            if ( ! $this->declaresOnlyAtAnyViewport($child, $inline) ) return false;
+            if ( ! $this->declaresOnlyAtAnyViewport($child, self::INLINE_FLOW_DECLARATIONS) ) return false;
         }
 
         return $hasLink && $this->declaresOnlyAtAnyViewport($container, $flow);
