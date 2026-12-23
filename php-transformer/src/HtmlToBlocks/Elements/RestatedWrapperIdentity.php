@@ -48,6 +48,7 @@ final class RestatedWrapperIdentity
         'core/group', 'core/paragraph', 'core/heading', 'core/image', 'core/buttons', 'core/list', 'core/quote',
         'core/columns', 'core/separator', 'core/table', 'core/details', 'core/code', 'core/preformatted',
         'core/gallery', 'core/media-text', 'core/cover', 'core/pullquote', 'core/video', 'core/audio', 'core/file',
+        'core/tabs',
     );
 
     /** Attributes whose value names other elements' ids (IDREF or IDREFS). */
