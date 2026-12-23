@@ -35,6 +35,8 @@ final class ImageLowering
     public const RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS = 'blocks-engine-responsive-image-source-size';
     public const BACKGROUND_IMAGE_CLASS = 'blocks-engine-background-image';
     public const BACKGROUND_IMAGE_HOST_CLASS = 'blocks-engine-background-image-host';
+    /** An unsized background's image, alone in flow inside its table cell host. */
+    public const BACKGROUND_IMAGE_CELL_CLASS = 'blocks-engine-background-image-cell';
     public const BACKGROUND_IMAGE_SCALE_CLASS_PREFIX = 'blocks-engine-background-image-';
     /** A core/image figure that is its source background host's own box. */
     public const BACKGROUND_IMAGE_FIGURE_HOST_CLASS = 'blocks-engine-background-image-figure-host';
@@ -334,6 +336,8 @@ final class ImageLowering
         // it is still a figure the source never had.
         if ( $sized ) {
             $className .= ' ' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS;
+        } elseif ( 'table-cell' === CssValueInspector::declared($declarations, 'display') ) {
+            $className .= ' ' . self::BACKGROUND_IMAGE_CELL_CLASS;
         }
         $image = $this->blocks->createBlock('core/image', array_filter(array(
             'url'       => $this->imageUrls->resolvedAssetUrl($url),
