@@ -66,7 +66,10 @@ final class DisclosureControlPresentation
      * `iconPosition` is `left` when the source renders its toggle icon before
      * the label, and empty otherwise (core's default, the inline end).
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string}
+     * `iconElements` are the control's elements that core's icon slot now
+     * paints; the label must not hold them as well.
+     *
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
@@ -252,7 +255,7 @@ final class DisclosureControlPresentation
      * condition — flattening that to the reference viewport's value would show
      * a small-screen control on every screen.
      *
-     * @return array{className: string, iconSvg: string}
+     * @return array{className: string, iconSvg: string, iconElements: list<DOMElement>}
      */
     private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null): array
     {
@@ -274,6 +277,7 @@ final class DisclosureControlPresentation
         }
         $icon = array();
         $iconSource = null;
+        $iconElements = array();
         $summaryHasMarker = null;
         if ( $isAccordionToggle ) {
             $icon = $this->accordionIcon($control);
@@ -282,6 +286,8 @@ final class DisclosureControlPresentation
                 $icon = $this->accordionIcon($row);
                 $iconSource = isset($icon['svg']) ? $row : null;
             }
+            $iconElements = $icon['elements'] ?? array();
+            unset($icon['elements']);
             $summaryDeclarations = 'summary' === strtolower($control->tagName) ? $this->styles->resolvedPresentationDeclarations($control) : null;
             if ( null !== $summaryDeclarations ) {
                 $display = CssValueInspector::declared($summaryDeclarations, 'display');
@@ -331,7 +337,7 @@ final class DisclosureControlPresentation
             $css = $this->accordionToggleGridTracksCss($control, $css);
         }
         if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon ) {
-            return array('className' => '', 'iconSvg' => '');
+            return array('className' => '', 'iconSvg' => '', 'iconElements' => array());
         }
 
         $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
@@ -365,7 +371,7 @@ final class DisclosureControlPresentation
             $this->support->registerAccordionSummaryPresentation($marker, $summaryHasMarker, array() !== $icon);
         }
 
-        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '');
+        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements);
     }
 
     /**
@@ -519,7 +525,7 @@ final class DisclosureControlPresentation
     /** Core owns the icon span; carry matching text-icon geometry or passive SVG artwork.
      * Expanded class/style attributes come from a verified producer drive.
      * No icon shape or vendor class name defines an expanded-state rotation.
-     * @return array<string, string>
+     * @return array<string, string|list<DOMElement>>
      */
     private function accordionIcon(DOMElement $control): array
     {
