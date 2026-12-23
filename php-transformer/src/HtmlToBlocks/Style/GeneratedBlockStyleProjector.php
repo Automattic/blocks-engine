@@ -304,7 +304,7 @@ final class GeneratedBlockStyleProjector
             $resolvedBox = $this->styleResolver->resolvedSourceStateDeclarations($sourceControl);
             // Width-fill rules size the source control, not a synthetic carrier.
             // Keep its box model, including the content-box default for links.
-            $sourceBoxSizing = $resolvedBox['box-sizing'] ?? ('a' === strtolower($sourceControl->tagName) ? 'content-box' : 'border-box');
+            $sourceBoxSizing = $this->sourceBoxSizing($sourceControl, $resolvedBox);
             if ( '' !== $definiteAncestorWidth ) {
                 $outerWrapperDeclarations[] = 'width:' . $definiteAncestorWidth;
                 $outerWrapperDeclarations[] = 'max-width:100%';
@@ -501,7 +501,7 @@ final class GeneratedBlockStyleProjector
                 // A source anchor is content-box unless authored otherwise.
                 // The width-fill primitive supplies border-box for synthetic
                 // carriers; it must not change the padded source control's box.
-                $declarations[] = 'box-sizing:' . $sourceBoxSizing . '!important';
+                $declarations[] = 'box-sizing:' . CssValueInspector::withoutImportant($sourceBoxSizing) . '!important';
             }
         }
         if ( '' !== $inheritedTextAlignment ) {
@@ -1354,6 +1354,30 @@ final class GeneratedBlockStyleProjector
             || '100%' === $width
             || 1 === preg_match('/^[1-9]/', $flexGrow)
             || 1 === preg_match('/^[1-9]/', $flex);
+    }
+
+    /**
+     * The control's box model. `inherit` is read from the source's own
+     * ancestors: the generated button wrapper between the link and that
+     * context has the default box model, so the keyword would resolve to it.
+     *
+     * @param array<string, string> $resolved The control's resolved declarations.
+     */
+    private function sourceBoxSizing(DOMElement $control, array $resolved): string
+    {
+        $value = $resolved['box-sizing'] ?? null;
+        if ( null === $value ) {
+            return 'a' === strtolower($control->tagName) ? 'content-box' : 'border-box';
+        }
+        $important = CssValueInspector::withoutImportant($value) === $value ? '' : '!important';
+        $keyword = CssValueInspector::comparable($value);
+        if ( 'inherit' !== $keyword ) {
+            return $value;
+        }
+        for ( $ancestor = $control->parentNode; $ancestor instanceof DOMElement && 'inherit' === $keyword; $ancestor = $ancestor->parentNode ) {
+            $keyword = CssValueInspector::comparable($this->styleResolver->resolvedSourceStateDeclarations($ancestor)['box-sizing'] ?? '');
+        }
+        return ( 'border-box' === $keyword ? 'border-box' : 'content-box' ) . $important;
     }
 
     /**

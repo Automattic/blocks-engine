@@ -1533,17 +1533,25 @@ final class CssStylesheetTransformer
             foreach ($members as $arm => $routes) {
                 $outside = array_diff_key($allRoutes, $routes);
                 $inert = !$outside;
-                if (!$inert && !RouteSelectorMatchIndex::dependsOnRouteState($arm)) {
+                if (!$inert) {
                     $unproven = $outside;
                     foreach (self::requiredPageMarkers($arm) as $marker) {
                         // A missing required carrier disproves the arm on that
-                        // document, including required ancestors and subjects.
+                        // document, including required ancestors and subjects,
+                        // whatever state WordPress restores there: a state
+                        // class or attribute never brings the marker back.
                         foreach ($unproven as $owner => $_) {
                             if (isset($markup[$owner]) && !isset($carriers[$marker][$owner]) && !isset($carriers[$marker][$baseOwner])) unset($unproven[$owner]);
                         }
                     }
                     $inert = !$unproven;
                     if (!$inert && !isset($unproven[$baseOwner]) && null !== $matchIndex) $inert = $matchIndex->inertOutside($arm, $unproven);
+                    // Exclude only the routes that may match. One without the
+                    // marker cannot, until it adopts the shared part that carries
+                    // it, and then it needs this arm like the part's own routes.
+                    if (isset($outside[$baseOwner])) $unproven[$baseOwner] = true;
+                    $routes = array_diff_key($allRoutes, $unproven);
+                    $outside = $unproven;
                 }
                 $scope = '';
                 if (!$inert) {
