@@ -1152,6 +1152,9 @@ final class WrapperDecision
             // child is laid out in, even when their boxes coincide.
             array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
                 if ($inlineShell()) return false;
+                // The declaration proof decides whether a column of one block dissolves.
+                $item = $this->signals->soleElementChildOf($wrapper);
+                if ($item instanceof DOMElement && $evidence->isColumnOfOneBlock($wrapper, $item)) return false;
                 foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
                     if ('block' === $display) continue;
                     // Hidden, it is laid out as the peer that is shown.
