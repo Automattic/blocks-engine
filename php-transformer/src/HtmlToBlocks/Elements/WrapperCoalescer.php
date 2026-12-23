@@ -701,6 +701,9 @@ final class WrapperCoalescer
         // Unpainted wrappers that only set the text's measure (#4397).
         $measured = ($this->textMeasureFrames ??= new TextMeasureFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         if (null !== $measured) return $measured;
+        // A painted box around one bare label is the label's paragraph.
+        $painted = ($this->paintedTextFrames ??= new PaintedTextFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $painted) return $painted;
         $resolution = $this->decision()->resolve($element, $childBlock);
         if ( ! $resolution['disposition']->isCoalesce() ) {
             return $this->absorbedPaddingShell($element, $childBlock)
@@ -765,6 +768,8 @@ final class WrapperCoalescer
     private ?BackgroundFigureFrameFold $backgroundFigureFrames = null;
 
     private ?TextMeasureFrameFold $textMeasureFrames = null;
+
+    private ?PaintedTextFrameFold $paintedTextFrames = null;
 
     private ?RestatedWrapperFold $restatementProof = null;
 
