@@ -317,16 +317,17 @@ final class PostChrome
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $runtimeEntityRecords
+     * @param array<string,string> $sourceHtml Captured HTML by source path.
      * @return array{pages:array<int,array<string,mixed>>,single:?string}
      */
-    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array(), array $intrinsicImages = array()): array
+    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array(), array $intrinsicImages = array(), array $sourceHtml = array()): array
     {
         $this->allPosts = array_values(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null) && empty($page['synthetic'])));
         $this->projectedFields = array();
         $this->projectedFeaturedImages = array();
         $this->orderRetained = array();
         $this->taxonomyEntities = $taxonomyEntities;
-        $this->labelRows = new PostLabelRows($taxonomyEntities);
+        $this->labelRows = new PostLabelRows($taxonomyEntities, $this->allPosts, $sourceHtml);
         $this->collectBylineDates($pages);
         $this->relatedTermScopes = array();
         $this->uniformTemplate = null === $templates;
@@ -449,8 +450,18 @@ final class PostChrome
             $groups = array();
             $finalFindings = $this->orderRetained;
             $hasUntitled = array() !== array_filter($posts, fn(array $post): bool => $this->hasDeclaredEmptyTitle($post));
+            $labelBoxes = $this->labelRows->sharedBoxes($posts);
+            $labelled = $unlabelled = array();
             foreach ($posts as $index => $post) {
                 $transformed = $this->transformDocument($post['canonical_block_markup'], $post, $post['route']['path'] ?? '', $shared, null, $posts);
+                // A tag row renders nothing for a post without tags, so its
+                // absence there is not a different layout.
+                if (array() !== $labelBoxes) {
+                    $present = array_filter($labelBoxes, static fn(string $box): bool => str_contains($transformed['template'], $box));
+                    if ($present === $labelBoxes) $labelled[$index] = true;
+                    elseif (!$this->labelRows->rendersNothing($post, array_diff($labelBoxes, $present))) $unlabelled[$index] = true;
+                    if (!isset($unlabelled[$index])) $transformed['template'] = str_replace($labelBoxes, '', $transformed['template']);
+                }
                 // Editor labels describe the source article, not its layout.
                 $identityMarkup = preg_replace_callback('/<!-- wp:([a-z0-9\/-]+) (\{.*?\})(\s*\/?)-->/s', static function (array $match): string {
                     $attrs = json_decode($match[2], true);
@@ -476,6 +487,14 @@ final class PostChrome
                 if ($hasUntitled) $identityMarkup = preg_replace('/<!-- wp:post-title(?:\s+\{.*?\})?\s*\/-->/', '', $identityMarkup) ?? $identityMarkup;
                 $identity = ChromeIdentity::markup($this->ruleMatchNeutral($identityMarkup));
                 $groups[$identity][$index] = $post;
+            }
+            // A post that would show a row, or its box, that its source does
+            // not print keeps a layout of its own.
+            foreach ($groups as $identity => $group) {
+                $apart = array_intersect_key($group, $unlabelled);
+                if (array() === $apart || array() === array_intersect_key($group, $labelled)) continue;
+                $groups[$identity] = array_diff_key($group, $apart);
+                $groups[$identity . '<!-- wp:post-terms /-->'] = $apart;
             }
             // Grouping is speculative; only the final factoring pass owns findings.
             $this->orderRetained = $finalFindings;
@@ -1218,7 +1237,7 @@ final class PostChrome
                 continue;
             }
             if (array() !== $local->children($range)) continue;
-            if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
+            if ($offset < $start && !$title && self::headingMatchesPostTitle($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::title($slice));
                 $title = true;
             } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
@@ -1554,6 +1573,7 @@ final class PostChrome
         $single = null;
         $postTemplates = array();
         $singleHasTitle = false;
+        $singleHasTerms = false;
         $singleMenus = array();
         $bodies = array();
         $postMeta = array();
@@ -1583,8 +1603,10 @@ final class PostChrome
                 foreach ($posts as $peer) if (($attrs['metadata']['name'] ?? null) === ($peer['title'] ?? null)) unset($attrs['metadata']['name']);
                 return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ($match[3] ?? '') . '-->';
             }, $this->listings->replaceArchives($transformed['template'], $posts)) ?? $transformed['template'];
-            if (null === $single || (!$singleHasTitle && $transformed['title'])) {
+            $hasTerms = str_contains($transformed['template'], '<!-- wp:post-terms ');
+            if (null === $single || (!$singleHasTitle && $transformed['title']) || (!$singleHasTerms && $hasTerms && $singleHasTitle === $transformed['title'])) {
                 $singleHasTitle = $transformed['title'];
+                $singleHasTerms = $hasTerms;
                 $single = $postTemplates[$indexes[$postIndex]];
                 $singleMenus = NavigationEntityProjection::renderedMenus($single);
             }
@@ -1622,7 +1644,7 @@ final class PostChrome
             if (!is_array($attrs)) return $match[0];
             unset($attrs['metadata']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
-        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup);
+        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $this->labelRows->withoutBoxes($markup)) ?? $markup) ?? $markup);
         $leads = array_filter(array_map(static fn(string $template): ?array => PostBlocks::leadSlot($template)['attrs'] ?? null, $postTemplates), is_array(...));
         foreach ($postTemplates as $index => $template) {
             if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
@@ -1722,7 +1744,7 @@ final class PostChrome
             $identities = array();
             foreach ($indexes[$key]->ranges() as $range) {
                 $slice = substr($post['canonical_block_markup'], $range['offset'], $range['length']);
-                if ('heading' === PostBlocks::sourceBlockName($slice) && !$this->headingMatchesPostTitle($slice, $post)) $headings[($this->chromeIdentity)($slice)][$key] = true;
+                if ('heading' === PostBlocks::sourceBlockName($slice) && !self::headingMatchesPostTitle($slice, $post)) $headings[($this->chromeIdentity)($slice)][$key] = true;
                 if (!isset($texts[self::chromeTextKey($slice)])) continue;
                 $identity = ($this->chromeIdentity)($slice);
                 if ('' !== $identity) {
@@ -1781,7 +1803,7 @@ final class PostChrome
             // cards as body variation before their section is projected.
             // Listing self-links can also classify as titles; only the first
             // matching heading anchors a titled post's body.
-            if ((null === $titleEnd && $this->headingMatchesPostTitle($slice, $post)) || (0 === $titleEnd && 'date' === $kind && $this->hasDeclaredEmptyTitle($post))) $titleEnd = $range['offset'] + $range['length'];
+            if ((null === $titleEnd && self::headingMatchesPostTitle($slice, $post)) || (0 === $titleEnd && 'date' === $kind && $this->hasDeclaredEmptyTitle($post))) $titleEnd = $range['offset'] + $range['length'];
             if ($range['offset'] === $featuredOffset) continue;
             if (isset($shared[($this->chromeIdentity)($slice)]) || (!$this->hasVaryingUrlAttributes($slice, $shared) && in_array($kind, array('title', 'date', 'comments', 'chrome', 'share', 'skip'), true))) continue;
             $varying[] = $range;
@@ -1819,6 +1841,8 @@ final class PostChrome
                 if ($sibling['offset'] < $parent['offset'] || $sibling['offset'] + $sibling['length'] > $parent['offset'] + $parent['length']) continue;
                 // Inspect only blocks outside the chosen body, not ancestors.
                 if ($sibling['offset'] < $best['offset'] + $best['length'] && $sibling['offset'] + $sibling['length'] > $best['offset']) continue;
+                // An untagged post's empty tag row stands where a row does.
+                if (isset($labelSlots[$sibling['offset']])) break 2;
                 $slice = substr($index->markup, $sibling['offset'], $sibling['length']);
                 if ('' !== ListingExcerptProjection::text($slice) || in_array(PostBlocks::sourceBlockName($slice), array('image', 'gallery', 'video', 'audio', 'embed', 'media-text', 'cover'), true) || preg_match('/<(?:img|video|iframe|picture|audio|svg|object|embed)\b/i', $slice)) break 2;
             }
@@ -2148,7 +2172,7 @@ final class PostChrome
             $hasTitle = false;
             foreach ($index->ranges() as $descendant) {
                 if ($descendant['offset'] < $candidate['offset'] || $descendant['offset'] + $descendant['length'] > $candidate['offset'] + $candidate['length']) continue;
-                if ($this->headingMatchesPostTitle(substr($markup, $descendant['offset'], $descendant['length']), $post)) { $hasTitle = true; break; }
+                if (self::headingMatchesPostTitle(substr($markup, $descendant['offset'], $descendant['length']), $post)) { $hasTitle = true; break; }
             }
             if ($hasTitle) continue;
             if (null !== $contentRange) { $contentRange = null; break; }
@@ -2372,7 +2396,7 @@ final class PostChrome
     /** @param array<string,mixed> $post */
     private function classifyBlock(string $slice, array $post, string $route, \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): string
     {
-        if ($this->headingMatchesPostTitle($slice, $post)) {
+        if (self::headingMatchesPostTitle($slice, $post)) {
             return 'title';
         }
         if (self::isCommentFormChrome($slice)) {
@@ -2408,7 +2432,7 @@ final class PostChrome
     }
 
     /** @param array<string,mixed> $post */
-    private function headingMatchesPostTitle(string $slice, array $post): bool
+    public static function headingMatchesPostTitle(string $slice, array $post): bool
     {
         $title = trim((string) ($post['title'] ?? ''));
         if ('' === $title || !in_array(PostBlocks::sourceBlockName($slice), array('heading', 'post-title'), true)) {
