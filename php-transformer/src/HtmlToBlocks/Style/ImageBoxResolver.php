@@ -56,6 +56,7 @@ final class ImageBoxResolver
         private readonly Closure $conditionedCustomProperties,
         private readonly Closure $cssDeclarationString,
         private readonly Closure $authorNormalDeclarationSpecificity,
+        private readonly Closure $authorImportantDeclarationSpecificity,
         private readonly Closure $authorDeclaredPropertyValues,
         private readonly Closure $geometryStructuralPath,
         private readonly Closure $conditionsApplyAtReferenceViewport
@@ -514,6 +515,8 @@ final class ImageBoxResolver
         $declarationList = array();
         $inlineDeclarationList = array();
         $inlineProperties = array();
+        $importantInlineDeclarationList = array();
+        $importantInlineProperties = array();
         // core/image's save writes `height:auto` inline whenever the block has
         // a width and no height. A height this carrier states for the same
         // image is the source's used height, so it has to outrank that inline
@@ -529,26 +532,51 @@ final class ImageBoxResolver
                 $inlineProperties[] = $property;
                 continue;
             }
+            if (($declarations[$property]['inline'] ?? false)
+                && array(0, 0, 0) !== ($this->authorImportantDeclarationSpecificity)($image, array($property))) {
+                $importantInlineDeclarationList[] = $property . ':' . $value . $important;
+                $importantInlineProperties[] = $property;
+                continue;
+            }
             $declarationList[] = $property . ':' . $value . $important;
         }
-        $signature = ($this->geometryStructuralPath)($image) . "\nimage-box-constraint\n" . implode(';', array_merge($declarationList, $inlineDeclarationList));
+        $signature = ($this->geometryStructuralPath)($image) . "\nimage-box-constraint\n" . implode(';', array_merge($declarationList, $importantInlineDeclarationList, $inlineDeclarationList));
         $className = $this->session->layoutGeometryState()->allocateCarrier($signature);
         $rules = array() === $declarationList ? '' : '.' . $className . ' img{' . implode(';', $declarationList) . '}';
         if (array() !== $inlineDeclarationList) {
             // A source inline declaration outranks every normal author rule.
-            // Projection moves an author image rule's subject onto the figure
-            // and adds the leaf step (`.photo{}` becomes
-            // `.photo.wp-block-image>img`, one class and one type more), so the
-            // carrier must out-specify the source rule by more than that.
-            [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($image, $inlineProperties);
-            $compound = 0 < $ids
-                ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
-                : str_repeat('.' . $className, $classes + 1);
-            $rules .= ':root ' . $compound . ' img{' . implode(';', $inlineDeclarationList) . '}';
+            $rules .= self::outrankingImageSelector($className, ($this->authorNormalDeclarationSpecificity)($image, $inlineProperties))
+                . '{' . implode(';', $inlineDeclarationList) . '}';
+        }
+        if (array() !== $importantInlineDeclarationList) {
+            // An inline `!important` declaration outranks every author rule,
+            // `!important` ones included.
+            $rules .= self::outrankingImageSelector($className, ($this->authorImportantDeclarationSpecificity)($image, $importantInlineProperties))
+                . '{' . implode(';', $importantInlineDeclarationList) . '}';
         }
         $this->session->layoutGeometryState()->registerRule($className, $rules);
 
         return $className;
+    }
+
+    /**
+     * The carrier's image selector, more specific than an author image rule.
+     *
+     * Projection moves an author image rule's subject onto the figure and adds
+     * the leaf step (`.photo{}` becomes `.photo.wp-block-image>img`, one class
+     * and one type more), so the carrier must out-specify the source rule by
+     * more than that.
+     *
+     * @param array{int, int, int} $specificity
+     */
+    private static function outrankingImageSelector(string $className, array $specificity): string
+    {
+        [$ids, $classes] = $specificity;
+        $compound = 0 < $ids
+            ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
+            : str_repeat('.' . $className, $classes + 1);
+
+        return ':root ' . $compound . ' img';
     }
 
     /**
