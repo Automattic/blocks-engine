@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -141,6 +142,8 @@ final class DesignUsageCollector
 
     /** @var array<string,array{set:int,seen:int}> Class => rendered elements, and those that set another font than the root's. */
     private array $otherFontClasses = array();
+    /** @var array<string,bool> Primary family other than the root's that a rule states => whether it meets an element stating the root font. */
+    private array $otherFontFamilies = array();
     /** @var array<string,true> Authored `light-dark()` colour values, by value. */
     private array $schemeColors = array();
 
@@ -202,6 +205,9 @@ final class DesignUsageCollector
         $bodyContext['background'] = $canvas;
         $this->rootFontKey = self::unconditionalFamilyKey($bodyContext);
         $this->rootFontRestatements = $this->rootFontReturns = $this->otherFontClasses = array();
+        $this->otherFontFamilies = array();
+        if ('' !== $this->rootFontKey) $this->observeOtherFonts($body, self::primaryFamily((string) $bodyContext['family']), array());
+        ksort($this->otherFontFamilies, SORT_STRING);
         $mass = $this->walkChildren($body, $bodyContext);
         // Neither a max-width nor a resolvable layout described the column:
         // the boxes the capture observed for body text still prove it.
@@ -264,6 +270,7 @@ final class DesignUsageCollector
             'element_count' => $this->elements,
         ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
             + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
+            + (array() === $this->otherFontFamilies ? array() : array('other_font_families' => $this->otherFontFamilies))
             + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates));
     }
 
@@ -345,6 +352,42 @@ final class DesignUsageCollector
         sort($classes, SORT_STRING);
         ksort($contexts, SORT_STRING);
         return array($classes, $contexts);
+    }
+
+    /**
+     * Records the families other than the root font that author rules state,
+     * at any viewport, and whether each one meets an element that states the
+     * root font: on that element, or on an ancestor it could inherit from.
+     * An icon font on empty `<i>` elements never does. Hidden elements count
+     * too, as a script may show them.
+     *
+     * @param array<string,true> $inherited Other families the ancestors state.
+     */
+    private function observeOtherFonts(DOMElement $element, string $root, array $inherited): void
+    {
+        foreach ($element->childNodes as $child) {
+            if (!$child instanceof DOMElement || in_array(strtolower($child->tagName), self::SKIPPED_TAGS, true)) continue;
+            $declared = $this->resolver->authorDeclaredPropertyValues($child, array('font', 'font-family'));
+            $inline = SourceDeclarations::parse($child->getAttribute('style'));
+            $stated = array();
+            foreach (array('font', 'font-family') as $property) {
+                foreach (array_merge($declared[$property] ?? array(), isset($inline[$property]) ? array($inline[$property]) : array()) as $value) {
+                    $value = $this->resolver->customProperties->resolveCascaded((string) $value, $child);
+                    if ('font' === $property) $value = CssFontShorthand::expand($value, true)['font-family'] ?? '';
+                    $family = self::primaryFamily($value);
+                    if ('' !== $family && !in_array($family, array('inherit', 'unset'), true)) $stated[$family] = true;
+                }
+            }
+            $others = $inherited + array_diff_key($stated, array($root => true));
+            foreach (array_keys($others) as $family) $this->otherFontFamilies[$family] = ($this->otherFontFamilies[$family] ?? false) || isset($stated[$root]);
+            $this->observeOtherFonts($child, $root, $others);
+        }
+    }
+
+    /** The first family of a stack, as DesignSystem::familyKey() spells it. */
+    private static function primaryFamily(string $stack): string
+    {
+        return strtolower((string) preg_replace('/\s+/', ' ', CssFontFamily::names(self::clean($stack))[0] ?? ''));
     }
 
     /**
