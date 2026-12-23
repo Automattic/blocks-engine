@@ -177,6 +177,31 @@ final class PatternContext
             || CssValueInspector::hidesBox(SourceDeclarations::inline($element));
     }
 
+    /**
+     * Whether the capture painted the panel at every viewport where it painted
+     * the panel's control. False without box evidence, and false when any box
+     * between the panel and their shared root has no area, because a collapsed
+     * wrapper clips a panel that keeps its own height.
+     */
+    public function renderedWithControl(DOMElement $panel, DOMElement $control, DOMElement $root): bool
+    {
+        $evidence = $this->session?->boxTreeWrapperEvidence();
+        if ( null === $evidence || $this->sourceElementStartsHidden($panel) ) {
+            return false;
+        }
+        $viewports = array_column($evidence->renderedBoxes($control) ?? array(), 'viewport');
+        if ( array() === $viewports ) {
+            return false;
+        }
+        for ( $box = $panel; $box instanceof DOMElement && ! $box->isSameNode($root); $box = $box->parentNode ) {
+            if ( array() !== array_diff($viewports, array_column($evidence->renderedBoxes($box) ?? array(), 'viewport')) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** The source box is clipped to nothing, as a screen-reader-only label is. */
     public function sourceElementVisuallyClipped(DOMElement $element): bool
     {

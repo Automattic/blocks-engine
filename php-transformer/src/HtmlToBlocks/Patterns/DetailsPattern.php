@@ -52,7 +52,8 @@ final class DetailsPattern implements PatternRecognizerInterface
                     return $sibling instanceof DOMElement
                         ? array_filter(array( $converter->element($sibling, $fallbacks, true) ))
                         : $converter->text(trim($sibling->textContent ?? ''));
-                }
+                },
+                $context->renderedWithControl(...)
             );
         }
 
@@ -199,9 +200,10 @@ final class DetailsPattern implements PatternRecognizerInterface
      * @param callable(DOMElement): string $innerHtml
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
      * @param (callable(\DOMNode): array<int, array<string, mixed>>)|null $convertSibling Lowers content beside the disclosure.
+     * @param (callable(DOMElement, DOMElement, DOMElement): bool)|null $panelRendered Whether the capture painted the panel wherever it painted its toggle.
      * @return array<string, mixed>|null
      */
-    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null, ?callable $convertSibling = null): ?array
+    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null, ?callable $convertSibling = null, ?callable $panelRendered = null): ?array
     {
         if ( $this->hasRuntimeHeavyDescendant($element) ) {
             return null;
@@ -277,6 +279,12 @@ final class DetailsPattern implements PatternRecognizerInterface
         $attrs['summary'] = $this->summaryContentCarrier($toggle, $summaryHtml, '' !== $marker);
         if ( '' !== $marker ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+        }
+        // `aria-expanded` is what the page says; the captured box is what the
+        // reader saw. A panel that starts open under a toggle still saying
+        // "false" must not become a closed block that hides its content.
+        if ( null !== $panelRendered && $panelRendered($panel, $toggle, $element) ) {
+            $attrs['showContent'] = true;
         }
 
         $details = $createBlock('core/details', array_filter($attrs, static fn ($value): bool => '' !== $value), $panelBlocks, $hasSiblings ? null : $element);
