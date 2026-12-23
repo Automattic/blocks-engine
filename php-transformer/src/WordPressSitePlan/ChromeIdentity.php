@@ -449,16 +449,16 @@ final class ChromeIdentity
         return preg_replace_callback('/\s*(' . preg_quote(EngineMarker::SUBJECT_CLASS_PREFIX, '/') . '[a-f0-9]{12})(?![\w-])/', static fn(array $match): string => isset($subjects[$match[1]]) ? '' : $match[0], $markup) ?? $markup;
     }
 
-    /** Compare captured dialog HTML with the same primitive as live source chrome. */
+    /**
+     * The trigger's snapshot of the panel it opens is the same evidence as the
+     * panel's own ({@see self::capturedPanelStructureIdentity()}): what one
+     * route's capture saw, with that route's current item, expanded submenu and
+     * scroll classes. The live panel beside it still compares in full.
+     */
     private static function dialogPanelStateIdentity(string $markup): string
     {
         if (!str_contains($markup, CaptureEvidence::DIALOG_PANEL_STATE)) return $markup;
-        $normalize = static function (string $snapshot): string {
-            $state = json_decode($snapshot, true);
-            if (!is_array($state) || !is_string($state['html'] ?? null)) return $snapshot;
-            $state['html'] = \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SourceShells::identity('<div>' . $state['html'] . '</div>');
-            return (string) json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        };
+        $normalize = self::capturedPanelSnapshotStructure(...);
         $walk = static function (array $attrs) use (&$walk, $normalize): array {
             foreach ($attrs as $key => $value) {
                 if (is_array($value)) $attrs[$key] = $walk($value);
