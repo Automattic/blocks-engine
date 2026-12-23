@@ -323,9 +323,10 @@ final class ThemeTemplates
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
      *        than a lone entry page render through page.html.
+     * @param array<string,array{page:float,main:float}> $headerClearances Space the content of a generated template needs below an out-of-flow header, by header part slug.
      * @return array<int,array<string,mixed>>
      */
-    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false): array
+    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array()): array
      {
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
@@ -354,9 +355,10 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances): string {
              $before = ''; $after = '';
              $container = null;
+             $clearance = null;
              $listingFallback = in_array($templateSlug, self::LISTING_TEMPLATES, true) ? $fallbackShells : array();
              foreach (array_merge($bound, $listingFallback) as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug) || in_array($part, $listingFallback, true)
                  || ('archive' === $templateSlug && 'header' === $part['area'] && in_array('index', $part['placement']['template_slugs'] ?? array(), true) && !in_array($part['slug'], $frames['archive']['shells'] ?? array(), true))) {
@@ -376,6 +378,7 @@ final class ThemeTemplates
                  $wrapper = $part['placement']['template_wrappers'][$templateSlug] ?? null;
                  if (is_array($wrapper) && is_string($wrapper['opening'] ?? null) && is_string($wrapper['closing'] ?? null)) $reference = $wrapper['opening'] . "\n" . $reference . $wrapper['closing'] . "\n";
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
+                 $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
               if (in_array($templateSlug, self::LISTING_TEMPLATES, true)) {
                   // Each title renders only in its own context, so one listing
@@ -438,13 +441,21 @@ final class ThemeTemplates
             if ($hasCommentForm && !str_contains($content, '<!-- wp:post-comments-form') && ('single' === $templateSlug || str_starts_with($templateSlug, 'single-'))) {
                 $content .= "\n" . '<!-- wp:comments --><div class="wp-block-comments"><!-- wp:post-comments-form /--></div><!-- /wp:comments -->';
             }
+            $framed = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'];
+            if ($framed) foreach ($frames[$templateSlug]['shells'] as $shell) $clearance ??= $headerClearances[$shell] ?? null;
+            // Captured content already starts below the header.
+            $generated = 'single' === $templateSlug ? !$hasCapturedPosts : !isset($postTemplates[$templateSlug]);
             // Keep each lifecycle's native content inside the shared app frame.
-            if (isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells']) {
+            if ($framed) {
                 if ('<!-- wp:post-content /-->' === $content) $content = '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
                 // A frame that is the page's main landmark already holds the
                 // lifecycle content; a document has one main.
                 if (str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')) $content = str_replace(array('<!-- wp:group {"tagName":"main",', '<main class="wp-block-group">', '</main>'), array('<!-- wp:group {', '<div class="wp-block-group">', '</div>'), $content);
+                // The captured main landmark insets its content by its own padding.
+                if ($generated && null !== $clearance) $content = HeaderClearance::pad($content, str_contains($frames[$templateSlug]['opening'], '"tagName":"main"') ? $clearance['main'] : $clearance['page']);
                 $content = $frames[$templateSlug]['opening'] . $content . $frames[$templateSlug]['closing'];
+            } elseif ($generated && null !== $clearance) {
+                $content = HeaderClearance::pad($content, $clearance['page']);
             }
             if (is_array($container) && is_string($container['opening'] ?? null) && is_string($container['closing'] ?? null)) return $container['opening'] . $before . $content . "\n" . $container['closing'] . $after;
             return $before . $content . "\n" . $after;
