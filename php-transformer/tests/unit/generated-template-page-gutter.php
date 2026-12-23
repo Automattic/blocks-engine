@@ -20,7 +20,11 @@ $compile = static function (array $css, array $around = array('', '')) use ($pag
     $files = array();
     foreach (array_keys($paths) as $i => $title) $files[$paths[$title]] = $page($title, $css[$i] ?? end($css), $around);
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
-    return array('templates' => array_column($plan['templates'], 'canonical_block_markup', 'slug'), 'pages' => array_column($plan['pages'], 'canonical_block_markup', 'source_path'));
+    // An owner edits the gutter with the preset captured content uses.
+    $theme = json_decode((string) (array_column($plan['writes'], null, 'target_path')['theme.json']['payload']['data'] ?? '{}'), true);
+    $presets = array();
+    foreach ($theme['settings']['spacing']['spacingSizes'] ?? array() as $preset) $presets += array('var:preset|spacing|' . $preset['slug'] => $preset['size'], 'var(--wp--preset--spacing--' . $preset['slug'] . ')' => $preset['size']);
+    return array('presets' => $presets, 'templates' => array_column($plan['templates'], 'canonical_block_markup', 'slug'));
 };
 $cases = array(
     'a gutter from the box around the column' => array('20px', null, array('.outer{padding:0 20px}')),
@@ -36,13 +40,18 @@ $cases = array(
 $failures = array();
 foreach ($cases as $name => $case) {
     [$expected, $top, $css] = $case;
-    ['templates' => $templates, 'pages' => $pages] = $compile($css, $case[3] ?? array('', ''));
+    ['templates' => $templates, 'presets' => $presets] = $compile($css, $case[3] ?? array('', ''));
     foreach (array('404', 'index', 'authored-page') as $slug) {
         $found = preg_match('~<!-- wp:group (\{[^\n]*?\}) -->\s*<(?:main|div) class="wp-block-group"(?: style="([^"]*)")?>~', $templates[$slug] ?? '', $group);
         $padding = $found ? json_decode($group[1], true)['style']['spacing']['padding'] ?? array() : null;
         $painted = array();
         foreach (array('top', 'right', 'bottom', 'left') as $side) if (preg_match('/(?:^|;)padding-' . $side . ':([^;]+)/', $group[2] ?? '', $value)) $painted[$side] = $value[1];
         $want = array_filter(array('top' => $top, 'right' => $expected, 'left' => $expected));
+        $literals = array_intersect($presets, array($expected));
+        if (null !== $expected && array() !== $literals && !isset($presets[$padding['left'] ?? ''])) $failures[] = "{$name}: {$slug} does not use the theme's {$expected} spacing preset";
+        $resolve = static fn(array $sides): array => array_map(static fn(string $value): string => $presets[$value] ?? $value, $sides);
+        $padding = null === $padding ? null : $resolve($padding);
+        $painted = $resolve($painted);
         if ($want != $padding || $want != $painted) $failures[] = "{$name}: {$slug} has " . json_encode(array($padding, $painted)) . ', expected ' . json_encode($want);
     }
     if (!isset($case[3]) && str_contains($templates['page'] ?? '', 'padding-left')) $failures[] = "{$name}: the template of captured pages changed";

@@ -399,7 +399,7 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts): string {
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links): string {
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
@@ -497,6 +497,8 @@ final class ThemeTemplates
             if ($framed) foreach ($frames[$templateSlug]['shells'] as $shell) $clearance ??= $headerClearances[$shell] ?? null;
             // Captured content already starts below the header.
             $generated = 'single' === $templateSlug ? !$hasCapturedPosts : !isset($postTemplates[$templateSlug]);
+            // A gutter equal to a spacing preset follows it, as captured content does.
+            if ($generated && $gutter > 0) $content = $links->bound($content);
             // Keep each lifecycle's native content inside the shared app frame.
             if ($framed) {
                 if ('<!-- wp:post-content /-->' === $content) $content = '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';

@@ -95,6 +95,12 @@ final class RouteLinks
             return str_replace($match[1], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]);
         }, $content) ?? $content;
         $content = $this->unresolvedNavigationLinks($content, $origin);
+        return $this->bound($content, $origin);
+    }
+
+    /** Block markup with values equal to a design-system preset bound to it. */
+    public function bound(string $content, ?string $origin = null): string
+    {
         return null === $this->presetBinding ? $content : $this->presetBinding->bind($content, $origin);
     }
 
