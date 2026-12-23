@@ -840,16 +840,21 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             $parts[] = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '{margin:0}';
         }
-        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
-            // A transparent flex figure leaves the image nothing to fit, so the
+        $transparentFigures = array_values(array_filter(
+            SourceBlockAttributeProjector::TRANSPARENT_IMAGE_FIGURE_CLASSES,
+            static fn (string $figure): bool => str_contains($serializedBlocks, $figure)
+        ));
+        if ( array() !== $transparentFigures ) {
+            // A transparent figure leaves the image nothing to fit, so the
             // `max-width:100%` that core and the base support rule put on a
             // core/image <img> is not the source's: its percentage zeroes the
-            // replaced element's min-content contribution and lets the flex
-            // item shrink below its own width. Do not reset an authored
-            // max-width: a projected type selector cannot outrank this rule.
-            // Core's cap is unlayered, so with author layers this reset needs
-            // the unlayered bridge too; a layered copy alone always loses.
-            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image>img{max-width:none}';
+            // replaced element's min-content contribution, so a flex item or a
+            // shrink-to-fit column gets narrower than the image. Do not reset
+            // an authored max-width: a projected type selector cannot outrank
+            // this rule. Core's cap is unlayered, so with author layers this
+            // reset needs the unlayered bridge too; a layered copy alone
+            // always loses.
+            $parts[] = ':root :where(figure:is(.' . implode(',.', $transparentFigures) . '):not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image img{max-width:none}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS . '){margin:0}';
@@ -1028,7 +1033,10 @@ final class EngineSupportCss
             $frontEnd = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) ';
             $link = '.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . '>a';
             $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS . '){position:relative}'
-                . $link . '{color:inherit;text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
+                // The title shows its own text colour, until the block sets a
+                // link colour: core then paints the link at this weight.
+                . ':root :where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.has-link-color))>a{color:inherit}'
+                . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {
@@ -1070,7 +1078,8 @@ final class EngineSupportCss
                 // because a content-wrapping link was pushed into the block. It
                 // follows the author cascade so a later authored rule can still
                 // restyle the link deliberately.
-                $parts[] = ':root :where(.' . $carrierClass . ')>a{' . $property . ':inherit}';
+                // A link colour set on the block itself wins over it.
+                $parts[] = ':root :where(.' . $carrierClass . ('color' === $property ? ':not(.has-link-color)' : '') . ')>a{' . $property . ':inherit}';
             }
         }
 
@@ -1352,7 +1361,7 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-cover.' . CoverPattern::CONSUMED_BACKGROUND_CLASS . '{background-image:none!important}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::SOURCE_SIZED_CLASS) ) {
-            // The authored aspect-ratio/height sizes the hero, not core's 430px floor.
+            // The source content or stylesheet sizes the hero, not core's 430px floor.
             $parts[] = ':root .wp-block-cover.' . CoverPattern::SOURCE_SIZED_CLASS . '{min-height:0}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::UNDER_GENERATED_CONTENT_CLASS) ) {

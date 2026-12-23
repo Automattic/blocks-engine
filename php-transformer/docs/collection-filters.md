@@ -41,6 +41,20 @@ Category paint comes from separately observed active/inactive attributes; labels
 remain owner-editable. The observed empty-state content stays in its original
 inside/after placement and is shown only when no item matches.
 
+### Choice text colour
+
+A choice owns its text colour per state in `active.style.color` and
+`inactive.style.color`, edited as "Selected text" (or "Expanded text") and "Text"
+in the block's Color panel. An imported colour is saved as
+`var(--blocks-engine-state-color, var(--blocks-engine-resting-color, <literal>))`.
+Each author rule that colours the choice also sets these properties
+(`StateColorOwnership`), so the author's cascade still decides the paint until an
+owner edits it. An edit saves `var(--blocks-engine-state-color, <picked>)`: it
+replaces the resting colour at every width, and authored hover and focus colours
+still apply. Clearing it returns the state to the author's rules. A choice whose
+resting colour is inherited, `currentcolor` or `!important`, or whose interaction
+colour is a CSS-wide keyword, keeps its author rules and imports with an empty control.
+
 ## Finite bootstrap
 
 `finiteBootstrap.schema` must be `blocks-engine-capture/finite-bootstrap/v1`. That
@@ -86,6 +100,8 @@ composition, external no-match content, and edited answers:
 ```sh
 php tests/unit/collection-filter-block.php
 node tests/unit/collection-filter-browser.mjs
+php tests/unit/collection-filter-choice-color.php
+node tests/unit/collection-filter-choice-color-browser.mjs
 ```
 
 The browser fixture resolves `playwright`, or accepts `PLAYWRIGHT_MODULE` for an

@@ -523,8 +523,11 @@ final class ButtonPatternContext
 
     /**
      * The nested boxes that each hold the whole label, outermost first, up to
-     * the first one the saved label still renders. Empty when none of them
-     * declares one of the properties.
+     * the first one the saved label still renders. A sibling hidden at every
+     * width takes no space, so the box beside it still holds the whole label;
+     * one shown at any width shares the row, and the spacing between the two
+     * is not the control's padding. Empty when no box declares one of the
+     * properties.
      *
      * @param list<string> $properties
      * @return list<DOMElement>
@@ -537,6 +540,9 @@ final class ButtonPatternContext
             $child = null;
             foreach ( $element->childNodes as $node ) {
                 if ( XML_COMMENT_NODE === $node->nodeType || ( XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? '') ) ) {
+                    continue;
+                }
+                if ( $node instanceof DOMElement && $this->isNeverDisplayed($node) ) {
                     continue;
                 }
                 if ( ! $node instanceof DOMElement || null !== $child ) {
@@ -558,6 +564,18 @@ final class ButtonPatternContext
         }
 
         return $declares ? $boxes : array();
+    }
+
+    private function isNeverDisplayed(DOMElement $element): bool
+    {
+        // An author `display` outranks the user agent's rule for `hidden`.
+        if ( $element->hasAttribute('hidden')
+            && '' === CssValueInspector::declared(SourceDeclarations::inline($element), 'display')
+            && array() === $this->styleResolver?->authorDeclaredPropertyValues($element, array( 'display' )) ) {
+            return true;
+        }
+
+        return $this->styleResolver?->conditionalStyle()->isDisplayNoneAtEveryViewport($element) ?? false;
     }
 
     /**

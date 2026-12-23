@@ -87,6 +87,39 @@ $assert(1 === preg_match('/@media \(min-width:768px\)\{[^{}]*:not\(\[style\*="pa
 $row = $convert('.btn{padding:6px 12px}.btn div{margin:0 8px}@media(max-width:600px){.btn div{margin:0 2px}}', $link('<div>Watch</div>'));
 $assert(null === $row['padding'] && str_contains($row['css'], '{padding:6px 14px!important}') && str_contains($row['css'], '{padding:6px 20px!important}'), 'a responsive label margin is carried at each width', $row);
 
+// A sibling that never displays leaves the label box alone in the control.
+$helper = '<div class="helper"><div></div></div>';
+foreach ( array(
+    'a rule-hidden sibling before the label'  => array( '.helper{display:none}', $helper . '<div class="label">Watch</div>' ),
+    'a rule-hidden sibling after the label'   => array( '.helper{display:none}', '<div class="label">Watch</div>' . $helper ),
+    'an inline-hidden sibling'                => array( '', '<div style="display:none"><div></div></div><div class="label">Watch</div>' ),
+    'a sibling with the hidden attribute'     => array( '', '<div hidden><div></div></div><div class="label">Watch</div>' ),
+    'a hidden sibling and a hidden inner box' => array( '.helper{display:none}', $helper . '<div class="label">Watch<div style="display:none"> </div></div>' ),
+) as $case => $source ) {
+    foreach ( array( 'link' => $link, 'button' => $button ) as $kind => $control ) {
+        $row = $convert('.btn{display:inline-flex;padding:8px 12px}.label{margin:0 8px}' . $source[0], $control($source[1]));
+        $assert($same($row['padding'], $box('8px', '20px', '8px', '20px')), "{$case} does not cost a {$kind} its label margin", $row['padding']);
+        $assert(1 === substr_count($row['markup'], '<!-- wp:button '), "{$case} keeps the {$kind} one core/button", $row['markup']);
+    }
+}
+$row = $convert('.btn{display:inline-flex;padding:8px 12px}.label{margin:0 8px;padding:1px 3px}.helper{display:none}', $link($helper . '<div class="label">Watch</div>'));
+$assert($same($row['padding'], $box('9px', '23px', '9px', '23px')), 'label margin and padding both add beside a hidden sibling', $row['padding']);
+$row = $convert('.btn{display:inline-flex;padding:8px 12px}.label{margin:0 8px}.helper{display:none}@media(max-width:600px){.label{margin:0 2px}}', $link($helper . '<div class="label">Watch</div>'));
+$assert(null === $row['padding'] && str_contains($row['css'], '{padding:8px 14px!important}') && str_contains($row['css'], '{padding:8px 20px!important}'), 'a responsive label margin is carried beside a hidden sibling', $row);
+
+// A sibling that displays at some width shares the row: the spacing between
+// the two is not the control's padding.
+$icon = '<svg class="icon" width="20" height="20" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>';
+foreach ( array(
+    'a visible icon'                      => array( '', $icon ),
+    'a visible icon and a hidden sibling' => array( '.helper{display:none}', $icon . $helper ),
+    'a sibling hidden only on phones'     => array( '.helper{width:20px;height:20px}@media(max-width:600px){.helper{display:none}}', '<div class="helper"></div>' ),
+    'a sibling shown over its hidden attribute' => array( '.helper{display:block;width:20px;height:20px}', '<div class="helper" hidden></div>' ),
+) as $case => $source ) {
+    $row = $convert('.btn{display:inline-flex;gap:8px;padding:8px 12px}.label{margin:0 8px}' . $source[0], $link($source[1] . '<div class="label">Watch</div>'));
+    $assert($same($row['padding'], $box('8px', '12px', '8px', '12px')) && ! str_contains($row['css'], 'label-inset'), "{$case} does not turn the gap into padding", $row['padding']);
+}
+
 // Nothing to carry, or nothing that belongs to the link.
 $row = $convert('.btn{padding:6px 12px}', $link('<div>Watch</div>'));
 $assert($same($row['padding'], $box('6px', '12px', '6px', '12px')), 'a label with no box leaves the padding alone', $row['padding']);

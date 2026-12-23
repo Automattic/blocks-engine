@@ -16,12 +16,12 @@ $assert = static function (bool $condition, string $message): void {
 $stable = static fn(string $slug): bool => 1 === preg_match('/^(?:[a-z]+|[0-9]+)(?:-(?:[a-z]+|[0-9]+))*$/', $slug);
 
 // A page reduced from #3409: a timetable whose heading renders at 28px while
-// nine heavier text sizes claim the eight-step scale, so the heading size
+// heavier 28.4px text claims that step of the scale, so the heading size
 // falls off the scale and becomes a preset of its own. Blocks bind it both
 // directly (the heading) and class-driven (the timetable slot group), the way
 // the twelve invalid core/group blocks were bound in the original report.
 $rows = '';
-foreach (array(16, 17, 18, 19, 20, 21, 22, 23, 24) as $index => $px) {
+foreach (array(16, 17, 18, 19, 20, 28) as $index => $px) {
     $rows .= '<p class="step-' . $px . '">Day ' . $index . ' sessions run in halls across the campus and the studios all week long.</p>';
 }
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
@@ -33,8 +33,7 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
         . '.display{font-size:28px;font-family:"Space Grotesk",Inter,sans-serif}'
         . '.slot{font-size:28px;font-family:"Space Grotesk",Inter,sans-serif}'
         . '.step-16{font-size:16px}.step-17{font-size:17px}.step-18{font-size:18px}.step-19{font-size:19px}'
-        . '.step-20{font-size:20px}.step-21{font-size:21px}.step-22{font-size:22px}.step-23{font-size:23px}'
-        . '.step-24{font-size:24px}',
+        . '.step-20{font-size:20px}.step-28{font-size:28.4px}',
 )))->toArray()['source_reports']['wordpress_site_plan'];
 
 $theme = null;

@@ -26,4 +26,19 @@ $authored = $copy(array(), array(), array());
 $assert(ChromeIdentity::withoutRuleMatchClasses($compiled) === ChromeIdentity::withoutRuleMatchClasses($authored), "Copies that differ only by rule-match classes and their subject classes are the same chrome:\n" . ChromeIdentity::withoutRuleMatchClasses($compiled) . "\n" . ChromeIdentity::withoutRuleMatchClasses($authored));
 // A subject class restating an authored class stays.
 $assert(str_contains(ChromeIdentity::withoutRuleMatchClasses($compiled), $subject('brand-mark')), 'The subject class of an authored class stays.');
+
+// A block attribute can also hold a source class list (`class`, as the control
+// box keeps it) or source markup (inline SVG artwork). Both carry the same
+// per-route classes. Reduced from a real import where nine product pages kept
+// their own copy of the header the other pages share.
+$stored = static function (string $compiled): string {
+    $svg = '<svg class="star-field" width="100%"><circle class="twinkle' . $compiled . '" r="1"></circle><path' . ('' === $compiled ? '' : ' class="' . trim($compiled) . '"') . ' d="M0 0"></path></svg>';
+    $json = static fn(array $attrs): string => (string) json_encode($attrs, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_QUOT | JSON_HEX_AMP);
+    return '<!-- wp:example/svg-artwork ' . $json(array('svg' => $svg, 'title' => 'be-m- notes')) . ' /-->'
+        . '<!-- wp:group ' . $json(array('className' => 'toggle' . $compiled, 'metadata' => array('blocksEngineControlBox' => array('class' => 'toggle' . $compiled, 'aria-hidden' => 'true')))) . ' --><div class="wp-block-group toggle' . $compiled . '"></div><!-- /wp:group -->';
+};
+$clean = ChromeIdentity::withoutRuleMatchClasses($stored(' be-m-0a1b2c3d4e be-m-5f6a7b8c9d'));
+$assert($clean === ChromeIdentity::withoutRuleMatchClasses($stored('')), "Rule-match classes in stored class lists and stored markup are per-route too:\n" . $clean . "\n" . $stored(''));
+$assert(str_contains($clean, 'twinkle') && str_contains($clean, 'star-field') && str_contains($clean, '"class":"toggle"'), 'Authored classes in stored values stay.');
+$assert(ChromeIdentity::withoutRuleMatchClasses($stored(' be-m-0a1b2c3d4e')) !== ChromeIdentity::withoutRuleMatchClasses(str_replace('twinkle', 'steady', $stored(''))), 'Artwork whose authored classes differ stays different.');
 echo "rule-match-subject-class-identity: ok\n";

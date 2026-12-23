@@ -9,13 +9,14 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CollectionFil
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StateColorOwnership;
 use DOMElement;
 use LogicException;
 
 /** Editable controls over native content, admitted by the evidence projector. */
 final class CapturedCollectionConverter implements ElementConverter
 {
-    public function __construct(private readonly HtmlTransformerSession $session, private readonly PatternTreeConverter $tree) {}
+    public function __construct(private readonly HtmlTransformerSession $session, private readonly PatternTreeConverter $tree, private readonly StateColorOwnership $stateColors) {}
 
     public function convert(DOMElement $element, string $tagName, array &$fallbacks, bool $captureUnsupported = false): ConversionOutcome
     {
@@ -86,6 +87,7 @@ final class CapturedCollectionConverter implements ElementConverter
             $attrs += array('inputType' => $element->getAttribute('type') ?: 'text', 'placeholder' => $element->getAttribute('placeholder'), 'ariaLabel' => $element->getAttribute('aria-label'), 'value' => $element->getAttribute('value'));
         } elseif (CollectionFilterBlockGenerator::CHOICE === $local) {
             foreach (array('active', 'inactive') as $state) $config[$state]['style'] = $generator->sourceStyle($config[$state]['style'] ?? '');
+            $config = $this->withStateColors($element, $config);
             $attrs += array('tagName' => $tagName, 'label' => htmlspecialchars(trim($element->textContent ?? ''), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), 'ariaLabel' => $element->getAttribute('aria-label')) + $config;
             unset($attrs['iconSvg'], $attrs['iconFirst'], $attrs['ariaControls']);
             if (!empty($config['active']['expansion'])) $attrs = $this->expansionAttributes($element, $attrs);
@@ -120,6 +122,24 @@ final class CapturedCollectionConverter implements ElementConverter
             $content = array_merge(array($opening), array_fill(0, count($children), null), array($closing));
         }
         return ConversionOutcome::handled(array('blockName' => $registry->blockName($local), 'attrs' => $attrs, 'innerBlocks' => $children, 'innerHTML' => $html, 'innerContent' => $content));
+    }
+
+    /** Each state's text colour, as the value its block edits. An inline source colour already is one. */
+    private function withStateColors(DOMElement $element, array $config): array
+    {
+        if (isset($config['active']['style']['color']) || isset($config['inactive']['style']['color'])) return $config;
+        $states = array();
+        foreach (array('active' => 'true', 'inactive' => 'false') as $name => $on) {
+            $state = $config[$name];
+            $states[$name] = array(
+                'class' => $state['className'] ?? '',
+                empty($state['expansion']) ? 'aria-pressed' : 'aria-expanded' => $on,
+                'aria-selected' => $state['selected'] ?? '',
+                'data-state' => $state['dataState'] ?? '',
+            );
+        }
+        foreach ($this->stateColors->claim($element, $states) as $name => $color) $config[$name]['style']['color'] = $color;
+        return $config;
     }
 
     private function expansionAttributes(DOMElement $element, array $attrs): array
