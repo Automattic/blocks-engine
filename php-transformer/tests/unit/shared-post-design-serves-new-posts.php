@@ -31,6 +31,7 @@ $pages = array_column($plan['pages'], null, 'source_path');
 $single = $templates['single'] ?? '';
 foreach (array('Guides', 'All walks', '<!-- wp:post-title', '<!-- wp:post-content') as $part) $assert(1 === substr_count($single, $part), 'single.html holds ' . $part . ' once', $single);
 foreach (array('North field', 'Old mill', '101', '102', 'Newer', 'Older') as $own) $assert(!str_contains($single, $own), 'single.html holds nothing of one post: ' . $own, $single);
+$assert(!str_contains($single, '<!-- wp:html'), 'the slots for one post\'s own chrome are native blocks', $single);
 foreach (array('north-field.html', 'old-mill.html') as $path) $assert(!isset($pages[$path]['route_template']), $path . ' renders through single.html', $pages[$path]['route_template'] ?? null);
 
 $chrome = json_decode($pages['north-field.html']['metadata']['post_meta']['_blocks_engine_single_chrome'] ?? '{}', true);

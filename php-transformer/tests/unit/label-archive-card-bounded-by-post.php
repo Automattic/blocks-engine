@@ -97,9 +97,7 @@ $frameHooks = array();
 foreach ($plan['theme']['bootstrap_units'] as $unit) {
     if ('template_frame' === $unit['feature']) $frameHooks[] = $unit['hook'];
 }
-foreach (array('render_block_core/html', 'render_block_core/group') as $hook) {
-    $assert(in_array($hook, $frameHooks, true), 'the shared single chrome renderer is reported under template_frame: ' . $hook);
-}
+$assert(in_array('render_block_core/group', $frameHooks, true), 'the shared single chrome renderer is reported under template_frame');
 $mill = $pages['2025/10/old-mill.html']['route_template'] ?? 'single';
 $assert($mill !== $shared && str_contains($writes['templates/' . $mill . '.html']['payload']['data'] ?? '', 'Mill Archive'), 'a different sidebar keeps its own template');
 foreach (array($north, $stone) as $post) {

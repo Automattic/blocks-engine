@@ -136,7 +136,7 @@ final class EntryContentTemplates
             if (null === $replacement && null !== $field) {
                 if (isset($fragments[$field]) || !self::staticFragment($slice)) return null;
                 $fragments[$field] = $slice;
-                $replacement = self::slot('html', array(), $field, '<!-- /wp:html -->');
+                $replacement = self::slot('group', array(), $field, '<div class="wp-block-group"></div><!-- /wp:group -->');
             }
             if (null === $replacement) continue;
             $end = $range['offset'] + $range['length'];
@@ -214,10 +214,12 @@ $blocks_engine_single_chrome = static function ( string $content, array $block )
     if ( ! is_string( $field ) || ! is_singular( 'post' ) ) return $content;
     $fragments = json_decode( (string) get_post_meta( get_queried_object_id(), '_blocks_engine_single_chrome', true ), true );
     $fragment = $fragments[$field] ?? null;
-    if ( ! is_string( $fragment ) ) return $content;
+    // An archive row renders its own content; any other slot is empty without a fragment.
+    $archive = str_starts_with( $field, 'archive-' );
+    if ( ! is_string( $fragment ) ) return $archive ? $content : '';
     // The saved fragments are static capture HTML, never executable blocks.
     $fragment = wp_kses_post( preg_replace( '/<!--.*?-->/s', '', $fragment ) ?? '' );
-    if ( 'core/group' !== $block['blockName'] ) return $fragment;
+    if ( ! $archive ) return $fragment;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'LI' ) ) return $content;
     $tag->remove_class( 'collapsed' );
@@ -228,7 +230,6 @@ $blocks_engine_single_chrome = static function ( string $content, array $block )
     $end = strrpos( $content, '</li>' );
     return false === $end ? $content : substr_replace( $content, $fragment, $end, 0 );
 };
-add_filter( 'render_block_core/html', $blocks_engine_single_chrome, 10, 2 );
 add_filter( 'render_block_core/group', $blocks_engine_single_chrome, 10, 2 );
 PHP;
     }
