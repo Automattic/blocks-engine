@@ -316,6 +316,14 @@ final class DisclosureControlPresentation
         $carrierHoldsBox = $hasContentCarrier && ! in_array($nativeSummaryDisplay, array('list-item', ''), true);
         if ( $carrierHoldsBox ) {
             $carrierCss = $this->disclosureControlCarriedCss($control, array() !== $conditionalDisplay, true, true);
+            if ( $this->shrinksToContent($control) ) {
+                // The carrier is a span: as a block it would fill the summary.
+                $carrierCss .= ';width:fit-content';
+            }
+            // The carrier's parent is core's summary, a list item. The source
+            // control inherited its display from the box it sat in.
+            $inherited = $this->displayedAs($control->parentNode);
+            $conditionalDisplay = array_map(static fn (string $display): string => 'inherit' === CssValueInspector::comparable($display) ? $inherited : $display, $conditionalDisplay);
         }
         // A native summary lowered to an accordion toggle carries its resting
         // gap (accordionToggleBoxCss); its conditioned gap travels the same way
@@ -372,6 +380,30 @@ final class DisclosureControlPresentation
         }
 
         return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements);
+    }
+
+    /**
+     * Whether the source control is a button that sizes itself to its content.
+     *
+     * A button without a width of its own does so even when displayed as a
+     * block; only the item of a flex or grid container is sized by that
+     * container instead.
+     */
+    private function shrinksToContent(DOMElement $control): bool
+    {
+        return 'button' === strtolower($control->tagName)
+            && in_array(CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'width'), array('', 'auto'), true)
+            && ! in_array($this->displayedAs($control->parentNode), array('flex', 'inline-flex', 'grid', 'inline-grid'), true);
+    }
+
+    private function displayedAs(?\DOMNode $element): string
+    {
+        if ( ! $element instanceof DOMElement ) {
+            return 'block';
+        }
+        $display = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($element), 'display');
+
+        return '' !== $display && 'inherit' !== $display ? $display : $this->styles->defaultTagDisplay($element);
     }
 
     /**
