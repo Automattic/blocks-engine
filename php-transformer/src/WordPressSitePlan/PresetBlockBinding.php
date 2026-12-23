@@ -247,6 +247,7 @@ final class PresetBlockBinding
             }
             if (null === $slug && null === $literal && 'text' === $key && 'no_matching_token' === $reason && $this->stateClassColor($d, (string) $observation)) continue;
             $safe = null !== $slug && $this->cascade->safe($property, $tokens, array_map(static fn(string $class): string => sprintf($class, $slug), $added), false, false, $reason);
+            if (null === $slug && is_string($literal) && 'text' === $key && 'no_matching_token' === $reason && $this->ownsClassColor($d, $literal)) continue;
             if (!$safe && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->matchValuePresetSlug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
                 // A preset class would mask the hover colour; the button
                 // element or author class renders this value with its state, so the
@@ -319,15 +320,20 @@ final class PresetBlockBinding
      */
     private function stateClassColor(PresetBlockDraft $d, string $color): bool
     {
-        if (!in_array($d->name, array('paragraph', 'heading'), true) || !CssColor::opaque($color)) return false;
-        if (array() !== array_filter($d->declarations, static fn(array $declaration): bool => 'color' === $declaration[0])) return false;
-        if (!$this->cascade->safe('color', $d->tokens, array('has-text-color'), false, true)) return false;
+        if (array() !== array_filter($d->declarations, static fn(array $declaration): bool => 'color' === $declaration[0]) || !$this->ownsClassColor($d, $color)) return false;
         if (!($d->style->color ?? null) instanceof \stdClass) $d->style->color = new \stdClass();
         $d->style->color->text = $color;
         $d->declarations[] = array('color', $color);
         $d->addClasses[] = 'has-text-color';
         ++$d->bound;
         return true;
+    }
+
+    /** Whether a text block may state a colour no palette colour names: no state or `!important` rule repaints it. */
+    private function ownsClassColor(PresetBlockDraft $d, string $color): bool
+    {
+        return in_array($d->name, array('paragraph', 'heading'), true) && CssColor::opaque($color)
+            && $this->cascade->safe('color', $d->tokens, array('has-text-color'), false, true);
     }
 
     /**

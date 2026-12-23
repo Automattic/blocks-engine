@@ -84,6 +84,13 @@ final class PresetThemeStyles
     /** Colours author rules give a heading level at a bare `h2` rule's weight, as hex; null for any other value. @var array<string,list<?string>> */
     private array $headingColorRules = array();
 
+    /** Author colours by selector; null where a nested rule may state another. @var list<array{selector:string,value:?string}> */
+    private array $colorRules = array();
+    /** Class lists of the links the documents render. @var list<array<string,true>> */
+    private array $linkClassLists = array();
+    /** Classes that are on another element than a link, or on a link with its own colour or role. @var array<string,true> */
+    private array $otherThanLinkClasses = array();
+
     /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool}> */
     private array $fontRules = array();
     /** Fonts the author's bare heading rules state, null for one that is not a plain family. @var array<string,list<?string>> */
@@ -141,9 +148,10 @@ final class PresetThemeStyles
                 preg_match_all('/class(?:Name|es)?"?\s*[:=]\s*"([^"]*)"/i', stripcslashes(implode("\n", $dynamic[1])), $values);
                 foreach (preg_split('/\s+/', implode(' ', $values[1]), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
                     $this->fontResetClasses[$class] = array_fill_keys(self::FONT_RESET_TAGS, true);
+                    $this->otherThanLinkClasses[$class] = true;
                 }
                 if (!preg_match_all('/<([a-z][a-z0-9-]*)\b[^>]*?\sclass\s*=\s*("[^"]*"|\'[^\']*\')/i', $markup, $elements, PREG_SET_ORDER)) continue;
-                foreach ($elements as [, $tag, $classes]) {
+                foreach ($elements as [$element, $tag, $classes]) {
                     $tag = strtolower($tag);
                     $heading = 1 === preg_match('/^h[1-6]$/', $tag);
                     $resets = in_array($tag, self::FONT_RESET_TAGS, true);
@@ -155,6 +163,9 @@ final class PresetThemeStyles
                         if ($resets) $this->fontResetClasses[$class][$tag] = true;
                     }
                     if ($heading && array() !== $list) $this->renderedClasses['heading_lists'][] = $list;
+                    $names = array_fill_keys(preg_split('/\s+/', trim(html_entity_decode(substr($classes, 1, -1), ENT_QUOTES)), -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+                    if ('a' === $tag && !isset($names['wp-element-button']) && !str_contains($element, 'style=')) $this->linkClassLists[] = $names;
+                    else $this->otherThanLinkClasses += $names;
                 }
             }
         }
@@ -206,7 +217,9 @@ final class PresetThemeStyles
     {
         $color = PresetValues::declared(PresetValues::declarationPairs($body), 'color');
         if (null === $color && !str_contains($body, '{')) return;
+        $stated = str_contains($body, '{') ? null : $color;
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+            $this->colorRules[] = array('selector' => trim($selector), 'value' => $stated);
             if (1 !== preg_match('/^(h[1-6])(?![\w-])/i', PresetCascade::subjectCompound(trim($selector)), $level)) continue;
             $parsed = CssSelectorMatcher::parse(trim($selector));
             $weight = ($parsed['supported'] ?? false) ? CssSelectorMatcher::specificityCounts($parsed) : null;
@@ -293,7 +306,7 @@ final class PresetThemeStyles
                     break;
                 }
             }
-            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->hasHeadingColorArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
+            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && (isset($raised['a']['color']) || !$this->hasLinkClassArm($prelude, $body)) && !$this->hasHeadingColorArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
@@ -338,7 +351,8 @@ final class PresetThemeStyles
                 // at the author rule's specificity and before the theme
                 // stylesheet, so a retained matching author colour would win
                 // over every Global Styles link-colour edit.
-                if ($this->isLinkArm($selector)) {
+                // A class only links carry that repeats that colour yields it too.
+                if ($this->isLinkArm($selector) || (!isset($raised['a']['color']) && $this->isLinkClassArm($selector, $body))) {
                     $declarations = PresetValues::declarationPairs($kept);
                     if (null === PresetValues::declared($declarations, 'all')) {
                         $retained = array_values(array_filter($declarations, fn(array $pair): bool => 'color' !== $pair[0] || !$this->rendersLinkColorDefault($pair[1])));
@@ -695,6 +709,38 @@ final class PresetThemeStyles
     private function isLinkArm(string $selector): bool
     {
         return null !== $this->linkColorDefault && RootStyleOwnership::isLinkArm($selector);
+    }
+
+    /** Whether a selector list has an arm isLinkClassArm() accepts. */
+    private function hasLinkClassArm(string $prelude, string $body): bool
+    {
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) if ($this->isLinkClassArm(trim($selector), $body)) return true;
+        return false;
+    }
+
+    /**
+     * Whether a rule on one class repeats the emitted link colour on plain
+     * links only, and no rule with another colour can reach those links: they
+     * then render the same colour from the link element.
+     */
+    private function isLinkClassArm(string $selector, string $body): bool
+    {
+        $color = PresetValues::declared(PresetValues::declarationPairs($body), 'color');
+        if (null === $color || null === CssColor::hex((string) $this->linkColorDefault) || !$this->rendersLinkColorDefault($color)) return false;
+        $class = $this->soleClassArm($selector);
+        if (null === $class || isset($this->otherThanLinkClasses[$class])) return false;
+        $lists = array_filter($this->linkClassLists, static fn(array $list): bool => isset($list[$class]));
+        if (array() === $lists) return false;
+        foreach ($this->colorRules as $rule) {
+            if (null !== $rule['value'] && $this->rendersLinkColorDefault($rule['value'])) continue;
+            $subject = PresetCascade::subjectCompound($rule['selector']);
+            if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $type) && 'a' !== strtolower($type[1])) continue;
+            foreach (self::subjectArms($subject) as $arm) {
+                $required = array_flip(self::requiredSubjectClasses($arm));
+                foreach ($lists as $list) if (array() === array_diff_key($required, $list)) return false;
+            }
+        }
+        return true;
     }
 
     /** Whether an author link colour renders the emitted link element colour. */
