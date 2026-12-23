@@ -166,6 +166,31 @@ final class MediaCondition
         return true;
     }
 
+    /**
+     * True only when every viewport that satisfies `$narrow` satisfies `$wide`
+     * too: each query of the first lies within the media type and width range
+     * of one query of the second. The wide queries must state nothing but a
+     * type and pixel widths, so the answer is never a false positive.
+     */
+    public static function implies(string $narrow, string $wide): bool
+    {
+        $ranges = array();
+        foreach (CssValueSplitter::splitTopLevel($wide, array(',')) as $query) {
+            $range = self::query($query);
+            if (null !== $range && $range['exact']) $ranges[] = $range;
+        }
+        foreach (CssValueSplitter::splitTopLevel($narrow, array(',')) as $query) {
+            $query = self::query($query);
+            if (null === $query) return false;
+            $within = false;
+            foreach ($ranges as $range) {
+                $within = $within || ((null === $range['type'] || $range['type'] === $query['type']) && $range['min'] <= $query['min'] && $range['max'] >= $query['max']);
+            }
+            if (!$within) return false;
+        }
+        return true;
+    }
+
     /** Whether one condition is `(min-width:Npx)` and the other the `(max-width)` just below it. */
     public static function splitEveryWidth(string $left, string $right): bool
     {
@@ -177,13 +202,13 @@ final class MediaCondition
         return 2 === count($edges) && $edges['min'] >= $edges['max'] && $edges['min'] - $edges['max'] <= 1.0;
     }
 
-    /** @return array{type:?string,min:float,max:float}|null */
+    /** @return array{type:?string,min:float,max:float,exact:bool}|null `exact` when type and widths say all of the query. */
     private static function query(string $query): ?array
     {
         $query = strtolower(trim($query));
         if ('' === $query || preg_match('/(?<![\w-])(?:not|or)(?![\w-])/', $query)) return null;
         $query = (string) preg_replace('/^only\s+/', '', $query);
-        $parsed = array('type' => null, 'min' => 0.0, 'max' => INF);
+        $parsed = array('type' => null, 'min' => 0.0, 'max' => INF, 'exact' => true);
         foreach (CssValueSplitter::splitTopLevelWhitespace($query) as $index => $part) {
             $part = trim($part);
             if ('' === $part || 'and' === $part) continue;
@@ -193,8 +218,10 @@ final class MediaCondition
                 continue;
             }
             // Any other feature only narrows the query; it never widens it.
-            if (!preg_match('/^\(\s*(min-|max-)?width\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px)?\s*\)$/', $part, $feature)) continue;
-            if ('' === ($feature[3] ?? '') && 0.0 !== (float) $feature[2]) continue;
+            if (!preg_match('/^\(\s*(min-|max-)?width\s*:\s*(\d+(?:\.\d+)?|\.\d+)(px)?\s*\)$/', $part, $feature) || ('' === ($feature[3] ?? '') && 0.0 !== (float) $feature[2])) {
+                $parsed['exact'] = false;
+                continue;
+            }
             $value = (float) $feature[2];
             if ('max-' !== $feature[1]) $parsed['min'] = max($parsed['min'], $value);
             if ('min-' !== $feature[1]) $parsed['max'] = min($parsed['max'], $value);
