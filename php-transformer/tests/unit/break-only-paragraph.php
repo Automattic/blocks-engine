@@ -27,7 +27,7 @@ foreach ( array( '1.5', '27px' ) as $lineHeight ) {
         $middle = $paragraphs[1][1];
         $assert(str_contains($paragraphs[1][0], 'First paragraph.') && str_contains($paragraphs[1][2], 'Second paragraph.'), 'the blank line stays between the text paragraphs', $markup);
         $assert(str_contains($middle, 'para') && ! str_contains($middle, 'blocks-engine-empty-source-paragraph'), 'the blank line retains source styling and is not collapsed in the editor', $markup);
-        $assert(str_contains(html_entity_decode(strip_tags($middle), ENT_QUOTES | ENT_HTML5, 'UTF-8'), "\u{00a0}"), 'blank line uses nonempty editor-safe RichText content', $markup);
+        $assert(str_contains(html_entity_decode(strip_tags($middle), ENT_QUOTES | ENT_HTML5, 'UTF-8'), "\u{200b}"), 'blank line uses nonempty editor-safe RichText content', $markup);
         $assert((str_contains($blank, '<br><br>') ? 1 : 0) === substr_count($middle, '<br'), 'multiple breaks retain their line count without a trailing padding break', $markup);
         $css = '';
         foreach ( $result['assets'] ?? array() as $asset ) {
