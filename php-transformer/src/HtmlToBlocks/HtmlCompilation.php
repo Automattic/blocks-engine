@@ -1728,8 +1728,28 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $ownerFallbackIndex = null;
         // The inline paragraph a following `<br>` ends a line of.
         $lineIndex = null;
+        // The last node of the flex or grid item run already converted.
+        $itemRunEnd = null;
 
         foreach ( $parent->childNodes as $child ) {
+            if ( null !== $itemRunEnd ) {
+                if ( $itemRunEnd === $child ) {
+                    $itemRunEnd = null;
+                }
+                continue;
+            }
+            $itemRun = XML_TEXT_NODE === $child->nodeType || ($child instanceof DOMElement && 'br' === strtolower($child->tagName))
+                ? $this->standaloneBreaks->itemRun($child)
+                : null;
+            if ( null !== $itemRun ) {
+                $blocks[] = $this->createBlock('core/paragraph', array(
+                    'className' => self::SYNTHETIC_PARAGRAPH_CLASS,
+                    'content'   => implode('<br>', array_map($this->runtime->escapeHtml(...), $itemRun['texts'])),
+                ));
+                $lineIndex = null;
+                $itemRunEnd = $itemRun['last'] === $child ? null : $itemRun['last'];
+                continue;
+            }
             if ( XML_TEXT_NODE === $child->nodeType ) {
                 $text = trim($child->textContent ?? '');
                 if ( '' !== $text ) {
