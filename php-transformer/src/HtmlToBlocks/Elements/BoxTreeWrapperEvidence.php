@@ -365,7 +365,171 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
-     * Records an unseen out-of-flow tree the page is saved without: it is no
+     * Whether the element is a tree of empty boxes without any height, whose
+     * removal moves and unpaints nothing. At every captured viewport:
+     *
+     * - it is a block among blocks, without height or vertical margins, and
+     *   so is every rendered box in it. Whether a `clear` of its own finds a
+     *   float is the caller's to prove, with {@see self::holdsItsFloats()};
+     * - no box shows: each has no area, no shadow, no outline and no generated
+     *   box, and lies where the page already reaches. Nothing below a box that
+     *   clips both axes counts, since that box has no area to show it in;
+     * - it separates no margins. Margins collapse through a plain block, but
+     *   not through one that clips: the next box must then follow it directly
+     *   and have no margin;
+     * - floated, it has no width either and starts and ends no lower than
+     *   an earlier float beside it, so no later float and no `clear` is placed by it.
+     */
+    public function isUnseenFlatTree(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if (array() === $this->viewports || ! $parent instanceof DOMElement) return false;
+        foreach ($this->viewports as $viewport) {
+            $root = self::observation($this->node($element) ?? array(), $viewport);
+            // Read first: it answers for nearly every element of a page.
+            if (null === $root || $root['border_box']['height'] > 0.0) return false;
+            $around = self::observation($this->node($parent) ?? array(), $viewport);
+            if (null === $around || ! in_array(self::style($around['used_styles'], 'display'), array('block', 'flow-root'), true)
+                || ! $this->showsNothingFlat($element, $viewport, true)) return false;
+            // A box that is not displayed separates and places nothing.
+            if ('none' === self::style($root['used_styles'], 'display')) continue;
+            if (! ('none' === self::style($root['used_styles'], 'float') ? $this->separatesNoMargins($element, $root, $viewport) : $this->floatPlacesNothing($element, $root, $viewport))) return false;
+        }
+        foreach ($parent->childNodes as $sibling) {
+            if ($sibling instanceof DOMText && '' !== trim($sibling->data)) return false;
+        }
+        return true;
+    }
+
+    private function showsNothingFlat(DOMElement $element, string $viewport, bool $mayClear = false): bool
+    {
+        $observation = self::observation($this->node($element) ?? array(), $viewport);
+        if (null === $observation || ! $this->generatedBoxesAreEmpty($element)) return false;
+        $styles = $observation['used_styles'];
+        if ('none' === self::style($styles, 'display')) return true;
+        $animation = self::style($styles, 'animation-name');
+        if ($observation['border_box']['height'] > 0.0 || ! in_array(self::style($styles, 'display'), array('block', 'flow-root'), true)
+            || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
+            || ! in_array($animation, array('', 'none', 'normal'), true)
+            || (! $mayClear && ! in_array(self::style($styles, 'clear'), array('', 'none'), true))
+            || ! self::shadowIsUnseen(self::style($styles, 'box-shadow')) || 1 !== preg_match('/(?:^|\s)none(?:\s|$)/', self::style($styles, 'outline'))) return false;
+        $clips = in_array(self::style($styles, 'overflow-x'), array('hidden', 'clip'), true) && in_array(self::style($styles, 'overflow-y'), array('hidden', 'clip'), true);
+        if (! $clips && ('visible' !== self::style($styles, 'overflow-x') || 'visible' !== self::style($styles, 'overflow-y'))) return false;
+        if (! $this->liesWithinAnAncestor($element, $observation['border_box'], $viewport)) return false;
+        foreach (array('margin-top', 'margin-bottom') as $side) {
+            if (! self::zeroLength(self::style($styles, $side)) && 'none' === self::style($styles, 'float')) return false;
+        }
+        foreach ($clips ? array() : $element->childNodes as $child) {
+            if ($child instanceof DOMElement && ! $this->showsNothingFlat($child, $viewport)) return false;
+        }
+        return true;
+    }
+
+    /** @param array{x: float, y: float, width: float, height: float} $box */
+    private function liesWithinAnAncestor(DOMElement $element, array $box, string $viewport): bool
+    {
+        for ($node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+            $outer = self::observation($this->node($node) ?? array(), $viewport);
+            if (null === $outer) return false;
+            $around = $outer['border_box'];
+            if ($box['x'] >= $around['x'] - self::BOX_TOLERANCE && $box['x'] + $box['width'] <= $around['x'] + $around['width'] + self::BOX_TOLERANCE
+                && $box['y'] >= $around['y'] - self::BOX_TOLERANCE && $box['y'] <= $around['y'] + $around['height'] + self::BOX_TOLERANCE) return true;
+            if ('visible' !== self::style($outer['used_styles'], 'overflow-x') || 'visible' !== self::style($outer['used_styles'], 'overflow-y')) return false;
+        }
+        return false;
+    }
+
+    /**
+     * Whether an unfloated flat box leaves the margins around it as they are
+     * without it.
+     *
+     * @param array{border_box: array{x: float, y: float, width: float, height: float}, used_styles: array<string, mixed>} $root
+     */
+    private function separatesNoMargins(DOMElement $element, array $root, string $viewport): bool
+    {
+        if ('block' === self::style($root['used_styles'], 'display') && 'visible' === self::style($root['used_styles'], 'overflow-y')) return true;
+        for ($next = $element->nextElementSibling; null !== $next; $next = $next->nextElementSibling) {
+            $after = self::observation($this->node($next) ?? array(), $viewport);
+            if (null === $after) return false;
+            $styles = $after['used_styles'];
+            if ('none' === self::style($styles, 'display') || self::outOfFlow($styles)) continue;
+            return 'none' === self::style($styles, 'float') && in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
+                && self::zeroLength(self::style($styles, 'margin-top'))
+                && abs($after['border_box']['y'] - $root['border_box']['y'] - $root['border_box']['height']) <= self::BOX_TOLERANCE;
+        }
+        return false;
+    }
+
+    /** @param array{border_box: array{x: float, y: float, width: float, height: float}, used_styles: array<string, mixed>} $root */
+    private function floatPlacesNothing(DOMElement $element, array $root, string $viewport): bool
+    {
+        $extent = static function (array $observation): ?array {
+            $box = $observation['border_box'];
+            $margins = array();
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                $margins[$side] = self::pixels(self::style($observation['used_styles'], 'margin-' . $side));
+                if (null === $margins[$side]) return null;
+            }
+            return array($box['width'] + $margins['left'] + $margins['right'], $box['y'] - $margins['top'], $box['y'] + $box['height'] + $margins['bottom']);
+        };
+        $own = $extent($root);
+        if (null === $own || abs($own[0]) > self::BOX_TOLERANCE) return false;
+        for ($before = $element->previousElementSibling; null !== $before; $before = $before->previousElementSibling) {
+            $observation = self::observation($this->node($before) ?? array(), $viewport);
+            if (null === $observation || self::style($observation['used_styles'], 'float') !== self::style($root['used_styles'], 'float')) continue;
+            $beside = $extent($observation);
+            if (null !== $beside && $beside[1] >= $own[1] - self::BOX_TOLERANCE && $beside[2] >= $own[2] - self::BOX_TOLERANCE) return true;
+        }
+        return false;
+    }
+
+    /** Whether an ancestor may take its width from its content at a captured viewport, and so from an empty box that has a width there. */
+    public function mayWidenAnAncestor(DOMElement $element): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $own = $this->usedStyles($element, $viewport);
+            if (null !== $own && 'none' !== self::style($own, 'float')) continue; // {@see self::floatPlacesNothing()}
+            for ($node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+                $styles = $this->usedStyles($node, $viewport);
+                if (null === $styles) break;
+                if (! in_array(self::style($styles, 'display'), array('block', 'flow-root'), true) || 'none' !== self::style($styles, 'float') || self::outOfFlow($styles)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the element is a formatting context of its own at every captured viewport, so that no float inside it reaches out, nor one outside it in. */
+    public function holdsItsFloats(DOMElement $element): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $styles = $this->usedStyles($element, $viewport);
+            if (null === $styles) return false;
+            if ('none' === self::style($styles, 'float') && ! self::outOfFlow($styles) && in_array(self::style($styles, 'overflow-y'), array('visible', 'clip'), true)
+                && ! in_array(self::style($styles, 'display'), array('flow-root', 'flex', 'grid', 'inline-flex', 'inline-grid', 'inline-block', 'table-cell'), true)) return false;
+        }
+        return array() !== $this->viewports;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function usedStyles(DOMElement $element, string $viewport): ?array
+    {
+        return self::observation($this->node($element) ?? array(), $viewport)['used_styles'] ?? null;
+    }
+
+    /** Whether no layer of a shadow is offset, blurred or spread: it then lies wholly under its own box. */
+    private static function shadowIsUnseen(string $value): bool
+    {
+        if ('' === $value) return false;
+        if ('none' === $value) return true;
+        foreach (preg_split('/,(?![^(]*\))/', $value) ?: array() as $layer) {
+            if (! str_contains($layer, 'inset') && 1 === preg_match('/(?:^|\s)0(?:px)?(?:\s0(?:px)?){1,3}(?:\s|$)/', $layer) && 0 === preg_match('/[1-9][\d.]*px/', $layer)) continue;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Records an unseen tree the page is saved without: it is no
      * child of its wrapper there and needs no containing block from it.
      */
     public function omit(DOMElement $element): void
