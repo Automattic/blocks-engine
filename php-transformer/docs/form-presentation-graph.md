@@ -12,6 +12,26 @@ stylesheet diagnostics. Existing presentation graph diagnostic bounds still
 apply. Diagnostic deduplication does not change styles, provenance, variants
 or compiled blocks.
 
+The presentation graph also states what those selectors set, in an optional
+`unsupported_rules` list next to `diagnostics`:
+
+```json
+"diagnostics": ["unsupported_selector:.action:hover"],
+"unsupported_rules": [
+  { "selector": ".action:hover", "properties": ["background", "border-color"] }
+]
+```
+
+- `selector` is the text after `unsupported_selector:` in one diagnostic.
+- `properties` is the sorted union of the property names authored under that
+  selector, across all its rules and conditions. Shorthands are not expanded
+  and names the graph does not otherwise report are included. `all` can change
+  any property except custom properties, and a custom property can change any
+  value that reads it.
+- A diagnostic without a row means the properties are not known (for example,
+  more than 64 of them), not that none are set. The list is omitted when it
+  would be empty.
+
 ## Native button chrome
 
 For a native `<button>` or `<input type="button|submit|reset">` with no author
@@ -65,7 +85,8 @@ array{
     source_css: array{state: 'known', styles: array<string,string>, provenance: list<Provenance>}|array{state: 'unknown'}
   }>,
   variants: list<array{index: int, role: 'control'|'label'|'required_marker'|'visual_part', part_id?: string, condition: Condition, style_patch: array<string,string>, precedence: array<string,array>, provenance: list<Provenance>}>,
-  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>
+  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>,
+  unsupported_rules?: list<array{selector: string, properties: list<string>}>
 }
 ```
 
