@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StateColorOwnership;
 use DOMElement;
 use DOMText;
 
@@ -206,6 +207,8 @@ JS;
         $sharedPlaceholders = array(
             '__STORE__' => json_encode($store, JSON_THROW_ON_ERROR),
             '__STATUS_TEMPLATE__' => CaptureEvidence::STATUS_TEMPLATE,
+            '__STATE_COLOR__' => StateColorOwnership::STATE,
+            '__RESTING_COLOR__' => StateColorOwnership::RESTING,
         );
         $editor = EditorScript::bind($editor, $name, $attributes, $sharedPlaceholders + array(
             '__ROLE__' => json_encode($local, JSON_THROW_ON_ERROR),

@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\MemoryChro
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
@@ -280,6 +281,7 @@ trait StagedTransport
 
         $entryPath = (string) ($sharedPlan['analysis']['entry_path'] ?? '');
         $stageCompiler->assets->generatedAssetRoot = (string) ($sharedPlan['analysis']['generated_asset_root'] ?? '');
+        $stageCompiler->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($sharedPlan['artifact']);
         $stageCompiler->pages->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
 
         $selectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
@@ -329,7 +331,7 @@ trait StagedTransport
             $pageArtifact['files'] = FileOwnership::withoutOmittedPages($pageArtifact['files'], array_keys($omittedPages));
             $files = FileOwnership::withoutOmittedPages($files, array_keys($omittedPages));
         }
-        $pageDocuments = SourceDocuments::compile($pageArtifact);
+        $pageDocuments = SourceDocuments::compile($pageArtifact, $stageCompiler->pages->destinationBlockSupports);
         $entryBlocks = null;
         foreach ($pageArtifact['files'] as $file) {
             if (($file['path'] ?? null) === $entryPath && 'html' === ($file['kind'] ?? null)) {
@@ -689,7 +691,7 @@ trait StagedTransport
      * Partition an envelope before normalization so preparing one stage never
      * parses, expands, or transforms payloads owned by another stage.
      *
-     * @return array{shared:array<int,array<string,mixed>>,pages:array<string,array<int,array<string,mixed>>>,entrypoints:array<int,string>,limits:array<string,int>,runtime_declarations:array<int,array<string,mixed>>,layout_geometry_proof:array<string,mixed>,schema:string,reports:array<int,string>,input_keys:array<int,string>,identity:array<string,string>,source_paths:array<int,string>}
+     * @return array{shared:array<int,array<string,mixed>>,pages:array<string,array<int,array<string,mixed>>>,entrypoints:array<int,string>,limits:array<string,int>,runtime_declarations:array<int,array<string,mixed>>,layout_geometry_proof:array<string,mixed>,schema:string,reports:array<int,string>,input_keys:array<int,string>,identity:array<string,mixed>,source_paths:array<int,string>}
      */
     private function stagePartition(array $artifact, string $scope, string $pageId = '', ?array $sharedPlan = null): array
     {
@@ -733,6 +735,8 @@ trait StagedTransport
         ksort($pages, SORT_STRING);
         $identity = array();
         foreach (array('site_slug', 'site_name', 'block_namespace', 'class_namespace') as $key) if (is_string($artifact[$key] ?? null)) $identity[$key] = $artifact[$key];
+        $destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
+        if (array() !== $destinationBlockSupports) $identity['destination_block_supports'] = $destinationBlockSupports;
         // The source origin resolves captured same-site absolute links; every
         // stage has to know it, just as the whole compilation does.
         if (is_string($artifact['provenance']['source_url'] ?? null)) $identity['provenance'] = array('source_url' => $artifact['provenance']['source_url']);
@@ -1428,6 +1432,7 @@ trait StagedTransport
         $this->assets->glyphPayloadReader = $payloadReader;
         $this->assets->indexFiles($files);
         $this->pages->resetSourceEvidence();
+        $this->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
         try {
             return $this->pages->compileSharedInlineShells($files, $entryPath, (new CompanionPluginPayload())->blockNamespace($artifact));
         } finally {

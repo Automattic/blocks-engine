@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -548,6 +549,72 @@ final class ImageBoxResolver
         $this->session->layoutGeometryState()->registerRule($className, $rules);
 
         return $className;
+    }
+
+    /**
+     * The height cap of an image whose own padding moved to its figure.
+     *
+     * A `border-box` cap includes the image's padding. The figure takes that
+     * padding along with the author's class, and projection repeats the cap
+     * on the image inside it, which would then be as tall as the whole
+     * source box and overflow the figure by the padding.
+     */
+    public function paddedFigureImageCapClassName(DOMElement $image): string
+    {
+        $properties = array('max-height', 'box-sizing', 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'padding-block-start', 'padding-block-end');
+        $normalize = static fn (array $declarations): array => array_map(static fn (string $value): string => trim(CssValueInspector::withoutImportant($value)), $declarations);
+        $box = $normalize($this->authorViewport->reference($image, $properties));
+        $cap = $box['max-height'] ?? '';
+        if ('border-box' !== strtolower($box['box-sizing'] ?? '') || ! self::isCarriableLength($cap)
+            || $normalize($this->authorViewport->collapsed($image, $properties)) != $box
+            || $this->imageAxisVariesByViewport($image, 'max-height')
+            || array() === $this->paddingMovedToFigure($image)) {
+            return '';
+        }
+        $sides = isset($box['padding']) ? CssValueInspector::expandBoxShorthand($box['padding']) : array('0', '0', '0', '0');
+        $block = isset($box['padding-block']) ? CssValueInspector::expandBoxShorthand($box['padding-block']) : array($sides[0], '', $sides[2]);
+        $insets = array(
+            $box['padding-block-start'] ?? $box['padding-top'] ?? $block[0],
+            $box['padding-block-end'] ?? $box['padding-bottom'] ?? (isset($box['padding-block']) ? $block[1] : $block[2]),
+        );
+        $insets = array_values(array_filter($insets, static fn (string $inset): bool => 1 !== preg_match('/^0(?:\.0+)?[a-z]*$/i', $inset)));
+        if (array() === $insets || array() !== array_filter($insets, static fn (string $inset): bool => ! self::isCarriableLength($inset))) {
+            return '';
+        }
+        $value = 'calc(' . $cap . ' - ' . implode(' - ', $insets) . ')';
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($image) . "\npadded-image-cap\n" . $value);
+        // Projection adds a class and the leaf step to the author's selector.
+        [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($image, array('max-height'));
+        $compound = 0 < $ids
+            ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
+            : str_repeat('.' . $className, $classes + 1);
+        $this->session->layoutGeometryState()->registerRule($className, ':root ' . $compound . ' img{max-height:' . $value . '}');
+
+        return $className;
+    }
+
+    /** @return list<string> Selectors whose padding follows the image's class to its figure; a bare `img` rule stays on the image. */
+    private function paddingMovedToFigure(DOMElement $image): array
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        $moved = array();
+        foreach ($state->matchingRules($image, 'static-conditional') as $rule) {
+            if (array() === preg_grep('/^padding(?:-|$)/', array_map(strval(...), array_keys($rule['declarations'] ?? array())))) {
+                continue;
+            }
+            $parsed = $state->parsedSelector((string) $rule['selector']);
+            if (CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()))) {
+                return array();
+            }
+            $moved[] = (string) $rule['selector'];
+        }
+
+        return $moved;
+    }
+
+    private static function isCarriableLength(string $value): bool
+    {
+        return '' !== $value && 1 === preg_match('/^(?:\d*\.?\d+[a-z]+|(?:calc|min|max|clamp|var)\([^{}<>;%]*\))$/i', $value);
     }
 
     /**

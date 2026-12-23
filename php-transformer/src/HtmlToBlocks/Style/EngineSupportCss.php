@@ -840,16 +840,21 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             $parts[] = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '{margin:0}';
         }
-        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
-            // A transparent flex figure leaves the image nothing to fit, so the
+        $transparentFigures = array_values(array_filter(
+            SourceBlockAttributeProjector::TRANSPARENT_IMAGE_FIGURE_CLASSES,
+            static fn (string $figure): bool => str_contains($serializedBlocks, $figure)
+        ));
+        if ( array() !== $transparentFigures ) {
+            // A transparent figure leaves the image nothing to fit, so the
             // `max-width:100%` that core and the base support rule put on a
             // core/image <img> is not the source's: its percentage zeroes the
-            // replaced element's min-content contribution and lets the flex
-            // item shrink below its own width. Do not reset an authored
-            // max-width: a projected type selector cannot outrank this rule.
-            // Core's cap is unlayered, so with author layers this reset needs
-            // the unlayered bridge too; a layered copy alone always loses.
-            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image>img{max-width:none}';
+            // replaced element's min-content contribution, so a flex item or a
+            // shrink-to-fit column gets narrower than the image. Do not reset
+            // an authored max-width: a projected type selector cannot outrank
+            // this rule. Core's cap is unlayered, so with author layers this
+            // reset needs the unlayered bridge too; a layered copy alone
+            // always loses.
+            $parts[] = ':root :where(figure:is(.' . implode(',.', $transparentFigures) . '):not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image img{max-width:none}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS . '){margin:0}';

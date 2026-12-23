@@ -78,6 +78,13 @@ $assert(null === $flexListLayout || ( 'flex' === ($flexListLayout['type'] ?? nul
 $assert(array( 'type' => 'default' ) === $layout('.menu{direction:ltr}'), 'a menu with UA list-item display stacks in core flow');
 $assert(null === $layout('.item{display:flex}'), 'flex items keep core\'s row');
 
+// The nav keeps its own box, so the list hosts the navigation. Its authored
+// `display:block` becomes flex on core's root, which needs the vertical axis.
+$column = array( 'type' => 'flex', 'orientation' => 'vertical', 'flexWrap' => 'nowrap' );
+$split = '.menu{display:inline-block;width:calc(100% - 24px);padding:6rem 0}.link{display:block}';
+$assert($column === $layout($split . '.menu>ul{display:block}'), 'a list hosting its own navigation keeps an authored block stack vertical', json_encode($layout($split . '.menu>ul{display:block}')));
+$assert(array( 'type' => 'default' ) === $layout($split), 'the same list without an authored display stays in core flow');
+
 // A labeled section (#8810): a heading over linked cards that stack as
 // blocks. In core's vertical flex column the items shrank to their content and
 // the cards' margins stopped collapsing with the label's. The `<li>`s sit
