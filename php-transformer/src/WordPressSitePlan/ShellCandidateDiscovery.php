@@ -1025,8 +1025,10 @@ final class ShellCandidateDiscovery
                     $attributes = ArrayField::array($wrapper, 'attributes');
                     if (!empty($attributes['style'])) return true;
                     if (isset($attributes[CaptureEvidence::DOCUMENT_SCOPE])) {
-                        // A layout shell can mirror the device wrapper's classes.
-                        if ($className === ($attributes['class'] ?? null)) $className = '';
+                        // A layout shell can mirror the device wrapper's classes,
+                        // or only some of them (its engine marker without the
+                        // scope and body classes). The bundle carries them all.
+                        $className = implode(' ', array_diff(preg_split('/\s+/', trim($className)) ?: array(), preg_split('/\s+/', trim((string) ($attributes['class'] ?? ''))) ?: array()));
                     } elseif ('' !== trim((string) ($attributes['class'] ?? ''))) {
                         return true;
                     }
