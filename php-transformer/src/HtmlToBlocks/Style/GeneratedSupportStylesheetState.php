@@ -246,6 +246,14 @@ final class GeneratedSupportStylesheetState
         $this->nativeButtonRules[$marker] = ($this->nativeButtonRules[$marker] ?? '') . $rule;
     }
 
+    /** @var array<string, string> Source link decorations core's button style hides. */
+    private array $buttonLinkDecorationRules = array();
+
+    public function registerButtonLinkDecoration(string $marker, string $rules): void
+    {
+        $this->buttonLinkDecorationRules[$marker] = $rules;
+    }
+
     public function registerNativeNavigationToggle(string $marker, string $rule): void
     {
         $this->nativeNavigationToggleRules[$marker] = $rule;
@@ -508,6 +516,11 @@ final class GeneratedSupportStylesheetState
         foreach ($this->richTextPresentationalHintRules as $marker => $rule) {
             if (str_contains($serializedBlocks, $marker)) {
                 $parts[] = $rule;
+            }
+        }
+        foreach ($this->buttonLinkDecorationRules as $marker => $rules) {
+            if (str_contains($serializedBlocks, $marker)) {
+                $parts[] = $rules;
             }
         }
 

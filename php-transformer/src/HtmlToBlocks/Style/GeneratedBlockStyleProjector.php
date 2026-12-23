@@ -597,6 +597,27 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
+     * Restate a source link's decoration on the saved link. The weight, one
+     * class and one type, beats core's `:root :where(.wp-element-button)` in
+     * either print order. It prints before the author stylesheet, so an
+     * authored class rule or state such as `a:link` still wins.
+     *
+     * @param array<string, list<string>> $decoration Declarations per condition stack; the empty key is unconditional.
+     */
+    public function registerButtonLinkDecoration(string $marker, array $decoration, GeneratedSupportStylesheetState $generatedStyles): void
+    {
+        $rules = '';
+        foreach ( $decoration as $conditions => $declarations ) {
+            $rule = ':where(.' . $marker . ')>.wp-block-button__link:not(html){' . implode(';', $declarations) . '}';
+            if ( '' !== $conditions ) {
+                $rule = $conditions . '{' . $rule . str_repeat('}', substr_count($conditions, '{') + 1);
+            }
+            $rules .= $rule;
+        }
+        $generatedStyles->registerButtonLinkDecoration($marker, $rules);
+    }
+
+    /**
      * Register the user-agent chrome and default background guards of a
      * core/button and return the classes its wrapper must carry for them:
      * the marker when a rule was registered for it, and the shared class of
