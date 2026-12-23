@@ -1182,9 +1182,20 @@ final class ShellExtraction
                 array_push($diagnostics, ...$population['diagnostics']);
                 $excluded = array_diff_key($excluded, $population['indexes']);
             }
+            // A route left out for its bound entities does show this area's
+            // shell. Its device copies can still move into a part of their own
+            // below; a route with one document keeps its shell in content.
+            if ('shared_shell' === $placement) foreach (array_intersect_key($excluded, $uncoveredRoutes[$area] ?? array()) as $index => $_) {
+                $bundled = array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null) && !empty($candidate['device_document_bundle']));
+                if (array() !== $bundled) $excluded[$index] = 'non_equivalent';
+            }
             $diagnostics[] = array('code' => $singlePage ? 'wordpress_site_plan_shell_entry_extracted' : 'wordpress_site_plan_shell_extracted', 'severity' => 'info', 'message' => $singlePage ? "Extracted the entry {$area} shell for the front-page template." : "Extracted the dominant semantically equivalent {$area} shell cluster.", 'area' => $area, 'page_count' => count($cluster['indexes']), 'applicable_page_count' => count($applicable), 'exclusions' => array_map(static fn(int $index, string $reason): array => array('source_path' => $pages[$index]['source_path'], 'reason' => $reason), array_keys($excluded), $excluded));
         }
         ['pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics] = $this->routeVariants->withRouteLocalShellVariants($pages, $parts, $diagnostics, $runtimeDeclarations, $this->withoutNestedShell(...), $this->withReanchoredPageBindings(...), $stylesheetIds);
+        foreach ($uncoveredRoutes as $area => $indexes) {
+            $placed = array_filter(array_intersect_key($pages, $indexes), static fn(array $page): bool => array() !== array_filter($parts, static fn(array $part): bool => $area === $part['area'] && isset($part['provenance']['sources'][$page['source_path']])));
+            $diagnostics = self::withoutAdoptedBindingRetentions($diagnostics, $area, $placed);
+        }
         $runtimeDeclarations = $this->withSourceAnchoredPageBindings($runtimeDeclarations);
         foreach ($pages as &$page) unset($page['shell_candidates'], $page['_source_shared_variant_identities']); unset($page);
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
