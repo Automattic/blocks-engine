@@ -23,8 +23,9 @@ final class SelfExcludingChrome
             $route = $post['route']['path'] ?? null;
             $markup = $post['canonical_block_markup'];
             // Avoid indexing documents that cannot contain an eligible list.
-            if (!is_string($route) || !str_contains($markup, '<a ') || !preg_match('~<!-- wp:list-item\b|<article\b|\brole="(?:feed|list)"~', $markup)) continue;
+            if (!is_string($route) || !str_contains($markup, '<a ') || substr_count($markup, '<a ') < 2) continue;
             $index = new BlockMarkupIndex($markup);
+            if (!preg_match('~<!-- wp:list-item\b|<article\b|\brole="(?:feed|list)"~', $markup) && !self::holdsCardGrid($index)) continue;
             $roots = PostDeviceDocuments::roots($index) ?: array(array('offset' => 0, 'length' => strlen($markup), 'device' => ''));
             foreach ($roots as $root) {
                 $copy = new BlockMarkupIndex(substr($markup, $root['offset'], $root['length']));
@@ -41,6 +42,15 @@ final class SelfExcludingChrome
         }
         $edits = array();
         foreach ($regions as $peers) {
+            [$capped, $listed, $replacement] = self::cappedCohort($peers);
+            if (array() !== $capped) {
+                $targets = array_map(static fn(array $item): string => $postIdentities[$item['target']] ?? $item['target'], array_values($listed));
+                $items = '';
+                foreach (array_values($listed) as $i => $item) $items .= self::mark($item['markup'], $targets[$i]);
+                $items .= self::mark($replacement['markup'], array('replaces' => $targets));
+                foreach ($capped as $key => $member) $edits[$key][] = array('offset' => $member['offset'], 'length' => $member['length'], 'markup' => $items);
+                $peers = array_diff_key($peers, $capped);
+            }
             while (count($peers) > 1) {
                 [$best, $ordered] = self::largestCohort($peers);
                 if (array() === $best) break;
@@ -97,7 +107,8 @@ final class SelfExcludingChrome
             $ownerMarkup = substr($index->markup, $owner['offset'], $children[0]['offset'] - $owner['offset']);
             $ownerAttrs = PostBlocks::sourceAttributes($ownerMarkup);
             $listLike = in_array($ownerAttrs['tagName'] ?? null, array('ol', 'ul'), true)
-                || preg_match('/\brole="(?:feed|list)"/', $ownerMarkup);
+                || preg_match('/\brole="(?:feed|list)"/', $ownerMarkup)
+                || self::isCardGrid($index, $children);
             $items = array();
             $duplicates = array();
             $end = null;
@@ -150,6 +161,59 @@ final class SelfExcludingChrome
             $target = $destination;
         }
         return $target;
+    }
+
+    private static function holdsCardGrid(BlockMarkupIndex $index): bool
+    {
+        foreach ($index->ranges() as $owner) if (self::isCardGrid($index, $index->children($owner))) return true;
+        return false;
+    }
+
+    /** Whether every child is the same kind of classed container and holds a link. */
+    private static function isCardGrid(BlockMarkupIndex $index, array $children): bool
+    {
+        if (count($children) < 2) return false;
+        $kind = null;
+        foreach ($children as $child) {
+            if (array() === $index->children($child)) return false;
+            $markup = substr($index->markup, $child['offset'], $child['length']);
+            $class = trim(preg_replace('/\s*be-inline-geometry-[\w-]+/', '', PostBlocks::sourceAttributes($markup)['className'] ?? '') ?? '');
+            $childKind = PostBlocks::sourceBlockName($markup) . ' ' . $class;
+            if ('' === $class || ($kind ??= $childKind) !== $childKind || !str_contains($markup, '<a ')) return false;
+        }
+        return true;
+    }
+
+    /**
+     * A list capped at a number of items: most posts show the same items, and
+     * each listed post drops itself and shows the next item instead. Every
+     * listed post must show that exact list, with the same replacement.
+     *
+     * @return array{array<int|string,array<string,mixed>>,array<string,array{target:string,markup:string}>,?array{target:string,markup:string}}
+     */
+    private static function cappedCohort(array $peers): array
+    {
+        $groups = array();
+        foreach ($peers as $key => $peer) $groups[implode(' ', array_keys($peer['items']))][$key] = $peer;
+        uasort($groups, static fn(array $a, array $b): int => count($b) <=> count($a));
+        $cohort = reset($groups) ?: array();
+        if (count($cohort) < 2) return array(array(), array(), null);
+        $listed = reset($cohort)['items'];
+        $targets = array_column($listed, 'target');
+        $replacementId = $replacement = null;
+        foreach ($peers as $key => $peer) {
+            if (isset($cohort[$key]) || !in_array($peer['route'], $targets, true)) continue;
+            $kept = array_filter($listed, static fn(array $item): bool => $item['target'] !== $peer['route']);
+            $ids = array_keys($peer['items']);
+            $next = array_pop($ids);
+            // Without a replacement the list is not capped: the union proves it.
+            if ($ids !== array_keys($kept) || isset($listed[$next]) || in_array($peer['items'][$next]['target'], $targets, true)) return array(array(), array(), null);
+            if (null !== $replacementId && $next !== $replacementId) return array(array(), array(), null);
+            $replacementId = $next;
+            $replacement = $peer['items'][$next];
+            $cohort[$key] = $peer;
+        }
+        return null === $replacement ? array(array(), array(), null) : array($cohort, $listed, $replacement);
     }
 
     private static function largestCohort(array $peers): array
@@ -219,7 +283,8 @@ final class SelfExcludingChrome
         return count($ordered) === count($items) ? $ordered : null;
     }
 
-    private static function mark(string $markup, string $target): string
+    /** @param string|array{replaces:list<string>} $target The post an item omits itself for, or the posts whose own item it replaces. */
+    private static function mark(string $markup, string|array $target): string
     {
         return preg_replace_callback('/^<!-- wp:([^\s]+)(?:\s+(\{.*?\}))?\s*-->/s', static function (array $match) use ($target): string {
             $attrs = PostBlocks::sourceAttributes($match[0]);
@@ -233,23 +298,34 @@ final class SelfExcludingChrome
         return <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ): string {
     $target = $block['attrs']['metadata']['blocksEngineOmitCurrent'] ?? null;
-    if ( ! is_string( $target ) || ! is_singular() ) return $content;
+    // A capped list's extra item shows only on the posts whose own item it replaces.
+    $replaces = is_array( $target ) && is_array( $target['replaces'] ?? null ) ? $target['replaces'] : null;
+    if ( ! is_string( $target ) && null === $replaces ) return $content;
+    $otherwise = null === $replaces ? $content : '';
+    if ( ! is_singular() ) return $otherwise;
     // Use the queried post's import identity even when its served URL differs
     // from the plan route. Nested queries must not change that identity.
     $id = get_queried_object_id();
-    if ( preg_match( '/\A[a-f0-9]{64}\z/', $target ) ) {
-        return $target === get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) ? '' : $content;
-    }
-    if ( ! str_starts_with( $target, '/' ) || str_starts_with( $target, '//' ) ) return $content;
+    $path = null;
     $permalink = get_permalink( $id );
-    if ( ! is_string( $permalink ) ) return $content;
-    if ( wp_parse_url( $permalink, PHP_URL_QUERY ) ) return $content;
-    $path = wp_parse_url( $permalink, PHP_URL_PATH );
-    $base = wp_parse_url( home_url( '/' ), PHP_URL_PATH );
-    if ( ! is_string( $path ) ) return $content;
-    $path = rtrim( $path, '/' ) ?: '/';
-    if ( is_string( $base ) && str_starts_with( $path, $base ) ) $path = '/' . substr( $path, strlen( $base ) );
-    return rawurldecode( $target ) === rawurldecode( $path ) ? '' : $content;
+    if ( is_string( $permalink ) && ! wp_parse_url( $permalink, PHP_URL_QUERY ) ) {
+        $path = wp_parse_url( $permalink, PHP_URL_PATH );
+        $base = wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+        if ( is_string( $path ) ) {
+            $path = rtrim( $path, '/' ) ?: '/';
+            if ( is_string( $base ) && str_starts_with( $path, $base ) ) $path = '/' . substr( $path, strlen( $base ) );
+        }
+    }
+    foreach ( $replaces ?? array( $target ) as $candidate ) {
+        if ( ! is_string( $candidate ) ) continue;
+        if ( preg_match( '/\A[a-f0-9]{64}\z/', $candidate ) ) {
+            $current = $candidate === get_post_meta( $id, '_blocks_engine_reconciliation_identity', true );
+        } else {
+            $current = is_string( $path ) && str_starts_with( $candidate, '/' ) && ! str_starts_with( $candidate, '//' ) && rawurldecode( $candidate ) === rawurldecode( $path );
+        }
+        if ( $current ) return null === $replaces ? '' : $content;
+    }
+    return $otherwise;
 }, 10, 2 );
 PHP;
     }

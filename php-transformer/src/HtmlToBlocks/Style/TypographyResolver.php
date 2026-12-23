@@ -579,7 +579,11 @@ final class TypographyResolver implements TypographyPresentation
                 // element inherit; an own author rule with a different value
                 // would win instead.
                 $own ??= SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($element, null, false));
-                $ownValue = trim((string) ($own[$property] ?? ''));
+                $ownValue = $this->decidedTypographyValue($own, $property);
+                // An own `font` kept whole still sets the property.
+                if ( null === $ownValue ) {
+                    continue;
+                }
                 if ( '' !== $ownValue && $this->comparableInheritedTypography($this->customProperties->resolve(CssValueInspector::withoutImportant($ownValue), $element)) !== $this->comparableInheritedTypography($value) ) {
                     continue;
                 }
@@ -698,13 +702,44 @@ final class TypographyResolver implements TypographyPresentation
         return null !== $px && $px > 0 ? $px : null;
     }
 
+    /**
+     * The declared value that decides a typography property, or '' when the
+     * element only inherits it.
+     *
+     * A `font` shorthand left whole at parse time (`font: var(--type)`, a
+     * system font) has no longhands in `$declarations`, but it still sets each
+     * of them unless a stronger longhand follows it. Null when that shorthand
+     * decides the property: its value follows custom properties scoped to
+     * source ancestors, so it never proves another declaration redundant.
+     *
+     * @param array<string, string> $declarations Resolved cascade, weakest declaration first.
+     */
+    private function decidedTypographyValue(array $declarations, string $property): ?string
+    {
+        $declared = trim((string) ($declarations[$property] ?? ''));
+        if ( ! isset($declarations['font']) || ! in_array($property, StyleResolver::FONT_SHORTHAND_LONGHANDS, true) ) {
+            return $declared;
+        }
+        $order = array_flip(array_keys($declarations));
+        if ( '' !== $declared && $order[$property] > $order['font'] ) {
+            return $declared;
+        }
+        $font = strtolower(trim(CssValueInspector::withoutImportant($declarations['font'])));
+
+        return in_array($font, array( 'inherit', 'unset' ), true) ? '' : null;
+    }
+
     /** Read the source cascade, not the presentation declarations we prune. */
     public function resolvedInheritedTypographyValue(DOMElement $element, string $property): string
     {
         for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
             $declarations = SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($current));
-            $value = CssValueInspector::withoutImportant((string) ($declarations[$property] ?? ''));
-            $value = $this->customProperties->resolve($value, $current);
+            $value = $this->decidedTypographyValue($declarations, $property);
+            // The nearest `font` kept whole sets the property.
+            if ( null === $value ) {
+                return '';
+            }
+            $value = $this->customProperties->resolve(CssValueInspector::withoutImportant($value), $current);
             $keyword = strtolower(trim($value));
             // A tag that sets the property itself (a heading's font size)
             // does not take it from its parent, and its default is not read.

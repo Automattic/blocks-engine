@@ -23,7 +23,7 @@ use DOMElement;
 final class ContainerLinkColorOwnership
 {
     /** Specificity of core's link colour selector, `.wp-elements-* a:where(...)`. */
-    private const LINK_CONTROL_SPECIFICITY = array( 0, 1, 1 );
+    public const LINK_CONTROL_SPECIFICITY = array( 0, 1, 1 );
 
     public function __construct(
         private readonly StyleResolver $styles,

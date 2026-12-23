@@ -2008,6 +2008,7 @@
     "tests/unit/tabs-container-siblings.php": 0.1,
     "tests/unit/tag-archive-static-badges.php": 0.27,
     "tests/unit/taxonomy-archive-device-document-shell.php": 1.1,
+    "tests/unit/taxonomy-archive-layout-frame.php": 1.1,
     "tests/unit/taxonomy-archive-heading-names-term-element.php": 0.63,
     "tests/unit/taxonomy-archive-listed-dates.php": 0.33,
     "tests/unit/taxonomy-archive-titled-term-without-heading.php": 0.3,
