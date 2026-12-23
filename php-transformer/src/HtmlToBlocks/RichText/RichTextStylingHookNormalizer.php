@@ -648,6 +648,14 @@ final class RichTextStylingHookNormalizer
                     || 1 === preg_match('/^(?:100(?:\.0+)?%|1(?:\.0+)?em)$/', $size) ) {
                     unset($wrapperDeclarations['font-size']);
                 }
+                // A capture that measured the host's own font adding height to
+                // each line decides it for a font family as well: the span's
+                // font stays inline, and the host keeps its strut.
+                if ( $sourceElement instanceof DOMElement && '' === SourceDom::attr($wrapper, 'class') && ! isset($wrapperDeclarations['line-height'])
+                    && ( isset($wrapperDeclarations['font-size']) || isset($wrapperDeclarations['font-family']) )
+                    && $this->session->boxTreeWrapperEvidence()->hostFontHeightensLines($sourceElement) ) {
+                    break;
+                }
                 if ( isset($wrapperDeclarations['font-size']) ) {
                     // The host's own font still sets a strut in the source
                     // line box. When the size on the host would change that

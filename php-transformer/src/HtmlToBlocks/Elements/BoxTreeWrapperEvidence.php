@@ -1568,6 +1568,57 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * Whether the font of a text host itself makes its lines taller than its
+     * line height, at any captured viewport.
+     *
+     * Every line of `$host` starts with an invisible inline box in the host's
+     * own font (the strut). When all of the text sits in a span with another
+     * font family or size but the same line height, the two baselines sit at
+     * different heights within that line height, and the line box grows to
+     * hold both: a 30px line height renders 31px lines. Moving the span's
+     * font onto the host removes the second font and with it that height.
+     *
+     * Measured, not derived: the fonts' metrics are not in the source. False
+     * without evidence, for a line height that is not a length, and when a
+     * span inside has another line height than the host.
+     */
+    public function hostFontHeightensLines(DOMElement $host): bool
+    {
+        $node = $this->node($host);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) continue;
+            $styles = $observation['used_styles'];
+            $line = self::pixels(self::style($styles, 'line-height'));
+            if (null === $line || $line <= 0.0) continue;
+            $height = $observation['border_box']['height'];
+            foreach (array('top', 'bottom') as $side) {
+                $border = self::pixels(self::borderWidth(self::style($styles, 'border-' . $side)));
+                $padding = self::pixels(self::style($styles, 'padding-' . $side));
+                if (null === $border || null === $padding) continue 2;
+                $height -= $border + $padding;
+            }
+            $differs = false;
+            for ($span = $this->soleRenderedChild($host); $span instanceof DOMElement; $span = $this->soleRenderedChild($span)) {
+                $spanNode = $this->node($span);
+                $spanObservation = null === $spanNode ? null : self::observation($spanNode, $viewport);
+                if (null === $spanObservation || 'inline' !== self::style($spanObservation['used_styles'], 'display')
+                    || self::pixels(self::style($spanObservation['used_styles'], 'line-height')) !== $line) continue 2;
+                foreach (array('font-family', 'font-size') as $property) {
+                    $differs = $differs || self::style($spanObservation['used_styles'], $property) !== self::style($styles, $property);
+                }
+            }
+            $lines = floor(($height + self::BOX_TOLERANCE) / $line);
+            if (! $differs || $lines < 1.0) continue;
+            // Less than half a line height per line: more is other content.
+            $added = ($height - $lines * $line) / $lines;
+            if ($height - $lines * $line > self::BOX_TOLERANCE && $added < $line / 2) return true;
+        }
+        return false;
+    }
+
+    /**
      * Whether `$element` renders as its parent's own text at every captured
      * viewport: a visible, static, non-floating block that paints and clips
      * nothing, has no margin, padding or border, fills its parent's content
