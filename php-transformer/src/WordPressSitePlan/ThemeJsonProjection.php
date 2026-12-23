@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
@@ -447,6 +448,8 @@ final class ThemeJsonProjection
     private function fontFaces(array $assets, array $documentPaths): array
     {
         $rules = $this->fontFaceRules($assets);
+        $conditional = self::conditionalFontFamilies($rules, $assets);
+        $rules = array_values(array_filter($rules, static fn(array $rule): bool => !isset($conditional[strtolower($rule['face']['family'])])));
         // Resource inventory order is not cascade order (notably A,B,A).
         // Global registration follows the first document's source sequence;
         // assets without instances retain their inventory slots.
@@ -474,6 +477,34 @@ final class ThemeJsonProjection
             $faces[$key] = $rule['face'];
         }
         return array_values($faces);
+    }
+
+    /**
+     * Lowercase families with a face in a stylesheet some document loads under
+     * a media condition. WordPress prints theme.json faces at every width and
+     * after the stylesheets, so such a family stays whole in its source CSS.
+     * Two stylesheets that split all widths and state the same faces are not
+     * a condition.
+     *
+     * @param list<array{asset:int,start:int,end:int,top_level:bool,complete:bool,face:array<string,mixed>}> $rules
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<string,true>
+     */
+    private static function conditionalFontFamilies(array $rules, array $assets): array
+    {
+        $faces = array();
+        foreach ($rules as $rule) {
+            $asset = $assets[$rule['asset']];
+            foreach ($asset['stylesheet_instances'] ?? array(array('media' => $asset['media'] ?? '')) as $instance) {
+                $media = strtolower(trim((string) ($instance[CaptureEvidence::SOURCE_MEDIA] ?? $instance['media'] ?? '')));
+                if (in_array($media, array('', 'all', 'screen'), true)) continue;
+                $faces[strtolower($rule['face']['family'])][$media][self::fontFaceKey($rule['face'])] = true;
+            }
+        }
+        return array_map(static fn(): bool => true, array_filter($faces, static function (array $byMedia): bool {
+            $conditions = array_keys($byMedia);
+            return 2 !== count($conditions) || $byMedia[$conditions[0]] !== $byMedia[$conditions[1]] || !MediaCondition::splitEveryWidth($conditions[0], $conditions[1]);
+        }));
     }
 
     /**
