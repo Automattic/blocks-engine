@@ -37,7 +37,7 @@ final class PresetCascade
 
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool,values:list<string>}>> `!important` rules per property family, with the values they declare. */
     private array $importantRules = array();
-    /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool}>> Style-text readers by property family. */
+    /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool,side:string|null}>> Style-text readers by property family. */
     private array $styleTextRules = array();
     /** @var array<string,array<string,list<int>>> Per-family buckets for decidable readers. */
     private array $styleReaderBuckets = array();
@@ -154,7 +154,7 @@ final class PresetCascade
             $reason = 'style_selector';
             // A class-only handoff leaves style="..." byte-for-byte intact,
             // including the presence/absence tested by reset selectors.
-            if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
+            if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $property, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
             if ($staysInline) continue;
             $reason = 'important';
             foreach ($this->reachingImportantRules($family, $tokens, $addedClasses) as $_) return false;
@@ -572,10 +572,12 @@ final class PresetCascade
         // One selector may read several fragments of a family. It blocks an
         // inline handoff if any of those fragments tests more than presence.
         $families = array();
+        $sides = array();
         foreach ($fragments as $fragment) {
             $lower = strtolower($fragment);
             $trimmed = trim($lower, ' :;');
             $presenceOnly = 1 === preg_match('/^[a-z-]*:?$/', trim($lower, ' ;'));
+            $sides[$trimmed] = true;
             foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
                 // `border-color` or `background-color` names another property;
                 // a `color` declaration can neither add nor remove that text.
@@ -603,9 +605,11 @@ final class PresetCascade
         // after the selector matcher's shared parse cache evicts them.
         $matchData = null === $parsed ? null : serialize(array('supported' => true, 'compounds' => $parsed['compounds'], 'combinators' => array()));
         $reader = array('id' => $this->nextStyleReader++, 'parsed' => $matchData, 'negated' => array_flip($subject['negated'] ?? array()));
+        // `[style*="padding-top"]` cannot see another side being added.
+        $side = 1 === count($sides) && 1 === preg_match('/^(?:padding|margin)-(?:top|right|bottom|left)$/', (string) array_key_first($sides)) ? (string) array_key_first($sides) : null;
         foreach ($families as $family => $presenceOnly) {
             $index = count($this->styleTextRules[$family] ?? array());
-            $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly);
+            $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly, 'side' => $side);
             foreach ($fallback ?: array('') as $token) {
                 if (null === $parsed) $this->styleFallbackBuckets[$family][$token][] = $index;
                 else $this->styleReaderFallbackBuckets[$family][$token][] = $index;
@@ -633,7 +637,7 @@ final class PresetCascade
      * @param array<string,true> $finalClasses
      * @param array{?\DOMElement,?\DOMElement,array<string,true>,?string,?string}|null $elements Matched elements and memo keys shared across property families.
      */
-    private function styleTextBlocks(string $family, array $tokens, array $finalClasses, bool $allowsPresenceTest, ?array &$elements): bool
+    private function styleTextBlocks(string $family, string $property, array $tokens, array $finalClasses, bool $allowsPresenceTest, ?array &$elements): bool
     {
         $exact = $this->styleReaderBuckets[$family] ?? array();
         if (array() !== $exact && null === $elements) {
@@ -660,7 +664,7 @@ final class PresetCascade
         // gives the same reason, so the buckets need not be sorted.
         foreach ($indexes as $index => $_) {
             $rule = $this->styleTextRules[$family][$index];
-            if ($allowsPresenceTest && $rule['presence_only']) continue;
+            if ($rule['presence_only'] && ($allowsPresenceTest || (null !== $rule['side'] && $rule['side'] !== $property && str_starts_with($property, $family . '-')))) continue;
             $reads = null;
             if (null !== $rule['parsed'] && null !== $before) {
                 $reads = $this->styleReaderMatches($rule['id'], $rule['parsed'], $before, $beforeKey);
