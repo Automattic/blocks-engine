@@ -328,6 +328,7 @@ final class NavigationStyleProjector
         foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
             $rules[] = $repairRule;
         }
+        array_push($rules, ...( new OffCanvasDrawers($this->session, $this->styleResolver->authorViewport) )->editorRestRules());
 
         $this->context->materializeStylesheetAsset($rules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor');
         $this->context->materializeStylesheetAsset($engineRules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor', EngineMarker::ENGINE_OWNED_STYLESHEET_ROLE);
@@ -403,7 +404,10 @@ final class NavigationStyleProjector
      *
      * The hiding rule's own selector, under its own conditions, decides which
      * groups are restored: a carrier the source hides until a runtime reveals
-     * it is matched, and any other carrier keeps its authored display.
+     * it is matched, and any other carrier keeps its authored display. A rule
+     * under a width condition is a device view, not a runtime state: the image
+     * shows at the other widths, so its hidden copy (a phone icon on desktop)
+     * stays hidden in the canvas as it does for a visitor.
      *
      * @param list<string> $stylesheets
      * @return list<string>
@@ -419,7 +423,8 @@ final class NavigationStyleProjector
                 $stylesheet,
                 static function (string $prelude, string $body, array $ancestors) use (&$selectorsByConditions): void {
                     $display = strtolower(trim((string) ( SourceDeclarations::parse($body)['display'] ?? '' )));
-                    if ( 'none' !== trim((string) preg_replace('/\s*!\s*important$/', '', $display)) ) {
+                    if ( 'none' !== trim((string) preg_replace('/\s*!\s*important$/', '', $display))
+                        || array() !== preg_grep('/^\s*@media\b.*\bwidth\b/is', $ancestors) ) {
                         return;
                     }
                     $key = implode('{', $ancestors);
