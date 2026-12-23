@@ -248,7 +248,11 @@ final class BreadcrumbTrailRecognizer
         // One link per item: separators live in generated content, not in
         // source nodes, and a label cannot nest another link.
         $links = array();
+        $current = $this->currentTitleItem($items);
         foreach ( $items as $item ) {
+            if ( null !== $current && $item === end($items) ) {
+                break;
+            }
             $children = array();
             foreach ( $item->childNodes as $child ) {
                 if ( $child instanceof DOMElement ) {
@@ -278,6 +282,10 @@ final class BreadcrumbTrailRecognizer
             }
             $routes[] = $route;
         }
+        if ( null !== $current ) {
+            $links[] = $current;
+            return $links;
+        }
         for ( $depth = 1; $depth < count($routes); $depth++ ) {
             if ( ! str_starts_with($routes[$depth], $routes[$depth - 1]) || strlen($routes[$depth]) <= strlen($routes[$depth - 1]) ) {
                 return null;
@@ -288,6 +296,40 @@ final class BreadcrumbTrailRecognizer
         }
 
         return $links;
+    }
+
+    /**
+     * The unlinked last item that names the post being viewed: its whole text
+     * is the heading of the document's article. WordPress themes print this
+     * trail with ancestors (a posts page, a category) that a post's URL does
+     * not nest under. Core renders the item from the viewed post, so it
+     * carries no href. An archive's heading heads no article, and its trail
+     * stays authored.
+     *
+     * @param list<DOMElement> $items
+     * @return array{item: DOMElement, anchor: DOMElement, href: string}|null
+     */
+    private function currentTitleItem(array $items): ?array
+    {
+        $item = $items[count($items) - 1];
+        $document = $item->ownerDocument;
+        if ( null === $document || 0 !== $item->getElementsByTagName('a')->length || 1 < $item->childElementCount ) {
+            return null;
+        }
+        $text = static fn (DOMElement $element): string => trim(preg_replace('/\s+/u', ' ', $element->textContent) ?? '');
+        foreach ( $document->getElementsByTagName('h1') as $heading ) {
+            if ( '' === $text($item) || $text($heading) !== $text($item) ) {
+                continue;
+            }
+            for ( $owner = $heading->parentNode; $owner instanceof DOMElement; $owner = $owner->parentNode ) {
+                if ( 'article' !== strtolower($owner->tagName) && ! in_array('single-post', SourceDom::tokens(SourceDom::attr($owner, 'class')), true) ) {
+                    continue;
+                }
+                return array( 'item' => $item, 'anchor' => $item->firstElementChild ?? $item, 'href' => '' );
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -329,7 +371,8 @@ final class BreadcrumbTrailRecognizer
         foreach ( $links as $link ) {
             $trail[] = array(
                 'route' => self::trailRoute((string) $link['href'], $document),
-                'label' => trim(preg_replace('/\s+/', ' ', $link['anchor']->textContent ?? '') ?? ''),
+                // The viewed post's own title is Core's to render.
+                'label' => '' === $link['href'] ? '' : trim(preg_replace('/\s+/', ' ', $link['anchor']->textContent ?? '') ?? ''),
             );
         }
         $attributes['metadata']['blocksEngineBreadcrumbTrail'] = $trail;
@@ -363,7 +406,7 @@ final class BreadcrumbTrailRecognizer
                 default => ':not(:first-child):not(:last-child)',
             };
             $projections->installInnerSubject($item->getNodePath() ?? '', $target);
-            $label = $item->getElementsByTagName('a')->item(0);
+            $label = $item->getElementsByTagName('a')->item(0) ?? ( $index === $last ? $item->firstElementChild : null );
             if ( $label instanceof DOMElement ) {
                 // Core never links the current item.
                 $projections->installInnerSubject($label->getNodePath() ?? '', $target . '>' . ( $index === $last ? 'span' : 'a' ));

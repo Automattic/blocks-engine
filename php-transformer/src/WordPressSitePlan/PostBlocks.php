@@ -37,11 +37,12 @@ final class PostBlocks
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
-    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false, ?string $format = null): string
+    /** @param array<string,mixed> $post The viewed post, whose own date a labelled date element must name. */
+    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false, ?string $format = null, array $post = array()): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
-        $labelled = self::labelledDate($slice, $listingCard, $format);
+        $labelled = self::labelledDate($slice, $listingCard, $format, $post);
         if (null !== $labelled) return $labelled;
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
@@ -86,13 +87,14 @@ final class PostBlocks
      * Keep inline ancestors balanced on either side of the dynamic date. The
      * outer paragraph becomes a row, so post-date is never nested in RichText.
      */
-    private static function labelledDate(string $slice, bool $listingCard, ?string $format): ?string
+    private static function labelledDate(string $slice, bool $listingCard, ?string $format, array $post): ?string
     {
-        if (!preg_match('/<time\b[^>]*datetime=/i', $slice)) return null;
+        $timed = 1 === preg_match('/<time\b[^>]*datetime=/i', $slice);
+        if (!$timed && !isset($post['publication_timestamp'])) return null;
         $document = self::document($slice);
         $times = $document->getElementsByTagName('time');
-        if (1 !== $times->length) return null;
-        $time = $times->item(0);
+        if ($timed && 1 !== $times->length) return null;
+        $time = $timed ? $times->item(0) : self::classedDate($document, $post);
         if (!$time instanceof \DOMElement) return null;
         if (ListingExcerptProjection::text($slice) === ListingExcerptProjection::text($document->saveHTML($time) ?: '')) return null;
         $target = $time;
@@ -105,6 +107,17 @@ final class PostBlocks
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
         $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard, format: $format);
         return self::splitAround($slice, $document, $target, $date);
+    }
+
+    /** @param array<string,mixed> $post The inline element classed as a date that names the post's publication date. */
+    private static function classedDate(\DOMDocument $document, array $post): ?\DOMElement
+    {
+        foreach ($document->getElementsByTagName('*') as $element) {
+            if (in_array($element->tagName, array('span', 'mark'), true)
+                && PublicationDate::isVisibleElement($element->tagName, array('class' => $element->getAttribute('class'), 'id' => $element->getAttribute('id')))
+                && PublicationDate::isPublication($element->textContent, $post)) return $element;
+        }
+        return null;
     }
 
     private static function document(string $slice): \DOMDocument
@@ -164,7 +177,9 @@ final class PostBlocks
             foreach (array(0, 1) as $side) $parts[$side] .= $childParts[$side];
         }
         $attrs = self::sourceAttributes($slice);
-        $classes = self::preservedClassName($slice, array('wp-block-paragraph'));
+        // Classes inside the leaf stay on the inline elements that carry them.
+        $classes = trim(implode(' ', array_unique(array_filter(preg_split('/\s+/', ($attrs['className'] ?? '') . ' ' . $root->getAttribute('class')) ?: array(), static fn(string $class): bool => 'wp-block-paragraph' !== $class && !str_starts_with($class, 'blocks-engine-')))));
+        if ('' === $classes) $classes = null;
         if (null !== $classes) $attrs['className'] = $classes;
         $attrs['layout'] = array('type' => 'flex', 'flexWrap' => 'wrap');
         $paragraph = static fn(string $html): string => '' === trim($html) ? '' : '<!-- wp:paragraph --><p>' . $html . '</p><!-- /wp:paragraph -->';
