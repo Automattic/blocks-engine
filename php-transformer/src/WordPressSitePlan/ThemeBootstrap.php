@@ -227,6 +227,7 @@ PHP;
             self::EDITOR_LINK_INTERACTION_CSS,
             self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS,
             self::FRONTEND_SHELL_TRANSPORT_CSS,
+            WholePageWrappers::FRONTEND_CSS,
             self::LISTING_QUERY_CSS,
             self::EDITOR_LISTING_QUERY_CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
@@ -681,7 +682,7 @@ PHP;
         // Authored landmark boxes remain intact.
         self::serve($lines, $served, $units, 'editor_stylesheets');
         if (array() !== $parts) {
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS, true) . " ); } );";
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS . (self::markupContains($pages, WholePageWrappers::MARKER) ? WholePageWrappers::FRONTEND_CSS : ''), true) . " ); } );";
         }
         // Decorative boxes must remain direct DOM children of their frame:
         // display:contents alone cannot preserve child or sibling selectors.

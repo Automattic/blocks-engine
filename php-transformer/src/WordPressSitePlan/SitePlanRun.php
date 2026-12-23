@@ -384,6 +384,8 @@ final class SitePlanRun
         // canonical plan rebuilds them from full page shell candidates.
         $compiledParts = is_array($this->compiled['template_parts'] ?? null) ? array_values(array_filter($this->compiled['template_parts'], static fn(mixed $part): bool => !is_array($part) || 'entry_shell' !== ($part['placement']['kind'] ?? null))) : null;
         $this->timer?->start('compose.site_plan.shell_extraction');
+        // Read before the header and footer leave the wrappers they end.
+        $wholePageWrappers = (new WholePageWrappers($assets))->find($pages);
         ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'shell_frames' => $shellFrames, 'document_chrome' => $documentChrome, 'runtime_declarations' => $shellDeclarations, 'runtime_entity_records' => $runtimeEntityRecords, 'diagnostics' => $shellDiagnostics] = $this->extractedShells($pages, $compiledParts, $tokens, $runtimeDeclarations, $runtimeEntityRecords, $assets);
         // Routes whose frames now share one container identity keep their own rules.
         $assets = RouteFrameIdentities::stylesheets($assets, $shellFrames['route_aliases'] ?? array());
@@ -498,6 +500,7 @@ final class SitePlanRun
         $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
         // Chrome is placed: device documents no longer pair by their shells.
         $pages = DeviceDocumentGroups::documents($pages);
+        $pages = WholePageWrappers::mark($pages, $wholePageWrappers);
         $parts = DeviceDocumentGroups::documents($parts);
         $templates = DeviceDocumentGroups::documents($templates);
         // Article chrome moves shared post chrome out of each post body, which
