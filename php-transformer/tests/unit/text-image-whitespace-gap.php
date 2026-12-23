@@ -41,6 +41,8 @@ if ('' !== $chrome) {
     $heights = array();
     foreach (array('source' => $source, 'compiled' => '<!doctype html><meta charset="utf-8"><style>' . $css . '</style>' . $markup) as $side => $html) {
         $file = tempnam(HeadlessChrome::tempDirectory(), 'text-image-gap-') . '.html';
+        // An image that fails to load collapses to its alt text, so load one.
+        $html = preg_replace('/(<img\b[^>]*\ssrc=")[^"]*/', '$1data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', $html);
         file_put_contents($file, $html . '<script>document.body.dataset.h=document.querySelector(".quote").getBoundingClientRect().height</script>');
         $dom = HeadlessChrome::domWhenPresent($chrome, 'file://' . $file, 'body[data-h]');
         unlink($file);
