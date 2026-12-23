@@ -17,7 +17,8 @@ $assert = static function (bool $condition, string $message): void {
 // used to keep each route's own stylesheet naming its copy's marker (to
 // exclude it), so every other copy's marker was named by page CSS and carried
 // by nothing. The reset now excludes RichText carriers through their role
-// class, so no page stylesheet names a marker at all.
+// class, so no page stylesheet names a marker at all, and the emitted copy
+// keeps no name either.
 $css = '*{margin:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.cta{border:1px solid}'
     . '.home{padding:2em}.post{padding:1em}.legal{padding:0}.note{margin:0}';
 $nav = static fn (string $current): string => implode('', array_map(
@@ -46,7 +47,7 @@ $markers = static fn (string $text): array => preg_match_all('/blocks-engine-ric
 $emitted = $plan;
 unset($emitted['assets'], $emitted['writes'], $emitted['diagnostics']);
 $live = $markers((string) json_encode($emitted));
-$assert(1 === count($live), 'The shared header carries the one live rich-text marker.');
+$assert(array() === $live, 'No rule names the shared header\'s rich-text marker, so the header does not carry its name.');
 
 $stylesheets = array_values(array_filter($plan['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? null)));
 $pageSheets = array_values(array_filter($stylesheets, static fn (array $asset): bool => !str_contains((string) $asset['target_path'], 'shared-chrome-') && str_starts_with(basename((string) $asset['target_path']), 'site.')));

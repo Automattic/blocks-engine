@@ -58,7 +58,7 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $pages
      * @return array<int,array<string,mixed>>
      */
-    private static function withoutRedundant(array $templates, array $pages): array
+    public static function withoutRedundant(array $templates, array $pages): array
     {
         $fallbacks = array('archive' => 'index', 'search' => 'index');
         $entry = array_values(array_filter($pages, static fn(array $page): bool => !empty($page['entrypoint'])))[0] ?? null;
