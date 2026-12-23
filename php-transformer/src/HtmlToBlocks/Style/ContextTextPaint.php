@@ -72,7 +72,7 @@ final class ContextTextPaint
         $resting = SourceDeclarations::parse($presentation);
         // Media rules that together cover every width with one colour leave
         // no resting rule behind, but the colour is as static as one.
-        $everyWidthColor = $group || isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
+        $everyWidthColor = isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
         if ( '' !== $everyWidthColor ) {
             $resting['color'] = $everyWidthColor;
         }
