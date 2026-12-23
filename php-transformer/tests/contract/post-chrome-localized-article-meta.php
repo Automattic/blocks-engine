@@ -68,6 +68,40 @@ $assert(str_contains($templates['single'], 'يناير 1, 2020') && ! str_contai
 $gamma = $templates[$pages['gamma']['route_template'] ?? 'single'];
 $assert(! isset($pages['gamma']['metadata']['featured_image']) && ! str_contains($gamma, '<!-- wp:image') && ! str_contains($gamma, 'asset-'), 'A post without an image borrows none.');
 
+// Real themes lead the trail with an icon-only home link, print each post's
+// own category, rename Core's comment endpoint and vary a captcha inside the
+// form. None of it gives a post its own template.
+$files = array('index.html' => '<!doctype html><html lang="ar"><head><title>Site</title></head><body><main><h1>Site</h1><p>Welcome.</p></main></body></html>');
+$sum = 0;
+foreach ($posts as $slug => [$title, , $day]) {
+    ++$sum;
+    $category = 'gamma' === $slug ? 'guides' : 'news';
+    $files["{$slug}/index.html"] = "<!doctype html><html lang=\"ar\"><head><title>{$title}</title><meta property=\"og:type\" content=\"article\"><meta property=\"article:published_time\" content=\"{$day}T00:00:00+00:00\"></head><body><main><article class=\"post\"><div class=\"breadcrumbs\"><ol><li><a href=\"/index.html\" title=\"Back home\"><i class=\"icon icon-home\"></i></a></li><li><a href=\"/category/{$category}/\">{$category}</a></li><li><span class=\"current\">{$title}</span></li></ol></div><h1>{$title}</h1><div class=\"entry-content\"><p>Body copy for {$slug}.</p><h2>Details {$slug}</h2><p>Second paragraph for {$slug}.</p></div></article><div class=\"reviews\"><p>Leave a review</p><form action=\"/comments/\" method=\"post\" id=\"commentform\" class=\"comment-form\"><textarea name=\"comment\"></textarea><p>{$sum} + 4 =</p><input type=\"submit\"><input type=\"hidden\" name=\"comment_post_ID\" value=\"{$sum}\"><input type=\"hidden\" name=\"comment_parent\" value=\"0\"></form></div></main></body></html>";
+}
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+WordPressSitePlan::assertValid($plan);
+$rows = array_values(array_filter($plan['pages'], static fn (array $page): bool => 'post' === $page['post_type']));
+$assert(3 === count($rows) && array('single') === array_values(array_unique(array_map(static fn (array $page): string => $page['route_template'] ?? 'single', $rows))), 'Posts in different categories share the single template.');
+$single = array_column($plan['templates'], 'canonical_block_markup', 'slug')['single'];
+foreach (array('breadcrumbs', 'post-title', 'post-content', 'post-comments-form') as $block) $assert(1 === substr_count($single, "<!-- wp:{$block} "), "The single template renders {$block} once.");
+$assert(! str_contains($single, '/category/') && ! str_contains($single, 'commentform'), 'The single template holds no post\'s category or captured form.');
+$trails = array_column(array_map(static fn (array $trail): array => array('category' => $trail[1]['label'], 'home' => $trail[0]), array_values(BreadcrumbLabelRuntime::postTrails($plan['pages']))), 'home', 'category');
+$assert(array('news', 'guides') === array_keys($trails) && array('label' => 'Back home', 'route' => '/', 'icon' => 'icon icon-home') === $trails['news'], 'Each post keeps its category crumb and the home icon.');
+
+// The runtime prints the icon with its accessible name and links it home.
+if (! function_exists('add_filter')) {
+    function add_filter(string $hook, callable $callback): void { $GLOBALS['breadcrumb_filter'] = $callback; }
+    function is_singular(): bool { return true; }
+    function get_queried_object_id(): int { return 1; }
+    function get_post_meta(int $id, string $key, bool $single): string { return 'post'; }
+    function home_url(string $path = ''): string { return 'https://example.test' . $path; }
+    function esc_attr(string $value): string { return htmlspecialchars($value, ENT_QUOTES); }
+    function esc_html(string $value): string { return htmlspecialchars($value, ENT_QUOTES); }
+}
+eval(BreadcrumbLabelRuntime::source(array(), array('post' => array(array('label' => 'Back "home"', 'route' => '/', 'icon' => 'icon icon-home'), array('label' => null, 'route' => null)))));
+$items = $GLOBALS['breadcrumb_filter'](array(array('label' => 'Home', 'url' => 'https://example.test/'), array('label' => 'Viewed post')));
+$assert(array('label' => '<i class="icon icon-home" aria-hidden="true"></i><span class="screen-reader-text">Back &quot;home&quot;</span>', 'allow_html' => true, 'url' => 'https://example.test/') === $items[0] && array('label' => 'Viewed post') === $items[1], 'The home icon renders with an accessible name.');
+
 // Every Arabic month name reads and reprints in both word orders.
 foreach (array('يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر') as $index => $month) {
     $expected = sprintf('2026-%02d-07T00:00:00Z', $index + 1);

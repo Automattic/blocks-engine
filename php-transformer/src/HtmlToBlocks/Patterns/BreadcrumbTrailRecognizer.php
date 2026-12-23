@@ -264,7 +264,10 @@ final class BreadcrumbTrailRecognizer
             }
             $anchor = $children[0];
             $href = trim(SourceDom::attr($anchor, 'href'));
-            if ( '' === $href || '' === trim($anchor->textContent ?? '') || 0 !== $anchor->getElementsByTagName('a')->length ) {
+            // Only a trail the runtime rebuilds from its source crumbs can
+            // carry an icon; Core's own items hold plain labels.
+            $named = '' !== trim($anchor->textContent ?? '') || ( null !== $current && null !== self::iconLabel($anchor) );
+            if ( '' === $href || ! $named || 0 !== $anchor->getElementsByTagName('a')->length ) {
                 return null;
             }
             $links[] = array( 'item' => $item, 'anchor' => $anchor, 'href' => $href );
@@ -369,11 +372,17 @@ final class BreadcrumbTrailRecognizer
         // by resolved route so the theme runtime can restore them.
         $trail = array();
         foreach ( $links as $link ) {
-            $trail[] = array(
+            $crumb = array(
                 'route' => self::trailRoute((string) $link['href'], $document),
                 // The viewed post's own title is Core's to render.
                 'label' => '' === $link['href'] ? '' : trim(preg_replace('/\s+/', ' ', $link['anchor']->textContent ?? '') ?? ''),
             );
+            $icon = '' === $link['href'] || '' !== $crumb['label'] ? null : self::iconLabel($link['anchor']);
+            if ( null !== $icon ) {
+                $crumb['label'] = $icon['name'];
+                $crumb['icon'] = $icon['classes'];
+            }
+            $trail[] = $crumb;
         }
         $attributes['metadata']['blocksEngineBreadcrumbTrail'] = $trail;
 
@@ -434,6 +443,24 @@ final class BreadcrumbTrailRecognizer
         }
 
         return true;
+    }
+
+    /**
+     * An icon-font crumb: a link whose only content is one empty classed
+     * element, named for readers by its title or ARIA label.
+     *
+     * @return array{name: string, classes: string}|null
+     */
+    private static function iconLabel(DOMElement $anchor): ?array
+    {
+        $icon = $anchor->firstElementChild;
+        if ( '' !== trim($anchor->textContent ?? '') || 1 !== $anchor->childElementCount || 0 !== $icon->childElementCount || ! in_array(strtolower($icon->tagName), array( 'i', 'span' ), true) ) {
+            return null;
+        }
+        $classes = implode(' ', SourceDom::tokens(SourceDom::attr($icon, 'class')));
+        $name = trim(SourceDom::attr($anchor, 'aria-label')) ?: trim(SourceDom::attr($anchor, 'title'));
+
+        return '' === $classes || '' === $name ? null : array( 'name' => $name, 'classes' => $classes );
     }
 
     /** Whether the trail list is the element's only element child. */

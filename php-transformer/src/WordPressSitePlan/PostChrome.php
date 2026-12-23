@@ -1360,6 +1360,14 @@ final class PostChrome
                 $attrs = json_decode($match[2], true);
                 if (!is_array($attrs)) return $match[0];
                 foreach ($posts as $peer) if (($attrs['metadata']['name'] ?? null) === ($peer['title'] ?? null)) unset($attrs['metadata']['name']);
+                // A trail ending at the viewed post is recorded on that post and
+                // rebuilt from it. One post's crumbs (its category) are not
+                // the template's, and would split posts by category.
+                $trail = $attrs['metadata']['blocksEngineBreadcrumbTrail'] ?? array();
+                if ('breadcrumbs' === $match[1] && empty($attrs['metadata']['blocksEngineCommerceBreadcrumb']) && array() !== $trail && '' === ($trail[array_key_last($trail)]['label'] ?? null)) {
+                    unset($attrs['metadata']['blocksEngineBreadcrumbTrail']);
+                    if (array() === $attrs['metadata']) unset($attrs['metadata']);
+                }
                 return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ($match[3] ?? '') . '-->';
             }, $this->listings->replaceArchives($transformed['template'], $posts)) ?? $transformed['template'];
             if (null === $single || (!$singleHasTitle && $transformed['title'])) {
