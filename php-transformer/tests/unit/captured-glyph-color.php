@@ -128,7 +128,7 @@ $compileReferenced = static function (string $html) use ($reference, $garbageAvi
 [ $compiled, $reads ] = $compileReferenced($cluster('/icons/item.avif', '#1877f2'));
 $assert('#1877f2' === ($social($compiled)['attrs']['iconColorValue'] ?? null), 'a compiled captured AVIF glyph carries iconColorValue #1877f2, got ' . json_encode($social($compiled)['attrs'] ?? null));
 $assert(array() === $undecodable($compiled), 'a compiled captured AVIF glyph records no glyph_color_undecodable');
-$assert(0 === $reads, 'a glyph asset whose every reference is captured is never read for decoding, got ' . $reads . ' reads');
+$assert(1 === $reads, 'a glyph asset whose every reference is captured is read once, to embed its drawing, got ' . $reads . ' reads');
 $assert(! str_contains((string) ($compiled['serialized_blocks'] ?? ''), 'data-blocks-engine-capture-glyph-color'), 'compiled block markup carries no captured glyph colour attribute');
 [ $uncaptured, $uncapturedReads ] = $compileReferenced($cluster('/icons/item.avif'));
 $assert(1 === $uncapturedReads, 'an uncaptured glyph asset is still decoded');

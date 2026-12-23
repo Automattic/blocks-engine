@@ -1925,6 +1925,7 @@
     "tests/unit/social-links-literal-icon-font.php": 0.1,
     "tests/unit/social-links-native-svg-artwork.php": 0.2,
     "tests/unit/social-links-raster-artwork.php": 0.1,
+    "tests/unit/social-raster-image-artwork.php": 0.1,
     "tests/unit/social-links-source-context.php": 0.23,
     "tests/unit/social-links-source-margins.php": 0.1,
     "tests/unit/social-profile-flex-cluster.php": 0.1,

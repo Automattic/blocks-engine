@@ -5,7 +5,7 @@ declare(strict_types=1);
 // which the link's text colour never touched. A row beside other content keeps
 // the image file's own drawing and size until the owner chooses a preset (the
 // drawing stays), or its longer side when the file cannot be drawn as a mask; a
-// list takes core's glyph at the nearest preset.
+// list takes the nearest preset, with the same drawing.
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
@@ -40,7 +40,7 @@ $file = HeadlessChrome::tempDirectory() . '/icons.html';
 file_put_contents($file, '<!doctype html><style>' . $css . '</style>' . $markup
     . '<script>document.body.innerHTML="<pre id=measurement>"+[...document.querySelectorAll("li>a>svg")].map(svg=>getComputedStyle(svg).color+" "+getComputedStyle(svg).width+(getComputedStyle(svg).maskImage.includes("svg+xml")?" own":"")).join(";")+"</pre>"</script>');
 $dom = HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
-$expected = implode(';', array_map(static fn (string $size): string => 'rgb(219, 108, 16) ' . $size, array('20px own', '12px own', '18px', '24px', '24px', '24px', '36px own', '36px own', '36px')));
+$expected = implode(';', array_map(static fn (string $size): string => 'rgb(219, 108, 16) ' . $size, array('20px own', '12px own', '18px', '24px own', '24px own', '24px', '36px own', '36px own', '36px')));
 if (!str_contains((string) $dom, '<pre id="measurement">' . $expected . '</pre>')) {
     throw new RuntimeException('Every icon must keep the image colour, drawing and size, and a chosen preset must apply: ' . strstr((string) $dom, '<pre'));
 }
