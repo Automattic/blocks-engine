@@ -502,6 +502,8 @@ final class ContentDecisions
                 $document['publication_timestamp'] = $timestamp;
                 if (isset($localTimesByIndex[$index][$timestamp])) {
                     $document['publication_local_time'] = $localTimesByIndex[$index][$timestamp];
+                } elseif ('post' === $postType && null !== ($shown = self::localTimeShownBesideTitle($document, $route, $timestamp))) {
+                    $document['publication_local_time'] = $shown;
                 }
             }
         }
@@ -813,6 +815,51 @@ final class ContentDecisions
             }
         }
         return null;
+    }
+
+    /**
+     * The publication instant in the offset its page shows it in. Metadata can
+     * state an instant in UTC only, while the byline prints the author's local
+     * day. The one day printed directly beside the post's title is that day
+     * when a real UTC offset reaches it; the nearest whole hour stands for it.
+     */
+    private static function localTimeShownBesideTitle(array $document, string $route, string $timestamp): ?string
+    {
+        // Midnight UTC is how a date without a time of day is stored.
+        if (str_ends_with($timestamp, 'T00:00:00Z')) return null;
+        $html = ArrayField::string($document, 'html');
+        $title = self::comparableText((string) ($document['title'] ?? $document['document_metadata']['title'] ?? ''));
+        if ('' === trim($html) || '' === $title) return null;
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument($html));
+        $texts = array();
+        foreach ($xpath->query('//body//text()[normalize-space() and not(ancestor::script or ancestor::style or ancestor::noscript or ancestor::template)]') ?: array() as $node) $texts[] = $node;
+        $days = array();
+        foreach ($texts as $position => $node) {
+            $heading = $xpath->query('ancestor::*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][1]', $node)->item(0);
+            if (null === $heading) continue;
+            $text = self::comparableText((string) $heading->textContent);
+            // Document titles commonly append the site's name.
+            if ('' === $text || ($text !== $title && !str_starts_with($title, $text . ' '))) continue;
+            foreach (array(-1, 1) as $step) {
+                $beside = $texts[$position + $step] ?? null;
+                if (null === $beside || self::linksElsewhere($beside, $xpath, $route)) continue;
+                $format = PublicationDate::visibleFormat((string) $beside->textContent);
+                if (null !== $format) $days[(string) PublicationDate::fromVisibleText((string) $beside->textContent)] = true;
+            }
+        }
+        if (1 !== count($days)) return null;
+        $instant = new \DateTimeImmutable($timestamp);
+        $start = new \DateTimeImmutable((string) array_key_first($days));
+        $seconds = $instant->getTimestamp() - $start->getTimestamp();
+        if ($seconds >= 0 && $seconds < 86400) return null;
+        $hours = $seconds < 0 ? intdiv(-$seconds + 3599, 3600) : -intdiv($seconds - 86400 + 3600, 3600);
+        if ($hours > 14 || $hours < -12) return null;
+        return $instant->setTimezone(new \DateTimeZone(sprintf('%+03d:00', $hours)))->format('Y-m-d\\TH:i:sP');
+    }
+
+    private static function comparableText(string $text): string
+    {
+        return trim(preg_replace('/[\s\x{00A0}]+/u', ' ', html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? $text);
     }
 
     /** @return array<int,string> */
