@@ -310,6 +310,17 @@ final class PostBlocks
     }
 
     /**
+     * The size WordPress names a generated image file by (`photo-800x392.jpg`);
+     * null for any other URL, whose file the plan cannot measure.
+     *
+     * @return array{width:int,height:int}|null
+     */
+    public static function remoteFileSize(string $url): ?array
+    {
+        return 1 === preg_match('~-([1-9]\d{1,4})x([1-9]\d{1,4})\.[a-z]+$~i', (string) parse_url($url, PHP_URL_PATH), $match) ? array('width' => (int) $match[1], 'height' => (int) $match[2]) : null;
+    }
+
+    /**
      * What a featured image names, in either form: its asset token or its URL.
      *
      * @param array<string,mixed>|null $image

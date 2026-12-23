@@ -98,7 +98,7 @@ class WP_HTML_Tag_Processor
 {
     private DOMDocument $document;
     private ?DOMElement $tag = null;
-    public function __construct(string $html) { $this->document = new DOMDocument(); $this->document->loadHTML($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD); }
+    public function __construct(string $html) { $this->document = new DOMDocument(); $this->document->loadHTML($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR); }
     public function next_tag(string $name): bool { $this->tag = $this->document->getElementsByTagName(strtolower($name))->item(0); return null !== $this->tag; }
     public function get_attribute(string $name): ?string { return $this->tag->hasAttribute($name) ? $this->tag->getAttribute($name) : null; }
     public function set_attribute(string $name, string $value): void { $this->tag->setAttribute($name, $value); }
