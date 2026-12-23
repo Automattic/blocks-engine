@@ -2030,6 +2030,78 @@ final class NavigationPatternContext
     }
 
     /**
+     * Whether the landmark scrolls sideways, at any viewport, over a list that
+     * states its own width. The two widths differ by design: the landmark's is
+     * the visible strip and the list's (`min-width:fit-content`) is the content
+     * that overflows it. One box holding both grows to its content and widens
+     * the page instead of scrolling, so the list needs its own host.
+     */
+    public function scrollsSizedList(DOMElement $landmark, ?DOMElement $list): bool
+    {
+        if ( ! $list instanceof DOMElement || $list->isSameNode($landmark) ) {
+            return false;
+        }
+        $conditional = $this->styleResolver->conditionalStyle();
+        $states = static fn (DOMElement $element, array $properties, string $pattern): bool => array() !== preg_grep(
+            $pattern,
+            array_map(CssValueInspector::comparable(...), array_merge(array(), ...array_values($conditional->authorDeclaredValuesAtAnyViewport($element, $properties))))
+        );
+
+        // The first keyword of the shorthand is the horizontal axis. A list no
+        // wider than its landmark (`width:100%`, `min-width:0`) can share its box.
+        return $states($landmark, array( 'overflow', 'overflow-x' ), '/^(?:auto|scroll)(?![\w-])/')
+            && $states($list, array( 'width', 'min-width' ), '/^(?!(?:auto|0(?:px)?|100%|initial|unset)(?:\s*!\s*important)?$)/');
+    }
+
+    /**
+     * Whether every submenu of the list is contained by a box outside the
+     * landmark, so the landmark's overflow does not clip it: the outermost
+     * positioned box from the submenu up to the landmark is an out-of-flow
+     * panel inside the item, not the item, the list or the landmark itself.
+     */
+    public function submenusEscapeLandmark(DOMElement $landmark, ?DOMElement $list): bool
+    {
+        $escapes = false;
+        foreach ( $list?->childNodes ?? array() as $item ) {
+            if ( ! $item instanceof DOMElement ) {
+                continue;
+            }
+            $submenu = $item->getElementsByTagName('ul')->item(0) ?? $item->getElementsByTagName('ol')->item(0);
+            if ( ! $submenu instanceof DOMElement ) {
+                continue;
+            }
+            $outermost = array();
+            $inItem = true;
+            for ( $box = $submenu; $box instanceof DOMElement; $box = $box->parentNode ) {
+                $inItem = $inItem && ! $box->isSameNode($item);
+                $positions = preg_grep(
+                    '/^(?:static|initial|unset|revert|revert-layer)$/',
+                    array_map(
+                        static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
+                        $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($box, array( 'position' ))['position'] ?? array()
+                    ),
+                    PREG_GREP_INVERT
+                );
+                if ( array() !== $positions ) {
+                    if ( ! $inItem ) {
+                        return false;
+                    }
+                    $outermost = $positions;
+                }
+                if ( $box->isSameNode($landmark) ) {
+                    break;
+                }
+            }
+            if ( array() === $outermost || array() !== array_diff($outermost, array( 'absolute', 'fixed' )) ) {
+                return false;
+            }
+            $escapes = true;
+        }
+
+        return $escapes;
+    }
+
+    /**
      * Whether the element is hidden once its authored cascade — inline, static,
      * AND media/feature-conditional rules that apply at the desktop reference
      * viewport — is fully resolved. A `hidden md:flex` element correctly reads

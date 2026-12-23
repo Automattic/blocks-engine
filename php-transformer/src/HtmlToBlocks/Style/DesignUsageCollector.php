@@ -248,6 +248,7 @@ final class DesignUsageCollector
             }
         }
 
+        $headerOverlay = HeaderOverlay::collect($body, $this->resolver, $this->capture);
         return array(
             'schema' => self::SCHEMA,
             'root_font_size_px' => null !== $resolvedRootPx ? self::number($resolvedRootPx) : null,
@@ -271,6 +272,7 @@ final class DesignUsageCollector
         ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
             + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
             + (array() === $this->otherFontFamilies ? array() : array('other_font_families' => $this->otherFontFamilies))
+            + (array() === $headerOverlay ? array() : array('header_overlay' => array_map(static fn(array $row): array => array_map(self::number(...), $row), $headerOverlay)))
             + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates));
     }
 

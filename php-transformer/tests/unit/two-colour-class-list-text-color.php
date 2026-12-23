@@ -41,6 +41,9 @@ $cases = array(
     'a hover colour, two documents' => array($css . '.label:hover{color:#0000ff}', array('index.html' => $hero, 'about.html' => $plain), array('One' => '')),
     'a responsive base colour' => array($css . '@media(max-width:600px){.label{color:#0000ff}}', array('index.html' => $hero . $plain), array('One' => '')),
     'a responsive base colour, two documents' => array($css . '@media(max-width:600px){.label{color:#0000ff}}', array('index.html' => $hero, 'about.html' => $plain), array('One' => '')),
+    'one colour from media rules that cover every width' => array('@media(max-width:576px){.hero .label{color:#d2ad6d}}@media(min-width:577px){.hero .label{color:#d2ad6d}}@media(min-width:900px){.hero .label{color:#d2ad6d}}', array('index.html' => $hero . $plain), array('Gold' => '#d2ad6d', 'One' => '')),
+    'one colour from media rules that leave a gap' => array('@media(max-width:576px){.hero .label{color:#d2ad6d}}@media(min-width:900px){.hero .label{color:#d2ad6d}}', array('index.html' => $hero . $plain), array('Gold' => '')),
+    'two colours from media rules that cover every width' => array('@media(max-width:576px){.hero .label{color:#0000ff}}@media(min-width:577px){.hero .label{color:#d2ad6d}}', array('index.html' => $hero . $plain), array('Gold' => '')),
     'a responsive context colour' => array('.label{color:#755421}@media(max-width:600px){.hero .label{color:#0000ff}}', array('index.html' => $hero . $plain), array('Gold' => '', 'One' => '#755421')),
 );
 foreach ($cases as $name => [$styles, $bodies, $expected]) {

@@ -204,6 +204,7 @@ final class ArtifactStylesheets
                     $assets[] = array( 'path' => 'inline-style-' . $inlineIndex . '.css', 'source_path' => 'inline-style', 'content' => $content, 'source_hash' => hash('sha256', $content), 'media' => StyleTagScanner::authorMedia($attributes), 'type' => HtmlTagScanner::attribute($attributes, 'type') );
                 }
                 $assets[array_key_last($assets)]['capture_only'] = StyleTagScanner::isCaptureOnly($attributes);
+                $assets[array_key_last($assets)]['capture_devices'] = StyleTagScanner::captureDevices($attributes);
                 continue;
             }
             $tag = $tagRecord['tag'];
@@ -216,6 +217,7 @@ final class ArtifactStylesheets
             if ( is_array($file) ) {
                 $assets[] = array( 'path' => $path, 'source_path' => $sourcePathForLink, 'content' => $file['content'], 'source_hash' => (string) ($file['provenance']['hash'] ?? hash('sha256', $file['content']) ), 'media' => StyleTagScanner::authorMedia((string) $tag), 'type' => HtmlTagScanner::attribute((string) $tag, 'type') );
                 $assets[array_key_last($assets)]['stylesheet_activation'] = $activation[$tagRecord['offset']];
+                $assets[array_key_last($assets)]['capture_devices'] = StyleTagScanner::captureDevices((string) $tag);
             }
         }
         return $this->stylesheetOccurrenceCache[$cacheKey] = $assets;
@@ -336,7 +338,7 @@ final class ArtifactStylesheets
             $cascade = $this->compatibilityStylesheetContent($stylesheet['content'], $stylesheet['source_path'] ?? $stylesheet['path'], $files, array(), false, $imports, (string) ($stylesheet['media'] ?? ''));
             $assets[] = $stylesheet + array('cascade_content' => $cascade);
             foreach ($imports as $import) {
-                foreach (array('capture_only', 'stylesheet_activation') as $key) {
+                foreach (array('capture_only', 'capture_devices', 'stylesheet_activation') as $key) {
                     if (isset($stylesheet[$key])) $import[$key] = $stylesheet[$key];
                 }
                 // One file is one projection target. Repeated imports (such as

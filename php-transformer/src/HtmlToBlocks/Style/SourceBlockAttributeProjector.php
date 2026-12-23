@@ -821,7 +821,10 @@ final class SourceBlockAttributeProjector
         return $attrs;
     }
 
-    /** Whitespace-only nodes are discarded by convertChildren(), not by the browser. */
+    /**
+     * Whitespace before an image is discarded by convertChildren(), or trimmed
+     * off the end of the text run before it, but not by the browser.
+     */
     private function hasCollapsedImageGap(DOMElement $image): bool
     {
         $item = $image;
@@ -830,15 +833,20 @@ final class SourceBlockAttributeProjector
         }
         $sibling = $item->previousSibling;
         $space = false;
+        $text = false;
         while ( $sibling instanceof \DOMText || $sibling instanceof \DOMComment ) {
             if ( $sibling instanceof \DOMText ) {
-                if ( ! preg_match('/^[\x20\t\r\n\f]*$/D', $sibling->textContent) ) return false;
+                if ( ! preg_match('/^[\x20\t\r\n\f]*$/D', $sibling->textContent) ) {
+                    $space = $space || 1 === preg_match('/[\x20\t\r\n\f]$/D', $sibling->textContent);
+                    $text = true;
+                    break;
+                }
                 $space = $space || '' !== $sibling->textContent;
             }
             $sibling = $sibling->previousSibling;
         }
-        if ( ! $space || ! $sibling instanceof DOMElement ) return false;
-        foreach ( array($item, $sibling) as $element ) {
+        if ( ! $space || ( ! $text && ! $sibling instanceof DOMElement ) ) return false;
+        foreach ( $text ? array($item) : array($item, $sibling) as $element ) {
             $tag = strtolower($element->tagName);
             if ( 'img' !== $tag && ('a' !== $tag || 1 !== $element->getElementsByTagName('img')->length || '' !== trim($element->textContent)) ) return false;
             $declarations = $this->styleResolver->resolvedPresentationDeclarations($element);
@@ -1478,6 +1486,17 @@ final class SourceBlockAttributeProjector
                 $attrs
             ));
         }
+        if ( 'core/button' === $name && 'a' === strtolower($logicalControl->tagName) && ! isset($attrs['style']['typography']['textDecoration']) ) {
+            $decoration = $this->buttonLinkDecoration($logicalControl);
+            if ( array() !== $decoration ) {
+                $marker = $context->selectorProjections->controlMarker($logicalControlPath);
+                if ( '' === $marker ) {
+                    $marker = $context->authorStyles->allocateMarker('native-button');
+                }
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+                $this->generatedStyleProjector->registerButtonLinkDecoration($marker, $decoration, $context->generatedStyles);
+            }
+        }
         return $attrs;
     }
 
@@ -1667,7 +1686,7 @@ final class SourceBlockAttributeProjector
      * computed value is the non-anchor initial `none` — not an unresolved
      * inheritance in need of a grandparent's value.
      *
-     * @return string 'line', 'none', or '' when the authored cascade never
+     * @return string the line keywords, 'none', or '' when the authored cascade never
      *                resolves (an undeclared leaf, or an unresolvable
      *                revert/revert-layer keyword) — callers treat '' as "has
      *                decoration".
@@ -1686,8 +1705,15 @@ final class SourceBlockAttributeProjector
         if ( null === $declared ) {
             return $isLeaf ? '' : 'none';
         }
-        if ( preg_match('/\b(?:underline|overline|line-through)\b/', $declared) ) {
-            return 'line';
+
+        return $this->textDecorationLine($element, $declared);
+    }
+
+    /** The line a declared value computes to on $element; '' as in {@see self::resolvedTextDecorationLine()}. */
+    private function textDecorationLine(DOMElement $element, string $declared): string
+    {
+        if ( preg_match_all('/\b(?:underline|overline|line-through)\b/', $declared, $lines) ) {
+            return implode(' ', $lines[0]);
         }
         if ( 'inherit' === $declared ) {
             return $element->parentNode instanceof DOMElement
@@ -1701,6 +1727,89 @@ final class SourceBlockAttributeProjector
         // `revert`/`revert-layer` resolve against the UA/previous-layer
         // cascade, which this resolver cannot evaluate generically.
         return '';
+    }
+
+    /**
+     * The decoration a source link renders with, per condition stack (empty
+     * key: at rest), when it draws a line under any of them. Core's button
+     * element style sets `text-decoration:none`, which hides the user-agent
+     * underline and outranks an authored type selector. Interaction states
+     * stay with their projected author rules.
+     *
+     * @return array<string, list<string>> Declarations, weakest first.
+     */
+    private function buttonLinkDecoration(DOMElement $anchor): array
+    {
+        if ( ! $this->linkDecorationReachesLabel($anchor) ) {
+            return array();
+        }
+        $groups = $this->styleResolver->conditionalStyle()->authoredControlPresentation(
+            $anchor,
+            array( 'all', 'text-decoration', 'text-decoration-line', 'text-decoration-style', 'text-decoration-color', 'text-decoration-thickness' )
+        );
+        $drawsLine = $anchor->hasAttribute('href')
+            && array() === array_intersect_key($groups[''] ?? array(), array( 'all' => true, 'text-decoration' => true, 'text-decoration-line' => true ));
+        $decoration = $drawsLine ? array( '' => array( 'text-decoration-line:underline' ) ) : array();
+        foreach ( $groups as $conditions => $declarations ) {
+            $line = 'none';
+            foreach ( $declarations as $property => $value ) {
+                $value = CssValueInspector::withoutImportant($value);
+                if ( 1 === preg_match('/[{}<>;]/', $value) ) {
+                    continue;
+                }
+                if ( in_array($property, array( 'all', 'text-decoration', 'text-decoration-line' ), true) ) {
+                    $declared = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($value, $anchor));
+                    $line = $this->textDecorationLine($anchor, $declared);
+                    if ( in_array($declared, array( 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
+                        // The keyword would read the saved wrapper, or a
+                        // RichText host in the editor, not the source link.
+                        $line = '' === $line ? ( $anchor->hasAttribute('href') ? 'underline' : 'none' ) : $line;
+                        $value = $line;
+                        $property = 'all' === $property ? 'text-decoration' : $property;
+                    }
+                }
+                $decoration[ $conditions ][] = $property . ':' . $value;
+            }
+            $drawsLine = $drawsLine || 'none' !== $line;
+        }
+
+        return $drawsLine ? $decoration : array();
+    }
+
+    /**
+     * Whether a link's decoration paints its label. A decoration does not
+     * propagate into an atomic inline, floated or out-of-flow box, so a link
+     * around such a box (a native button, say) shows no line.
+     */
+    private function linkDecorationReachesLabel(DOMElement $anchor): bool
+    {
+        $label = trim($anchor->textContent);
+        $host = $anchor;
+        while ( ( $box = $host->firstElementChild ) instanceof DOMElement ) {
+            while ( $box instanceof DOMElement && trim($box->textContent) !== $label ) {
+                $box = $box->nextElementSibling;
+            }
+            if ( ! $box instanceof DOMElement ) {
+                break;
+            }
+            $style = $this->styleResolver->structuralPresentationDeclarations($box);
+            $display = CssValueInspector::declared($style, 'display');
+            if ( '' === $display && 'button' === strtolower($box->tagName) ) {
+                $display = 'inline-block';
+            }
+            if ( in_array(CssValueInspector::declared($style, 'position'), array( 'absolute', 'fixed' ), true) ) {
+                return false;
+            }
+            // A flex or grid item is blockified and ignores float.
+            if ( ! $this->isDirectChildOfAuthorOwnedLayout($box)
+                && ( in_array($display, array( 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true)
+                    || in_array(CssValueInspector::declared($style, 'float'), array( 'left', 'right', 'inline-start', 'inline-end' ), true) ) ) {
+                return false;
+            }
+            $host = $box;
+        }
+
+        return true;
     }
 
     /**

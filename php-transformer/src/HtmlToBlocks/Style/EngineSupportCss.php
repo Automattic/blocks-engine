@@ -20,6 +20,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 
 /**
@@ -488,6 +489,12 @@ final class EngineSupportCss
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover,.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain)>a{display:block;width:100%;height:100%}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover) img{width:100%;height:100%;object-fit:cover}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain) img{width:100%;height:100%;object-fit:contain}';
+        }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CELL_CLASS) ) {
+            // An empty table cell takes no part in its row's baseline. The
+            // image that now fills it would, and would push the row's other
+            // cells down to its bottom edge. An authored alignment still wins.
+            $parts[] = ':where(:has(>.' . ImageLowering::BACKGROUND_IMAGE_CELL_CLASS . ')){vertical-align:top}';
         }
         if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
             // The figure is the source background host's own box: author CSS
@@ -1029,6 +1036,9 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-columns:where(.blocks-engine-layout-table-table),:root .wp-block-group:where(.blocks-engine-layout-table-table){display:table;margin:0}'
                 . "\n" . ':where(.blocks-engine-layout-table-table){border-collapse:separate;border-spacing:2px}'
                 . "\n" . ':root .wp-block-columns:where(.blocks-engine-layout-table-row){display:table-row;margin:0}'
+                // A caption box is as wide as its table and takes no column.
+                . "\n" . ':root .wp-block-columns:where(.' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '){display:table-caption;caption-side:bottom}'
+                . "\n" . ':root .' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '>.blocks-engine-layout-table-cell{display:block}'
                 . "\n" . '.blocks-engine-layout-table-cell{display:table-cell;box-sizing:content-box;word-break:normal;overflow-wrap:normal}'
                 . "\n" . ':where(.blocks-engine-layout-table-cell){vertical-align:middle;padding:1px}'
                 . "\n" . ':root .blocks-engine-layout-table-cell .blocks-engine-synthetic-image-figure-inline{display:contents;margin:0}'
@@ -1340,8 +1350,28 @@ final class EngineSupportCss
             // menu. Core's generated desktop submenu extends outside that
             // box, so release only converted Group ancestors that contain it.
             // Zero specificity lets an authored !important overflow remain
-            // authoritative, and leaves Core's mobile overlay untouched.
-            $parts[] = ':where(.wp-block-group:has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            // authoritative, and leaves Core's mobile overlay untouched. A
+            // landmark that scrolls its menu keeps its clip: released, the row
+            // widens the page.
+            $released = str_contains($serializedBlocks, NavigationPattern::SCROLLING_LANDMARK_CLASS)
+                ? '.wp-block-group:not(.' . NavigationPattern::SCROLLING_LANDMARK_CLASS . ')'
+                : '.wp-block-group';
+            $parts[] = ':where(' . $released . ':has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            if ( str_contains($serializedBlocks, NavigationPattern::UNCLIPPED_SUBMENU_CLASS) ) {
+                // Core positions the menu and its items, which would put the
+                // submenu's containing block inside the scrolling landmark and
+                // clip it. Leave them unpositioned, as in the source, so an
+                // open submenu takes its static place under the item. Core
+                // hides a closed submenu without removing its box: keep that
+                // box at the left edge, or an item scrolled out of view would
+                // widen the page. Nested submenus and Core's opened mobile
+                // overlay keep Core's positioning.
+                $landmark = '.' . NavigationPattern::UNCLIPPED_SUBMENU_CLASS . ':not(:has(.is-menu-open))';
+                $item = ' .wp-block-navigation__container>.wp-block-navigation-item';
+                $parts[] = $landmark . ',' . $landmark . ' :is(.wp-block-navigation,.wp-block-navigation__responsive-container,.wp-block-navigation__responsive-dialog,.wp-block-navigation__container),' . $landmark . $item . '{position:static!important}';
+                $parts[] = $landmark . $item . '>.wp-block-navigation__submenu-container{inset:auto!important}';
+                $parts[] = $landmark . $item . ':not(:hover,:focus-within,:has(>[aria-expanded="true"]))>.wp-block-navigation__submenu-container{left:0!important}';
+            }
         }
 
         return array_map(
