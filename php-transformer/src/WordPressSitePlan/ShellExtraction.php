@@ -1944,7 +1944,7 @@ final class ShellExtraction
         $split = RouteShellVariants::withoutRouteListViewNames($split);
         // Frames that differ only by each route's own container identity are
         // one layout; RouteFrameIdentities::stylesheets() follows the rename.
-        ['frames' => $split, 'aliases' => $routeAliases] = RouteFrameIdentities::shared($split, $pages, $parts);
+        ['frames' => $split, 'aliases' => $routeAliases] = RouteFrameIdentities::shared($split, $pages, $parts, $assets);
         // The generic page template carries the frame most inner pages share in
         // structure (compared without per-document marker seeds and dialog ids),
         // so a page made later in WordPress gets the site chrome. Its marker
