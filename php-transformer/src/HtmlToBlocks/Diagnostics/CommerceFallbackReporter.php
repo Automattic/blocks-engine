@@ -1378,6 +1378,15 @@ final class CommerceFallbackReporter
         return $readout;
     }
 
+    /** The short text directly before a readout's stepper: its visible caption. */
+    private static function readoutCaption(DOMElement $readout): ?DOMElement
+    {
+        $caption = $readout->parentNode instanceof DOMElement ? $readout->parentNode->previousElementSibling : null;
+        if ( null === $caption || 0 !== $caption->childElementCount || FormControlClassifier::isControlElement($caption) || preg_match('/^h[1-6]$/i', $caption->tagName) ) return null;
+        $text = self::collapsedText($caption);
+        return '' !== $text && strlen($text) <= 40 ? $caption : null;
+    }
+
     /** Selector of a region's first quantity control (number input, `quantity`/`qty` field or spinbutton). */
     private function firstQuantityControlSelector(DOMElement $region): string
     {
@@ -1595,14 +1604,13 @@ final class CommerceFallbackReporter
                 $controls[$purchaseAction]['purchase_action'] = true;
             }
             // The readout holds the quantity a number input would.
+            $caption = null;
             $quantity = null === $readout ? false : array_search($readout, $emitted, true);
             if ( is_int($quantity) && isset($controls[$quantity]) ) {
                 $controls[$quantity] = array('type' => 'number', 'value' => trim($readout->textContent)) + $controls[$quantity];
-                // Text directly before the stepper is its visible caption.
-                $caption = $readout->parentNode instanceof DOMElement ? $readout->parentNode->previousElementSibling : null;
-                $captionText = null === $caption || 0 !== $caption->childElementCount || FormControlClassifier::isControlElement($caption) ? '' : self::collapsedText($caption);
-                if ( '' !== $captionText && strlen($captionText) <= 40 && ! preg_match('/^h[1-6]$/i', $caption->tagName) ) {
-                    $controls[$quantity]['label'] = $captionText;
+                $caption = self::readoutCaption($readout);
+                if ( null !== $caption ) {
+                    $controls[$quantity]['label'] = self::collapsedText($caption);
                     unset($controls[$quantity]['label_visible']);
                 }
             }
@@ -1610,7 +1618,8 @@ final class CommerceFallbackReporter
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),
                 fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
-                additionalControls: $additionalControls
+                additionalControls: $additionalControls,
+                controlCaption: null === $caption ? null : array( 'control' => $readout, 'caption' => $caption )
             ))->build(
                 $element,
                 $this->session->authorStyleAnalysis()->stylesheetAssets(true),
