@@ -246,6 +246,11 @@ final class RestatedWrapperFold
      */
     public function prove(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes = array(), array $chain = array('elements' => array(), 'classes' => array(), 'anchor' => ''), bool $rulesCompiled = false): array
     {
+        // Read before a chain is collapsed: the box that takes the wrapper's
+        // place in the line is the wrapper's own child, whichever element
+        // below it the block was converted from.
+        $rigidFailure = $this->rigidFlexItemFailure($wrapper, $chain['elements'][0] ?? $child, $evidence);
+        if (null !== $rigidFailure) return $rigidFailure;
         $restoreChain = $this->collapsedChain($wrapper, $child, $chain);
         // Both truth assignments read the same two documents, the source as
         // the chain left it and the folded one, so each keeps its matches
@@ -1107,6 +1112,92 @@ final class RestatedWrapperFold
         }
         foreach ($displays as $declared) {
             if (1 === preg_match('/flex|grid|table|contents|ruby|var\(/i', (string) ($declared['display'] ?? ''))) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'transparent:parent-display');
+        }
+        return null;
+    }
+
+    /**
+     * Why a flex item around a box of a fixed size
+     * ({@see BoxTreeWrapperEvidence::isRigidFlexItem()}) may be another size
+     * than that box, or place it elsewhere than the line would, at some width
+     * or in some state, or null:
+     *
+     * - the parent is a flex container unconditionally, aligns no baseline
+     *   and does not reverse its lines;
+     * - the wrapper only sets its margins, `align-self` and `order`; nothing
+     *   sizes it, lets it grow or clips it, so its automatic minimum size is
+     *   the child's margin box;
+     * - the child has an absolute width and height unconditionally, and no
+     *   rule gives it a relative size, a relative, auto or negative margin,
+     *   or a flex item property, which only now would start to apply;
+     * - an image in the child has no margin that could move the child.
+     *
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     */
+    private function rigidFlexItemFailure(DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
+    {
+        $parent = $wrapper->parentNode;
+        if (! $parent instanceof DOMElement || ! $evidence->isRigidFlexItem($wrapper, $child)) return null;
+        foreach (array(true, false) as $state) {
+            $this->stateSatisfied = $state;
+            $failure = $this->rigidFlexItemRulesFailure($parent, $wrapper, $child);
+            if (null !== $failure) return $failure;
+        }
+        return null;
+    }
+
+    /** @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null */
+    private function rigidFlexItemRulesFailure(DOMElement $parent, DOMElement $wrapper, DOMElement $child): ?array
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $flex = false;
+        foreach (self::boxDeclarations($this->matched($parent, $cache, array()), $parent) as [$property, $value, $order]) {
+            if ('display' === $property) {
+                if (! in_array($value, array('flex', 'inline-flex', 'none'), true)) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'flex_item:parent-display');
+                if ('none' !== $value && (-1 === $order || $this->isUnconditional($order))) $flex = true;
+            }
+            if ('all' === $property || 'writing-mode' === $property || str_contains($value, 'wrap-reverse')
+                || (in_array($property, array('align-items', 'place-items', 'flex-flow', 'flex-wrap'), true) && 1 === preg_match('/baseline|var\(/', $value))) {
+                return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'flex_item:parent-' . $property);
+            }
+        }
+        if (! $flex) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'flex_item:parent-display');
+        foreach (self::boxDeclarations($this->matched($wrapper, $cache, array()), $wrapper) as [$property, $value]) {
+            $refused = in_array($property, self::SIZE_PROPERTIES, true) ? ! self::isInitialSize($value) : match (true) {
+                'align-self' === $property => 1 === preg_match('/baseline|var\(/', $value),
+                'order' === $property => false,
+                in_array($property, self::ITEM_PROPERTIES, true), in_array($property, array('all', 'writing-mode', 'contain', 'content-visibility'), true) => true,
+                'display' === $property => 'block' !== $value,
+                'position' === $property => 'static' !== $value,
+                'float' === $property => 'none' !== $value,
+                str_starts_with($property, 'overflow') && ! str_starts_with($property, 'overflow-wrap') => 'visible' !== $value,
+                default => 1 === preg_match('/^(?:padding|border(?!-(?:radius|collapse|spacing|color)))(?:-|$)/', $property) && 1 !== preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $value),
+            };
+            if ($refused) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, 'flex_item:' . $property);
+        }
+        $sized = array();
+        foreach (self::boxDeclarations($this->matched($child, $cache, array()), $child) as [$property, $value, $order]) {
+            $absolute = 1 === preg_match('/^(?:\d*\.)?\d+(?:px|rem|em|pt)$/', $value);
+            if (in_array($property, array('width', 'height'), true)) {
+                if (! $absolute) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'flex_item:' . $property);
+                if (-1 === $order || $this->isUnconditional($order)) $sized[$property] = true;
+                continue;
+            }
+            $refused = in_array($property, self::SIZE_PROPERTIES, true) ? ! self::isInitialSize($value) : match (true) {
+                in_array($property, self::ITEM_PROPERTIES, true), in_array($property, array('all', 'writing-mode', 'contain', 'content-visibility'), true) => true,
+                'display' === $property => ! in_array($value, array('block', 'flow-root', 'flex', 'grid'), true),
+                'position' === $property => ! in_array($value, array('static', 'relative'), true),
+                'float' === $property => 'none' !== $value,
+                default => 1 === preg_match('/^(?:margin|padding)(?:-|$)/', $property) && 1 !== preg_match('/^(?:(?:\d*\.)?\d+(?:px|rem|em|pt)?\s*)+$/', $value),
+            };
+            if ($refused) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'flex_item:' . $property);
+        }
+        if (2 !== count($sized)) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'flex_item:child-size');
+        foreach (SourceDom::descendantElements($child) as $image) {
+            if ($image->parentNode !== $child) continue;
+            foreach (self::boxDeclarations($this->matched($image, $cache, array()), $image) as [$property, $value]) {
+                if ('all' === $property || (str_starts_with($property, 'margin') && 1 !== preg_match('/^(?:0(?:px)?\s*)+$/', $value))) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'flex_item:content-' . $property);
+            }
         }
         return null;
     }
