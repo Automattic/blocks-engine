@@ -403,7 +403,8 @@ original frontend structure.
 
 Article templates (`single`, `single-post-article-*`, `page-article-*`) that
 still differ after post factoring store the chrome they repeat byte for byte in
-`article-chrome` parts of the same kind. These may hold header, footer and
+`article-chrome` parts of the same kind. A template that repeats such a
+subtree references the part at each place. These may hold header, footer and
 navigation landmarks and shell part references; the content slot and
 runtime-bound blocks stay in the template, whose bindings are re-anchored.
 
