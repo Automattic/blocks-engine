@@ -1082,6 +1082,7 @@ final class ThemeJsonProjection
         $settings = array();
         $names = $presets['names'] ?? array();
         if (array() !== $presets['color']) $settings['color']['palette'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['color|' . $slug] ?? $slug, 'color' => $value), array_keys($presets['color']), $presets['color']);
+        if (null !== $system && array() !== $system->derivedColors) $settings['custom']['color'] = $system->derivedColors;
         if (array() !== ($presets['gradient'] ?? array())) $settings['color']['gradients'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['gradient|' . $slug] ?? $slug, 'gradient' => $value), array_keys($presets['gradient']), $presets['gradient']);
         if (array() !== $presets['font-family']) {
             $families = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['font-family|' . $slug] ?? $slug, 'fontFamily' => $value), array_keys($presets['font-family']), $presets['font-family']);

@@ -259,8 +259,11 @@ PHP;
         return $routes;
     }
 
-    /** @param array<int,array<string,mixed>> $pages */
-    public static function bootstrap(array $pages, ?string $sharedTagSource = null): string
+    /**
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<string,string> $donors PresentationDonors::identities()
+     */
+    public static function bootstrap(array $pages, ?string $sharedTagSource = null, array $donors = array()): string
     {
         $rows = $singular = $byType = array();
         foreach ($pages as $page) {
@@ -329,10 +332,15 @@ $blocks_engine_document_attributes = static function ( string $element ) use ( &
     if ( $singular && '' === $identity && $id && $blocks_engine_singular_fallbacks ) {
         $fallback = $blocks_engine_singular_fallbacks[ get_post_type( $id ) ] ?? $blocks_engine_singular_fallbacks[''] ?? $fallback;
     }
+    // Route-gated rules match on root classes, so a borrowed stylesheet
+    // sequence needs its donor's. Other root state can identify the donor.
+    $donor = 'html' === $element ? blocks_engine_presentation_donor() : '';
+    if ( isset( $blocks_engine_document_roots[ $donor ]['attributes']['class'] ) ) $fallback['attributes']['class'] = $blocks_engine_document_roots[ $donor ]['attributes']['class'];
     return $fallback[ 'body' === $element ? 'body_attributes' : 'attributes' ];
 };
 $blocks_engine_document_hooks = array();
 PHP;
+        $code = PresentationDonors::runtime() . "\n" . $code;
         $code = str_replace('            SHARED_TAG_FALLBACK' . "\n", null === $tagFallback ? '' : '            if ( $presentation && is_tag() && is_object( $object ) && isset( $object->slug ) ) return ' . var_export($tagFallback, true) . ";\n", $code);
         if (null !== $tagFallback) $code = str_replace(array('function blocks_engine_archive_path()', '$archive_path = blocks_engine_archive_path();'), array('function blocks_engine_archive_path( bool $presentation = false )', '$archive_path = blocks_engine_archive_path( true );'), $code);
         $hooks = array();
@@ -378,8 +386,11 @@ add_filter( 'block_editor_settings_all', static function ( array $settings, $con
         // The parent editor script consumes page-owned settings and reconciles
         // the actual iframe roots, separately from saved block markup.
         $settings['blocksEngineDocumentContext'] = array( 'html' => $row['attributes'], 'body' => $row['body_attributes'] );
-        break;
+        return $settings;
     }
+    // A new entry gets the root classes it will render with.
+    $donor = blocks_engine_presentation_donor( (int) $context->post->ID );
+    if ( isset( $blocks_engine_document_roots[ $donor ]['attributes']['class'] ) ) $settings['blocksEngineDocumentContext']['html']['class'] = $blocks_engine_document_roots[ $donor ]['attributes']['class'];
     return $settings;
 }, 20, 2 );
 PHP;
@@ -431,8 +442,9 @@ PHP;
         // A single route has no factored classes. Keep its direct table lookup
         // (and bootstrap bytes) instead of emitting unused reconstruction code.
         $singleRowCode = 'foreach ( ' . $rowData . ' as [$identity, $path, $front_page, $attributes, $body_attributes] ) $blocks_engine_document_rows[] = array( \'identity\' => $identity, \'path\' => $path, \'front_page\' => 1 === $front_page, \'attributes\' => $blocks_engine_document_attribute_bodies[ $attributes ], \'body_attributes\' => $blocks_engine_document_attribute_bodies[ $body_attributes ] );' . "\n";
-        return "global \$blocks_engine_document_roots, \$blocks_engine_document_attributes, \$blocks_engine_document_fallback, \$blocks_engine_document_hooks, \$blocks_engine_singular_fallbacks" . (array() === $archiveRoutes ? '' : ', $blocks_engine_archive_routes') . ";\n"
+        return "global \$blocks_engine_document_roots, \$blocks_engine_document_attributes, \$blocks_engine_document_fallback, \$blocks_engine_document_hooks, \$blocks_engine_singular_fallbacks, \$blocks_engine_presentation_donors" . (array() === $archiveRoutes ? '' : ', $blocks_engine_archive_routes') . ";\n"
             . '$blocks_engine_singular_fallbacks = ' . BootstrapData::literal($singularFallbacks) . ";\n"
+            . '$blocks_engine_presentation_donors = ' . BootstrapData::literal($donors) . ";\n"
             . (array() === $archiveRoutes ? '' : '$blocks_engine_archive_routes = array_replace( $blocks_engine_archive_routes ?? array(), ' . BootstrapData::literal($archiveRoutes) . " );\n")
             . BootstrapData::table('blocks_engine_document_attribute_bodies', $bodies) . "\n"
             // One positional row per route; the loop restores the keyed rows.

@@ -223,7 +223,9 @@ final class AuthorDeviceCopyLowering
             if ('' === $css) continue;
             // Source classes pass into className; generated geometry carriers do not.
             $carrier = EngineMarker::DEVICE_COPY_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
-            $this->geometry->registerRule($carrier, str_replace("\0", $carrier, $css));
+            // The rule loads before author styles, so it needs an ID's weight to
+            // win over an `!important` rule that hides the kept copy.
+            $this->geometry->registerRule($carrier, str_replace("\0", $carrier . ':not(#' . $carrier . ')', $css));
             $element->setAttribute('class', SourceDom::mergeClassNames($element->getAttribute('class'), $carrier));
         }
         $copy->parentNode?->removeChild($copy);

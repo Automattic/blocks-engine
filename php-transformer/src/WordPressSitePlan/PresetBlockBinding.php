@@ -31,7 +31,7 @@ final class PresetBlockBinding
     private const CLASS_RENDERED_BLOCKS = array('paragraph', 'heading', 'group', 'list', 'list-item', 'column', 'columns');
 
     /** Supports a block type has for values it carries only through classes. */
-    private const CLASS_SUPPORTS = array(
+    public const CLASS_SUPPORTS = array(
         'paragraph' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
         'heading' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
         'group' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
@@ -169,6 +169,10 @@ final class PresetBlockBinding
             $kind = 'text' === $key || is_string($literal) || !$this->classDeclaresColor($property, $tokens) ? 'block-color' : 'color';
             if ($buttonLook && null === $literal && $this->buttons->matchesButtonElement($property, (string) ($observed[$observedProperty] ?? ''))) continue;
             if (is_string($literal) && str_starts_with($literal, 'var:')) continue;
+            if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $derivedReason, true) && $this->values->inlineDerivedColor($style->color, $key, $d->declarations, $property, $literal)) {
+                ++$d->bound;
+                continue;
+            }
             if (!in_array($name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) {
                 // Observed paint can reach any block after authored-style
                 // projection. Bind only a proven inline literal here: unlike
@@ -333,19 +337,22 @@ final class PresetBlockBinding
     }
 
     /**
-     * A link colour control equal to a palette preset names that preset.
+     * A link colour control, at rest or on hover, equal to a palette preset names that preset.
      * Core prints the control as its own elements rule, never in the saved
      * markup, so the reference paints the same value from the same rule.
      */
     private function bindLinkColor(PresetBlockDraft $d): void
     {
-        $color = $d->style->elements->link->color ?? null;
-        $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
-        if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
-        $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
-        if (null === $slug) return;
-        $color->text = 'var:preset|color|' . $slug;
-        ++$d->bound;
+        $link = $d->style->elements->link ?? null;
+        foreach (array($link->color ?? null, $link->{':hover'}->color ?? null) as $color) {
+            $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
+            if (!is_string($literal) || str_starts_with($literal, 'var:')) continue;
+            $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
+            $derived = null === $slug ? $this->system->derivedColorSlug($this->values->resolve($literal)) : null;
+            if (null === $slug && null === $derived) continue;
+            $color->text = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var:preset|color|' . $slug;
+            ++$d->bound;
+        }
     }
 
     /**
@@ -396,7 +403,7 @@ final class PresetBlockBinding
                 }
             }
             $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
-            if (null !== $slug && $this->values->inlinePreset($group, 'color', 'color', $slug, $d->declarations, $property, $literal)) ++$d->bound;
+            if (null !== $slug ? $this->values->inlinePreset($group, 'color', 'color', $slug, $d->declarations, $property, $literal) : $this->values->inlineDerivedColor($group, 'color', $d->declarations, $property, $literal)) ++$d->bound;
         }
     }
 
@@ -453,7 +460,7 @@ final class PresetBlockBinding
                     }
                     continue;
                 }
-                $slug = is_string($literal) && !str_starts_with($literal, 'var:') ? ('fontSize' === $key ? $this->values->exactFontSizeSlug($this->values->resolve($literal)) : $this->values->matchBindingPresetSlug($property, $literal, null)) : null;
+                $slug = is_string($literal) && !str_starts_with($literal, 'var:') ? ('fontSize' === $key ? $this->values->exactFontSizeSlug($this->values->keywordFontSize($this->values->resolve($literal))) : $this->values->matchBindingPresetSlug($property, $literal, null)) : null;
                 if (null !== $slug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
@@ -473,12 +480,12 @@ final class PresetBlockBinding
             // ordinary breakpoint rule replace an inline family; an
             // `!important` one keeps winning over the inline preset.
             if ('fontFamily' === $key && is_string($literal) && in_array($observation, array('!', '!context', '!breakpoint'), true)) $observation = null;
-            $slug = $this->values->matchBindingPresetSlug($property, $literal, $observation);
+            $slug = $this->values->matchBindingPresetSlug($property, 'fontSize' === $key && is_string($literal) ? $this->values->keywordFontSize($this->values->resolve($literal)) : $literal, $observation);
             if (null === $slug) {
                 // Class observations may vary across media or elements. An
                 // existing inline size can still name an exact preset without
                 // adding an important class or changing that cascade.
-                $inlineSlug = 'fontSize' === $key && is_string($literal) ? $this->values->exactFontSizeSlug($this->values->resolve($literal)) : null;
+                $inlineSlug = 'fontSize' === $key && is_string($literal) ? $this->values->exactFontSizeSlug($this->values->keywordFontSize($this->values->resolve($literal))) : null;
                 if (null !== $inlineSlug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $inlineSlug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }

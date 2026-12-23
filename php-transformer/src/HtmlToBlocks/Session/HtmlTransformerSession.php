@@ -46,6 +46,8 @@ final class HtmlTransformerSession
     private readonly GeneratedSupportStylesheetState $generatedSupportStylesheetState;
     private bool $preserveShellLandmarks = false;
     private bool $fallbackReductionMode = false;
+    /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} */
+    private array $destinationBlockSupports = array();
     private string $sourcePath = '';
     private string $sourceRootTheme = '';
     /** @var list<string> */
@@ -58,6 +60,8 @@ final class HtmlTransformerSession
     private ?BoxTreeWrapperEvidence $boxTreeWrapperEvidence = null;
     private readonly WrapperRefusalLedger $wrapperRefusalLedger;
     private readonly FallbackEmitter $fallbackEmitter;
+
+    private bool $compilesSharedShell = false;
 
     public function __construct(Runtime $runtime, SourceElementDescription $sourceElementDescription)
     {
@@ -303,6 +307,12 @@ final class HtmlTransformerSession
         return $this->fallbackReductionMode;
     }
 
+    /** @return array<string, list<string>> */
+    public function destinationBlockSupports(): array
+    {
+        return $this->destinationBlockSupports;
+    }
+
     public function presentationResolutionCache(): PresentationResolutionCache
     {
         return $this->presentationResolutionCache;
@@ -348,14 +358,25 @@ final class HtmlTransformerSession
         ));
     }
 
+    /**
+     * Whether the document is a landmark compiled apart from its pages. Its
+     * styles join every page, whose other elements it cannot see.
+     */
+    public function compilesSharedShell(): bool
+    {
+        return $this->compilesSharedShell;
+    }
+
     public function installTransformOptions(array $options): void
     {
+        $this->compilesSharedShell = 'artifact-shared-shell' === ($options['source_scope'] ?? '');
         $this->transformationProvenanceState()->installFallback(TransformationOptions::provenance($options));
         $this->installGeneratedBlockRegistry(new GeneratedBlockRegistry(TransformOptions::generatedBlockNamespaceFromOptions($options)));
         $this->installAssetMaterializationState(new AssetMaterializationState(
             trim((string) ($options['generated_asset_root'] ?? ''), '/'),
             TransformOptions::assetMetadataFromOptions($options)
         ));
+        $this->destinationBlockSupports = TransformOptions::destinationBlockSupports($options);
         $this->configurePolicy(! empty($options['extract_global_shell']), ! empty($options['fallback_reduction_mode']));
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(

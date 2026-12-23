@@ -93,6 +93,28 @@ final class WrapperCoalescer
 
     private bool $wrapperBudgetExceeded = false;
 
+    /** @var ?\SplObjectStorage<DOMElement, null> */
+    private ?\SplObjectStorage $sharedPageFrame = null;
+
+    /**
+     * Boxes other pages of the site hold around their content too. This page's
+     * own nesting must not decide how they are saved, so no budget folds them.
+     *
+     * @param \SplObjectStorage<DOMElement, null> $elements
+     */
+    public function keepSharedPageFrame(\SplObjectStorage $elements): void
+    {
+        $this->sharedPageFrame = $elements;
+    }
+
+    /** @param array<string,mixed> $block */
+    private function isSharedPageFrame(array $block): bool
+    {
+        $id = $block['_source_provenance_id'] ?? null;
+        $element = is_int($id) ? $this->session->transformationProvenanceState()->sourceElement($id) : null;
+        return null !== $element && true === $this->sharedPageFrame?->offsetExists($element);
+    }
+
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
     public function compressProjectedGroupChains(array $blocks, int $depth = 1): array
     {
@@ -356,6 +378,7 @@ final class WrapperCoalescer
         if (!in_array($block['blockName'] ?? null, array('core/group', 'core/columns', 'core/column'), true)) return 'non_wrapper_terminal';
         if (isset($block['_binding_token']) || $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null)) return 'binding_boundary';
         if ($this->hasIndependentWrapperOwnership($block)) return 'owned_wrapper';
+        if ($this->isSharedPageFrame($block)) return 'shared_page_frame';
         if (in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), array('ul', 'ol', 'li'), true)) return 'list_semantics';
         if (in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), self::LANDMARK_GROUP_TAGS, true)) return 'landmark_semantics';
         return 'serialization_unsafe';
@@ -369,7 +392,7 @@ final class WrapperCoalescer
         // only its block name records) loses its block identity for the editor
         // and for shell extraction. A native grid or flex
         // layout is likewise an editor control the wrapper list cannot carry.
-        if (!in_array($block['blockName'] ?? null, array('core/group'), true) || in_array($block['attrs']['layout']['type'] ?? null, array('grid', 'flex'), true) || isset($block['_binding_token']) || $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null) || $this->hasIndependentWrapperOwnership($block) || in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), array_merge(array('ul', 'ol', 'li'), self::LANDMARK_GROUP_TAGS), true) || ShellLandmarkPolicy::namesRoleOnlyLandmark(ArrayField::array($block, 'attrs'))) return null;
+        if (!in_array($block['blockName'] ?? null, array('core/group'), true) || in_array($block['attrs']['layout']['type'] ?? null, array('grid', 'flex'), true) || isset($block['_binding_token']) || $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null) || $this->hasIndependentWrapperOwnership($block) || $this->isSharedPageFrame($block) || in_array(strtolower((string) ($block['attrs']['tagName'] ?? 'div')), array_merge(array('ul', 'ol', 'li'), self::LANDMARK_GROUP_TAGS), true) || ShellLandmarkPolicy::namesRoleOnlyLandmark(ArrayField::array($block, 'attrs'))) return null;
         // Responsive navigation is projected into the source opener's boxes.
         // Keep that landmark independently editable instead of hiding its
         // control ancestry in generated shell transport. Ordinary link menus
@@ -649,6 +672,13 @@ final class WrapperCoalescer
      */
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
+        $folded = $this->foldedSingleChildWrapper($element, $childBlock);
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
+    }
+
+    /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
+    private function foldedSingleChildWrapper(DOMElement $element, array $childBlock): ?array
+    {
         // A frame around a background ratio box folds into the box's figure
         // before the generic guards, which keep any wrapper whose geometry
         // differs from its child's (#4397).
@@ -706,7 +736,8 @@ final class WrapperCoalescer
      */
     public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
     {
-        return null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+        $folded = null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
     }
 
     /**
@@ -791,6 +822,13 @@ final class WrapperCoalescer
             $exclusionClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-exclusion:' . json_encode($decision['exclusions'], JSON_UNESCAPED_SLASHES));
             foreach ($decision['exclusions'] as $selector => $properties) $projections->addRestatedSelectorExclusion($selector, $properties, $exclusionClass);
         }
+        // The wrapper never shrank below its child. The child, now the flex
+        // item, has a width it would shrink below.
+        $rigidClass = '';
+        if ($evidence->isRigidFlexItem($element, $decision['folded_chain'][0] ?? $sourceChild)) {
+            $rigidClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-rigid-flex-item');
+            $this->session->sourceTargetProjectionState()->record(SourceDom::elementSelector($sourceChild), '.' . $rigidClass, 'flex-shrink:0');
+        }
         // What moves lands on the source child too, so every later reader of
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
@@ -798,7 +836,7 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass)));
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)));
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
@@ -2022,7 +2060,7 @@ final class WrapperCoalescer
         $childAttrs = array_filter($childAttrs, static fn (mixed $value): bool => !is_string($value) || '' !== trim($value));
         $this->session->layoutGeometryState()->recordProof($proof);
         array_push($fallbacks, ...$childFallbacks);
-        return $this->createBlock->createBlock((string) $children[0]['blockName'], $childAttrs, $children[0]['innerBlocks'] ?? array(), $sourceChild);
+        return FoldedWrapperLanguage::carry($element, $this->createBlock->createBlock((string) $children[0]['blockName'], $childAttrs, $children[0]['innerBlocks'] ?? array(), $sourceChild));
     }
 
     /**

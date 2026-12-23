@@ -1290,6 +1290,7 @@ final class CommerceStructureRecognizer
         $fallback = '';
         $hasPriorPrice = $this->hasPriorPrice($card);
         $presentation = array();
+        $whole = null;
 
         $schemaPrice = $this->firstDescendantWithItemprop($card, array( 'price' ));
         if ( null !== $schemaPrice ) {
@@ -1359,6 +1360,7 @@ final class CommerceStructureRecognizer
             }
             if (!$isSale && '' === $sale && ('' === $regular || SchemaProductEvidence::productPrice($regular) === SchemaProductEvidence::productPrice($formatted))) {
                 $presentation = $presentation ?: self::pricePresentation($text, $formatted);
+                $whole ??= self::showsWholeAmount($text, $formatted);
             }
             if ( $isSale ) {
                 $sale = '' === $sale ? $formatted : $sale;
@@ -1384,11 +1386,31 @@ final class CommerceStructureRecognizer
         $result = array( 'price' => $regular );
         if ( '' !== $sale && $sale !== $regular ) {
             $result['sale_price'] = $sale;
-        } elseif ($presentation) {
+        } elseif (array() !== ($presentation = self::withWholeAmount($presentation, true === $whole))) {
             $result['price_presentation'] = $presentation;
         }
 
         return $result;
+    }
+
+    /** Whether a text shows `$price` without decimals (`$150`), or null when it does not show that price. */
+    public static function showsWholeAmount(string $text, string $price): ?bool
+    {
+        if ('' === $price || !preg_match('/^[^\d]*?(\d+(?:[.,\s\x{a0}\x{202f}]\d+)*)[^\d]*$/uD', trim($text), $parts)
+            || (float) SchemaProductEvidence::productPrice($parts[1]) !== (float) SchemaProductEvidence::productPrice($price)) return null;
+        return 1 !== preg_match('/[.,]\d{1,2}$/D', $parts[1]);
+    }
+
+    /**
+     * A price presentation, plus the source's habit of dropping the decimals
+     * of a whole amount: `decimals` is 0 when it shows `$150`, not `$150.00`.
+     *
+     * @param array<string,mixed> $presentation
+     * @return array<string,mixed>
+     */
+    public static function withWholeAmount(array $presentation, bool $whole): array
+    {
+        return $whole ? $presentation + array('prefix' => '', 'suffix' => '', 'decimals' => 0) : $presentation;
     }
 
     /** Text surrounding one live amount, excluding the currency supplied by the provider. */

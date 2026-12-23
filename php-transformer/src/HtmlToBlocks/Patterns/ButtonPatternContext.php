@@ -94,6 +94,12 @@ final class ButtonPatternContext
         return false;
     }
 
+    /** Whether the destination declares a core block support beyond the engine's baseline. */
+    public function destinationSupports(string $blockName, string $support): bool
+    {
+        return in_array($support, $this->session?->destinationBlockSupports()[$blockName] ?? array(), true);
+    }
+
     /** @return array<string, string> */
     public function resolvedDeclarations(DOMElement $element): array
     {
@@ -432,6 +438,35 @@ final class ButtonPatternContext
     }
 
     /**
+     * Keep a flex or grid box the source declares inline on the saved link.
+     * Class rules reach the link through projected author selectors, but the
+     * geometry carrier styles the wrapper, whose child is the link, so the
+     * link's label items would lose their row, gap and alignment.
+     *
+     * @param array<string, mixed> $attrs core/button attributes.
+     * @return array<string, mixed>
+     */
+    public function withInlineFormattingContext(DOMElement $control, array $attrs): array
+    {
+        $declarations = array_intersect_key(SourceDeclarations::inline($control), array_flip(array(
+            'display', 'flex-direction', 'flex-wrap', 'flex-flow', 'align-items', 'align-content',
+            'justify-content', 'justify-items', 'gap', 'row-gap', 'column-gap',
+        )));
+        if ( ! in_array(CssValueInspector::declared($declarations, 'display'), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || null === $this->session ) {
+            return $attrs;
+        }
+        $css = '';
+        foreach ( $declarations as $property => $value ) {
+            $css .= $property . ':' . CssValueInspector::withoutImportant($value) . '!important;';
+        }
+        $marker = 'blocks-engine-button-inline-layout-' . substr(hash('sha256', $css), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeButton($marker, '.' . $marker . '.' . $marker . '>.wp-block-button__link{' . rtrim($css, ';') . '}');
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+
+        return $attrs;
+    }
+
+    /**
      * Restate the text alignment of the label boxes the saved label no longer
      * renders on the link, for each range between author breakpoints. The
      * rules stand down when the owner aligns the button's text.
@@ -488,8 +523,11 @@ final class ButtonPatternContext
 
     /**
      * The nested boxes that each hold the whole label, outermost first, up to
-     * the first one the saved label still renders. Empty when none of them
-     * declares one of the properties.
+     * the first one the saved label still renders. A sibling hidden at every
+     * width takes no space, so the box beside it still holds the whole label;
+     * one shown at any width shares the row, and the spacing between the two
+     * is not the control's padding. Empty when no box declares one of the
+     * properties.
      *
      * @param list<string> $properties
      * @return list<DOMElement>
@@ -502,6 +540,9 @@ final class ButtonPatternContext
             $child = null;
             foreach ( $element->childNodes as $node ) {
                 if ( XML_COMMENT_NODE === $node->nodeType || ( XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? '') ) ) {
+                    continue;
+                }
+                if ( $node instanceof DOMElement && $this->isNeverDisplayed($node) ) {
                     continue;
                 }
                 if ( ! $node instanceof DOMElement || null !== $child ) {
@@ -523,6 +564,18 @@ final class ButtonPatternContext
         }
 
         return $declares ? $boxes : array();
+    }
+
+    private function isNeverDisplayed(DOMElement $element): bool
+    {
+        // An author `display` outranks the user agent's rule for `hidden`.
+        if ( $element->hasAttribute('hidden')
+            && '' === CssValueInspector::declared(SourceDeclarations::inline($element), 'display')
+            && array() === $this->styleResolver?->authorDeclaredPropertyValues($element, array( 'display' )) ) {
+            return true;
+        }
+
+        return $this->styleResolver?->conditionalStyle()->isDisplayNoneAtEveryViewport($element) ?? false;
     }
 
     /**

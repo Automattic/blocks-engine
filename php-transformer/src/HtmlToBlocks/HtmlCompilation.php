@@ -30,6 +30,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\DescriptionLi
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\VisualIframeBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolutionContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\IntrinsicVisualMediaHeight;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StateColorOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StaticClassPromotions;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EmptyElementFootprint;
@@ -495,7 +496,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->runtimeIslands,
             $this->sourceElementClassifier,
             $this->emptyVisualRetention->soleElementChild(...),
-            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
+            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
+            $this->session
         );
         $this->layoutShells = new Elements\LayoutShellLowering($this, $this->session, $this->styleResolver, $this->runtimeIslands);
         $this->sourceProvenance = new SourceProvenance(
@@ -975,7 +977,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             capturedCollection: new CapturedCollectionConverter(
                 $this->session,
-                $this
+                $this,
+                new StateColorOwnership($this->styleResolver, $this->session->sourceStyleResolutionState(), $this->session->authorSelectorProjectionState())
             )
         );
         $this->elementConverters = new OrderedElementConverterRegistry(array(
@@ -1326,6 +1329,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         );
         $document = HtmlSerialization::parseFragment('<body>' . $normalizedHtml . '</body>');
         Support\SourceDocumentEnvelope::restoreHeadingParagraphs($document);
+        // Site evidence names source boxes: find them before lowering edits the document.
+        $sourceBody = $document->getElementsByTagName('body')->item(0);
+        if ($sourceBody instanceof DOMElement) $this->wrapperCoalescer->keepSharedPageFrame(Support\SharedPageFrame::elements($sourceBody, ArrayField::array($options, 'shared_page_frame')));
         // Read capture node identity into the evidence and remove the carrier
         // before any stage reads or serializes the source document.
         $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
@@ -1711,7 +1717,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $fragment->reducedButtonSourceBoxes = $sourceBoxes;
 
                 return array(
-                    $fragment->transform($html, array( 'extract_global_shell' => false, 'fallback_reduction_mode' => true ))->toArray(),
+                    $fragment->transform($html, array( 'extract_global_shell' => false, 'fallback_reduction_mode' => true, 'destination_block_supports' => $this->session->destinationBlockSupports() ))->toArray(),
                     $fragment->session,
                 );
             }
@@ -1725,8 +1731,28 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $ownerFallbackIndex = null;
         // The inline paragraph a following `<br>` ends a line of.
         $lineIndex = null;
+        // The last node of the flex or grid item run already converted.
+        $itemRunEnd = null;
 
         foreach ( $parent->childNodes as $child ) {
+            if ( null !== $itemRunEnd ) {
+                if ( $itemRunEnd === $child ) {
+                    $itemRunEnd = null;
+                }
+                continue;
+            }
+            $itemRun = XML_TEXT_NODE === $child->nodeType || ($child instanceof DOMElement && 'br' === strtolower($child->tagName))
+                ? $this->standaloneBreaks->itemRun($child)
+                : null;
+            if ( null !== $itemRun ) {
+                $blocks[] = $this->createBlock('core/paragraph', array(
+                    'className' => self::SYNTHETIC_PARAGRAPH_CLASS,
+                    'content'   => implode('<br>', array_map($this->runtime->escapeHtml(...), $itemRun['texts'])),
+                ));
+                $lineIndex = null;
+                $itemRunEnd = $itemRun['last'] === $child ? null : $itemRun['last'];
+                continue;
+            }
             if ( XML_TEXT_NODE === $child->nodeType ) {
                 $text = trim($child->textContent ?? '');
                 if ( '' !== $text ) {
@@ -1870,7 +1896,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             },
             $this->session,
             $this,
-            $this->renderNeutral
+            $this->renderNeutral,
+            $this->standaloneBreaks
         );
         $formCompositionPlanner = new FormCompositionPlanner(
             $this->session,

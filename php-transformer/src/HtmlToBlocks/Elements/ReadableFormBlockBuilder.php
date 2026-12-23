@@ -88,7 +88,7 @@ final class ReadableFormBlockBuilder
     /** @var array<int, list<DOMElement>> Each control's own frames, between its caption level and the control. */
     private array $controlBoxes = array();
 
-    /** @var array<string, array<string, mixed>|null> Flow content lowered ahead of its walk position, keyed by node path. */
+    /** @var array<string, list<array<string, mixed>>> Flow content lowered ahead of its walk position, keyed by node path. */
     private array $flowBlocks = array();
 
     /**
@@ -121,7 +121,8 @@ final class ReadableFormBlockBuilder
         private readonly Closure $fieldBoxShell,
         private readonly HtmlTransformerSession $session,
         private readonly ?PatternTreeConverter $flowTree = null,
-        private readonly ?RenderNeutralElements $renderNeutral = null
+        private readonly ?RenderNeutralElements $renderNeutral = null,
+        private readonly ?StandaloneBreakLowering $standaloneBreaks = null
     ) {
     }
 
@@ -823,15 +824,25 @@ final class ReadableFormBlockBuilder
     private function pushFlowContent(array &$blocks, DOMElement $element, array &$fallbacks): void
     {
         $path = (string) $element->getNodePath();
-        if ( array_key_exists($path, $this->flowBlocks) ) {
-            $block = $this->flowBlocks[$path];
-            unset($this->flowBlocks[$path]);
-        } else {
-            $block = $this->flowTree?->element($element, $fallbacks, false);
+        array_push($blocks, ...($this->flowBlocks[$path] ?? $this->lowerFlowContent($element, $fallbacks)));
+        unset($this->flowBlocks[$path]);
+    }
+
+    /**
+     * A `<br>` between block boxes is an empty line, as it is outside a form.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return list<array<string, mixed>>
+     */
+    private function lowerFlowContent(DOMElement $element, array &$fallbacks): array
+    {
+        $blankLines = 'br' === strtolower($element->tagName) ? $this->standaloneBreaks?->blocksFromBreak($element) : null;
+        if ( null !== $blankLines ) {
+            return array_values($blankLines);
         }
-        if ( null !== $block ) {
-            $blocks[] = $block;
-        }
+        $block = $this->flowTree?->element($element, $fallbacks, false);
+
+        return null === $block ? array() : array( $block );
     }
 
     /**
@@ -851,10 +862,8 @@ final class ReadableFormBlockBuilder
             return false;
         }
         $path = (string) $element->getNodePath();
-        if ( ! array_key_exists($path, $this->flowBlocks) ) {
-            $this->flowBlocks[$path] = $this->flowTree?->element($element, $fallbacks, false);
-        }
-        return null === $this->flowBlocks[$path];
+        $this->flowBlocks[$path] ??= $this->lowerFlowContent($element, $fallbacks);
+        return array() === $this->flowBlocks[$path];
     }
 
     /**

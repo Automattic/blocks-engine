@@ -160,17 +160,17 @@ $sourceSelectorResult = (new HtmlTransformer(analysisCache: $sourceSelectorCache
 // An element's matching rules per collection are remembered, so a repeated
 // request for the same element and collection reaches neither the candidate
 // list nor the element-selector results again.
-$assert(6 === $sourceSelectorCache->sourceSelectorMatchExecutions && 1 === $sourceSelectorCache->sourceSelectorMatchHits, 'Indexed general style resolution executes six matcher calls and reuses one repeated element-selector result.');
+$assert(3 === $sourceSelectorCache->sourceSelectorMatchExecutions && 1 === $sourceSelectorCache->sourceSelectorMatchHits, 'Indexed general style resolution executes three matcher calls and reuses one repeated element-selector result.');
 // Candidate lists are keyed by each element's selector signature, which
 // reads its cached class tokens once more per element, the html root included
 // (Automattic/blocks-engine#3102).
-$assert(6 === $sourceSelectorCache->sourceSelectorClassTokenBuilds && 17 === $sourceSelectorCache->sourceSelectorClassTokenHits && 14 === $sourceSelectorCache->sourceSelectorAttributeReads, 'General style resolution reuses immutable class and common-attribute inputs.');
+$assert(5 === $sourceSelectorCache->sourceSelectorClassTokenBuilds && 13 === $sourceSelectorCache->sourceSelectorClassTokenHits && 11 === $sourceSelectorCache->sourceSelectorAttributeReads, 'General style resolution reuses immutable class and common-attribute inputs.');
 // Each group reads its cached position once more for the editor layer marks.
-$assert(4 === $sourceSelectorCache->sourceStructuralDeclarationBuilds && 9 === $sourceSelectorCache->sourceStructuralDeclarationHits, 'Structural declaration resolution builds each source state once and reuses repeated element results.');
+$assert(3 === $sourceSelectorCache->sourceStructuralDeclarationBuilds && 9 === $sourceSelectorCache->sourceStructuralDeclarationHits, 'Structural declaration resolution builds each source state once and reuses repeated element results.');
 // Repeat lookups for an element and collection (the grid parent's static
 // rules, the root's conditional rules) are answered by the matched-rule memo,
 // so they never reach the candidate cache.
-$assert(1 === ($sourceSelectorResult['metrics']['selector_match_cache_hits'] ?? null) && 6 === ($sourceSelectorResult['metrics']['selector_match_cache_misses'] ?? null) && 0 === ($sourceSelectorResult['metrics']['selector_match_cache_evictions'] ?? null) && 3 === ($sourceSelectorResult['metrics']['selector_match_cache_peak_entries'] ?? null) && 0 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_hits'] ?? null) && 11 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_misses'] ?? null), 'Transform metrics expose selector and candidate-cache hit, miss, eviction, and peak counters without changing canonical blocks.');
+$assert(1 === ($sourceSelectorResult['metrics']['selector_match_cache_hits'] ?? null) && 3 === ($sourceSelectorResult['metrics']['selector_match_cache_misses'] ?? null) && 0 === ($sourceSelectorResult['metrics']['selector_match_cache_evictions'] ?? null) && 3 === ($sourceSelectorResult['metrics']['selector_match_cache_peak_entries'] ?? null) && 0 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_hits'] ?? null) && 10 === ($sourceSelectorResult['metrics']['style_rule_candidate_cache_misses'] ?? null), 'Transform metrics expose selector and candidate-cache hit, miss, eviction, and peak counters without changing canonical blocks.');
 
 $candidateCache = new HtmlTransformerAnalysisCache();
 $noiseRules = array();

@@ -483,14 +483,15 @@ final class NavigationResponsiveProjection
      * projected item rule carries. UA-only floated items keep the existing
      * horizontal output rather than being mistaken for a stack. An explicitly
      * block-displayed list uses a vertical, non-wrapping flex layout because its
-     * list-box projection maps the authored display onto the native flex root.
+     * list-box projection maps the authored display onto the native flex root,
+     * also when the list itself hosts the navigation and already resolved to flow.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
     public function withStackedBlockListLayout(array $attrs, DOMElement $host, ?DOMElement $list, NavigationPatternContext $navigationContext): array
     {
-        if ( ! $list instanceof DOMElement || is_array($attrs['layout'] ?? null)
+        if ( ! $list instanceof DOMElement || ! in_array($attrs['layout'] ?? null, array( null, array( 'type' => 'default' ) ), true)
             || ! in_array($navigationContext->cascadeDisplay($host, true), array( 'block', 'flow-root' ), true)
             || ! in_array($navigationContext->cascadeDisplay($list, true), array( 'block', 'flow-root' ), true)
         ) {

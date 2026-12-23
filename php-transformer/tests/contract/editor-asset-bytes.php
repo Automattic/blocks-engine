@@ -94,27 +94,27 @@ $cases = array(
         (new CapturedDialogBlockContract())->definition("{$namespace}/captured-dialog")['assets'],
     ),
     CollectionFilterBlockGenerator::CHOICE => array(
-        '49898224b1fd27da45dba2e256ce0b2e00ef08911b0c5bcfccdd3754c5b2e9c2',
+        '1c0bdf42902ca5426aa70ee2791230a909fefac4c8cc2d8084433b5162fb8075',
         $collection->definition($namespace, CollectionFilterBlockGenerator::CHOICE)['assets'],
     ),
     CollectionFilterBlockGenerator::CHOICES => array(
-        '670a7e5ec49e8abd553f941438ec4be02d4ec8765a16daa6aaa5a608171a679c',
+        '68aaef5f5c250cf9a25a30f51464aa8f7500b6dfa67c61916f954e2899e1a22a',
         $collection->definition($namespace, CollectionFilterBlockGenerator::CHOICES)['assets'],
     ),
     CollectionFilterBlockGenerator::EMPTY => array(
-        'f5dd66bd74ab65a5aba85c87cb36f44aad077bb346a76fca578b539f0dd0ecba',
+        'c78d9b2096ed4984fbcfecd11aa45ccc8e9b8fbb66fb6a7f3d39ee8646703f1e',
         $collection->definition($namespace, CollectionFilterBlockGenerator::EMPTY)['assets'],
     ),
     CollectionFilterBlockGenerator::FIELD => array(
-        '060d26a654a197dd3995f21d47ca7909e97666d96c48ad871dbf1869ea6a0fab',
+        '5196f3d723cdbc3e3527b1de62f05a969a6e95e5257332614082d07db79739bc',
         $collection->definition($namespace, CollectionFilterBlockGenerator::FIELD)['assets'],
     ),
     CollectionFilterBlockGenerator::ROOT => array(
-        'd22e095d55f7e56baf8162d27cfe805057f58ef8481d60223888afccf9254011',
+        '7b7fade9d13c199142be1be71a0c36d4767d39009aaabc38e0a55baddbc0c2a0',
         $collection->definition($namespace, CollectionFilterBlockGenerator::ROOT)['assets'],
     ),
     CollectionFilterBlockGenerator::STATUS => array(
-        '607ffba56fb3d5f0c29c8ddea26f27524d9eb7aacb9260db92c2f4a881f51111',
+        'd4ddfbe04f45974587291af616c3c2641c62f72784e2e63787a1251121cfe6ad',
         $collection->definition($namespace, CollectionFilterBlockGenerator::STATUS)['assets'],
     ),
     'copy-to-clipboard' => array(

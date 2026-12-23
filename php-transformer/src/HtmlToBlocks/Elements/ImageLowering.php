@@ -35,6 +35,8 @@ final class ImageLowering
     public const RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS = 'blocks-engine-responsive-image-source-size';
     public const BACKGROUND_IMAGE_CLASS = 'blocks-engine-background-image';
     public const BACKGROUND_IMAGE_HOST_CLASS = 'blocks-engine-background-image-host';
+    /** An unsized background's image, alone in flow inside its table cell host. */
+    public const BACKGROUND_IMAGE_CELL_CLASS = 'blocks-engine-background-image-cell';
     public const BACKGROUND_IMAGE_SCALE_CLASS_PREFIX = 'blocks-engine-background-image-';
     /** A core/image figure that is its source background host's own box. */
     public const BACKGROUND_IMAGE_FIGURE_HOST_CLASS = 'blocks-engine-background-image-figure-host';
@@ -334,6 +336,8 @@ final class ImageLowering
         // it is still a figure the source never had.
         if ( $sized ) {
             $className .= ' ' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS;
+        } elseif ( 'table-cell' === CssValueInspector::declared($declarations, 'display') ) {
+            $className .= ' ' . self::BACKGROUND_IMAGE_CELL_CLASS;
         }
         $image = $this->blocks->createBlock('core/image', array_filter(array(
             'url'       => $this->imageUrls->resolvedAssetUrl($url),
@@ -943,6 +947,16 @@ final class ImageLowering
         }
         if ( '100%' === $width && $foldedFrameFigure instanceof DOMElement && $this->imageDimensions->fillsShrinkToFitFrame($image, $foldedFrameFigure) ) {
             $width = 'auto';
+            $lineAlign = $link instanceof DOMElement ? '' : $this->imageDimensions->inlineFrameVerticalAlign($image, $foldedFrameFigure);
+            if ( '' !== $lineAlign ) {
+                // The frame sat on the figure's line, where `text-align`
+                // placed it. Its image takes that place; the projected block
+                // display would pin it to the start of the figure.
+                $geometry = $this->session->layoutGeometryState();
+                $carrier = $geometry->allocateCarrier('image-inline-frame' . "\n" . $lineAlign);
+                $geometry->registerRule($carrier, ':root figure.' . $carrier . '>img{display:inline-block!important;vertical-align:' . $lineAlign . '!important}');
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
+            }
         }
         if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $foldedFrameFigure) ) {
             // The folded frame derives height from its ratio. The source's
@@ -1031,6 +1045,11 @@ final class ImageLowering
         );
         if ( '' !== $boxCarrier ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $boxCarrier);
+        }
+
+        $paddedCap = $this->styleResolver->imageBox()->paddedFigureImageCapClassName($image);
+        if ( '' !== $paddedCap ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $paddedCap);
         }
 
         $frameOverflow = $this->styleResolver->imageBox()->flattenedImageFrameOverflowClassName($image, $foldedFrameFigure);
@@ -1169,7 +1188,8 @@ final class ImageLowering
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageMap' => $imageMap ));
         }
 
-        if ($figure instanceof DOMElement && $link instanceof DOMElement) {
+        // A figure the engine synthesized holds an image that sat outside one.
+        if ($figure instanceof DOMElement && ! in_array(SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS, SourceDom::tokens(SourceDom::attr($figure, 'class')), true)) {
             $imagePresentation = SourceDeclarations::inline($image);
             foreach (array('display', 'vertical-align') as $property) {
                 if (! isset($imagePresentation[$property])) {

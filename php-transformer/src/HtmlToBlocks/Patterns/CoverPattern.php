@@ -48,8 +48,9 @@ final class CoverPattern implements PatternRecognizerInterface
      */
     public const STACK_CLASS_PREFIX = 'blocks-engine-cover-stack-';
     /**
-     * A hero the source sizes by aspect-ratio or height with no min-height of
-     * its own: core's default cover min-height must not floor it.
+     * A hero with no min-height of its own, whether its content, an
+     * aspect-ratio or a height sizes it: core's default cover min-height must
+     * not floor it.
      */
     public const SOURCE_SIZED_CLASS = 'blocks-engine-cover-source-sized';
     /**
@@ -323,8 +324,8 @@ final class CoverPattern implements PatternRecognizerInterface
             $attrs['minHeight'] = $minHeight['minHeight'];
             $attrs['minHeightUnit'] = $minHeight['minHeightUnit'];
         }
-        // The authored aspect-ratio/height keeps sizing the hero from the
-        // source stylesheet only once core's default min-height is neutralized.
+        // Core's default min-height would replace the size the source content
+        // or stylesheet gives a hero that declares none.
         if ( ! isset($attrs['minHeight']) && null !== $isSizedWithoutMinHeight && $isSizedWithoutMinHeight($element) ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::SOURCE_SIZED_CLASS);
         }

@@ -10,6 +10,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
@@ -55,8 +57,13 @@ final class AuthorStyleAnalysis
     private ?string $subjectRuleCandidateCollection = null;
     /** @var array<string, true>|null */
     private ?array $captureOnlySelectors = null;
+    /** @var list<string>|null */
+    private ?array $captureDevices = null;
     /** @var list<array{parsed: array<string, mixed>, weight: list<int>}>|null */
     private ?array $typeSubjectSelectors = null;
+    /** Selector text that reads an element's position among, or relation to, its siblings. */
+    private const NEIGHBOUR_READER = '/[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:has\(/i';
+
     private readonly string $markerSeed;
     private int $markerCounter = 0;
     /** @var array{string, string} */
@@ -90,6 +97,8 @@ final class AuthorStyleAnalysis
     private ?\SplObjectStorage $siblingPositions = null;
     /** @var \SplObjectStorage<DOMElement, true>|null */
     private ?\SplObjectStorage $positionalParents = null;
+    /** @var list<array{0: list<string>, 1: list<string>}>|null */
+    private ?array $neighbourReaders = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
     private ?\SplObjectStorage $subtreeHashes = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
@@ -218,6 +227,7 @@ final class AuthorStyleAnalysis
         $this->subjectRuleCandidateIndex = null;
         $this->subjectRuleCandidateCollection = null;
         $this->captureOnlySelectors = null;
+        $this->captureDevices = null;
         $this->typeSubjectSelectors = null;
         $this->positionalParents = null;
         $this->contextHashes = null;
@@ -230,6 +240,15 @@ final class AuthorStyleAnalysis
     public function styleRules(): array
     {
         return $this->styleRules;
+    }
+
+    /** @return list<string> Captured devices that some author sheet is limited to. */
+    public function captureDevices(): array
+    {
+        return $this->captureDevices ??= array_values(array_unique(array_merge(...array_map(
+            static fn (array $rule): array => $rule['capture_devices'] ?? array(),
+            $this->styleRules
+        ))));
     }
 
     /**
@@ -560,7 +579,7 @@ final class AuthorStyleAnalysis
             // Asset URL values are inputs, not a reason to decline. The
             // prepared stylesheet supplies rebased URLs; ChromeJournal's
             // page digest keys inline relative URLs by their resolved targets.
-            $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false);
+            $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false, $rule['capture_devices'] ?? array());
         }
         return hash('sha256', serialize(array($this->documentTypeIdentity($element), $this->journalAtRuleIdentity, $rules)));
     }
@@ -838,6 +857,192 @@ final class AuthorStyleAnalysis
             }
         }
         return $this->positionalParents = $parents;
+    }
+
+    /**
+     * Whether every other element would match the same author selectors with
+     * this one gone: none reads it as a neighbour, counts it or finds it inside.
+     */
+    public function isUnreadByOtherElements(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( null === $parent ) {
+            return true;
+        }
+        $own = new \SplObjectStorage();
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            $own[$node] = true;
+        }
+        $watched = array();
+        foreach ( $this->styleRules as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
+                if ( ! ($parsed['supported'] ?? false) || CssSelectorMatcher::dependsOnlyOnAncestors($parsed) || ! $this->selectorCanMatch($parsed) ) {
+                    continue;
+                }
+                $others = array_filter($this->selectorCandidates($parsed), static fn (DOMElement $candidate): bool => ! isset($own[$candidate]));
+                $watched[] = array( $parsed, $others, CssSelectorMatcher::filterMatching($others, $parsed, true) );
+            }
+        }
+        $next = $element->nextSibling;
+        $parent->removeChild($element);
+        try {
+            foreach ( $watched as [$parsed, $others, $matched] ) {
+                if ( $matched !== CssSelectorMatcher::filterMatching($others, $parsed, true) ) {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            $parent->insertBefore($element, $next);
+        }
+    }
+
+    /**
+     * Whether author CSS may tell that the element is gone from among its
+     * siblings: a rule reads the position or the neighbours of something that
+     * could be the element or a sibling, in this or another state.
+     */
+    public function omissionMayBeObserved(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement ) {
+            return true;
+        }
+        $children = 0;
+        foreach ( $parent->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                ++$children;
+                if ( $this->neighboursMayBeRead($child) ) {
+                    return true;
+                }
+            }
+        }
+
+        // Without its only element, the parent itself may become `:empty`.
+        return 1 === $children && $this->neighboursMayBeRead($parent);
+    }
+
+    /**
+     * Whether an author rule may read the element's position or neighbours: a
+     * structural pseudo-class, either side of `+` / `~`, or `:has()`. Unlike
+     * {@see self::positionalParents()} this counts rules that match nothing
+     * yet, since moving or omitting an element can make them match. Names are
+     * read from the selector text: one shared class, id or attribute is enough
+     * for a compound, and one that names nothing could be any element where
+     * its ancestors could be the element's.
+     */
+    public function neighboursMayBeRead(DOMElement $element): bool
+    {
+        foreach ( $this->neighbourReaders ??= $this->collectNeighbourReaders() as [$compounds, $combinators] ) {
+            if ( self::chainMayReach($element, $compounds, $combinators, count($compounds) - 1) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $compounds
+     * @param list<string> $combinators
+     */
+    private static function chainMayReach(DOMElement $element, array $compounds, array $combinators, int $index): bool
+    {
+        if ( ! self::compoundMayBe($element, $compounds[$index]) ) {
+            return false;
+        }
+        $combinator = $combinators[$index - 1] ?? null;
+        if ( ! in_array($combinator, array( ' ', '>' ), true) ) {
+            return true;
+        }
+        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            if ( self::chainMayReach($ancestor, $compounds, $combinators, $index - 1) ) {
+                return true;
+            }
+            if ( '>' === $combinator ) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static function compoundMayBe(DOMElement $element, string $compound): bool
+    {
+        if ( str_contains($compound, '\\') ) {
+            return true;
+        }
+        if ( 1 === preg_match('/^[a-z][\w-]*/i', $compound, $type) && strtolower($type[0]) !== strtolower($element->tagName) ) {
+            return false;
+        }
+        if ( 0 === preg_match_all('/[.#][\w-]+|\[[\w-]+/', $compound, $named) ) {
+            return true;
+        }
+        $names = array_map(static fn (string $class): string => '.' . $class, SourceDom::classNames($element));
+        $names[] = '#' . trim(SourceDom::attr($element, 'id'));
+        foreach ( $element->attributes as $attribute ) {
+            $names[] = '[' . $attribute->nodeName;
+        }
+
+        return array() !== array_intersect($named[0], $names);
+    }
+
+    /**
+     * Each compound whose position or neighbours a rule reads, with those
+     * before it, all without their arguments.
+     *
+     * @return list<array{0: list<string>, 1: list<string>}>
+     */
+    private function collectNeighbourReaders(): array
+    {
+        $readers = array();
+        // Of an attribute only the name counts; a value could change.
+        $collect = static function ( string $selector, bool $all = false ) use ( &$collect, &$readers ): void {
+            $selector = (string) preg_replace(array( '/\[\s*([\w-]+)[^\]]*\]/', '/\[(?![\w-]+\])[^\]]*\]/' ), array( '[$1]', '' ), $selector);
+            if ( 1 !== preg_match(self::NEIGHBOUR_READER, $selector) && ! $all ) {
+                return;
+            }
+            $tokens = CssSelectorTokenizer::tokenize(ltrim($selector, " \t\n\r\f>+~"));
+            if ( ! $tokens['supported'] ) {
+                $readers['*'] = array( array( '*' ), array() );
+                return;
+            }
+            $plain = array_map(static function ( string $compound ): string {
+                do {
+                    $compound = (string) preg_replace('/\([^()]*\)/', '', $compound, -1, $removed);
+                } while ( 0 < $removed );
+                return $compound;
+            }, $tokens['compounds']);
+            foreach ( $tokens['compounds'] as $index => $compound ) {
+                $beside = array_intersect(array( $tokens['combinators'][$index - 1] ?? '', $tokens['combinators'][$index] ?? '' ), array( '+', '~' ));
+                if ( $all || array() !== $beside || 1 === preg_match(self::NEIGHBOUR_READER, $compound) ) {
+                    $reader = array( array_slice($plain, 0, $index + 1), array_slice($tokens['combinators'], 0, $index) );
+                    $readers[json_encode($reader)] = $reader;
+                }
+            }
+            // `:has()` reads whatever its argument names, wherever that is.
+            preg_match_all('/:has(\((?:[^()]++|(?1))*\))/i', $selector, $relations);
+            foreach ( $relations[1] as $argument ) {
+                foreach ( CssStylesheetTransformer::splitSelectorList(substr($argument, 1, -1)) ?? array( '*' ) as $relative ) {
+                    $collect($relative, true);
+                }
+            }
+        };
+        ( new CssStylesheetTransformer() )->visitStyleRules($this->combinedCss, static function ( string $prelude ) use ( $collect, &$readers ): void {
+            if ( 1 !== preg_match(self::NEIGHBOUR_READER, $prelude) ) {
+                return;
+            }
+            $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
+            if ( null === $selectors ) {
+                $readers['*'] = array( array( '*' ), array() );
+            }
+            foreach ( $selectors ?? array() as $selector ) {
+                $collect($selector);
+            }
+        });
+
+        return array_values($readers);
     }
 
     /**

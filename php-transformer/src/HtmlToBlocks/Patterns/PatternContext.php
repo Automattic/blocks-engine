@@ -58,13 +58,20 @@ final class PatternContext
 
     /**
      * Class carrying the source tab triggers' look onto core/tab-list, which
-     * saves bare buttons. `$activeIndex` is the trigger selected at rest.
+     * saves bare buttons, and the wrapping of their `$row`. `$activeIndex` is
+     * the trigger selected at rest.
      *
      * @param list<DOMElement> $triggers
      */
-    public function tabTriggerClass(array $triggers, int $activeIndex): string
+    public function tabTriggerClass(array $triggers, int $activeIndex, DOMElement $row): string
     {
-        return $this->tabTriggers?->className($triggers, $activeIndex) ?? '';
+        return $this->tabTriggers?->tabListClassName($triggers, $activeIndex, $row) ?? '';
+    }
+
+    /** Class giving a tab panel its source hides at rest the display of the panel it shows. */
+    public function tabPanelShownClass(DOMElement $panel, DOMElement $shown): string
+    {
+        return $this->tabTriggers?->shownPanelClass($panel, $shown) ?? '';
     }
 
     /**
@@ -78,11 +85,11 @@ final class PatternContext
      * icon slot, and `left` as iconPosition when the source renders that icon
      * before the label.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string}
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, labelDrawsIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
-        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '');
+        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'labelDrawsIcon' => false);
     }
 
     /**

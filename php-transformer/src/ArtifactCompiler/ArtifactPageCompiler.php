@@ -16,7 +16,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SharedPageFrame;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentityException;
@@ -54,6 +56,12 @@ final class ArtifactPageCompiler
     /** @var list<string> {@see RepeatedSubtrees} of the artifact being compiled. */
     public array $repeatedSubtrees = array();
 
+    /** @var list<string> {@see self::sharedPageFrame()} of the artifact being compiled. */
+    public array $sharedPageFrame = array();
+
+    /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} of the artifact being compiled. */
+    public array $destinationBlockSupports = array();
+
     public ?ChromeJournalStore $chromeJournals = null;
 
     /** Counts shared inline shell conversions, not page conversions. */
@@ -69,6 +77,26 @@ final class ArtifactPageCompiler
         private readonly ?\Closure $beforeDocumentTransform
     ) {
         $this->cssRuleTrees = new CssRuleTreeCache();
+    }
+
+    /**
+     * Name the boxes the artifact's pages share around their own content.
+     *
+     * @param array<int,array<string,mixed>> $files
+     * @return list<string> {@see SharedPageFrame::keys()}
+     */
+    public static function sharedPageFrame(array $files): array
+    {
+        $pages = array_filter($files, static fn (array $file): bool => 'html' === ($file['kind'] ?? null) && !HtmlFragmentIncludes::isTemplatePartFile($file) && is_string($file['content'] ?? null));
+        if (count($pages) < 2) return array();
+        $known = array();
+        $outlines = array();
+        foreach ($pages as $page) {
+            $body = HtmlSerialization::parseDocument($page['content'])->getElementsByTagName('body')->item(0);
+            if ($body instanceof DOMElement) $outlines[] = SharedPageFrame::outline($body, $known);
+        }
+
+        return SharedPageFrame::keys($outlines);
     }
 
     public function resetForArtifact(): void
@@ -234,12 +262,15 @@ final class ArtifactPageCompiler
             'theme_preference_ownership' => $themePreferenceOwnership,
             'runtime_canvas_selectors'  => $this->runtimeSelectors->runtimeCanvasSelectors($html, $sourcePath, $files),
             'generated_block_namespace' => $generatedBlockNamespace,
+            'destination_block_supports' => $this->destinationBlockSupports,
             'generated_asset_root'       => $this->assets->generatedAssetRoot,
             'extract_global_shell'       => $extractGlobalShell,
             'global_shell_context_depth' => $globalShellContextDepth,
             'chrome_journal'             => null !== $this->chromeJournals && array() !== $this->repeatedSubtrees && in_array($sourceScope, array('artifact-entry', 'artifact-document'), true)
                 ? array('selectors' => $this->repeatedSubtrees, 'store' => $this->chromeJournals)
                 : null,
+            // Site evidence: pages compile apart, but must save the boxes they share alike.
+            'shared_page_frame'          => 'artifact-shared-shell' === $sourceScope ? array() : $this->sharedPageFrame,
             // A shared shell's projection joins every page's stylesheet, where
             // a rule it left unprojected would bypass the page's projection.
             'project_only_matched_author_rules' => 'artifact-shared-shell' === $sourceScope,
@@ -769,6 +800,7 @@ final class ArtifactPageCompiler
         $result = ( new HtmlTransformer() )->transform($html, array(
             'source'       => 'html-document',
             'source_scope' => 'artifact-document',
+            'destination_block_supports' => $this->destinationBlockSupports,
         ))->toArray();
 
         return isset($result['serialized_blocks']) && is_scalar($result['serialized_blocks']) ? trim((string) $result['serialized_blocks']) : '';

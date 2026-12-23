@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\ResponsiveCorrespondence;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
@@ -21,6 +22,9 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
  */
 final class RestingNavigation
 {
+    /** Navigation item attributes that carry presentation beside its classes. */
+    private const INLINE_PRESENTATION = array('style' => true, 'color' => true, 'typography' => true);
+
     /** Normalize route-specific current state inside captured dialog snapshot HTML. */
     private static function normalizeExistingPanelSnapshots(string $markup): string
     {
@@ -156,7 +160,15 @@ final class RestingNavigation
                 $peerClasses = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
                 // Another item rests in exactly this item's classes, so they are
                 // a resting look of their own, not the route's repaint of the peer.
-                if (isset($restingSignatures[$navigationIndex . ':' . $depth][self::navigationClassSignature($classes)])) $peerClasses = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !self::isCurrentPageClass($class)));
+                $looks = $restingSignatures[$navigationIndex . ':' . $depth][self::navigationClassSignature($classes)] ?? array();
+                if (array() !== $looks) $peerClasses = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !self::isCurrentPageClass($class)));
+                // The items resting in those classes also name the inline
+                // presentation that goes with them: a menu whose cards each
+                // hold an image link and a button has two looks, and a
+                // current button rests as a button, not as an image link.
+                if (1 === count($looks)) {
+                    $attrs = array_merge(array_diff_key($attrs, self::INLINE_PRESENTATION), reset($looks));
+                }
                 // A current item may swap arbitrary author utilities rather
                 // than name its state. Match the producer's structural proof:
                 // shared presentation plus missing resting classes identifies
@@ -209,6 +221,12 @@ final class RestingNavigation
             // ignores its own presentation on every page for the same reason.
             $linkedSubmenu = 'navigation-submenu' === $match[1] && '' !== (string) ($attrs['url'] ?? '');
             if ($current || ($semanticIdentity && $isLink && (false === $peer || $linkedSubmenu))) unset($attrs['color'], $attrs['style'], $attrs['typography']);
+            // Items resting in the same classes show what a current link rests in,
+            // though no presentation is common enough to be the level's peer.
+            if ($current && 'navigation-link' === $match[1]) {
+                $looks = $restingSignatures[$navigationIndex . ':' . $depth][self::navigationClassSignature($classes)] ?? array();
+                if (1 === count($looks)) $attrs = array_merge($attrs, reset($looks));
+            }
             if ($current || ($semanticIdentity && $isLink)) unset($attrs['anchor'], $attrs['anchorClassName']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . (($match[3] ?? '') ? '/' : '') . '-->';
         }, $markup) ?? $markup;
@@ -444,7 +462,7 @@ final class RestingNavigation
      *
      * @return array<string,array<string,mixed>|false|null> false marks a level with a single link
      */
-    /** @param array<string,array<string,true>> $restingSignatures Class signatures of the resting items, by level. */
+    /** @param array<string,array<string,array<string,array<string,mixed>>>> $restingSignatures Inline presentations of the resting items, by level and class signature. */
     private static function restingNavigationPeers(string $markup, array &$restingSignatures = array()): array
     {
         $peers = array(); $index = -1; $groups = array(); $currentSignatures = array(); $depth = 0; $linkCounts = array();
@@ -469,7 +487,8 @@ final class RestingNavigation
                 $currentSignatures[$level][] = self::navigationClassSignature($classes);
                 continue;
             }
-            $restingSignatures[$level][self::navigationClassSignature($classes)] = true;
+            $inline = array_intersect_key($attrs, self::INLINE_PRESENTATION);
+            $restingSignatures[$level][self::navigationClassSignature($classes)][(string) json_encode($inline)] = $inline;
             $presentation = array_intersect_key($attrs, array_flip(array('className', 'style', 'color', 'typography')));
             if (is_string($presentation['className'] ?? null)) {
                 $classes = array_values(array_filter($classes, static fn(string $class): bool => !preg_match('/^blocks-engine-attribute-[a-f0-9]{6,}(?:-\d+)?$/', $class)));
@@ -506,6 +525,8 @@ final class RestingNavigation
         $classes = array_values(array_filter($classes, static function (string $class): bool {
             return !in_array($class, array('blocks-engine-current-navigation-item', 'blocks-engine-current-navigation-underline'), true) && !SourceClassIdentity::isCurrentState($class)
                 && !preg_match('/^blocks-engine-navigation-(?:current|link)-color-[a-f0-9]{64}$/', $class)
+                // The capture pairs each element with its other-device copy by a class no other element has.
+                && !preg_match('/^(?:' . preg_quote(CaptureEvidence::RESPONSIVE_COUNTERPART_CLASS_PREFIX, '/') . '|' . preg_quote(ResponsiveCorrespondence::TOKEN_CLASS_PREFIX, '/') . ')[a-f0-9]+$/', $class)
                 && !preg_match('/^be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?$/', $class);
         }));
         sort($classes, SORT_STRING);

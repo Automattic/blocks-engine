@@ -474,6 +474,11 @@ final class InlineGeometry
         if ('hidden' === CssValueInspector::declared($declarations, 'visibility')) {
             $properties[] = 'visibility';
         }
+        // A video's controls work only while it takes the pointer, which a
+        // wrapper's `pointer-events:none` would otherwise deny it.
+        if ('video' === strtolower($element->tagName)) {
+            $properties[] = 'pointer-events';
+        }
         $opacity = CssValueInspector::declared($declarations, 'opacity');
         if (is_numeric($opacity) && 0.0 === (float) $opacity) {
             $properties[] = 'opacity';

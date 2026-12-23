@@ -13,7 +13,7 @@ $failures = 0;
 $assert = static function (bool $ok, string $message) use (&$failures): void {
     if (!$ok) { ++$failures; fwrite(STDERR, "FAIL: {$message}\n"); }
 };
-$files = array(array('path' => 'site.css', 'kind' => 'css', 'content' => '.card img{border:1px solid red}.js .card img{outline:2px solid blue}'));
+$files = array(array('path' => 'site.css', 'kind' => 'css', 'content' => '.card img{border:1px solid red}.js .card img{border:2px solid blue}'));
 $files[] = array('path' => 'index.html', 'kind' => 'html', 'content' => '<!doctype html><html class="js"><head><link rel="stylesheet" href="site.css"></head><body><main><div class="card"><h2>A</h2></div></main></body></html>');
 $files[] = array('path' => 'other.html', 'kind' => 'html', 'content' => '<!doctype html><html class="js"><head><link rel="stylesheet" href="site.css"></head><body><main><div class="card"><p>B</p><img src="b.png" alt="b" width="10" height="10"></div></main></body></html>');
 $result = (new ArtifactCompiler())->compile(array('files' => $files))->toArray();

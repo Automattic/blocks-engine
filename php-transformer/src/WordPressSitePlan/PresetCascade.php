@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -201,6 +202,7 @@ final class PresetCascade
             $classes = array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'class:'));
             if (array() !== array_diff_key(array_flip($classes), $finalClasses)) continue;
             if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
+            if (!self::classTextMayMatch($rule['class_text'], $finalClasses)) continue;
             if (isset($tokens[self::KNOWN_ATTRIBUTES])) {
                 foreach ($rule['attributes'] as [$name, $value]) {
                     if (in_array($name, array('class', 'style'), true)) continue;
@@ -323,7 +325,7 @@ final class PresetCascade
             if (array() === $important) continue;
             $subject = self::subjectTokens($selector);
             if (null === $subject) continue;
-            $rule = $subject + array('attributes' => self::subjectAttributes($selector), 'outranks_preset_class' => self::outranksPresetClass($selector));
+            $rule = $subject + array('attributes' => self::subjectAttributes($selector), 'class_text' => self::subjectClassText($selector), 'outranks_preset_class' => self::outranksPresetClass($selector));
             foreach ($important as $family => $values) $this->importantRules[$family][] = $rule + array('values' => $values);
         }
     }
@@ -590,6 +592,10 @@ final class PresetCascade
         $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($selector) : null;
         $tokens = $subject['tokens'] ?? array();
         $tags = array_values(array_filter($tokens, static fn(string $token): bool => str_starts_with($token, 'tag:')));
+        // `:where(p,h1)` names the only types an untyped subject can have.
+        if (null !== $subject && array() === $tags && 1 === preg_match('/:(?:where|is)\(\s*([a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*)\s*\)/i', $compound, $types)) {
+            $tags = array_map(static fn(string $type): string => 'tag:' . strtolower(trim($type)), explode(',', $types[1]));
+        }
         $fallback = array() === $tags ? array_values(array_unique($tokens)) : $tags;
         $parsed = null === $subject ? null : self::parseStyleReader($compound);
         $required = null === $parsed ? null : self::requiredSubjectTokens($parsed['compounds'][0], true);
@@ -793,6 +799,58 @@ final class PresetCascade
         return $attributes;
     }
 
+    /**
+     * What a selector's subject compound requires of the class attribute's
+     * text (`[class^="w-icon-"]`, `[class*=" w-icon-"]`), one entry per
+     * predicate: the lowercased words the text has to contain, and the
+     * classes that satisfy the predicate instead, in the form
+     * ClassAttributeSelectorProjection gives it (`:is([class^="…"],.a)`).
+     * Other functional pseudo-classes and escaped values are not read, so
+     * they never rule an element out.
+     *
+     * @return list<array{words:list<string>,classes:list<string>}>
+     */
+    private static function subjectClassText(string $selector): array
+    {
+        $attribute = '\[\s*class\s*[*^$~|]?=\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([\w-]+))\s*(?:[is]\s*)?\]';
+        $predicates = array();
+        $read = static function (string $value, string $classes) use (&$predicates): void {
+            preg_match_all('/\.((?:\\\\.|[\w-])+)/', $classes, $names);
+            $predicates[] = array(
+                'words' => preg_split('/\s+/', strtolower($value), -1, PREG_SPLIT_NO_EMPTY) ?: array(),
+                'classes' => array_map(static fn(string $name): string => 'class:' . stripslashes($name), $names[1]),
+            );
+        };
+        $compound = ClassAttributeSelectorProjection::withoutEngineFree(self::subjectCompound($selector));
+        $compound = (string) preg_replace_callback('/:[\w-]+(\((?:[^()]++|(?1))*\))/', static function (array $pseudo) use ($attribute, $read): string {
+            if (1 === preg_match('/^:is\(\s*' . $attribute . '((?:\s*,\s*\.(?:\\\\.|[\w-])+)*)\s*\)$/i', $pseudo[0], $match)) $read($match[1] . $match[2] . $match[3], $match[4]);
+            return '';
+        }, $compound);
+        if (preg_match_all('/' . $attribute . '/i', $compound, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) $read($match[1] . ($match[2] ?? '') . ($match[3] ?? ''), '');
+        }
+        return $predicates;
+    }
+
+    /**
+     * Whether an element with these classes, in any order, can satisfy every
+     * class text predicate. No class name holds a space, so each word has to
+     * stand inside one class.
+     *
+     * @param list<array{words:list<string>,classes:list<string>}> $predicates
+     * @param array<string,true> $tokens
+     */
+    private static function classTextMayMatch(array $predicates, array $tokens): bool
+    {
+        if (array() === $predicates) return true;
+        $classes = strtolower(implode(' ', array_map(static fn(string $token): string => substr($token, 6), array_filter(array_map('strval', array_keys($tokens)), static fn(string $token): bool => str_starts_with($token, 'class:')))));
+        foreach ($predicates as $predicate) {
+            if (array() !== array_intersect_key(array_flip($predicate['classes']), $tokens)) continue;
+            foreach ($predicate['words'] as $word) if (!str_contains($classes, $word)) return false;
+        }
+        return true;
+    }
+
     /** @return array<string,true> */
     public function tagTokens(string $html, string $classes, bool $startTagKnown = false): array
     {
@@ -829,7 +887,7 @@ final class PresetCascade
      * @param array<string,array<string,mixed>> $usageBySource
      * @return array<string,array<string,string>>
      */
-    private static function mergeClassStyles(array $usageBySource): array
+    public static function mergeClassStyles(array $usageBySource): array
     {
         ksort($usageBySource, SORT_STRING);
         $observations = array();
@@ -837,7 +895,12 @@ final class PresetCascade
             foreach (ArrayField::array($usage, 'class_styles') as $row) {
                 $key = self::authoredClassKey((string) ($row['classes'] ?? ''));
                 if ('' === $key) continue;
+                $undeclared = array() === ArrayField::array($row, 'properties');
                 foreach (self::CLASS_STYLE_PROPERTIES as $property) {
+                    // Text colour is bound per document where documents
+                    // disagree. A page that declares nothing for the class
+                    // list must not split chrome it shares with one that does.
+                    if ($undeclared && 'color' === $property) continue;
                     foreach ((array) ($row['properties'][$property] ?? array('')) as $observation) $observations[$key][$property][(string) $observation] = true;
                 }
             }

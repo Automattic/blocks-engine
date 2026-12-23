@@ -813,6 +813,12 @@ final class SocialLinksPattern implements PatternRecognizerInterface
                 }
                 $width = HtmlDimensionAttribute::pixels(SourceDom::attr($icon, 'width')) ?? 0.0;
                 $height = HtmlDimensionAttribute::pixels(SourceDom::attr($icon, 'height')) ?? 0.0;
+                if ( 0.0 === $width && 0.0 === $height && 'img' === $tagName ) {
+                    // Nothing sizes the image, so it renders at its file's size.
+                    $file = $context->assetMetadata(trim(SourceDom::attr($icon, 'src')))['image_dimensions'] ?? array();
+                    $width = (float) ($file['width'] ?? 0);
+                    $height = (float) ($file['height'] ?? 0);
+                }
                 if ( 0 < $width && 0 < $height ) {
                     $dimensions[] = min($width, $height);
                 }

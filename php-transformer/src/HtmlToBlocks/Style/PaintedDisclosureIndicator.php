@@ -65,16 +65,20 @@ final class PaintedDisclosureIndicator
      * Slot presentation for the control's painted indicator, or an empty array
      * when the control holds no single empty element that paints.
      *
-     * @return array<string, string> `closed`/`open` for the slot, and
-     *   `before_closed`/`before_open`/`after_closed`/`after_open` for its
-     *   generated boxes.
+     * A source may swap two elements with the state (a chevron pointing down,
+     * another pointing up): the slot shows the one each state shows.
+     *
+     * @return array<string, string|list<DOMElement>> `closed`/`open` for the
+     *   slot, `before_closed`/`before_open`/`after_closed`/`after_open` for its
+     *   generated boxes, and the source `elements` the slot now paints.
      */
     public function presentation(DOMElement $control): array
     {
         $indicator = $this->indicator($control);
         if ( null === $indicator ) return array();
         $closed = $this->resolve($indicator);
-        $open = $this->resolveOpen($control, $indicator) ?? $closed;
+        $elements = array($indicator);
+        $open = $this->resolveOpen($control, $elements) ?? $closed;
         if ( array() === $closed['box'] && array() === $closed['before'] && array() === $closed['after'] ) return array();
 
         // Core fills its slot with a `+` glyph and sizes it in `em`; the glyph
@@ -88,6 +92,7 @@ final class PaintedDisclosureIndicator
             array('font-size' => '0', 'line-height' => '0')
         );
         $states = array(
+            'elements' => $elements,
             'closed' => $this->css($slot),
             // Core turns its slot on open; the source state decides instead.
             'open' => $this->css(array_merge(
@@ -98,6 +103,15 @@ final class PaintedDisclosureIndicator
         foreach ( array('before', 'after') as $pseudo ) {
             if ( array() === $closed[ $pseudo ] && array() === $open[ $pseudo ] ) continue;
             $base = '' !== $fontSize && ! isset($closed[ $pseudo ]['font-size']) && ! isset($closed[ $pseudo ]['font']) ? array('font-size' => $fontSize) : array();
+            // A glyph is drawn in the indicator's own type, usually an icon
+            // font its class names; the slot would draw it in the label's.
+            if ( ! isset($closed[ $pseudo ]['font']) && 1 !== preg_match('/^(["\'])\s*\1$/', trim($closed[ $pseudo ]['content'] ?? '""')) ) {
+                foreach ( array('font-family' => '', 'font-weight' => '', 'font-style' => '', 'line-height' => 'normal') as $property => $default ) {
+                    $value = $this->styles->typography()->authoredInheritedPropertyWinner($indicator, $property);
+                    $value = CssValueInspector::carriableDeclarationValue($this->styles->customProperties->resolve($value, $indicator));
+                    if ( '' !== ( $value = '' !== $value ? $value : $default ) ) $base[ $property ] = $value;
+                }
+            }
             $states[ $pseudo . '_closed' ] = $this->css(array_merge($base, $closed[ $pseudo ]));
             $states[ $pseudo . '_open' ] = $this->css($this->changed($closed[ $pseudo ], $open[ $pseudo ]));
         }
@@ -153,9 +167,11 @@ final class PaintedDisclosureIndicator
      * The indicator resolved in its source's open state, through a connected
      * clone of the disclosure so author rules addressing its ancestors match.
      *
+     * @param list<DOMElement> $elements The closed indicator; the element the
+     *   open state shows instead is added.
      * @return array{box: array<string, string>, before: array<string, string>, after: array<string, string>}|null
      */
-    private function resolveOpen(DOMElement $control, DOMElement $indicator): ?array
+    private function resolveOpen(DOMElement $control, array &$elements): ?array
     {
         $root = null;
         for ( $node = $control; $node instanceof DOMElement; $node = $node->parentNode ) {
@@ -167,38 +183,34 @@ final class PaintedDisclosureIndicator
         if ( null === $root && $control->hasAttribute('aria-expanded') ) $root = $control;
         $parent = $root?->parentNode;
         if ( null === $root || null === $parent ) return null;
-
-        $path = array();
-        for ( $node = $indicator; ! $node->isSameNode($root); $node = $node->parentNode ) {
-            $index = 0;
-            for ( $sibling = $node->previousSibling; null !== $sibling; $sibling = $sibling->previousSibling ) ++$index;
-            array_unshift($path, $index);
-            if ( ! $node->parentNode instanceof DOMElement ) return null;
-        }
         $clone = $root->cloneNode(true);
         if ( ! $clone instanceof DOMElement ) return null;
-        $target = $clone;
-        foreach ( $path as $index ) {
-            $target = $target->childNodes->item($index);
-            if ( ! $target instanceof DOMElement ) return null;
-        }
+        $clonedControl = $control->isSameNode($root) ? $clone : self::counterpart($root, $clone, $control);
+        if ( null === $clonedControl ) return null;
         if ( 'details' === strtolower($clone->tagName) ) $clone->setAttribute('open', '');
-        $controlPath = array();
-        for ( $node = $control; ! $node->isSameNode($root); $node = $node->parentNode ) {
-            $index = 0;
-            for ( $sibling = $node->previousSibling; null !== $sibling; $sibling = $sibling->previousSibling ) ++$index;
-            array_unshift($controlPath, $index);
-        }
-        $clonedControl = $clone;
-        foreach ( $controlPath as $index ) $clonedControl = $clonedControl?->childNodes->item($index);
-        if ( $clonedControl instanceof DOMElement && $clonedControl->hasAttribute('aria-expanded') ) $clonedControl->setAttribute('aria-expanded', 'true');
+        if ( $clonedControl->hasAttribute('aria-expanded') ) $clonedControl->setAttribute('aria-expanded', 'true');
 
         $parent->replaceChild($clone, $root);
         try {
-            return $this->resolve($target);
+            $indicator = $this->indicator($clonedControl) ?? self::counterpart($control, $clonedControl, $elements[0]);
+            $open = null === $indicator ? null : $this->resolve($indicator);
         } finally {
             $parent->replaceChild($root, $clone);
         }
+        $source = null === $indicator ? null : self::counterpart($clonedControl, $control, $indicator);
+        if ( null !== $source && ! $source->isSameNode($elements[0]) ) $elements[] = $source;
+
+        return $open;
+    }
+
+    /** The element at the same place in a copy of the tree. */
+    private static function counterpart(DOMElement $from, DOMElement $to, DOMElement $element): ?DOMElement
+    {
+        foreach ( $from->getElementsByTagName('*') as $index => $candidate ) {
+            if ( $candidate->isSameNode($element) ) return $to->getElementsByTagName('*')->item($index);
+        }
+
+        return null;
     }
 
     /**

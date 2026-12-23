@@ -11,7 +11,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 
 /**
  * The canonical form two captures of the same chrome share.
@@ -212,14 +214,19 @@ final class ChromeIdentity
         $subjects = array_fill_keys(array_map(static fn(string $class): string => EngineMarker::subjectClassClass($class), array_unique($matches[0])), true);
         $classes = static fn(string $value): string => implode(' ', array_filter(preg_split('/\s+/', trim((string) preg_replace(self::RULE_MATCH_CLASS, '', $value)), -1, PREG_SPLIT_NO_EMPTY) ?: array(), static fn(string $class): bool => !isset($subjects[$class])));
         $named = static fn(string $value): bool => str_contains($value, BoxTree::RULE_MATCH_CLASS_PREFIX) || array() !== array_intersect_key($subjects, array_flip(preg_split('/[\s"]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()));
+        $html = static fn(string $value): string => preg_replace_callback('/\sclass="([^"]*)"/', static fn(array $match): string => !$named($match[1]) ? $match[0] : ('' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"'), $value) ?? $value;
         // An attribute map left holding only empty values once its compiled
         // classes are gone was written for those classes alone.
-        $walk = static function (array $attrs) use (&$walk, $classes): ?array {
+        $walk = static function (array $attrs) use (&$walk, $classes, $named, $html): ?array {
             $stripped = false;
             foreach ($attrs as $key => $value) {
-                if ('className' === $key && is_string($value) && $value !== $classes($value)) {
+                // `class` holds a source element's own class list (a control box).
+                if (in_array($key, array('className', 'class'), true) && is_string($value) && $value !== $classes($value)) {
                     $stripped = true;
                     if ('' === $classes($value)) unset($attrs[$key]); else $attrs[$key] = $classes($value);
+                } elseif (is_string($value) && str_contains($value, '<') && $named($value)) {
+                    // Source markup kept whole, such as inline SVG artwork.
+                    $attrs[$key] = $html($value);
                 } elseif (is_array($value)) {
                     $walked = $walk($value);
                     if (null === $walked || (array() === $walked && array() !== $value)) { unset($attrs[$key]); $stripped = true; } else $attrs[$key] = $walked;
@@ -234,7 +241,7 @@ final class ChromeIdentity
             $encoded = array() === $attrs ? '' : BlockAttributes::encode($attrs);
             return '<!-- wp:' . $match[1] . ('' === $encoded ? '' : ' ' . $encoded) . ' ' . ($match[3] ? '/' : '') . '-->';
         }, $markup) ?? $markup;
-        return preg_replace_callback('/\sclass="([^"]*)"/', static fn(array $match): string => !$named($match[1]) ? $match[0] : ('' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"'), $markup) ?? $markup;
+        return $html($markup);
     }
 
     /**
@@ -372,6 +379,7 @@ final class ChromeIdentity
 
     public static function markup(string $markup): string
     {
+        $markup = self::withoutRouteStateAliases($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
         // Emission-only landmark transport must not prevent producer/capture matching.
@@ -385,6 +393,7 @@ final class ChromeIdentity
         $markup = self::normalizeRenderIds($markup);
         $markup = self::withoutScrollStateCarrierIdentity($markup);
         $markup = self::withoutCaptureNodeIds($markup);
+        $markup = RequestToken::withoutMarkupValues($markup);
         $markup = self::withoutMarkerSubjectClasses($markup);
         $markup = preg_replace('/\s*' . EngineMarker::patternBody() . '/', '', $markup) ?? $markup;
         $markup = preg_replace('/\s*(?:' . EngineMarker::specificityPatternBody('specificity-class') . '|blocks-engine-disclosure-summary-[a-f0-9]{6,}(?:-\d+)?)/', '', $markup) ?? $markup;
@@ -413,6 +422,26 @@ final class ChromeIdentity
     }
 
     /**
+     * A responsive capture moves a class only the small-viewport document
+     * carried to an alias named by the class's hash. When that class marks
+     * the served route (a disclosure class, a current-state class, or a class
+     * in the same chrome naming a current state), the alias is route state as
+     * the class is: each route aliases its own disclosed panel and current
+     * item. Other aliases are sampled evidence and stay significant.
+     */
+    private static function withoutRouteStateAliases(string $markup): string
+    {
+        if (!str_contains($markup, CaptureEvidence::RESPONSIVE_CLASS_PREFIX)) return $markup;
+        $pattern = '/("className"\s*:\s*"|\bclass=")([^"]*)"/';
+        $states = array_merge(SourceClassIdentity::DISCLOSURE_CLASSES, SourceClassIdentity::CURRENT_STATE_CLASSES);
+        preg_match_all($pattern, $markup, $lists);
+        foreach ($lists[2] as $list) foreach (preg_split('/\s+/', trim($list)) ?: array() as $class) if (SourceClassIdentity::containsCurrentStateToken($class)) $states[] = $class;
+        $aliases = array();
+        foreach (array_unique($states) as $class) $aliases[CaptureEvidence::RESPONSIVE_CLASS_PREFIX . substr(hash('sha256', $class), 0, 12)] = true;
+        return preg_replace_callback($pattern, static fn(array $match): string => $match[1] . implode(' ', array_filter(preg_split('/\s+/', trim($match[2])) ?: array(), static fn(string $class): bool => !isset($aliases[$class]))) . '"', $markup) ?? $markup;
+    }
+
+    /**
      * Box-tree node ids are route-local capture observations: the same chrome
      * captured on two routes carries different ones. They are evidence for the
      * compiler, never authored markup, wherever they survive (rendered HTML or
@@ -428,30 +457,27 @@ final class ChromeIdentity
     /**
      * A subject class restates one class token of its carrier. When that token
      * is itself an allocated engine marker (a state marker the page's own
-     * cascade added before projection), the restatement is as generated as the
-     * marker and leaves identity with it.
+     * cascade added before projection) or the capture's device pairing class,
+     * the restatement is as generated as the token and leaves identity with it.
      */
     private static function withoutMarkerSubjectClasses(string $markup): string
     {
-        if (!preg_match_all('/' . EngineMarker::patternBody() . '/', $markup, $markers)) return $markup;
-        // One fixed pattern for the subject-class token shape and a set lookup:
-        // an alternation of every marker's subject class outgrows PCRE's
-        // pattern size on large sites.
-        $subjects = array();
+        $subjects = ShellLandmarkPolicy::responsiveCounterpartSubjectClasses($markup);
+        preg_match_all('/' . EngineMarker::patternBody() . '/', $markup, $markers);
         foreach (array_unique($markers[0]) as $marker) $subjects[EngineMarker::subjectClassClass($marker)] = true;
-        return preg_replace_callback('/\s*(' . preg_quote(EngineMarker::SUBJECT_CLASS_PREFIX, '/') . '[a-f0-9]{12})(?![\w-])/', static fn(array $match): string => isset($subjects[$match[1]]) ? '' : $match[0], $markup) ?? $markup;
+        return ShellLandmarkPolicy::withoutSubjectClasses($markup, $subjects);
     }
 
-    /** Compare captured dialog HTML with the same primitive as live source chrome. */
+    /**
+     * The trigger's snapshot of the panel it opens is the same evidence as the
+     * panel's own ({@see self::capturedPanelStructureIdentity()}): what one
+     * route's capture saw, with that route's current item, expanded submenu and
+     * scroll classes. The live panel beside it still compares in full.
+     */
     private static function dialogPanelStateIdentity(string $markup): string
     {
         if (!str_contains($markup, CaptureEvidence::DIALOG_PANEL_STATE)) return $markup;
-        $normalize = static function (string $snapshot): string {
-            $state = json_decode($snapshot, true);
-            if (!is_array($state) || !is_string($state['html'] ?? null)) return $snapshot;
-            $state['html'] = \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SourceShells::identity('<div>' . $state['html'] . '</div>');
-            return (string) json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        };
+        $normalize = self::capturedPanelSnapshotStructure(...);
         $walk = static function (array $attrs) use (&$walk, $normalize): array {
             foreach ($attrs as $key => $value) {
                 if (is_array($value)) $attrs[$key] = $walk($value);

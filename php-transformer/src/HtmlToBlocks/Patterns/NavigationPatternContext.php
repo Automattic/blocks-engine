@@ -67,12 +67,14 @@ final class NavigationPatternContext
 
         $hasPadding = false;
         $seen = array();
+        $moved = array();
         foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($anchor) as $rule) {
             foreach ($rule['selectors'] as $record) {
                 $class = RuleMatchSelectorCompilation::compiledClassName($record['selector']);
                 if (null === $class || !in_array($class, $matches, true)) continue;
                 $seen[$class] = true;
                 foreach ($rule['declarations'] as $property => $value) {
+                    $moved[$property] = true;
                     if ('padding' === $property || str_starts_with($property, 'padding-')) {
                         $hasPadding = true;
                         continue;
@@ -83,7 +85,18 @@ final class NavigationPatternContext
                 }
             }
         }
-        return $hasPadding && count($seen) === count($matches) ? array_values($matches) : array();
+        if (!$hasPadding || count($seen) !== count($matches)) return array();
+
+        // A link taller than its text places that text with its own flex
+        // layout. When another rule supplies that layout it stays on the list
+        // item, so the height must stay there too.
+        if (isset($moved['min-height'])) {
+            $style = SourceDeclarations::parse($this->resolvedStyle($anchor));
+            $display = CssValueInspector::comparable((string) ($style['display'] ?? ''));
+            if (in_array($display, array('flex', 'inline-flex', 'grid', 'inline-grid'), true)
+                && (!isset($moved['display']) || (isset($style['align-items']) && !isset($moved['align-items'])))) return array();
+        }
+        return array_values($matches);
     }
 
     public function isHiddenPresentationScaffolding(DOMElement $element): bool
@@ -2017,6 +2030,78 @@ final class NavigationPatternContext
     }
 
     /**
+     * Whether the landmark scrolls sideways, at any viewport, over a list that
+     * states its own width. The two widths differ by design: the landmark's is
+     * the visible strip and the list's (`min-width:fit-content`) is the content
+     * that overflows it. One box holding both grows to its content and widens
+     * the page instead of scrolling, so the list needs its own host.
+     */
+    public function scrollsSizedList(DOMElement $landmark, ?DOMElement $list): bool
+    {
+        if ( ! $list instanceof DOMElement || $list->isSameNode($landmark) ) {
+            return false;
+        }
+        $conditional = $this->styleResolver->conditionalStyle();
+        $states = static fn (DOMElement $element, array $properties, string $pattern): bool => array() !== preg_grep(
+            $pattern,
+            array_map(CssValueInspector::comparable(...), array_merge(array(), ...array_values($conditional->authorDeclaredValuesAtAnyViewport($element, $properties))))
+        );
+
+        // The first keyword of the shorthand is the horizontal axis. A list no
+        // wider than its landmark (`width:100%`, `min-width:0`) can share its box.
+        return $states($landmark, array( 'overflow', 'overflow-x' ), '/^(?:auto|scroll)(?![\w-])/')
+            && $states($list, array( 'width', 'min-width' ), '/^(?!(?:auto|0(?:px)?|100%|initial|unset)(?:\s*!\s*important)?$)/');
+    }
+
+    /**
+     * Whether every submenu of the list is contained by a box outside the
+     * landmark, so the landmark's overflow does not clip it: the outermost
+     * positioned box from the submenu up to the landmark is an out-of-flow
+     * panel inside the item, not the item, the list or the landmark itself.
+     */
+    public function submenusEscapeLandmark(DOMElement $landmark, ?DOMElement $list): bool
+    {
+        $escapes = false;
+        foreach ( $list?->childNodes ?? array() as $item ) {
+            if ( ! $item instanceof DOMElement ) {
+                continue;
+            }
+            $submenu = $item->getElementsByTagName('ul')->item(0) ?? $item->getElementsByTagName('ol')->item(0);
+            if ( ! $submenu instanceof DOMElement ) {
+                continue;
+            }
+            $outermost = array();
+            $inItem = true;
+            for ( $box = $submenu; $box instanceof DOMElement; $box = $box->parentNode ) {
+                $inItem = $inItem && ! $box->isSameNode($item);
+                $positions = preg_grep(
+                    '/^(?:static|initial|unset|revert|revert-layer)$/',
+                    array_map(
+                        static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
+                        $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($box, array( 'position' ))['position'] ?? array()
+                    ),
+                    PREG_GREP_INVERT
+                );
+                if ( array() !== $positions ) {
+                    if ( ! $inItem ) {
+                        return false;
+                    }
+                    $outermost = $positions;
+                }
+                if ( $box->isSameNode($landmark) ) {
+                    break;
+                }
+            }
+            if ( array() === $outermost || array() !== array_diff($outermost, array( 'absolute', 'fixed' )) ) {
+                return false;
+            }
+            $escapes = true;
+        }
+
+        return $escapes;
+    }
+
+    /**
      * Whether the element is hidden once its authored cascade — inline, static,
      * AND media/feature-conditional rules that apply at the desktop reference
      * viewport — is fully resolved. A `hidden md:flex` element correctly reads
@@ -2709,9 +2794,34 @@ final class NavigationPatternContext
             $resets[] = 'border-radius:0!important';
             $resets[] = 'box-shadow:none!important';
         }
-        if ( $this->navigationDeclaresAny($navigation, array( 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'border-top', 'border-bottom', 'border-block', 'border-width', 'border-top-width', 'border-bottom-width' )) ) {
+        $frameProperties = array( 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'border-top', 'border-bottom', 'border-block', 'border-width', 'border-top-width', 'border-bottom-width' );
+        $conditionalResets = array();
+        if ( $this->navigationDeclaresAny($navigation, $frameProperties) ) {
             $resets[] = 'padding:0!important';
             $resets[] = 'border:0!important';
+        } else {
+            // Keep breakpoint-only resets inside the source query and preserve
+            // each part of the frame that a distinct list supplies itself.
+            $conditional = $this->styleResolver->conditionalStyle();
+            $listFrame = array();
+            if ( $list instanceof DOMElement && ! $list->isSameNode($navigation) ) {
+                foreach ( array_keys($conditional->authorDeclaredValuesAtAnyViewport($list, null)) as $property ) {
+                    $listFrame[explode('-', $property, 2)[0]] = true;
+                }
+            }
+            foreach ( $frameProperties as $property ) {
+                $family = explode('-', $property, 2)[0];
+                if ( isset($listFrame[$family]) ) {
+                    continue;
+                }
+                $presentation = $conditional->declaredPresentation($navigation, $property);
+                foreach ( $presentation->conditional() as $queries => $value ) {
+                    if ( in_array(CssValueInspector::comparable($value), array( 'none', '0', '0px', '0 none' ), true) ) {
+                        continue;
+                    }
+                    $conditionalResets[$queries][$family] = $family . ':0!important';
+                }
+            }
         }
         // Core already zeroes the container's margin, but a source rule keyed on
         // the menu class outranks that reset and offsets the list inside its own
@@ -2719,7 +2829,7 @@ final class NavigationPatternContext
         if ( $this->navigationDeclaresAny($navigation, array( 'margin', 'margin-top', 'margin-bottom', 'margin-block' )) ) {
             $resets[] = 'margin:0!important';
         }
-        if ( array() === $resets ) {
+        if ( array() === $resets && array() === $conditionalResets ) {
             return;
         }
 
@@ -2740,8 +2850,16 @@ final class NavigationPatternContext
 
         // Descendant, not child: core nests the container inside its responsive
         // wrapper, so a child combinator never reaches it.
-        $selector = '.wp-block-navigation' . CssIdent::compoundClassSelector($classes) . ' .wp-block-navigation__container';
-        $this->sourceTargetProjection->record(SourceDom::elementSelector($navigation), $selector, implode(';', $resets));
+        $compound = CssIdent::compoundClassSelector($classes);
+        $selector = '.wp-block-navigation' . $compound . ' .wp-block-navigation__container';
+        $source = SourceDom::elementSelector($navigation);
+        $this->sourceTargetProjection->record($source, $selector, implode(';', $resets));
+        // The open overlay puts its own padding on the list. Extra source
+        // classes must not give the breakpoint reset priority over that rule.
+        $selector = '.wp-block-navigation:where(' . $compound . ') .wp-block-navigation__container';
+        foreach ( $conditionalResets as $queries => $declarations ) {
+            $this->sourceTargetProjection->record($source, $selector, implode(';', $declarations), explode('{', $queries));
+        }
     }
 
     /**

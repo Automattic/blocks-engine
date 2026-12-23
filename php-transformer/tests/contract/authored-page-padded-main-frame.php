@@ -15,6 +15,9 @@ declare(strict_types=1);
  * The stylesheet walk resolves the column of a body paragraph; the capture's
  * boxes resolve it for a text-only `div`, which renders as a paragraph but
  * which the walk does not measure. Both name the main's content box.
+ *
+ * The same holds for a frame that is a plain wrapper: a centred container
+ * around the header, the content and the footer.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -66,5 +69,21 @@ foreach (array('stylesheet' => array('p', false), 'capture' => array('div', true
     if ('0px' !== $margins[2]) appmf_fail("{$case}: the column starts at the frame's content edge, got margin-left {$margins[2]}", $authored);
     if (!str_starts_with($margins[1], 'clamp(0px,') || !str_ends_with($margins[1], ',354px)')) appmf_fail("{$case}: the column ends where the copy column does, got margin-right {$margins[1]}", $authored);
 }
+
+// A container 1320px wide at 1440px, 60px in, and as wide as a phone. The text
+// column starts 220px into it and ends 100px before its end.
+$page = static fn (string $title, string $copy): string => '<html><head><title>' . $title . '</title><link rel="stylesheet" href="/s.css"></head><body>'
+    . '<div class="shell"><header class="bar"><a href="/">Home</a><a href="/about/">About</a><a href="/plans/">Plans</a></header>'
+    . '<section class="part"><div class="copy"><h1>' . $title . '</h1><p>' . $copy . '</p></div></section>'
+    . '<footer class="line"><p>Made together</p></footer></div></body></html>';
+$files = array(array('path' => 's.css', 'kind' => 'css', 'content' => 'body,p,h1{margin:0}.shell{margin:0 60px}.copy{margin-left:220px;margin-right:100px}@media (max-width:700px){.shell{margin:0}.copy{margin-left:0;margin-right:0}}'));
+foreach (array('index.html' => 'Welcome', 'about/index.html' => 'About', 'plans/index.html' => 'Plans') as $path => $title) {
+    $files[] = array('path' => $path, 'kind' => 'html', 'content' => $page($title, "Text of the {$title} page, which sits in the shared column."));
+}
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+$authored = array_column($plan['templates'], 'canonical_block_markup', 'slug')['authored-page'] ?? appmf_fail('container: new pages need their own template', '');
+if (!str_contains($authored, '"className":"shell"')) appmf_fail('container: new pages render inside the shared container', $authored);
+if (!preg_match('/margin-right:([^;"]+);margin-left:([^;"]+)"/', $authored, $margins)) appmf_fail('container: new pages need the copy column', $authored);
+if (!str_ends_with($margins[2], ',220px)') || !str_ends_with($margins[1], ',100px)')) appmf_fail("container: the margins count from the container, got left {$margins[2]} and right {$margins[1]}", $authored);
 
 echo "authored-page-padded-main-frame: ok\n";

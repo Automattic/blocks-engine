@@ -466,7 +466,7 @@ final class PresetBinding
         if (!is_string($literal) || str_starts_with($literal, 'var')) return null;
         $slug = null;
         foreach ($this->system->fontSizes as $preset) if (0 === $preset['weight'] && $preset['size'] === $literal) $slug = $preset['slug'];
-        $slug ??= $this->values->exactFontSizeSlug($this->values->resolve($literal));
+        $slug ??= $this->values->exactFontSizeSlug($this->values->keywordFontSize($this->values->resolve($literal)));
         if (null === $slug) return null;
         $tokens = $this->cascade->tagTokens('<nav>', is_string($attributes->className ?? null) ? $attributes->className : '');
         if ($this->cascade->safe('font-size', $tokens, array('has-' . $slug . '-font-size'))) {
@@ -574,8 +574,9 @@ final class PresetBinding
                 [$property, $value] = $declaration;
                 if (!in_array($property, array('color', 'font-family'), true) || str_contains($value, 'var(')) continue;
                 $slug = $this->values->matchBindingPresetSlug($property, $value, null);
-                if (null === $slug || !$this->cascade->safe($property, $tokens, array(), true, false, $reason, true)) continue;
-                $declaration[1] = 'var(--wp--preset--' . $property . '--' . $slug . ')';
+                $derived = null === $slug && 'color' === $property ? $this->system->derivedColorSlug($this->values->resolve($value)) : null;
+                if ((null === $slug && null === $derived) || !$this->cascade->safe($property, $tokens, array(), true, false, $reason, true)) continue;
+                $declaration[1] = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var(--wp--preset--' . $property . '--' . $slug . ')';
                 $changed = true;
                 ++$this->tally->bound;
             }

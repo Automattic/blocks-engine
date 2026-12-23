@@ -47,6 +47,8 @@ final class GeneratedSupportStylesheetState
 
     /** @var array<string, string> */
     private array $accordionTitlePresentation = array();
+    /** @var array<string, array<int, string>> */
+    private array $accordionHeadingBoxes = array();
     /** @var array<string, array<string, string>> */
     private array $accordionIconPresentation = array();
 
@@ -244,6 +246,14 @@ final class GeneratedSupportStylesheetState
         $this->nativeButtonRules[$marker] = ($this->nativeButtonRules[$marker] ?? '') . $rule;
     }
 
+    /** @var array<string, string> Source link decorations core's button style hides. */
+    private array $buttonLinkDecorationRules = array();
+
+    public function registerButtonLinkDecoration(string $marker, string $rules): void
+    {
+        $this->buttonLinkDecorationRules[$marker] = $rules;
+    }
+
     public function registerNativeNavigationToggle(string $marker, string $rule): void
     {
         $this->nativeNavigationToggleRules[$marker] = $rule;
@@ -366,6 +376,12 @@ final class GeneratedSupportStylesheetState
     public function registerAccordionSummaryPresentation(string $className, bool $hasMarker, bool $hasIcon): void
     {
         $this->accordionSummaries[$className] = array('hasMarker' => $hasMarker, 'hasIcon' => $hasIcon);
+    }
+
+    /** @param array<int, string> $declarations By the viewport width they start at, narrowest first. */
+    public function registerAccordionHeadingBox(string $className, array $declarations): void
+    {
+        $this->accordionHeadingBoxes[$className] = $declarations;
     }
 
     public function registerAccordionTitlePresentation(string $className, string $declarations): void
@@ -503,6 +519,11 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $rule;
             }
         }
+        foreach ($this->buttonLinkDecorationRules as $marker => $rules) {
+            if (str_contains($serializedBlocks, $marker)) {
+                $parts[] = $rules;
+            }
+        }
 
         return implode("\n", $parts);
     }
@@ -582,6 +603,11 @@ final class GeneratedSupportStylesheetState
                 }
             }
         }
+        if (1 === preg_match('/<h[1-6]\b[^>]*\bclass="(?=[^"]*\bwp-block-accordion-heading\b)[^"]*\b' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '\b/', $serializedBlocks)) {
+            // Core saves an `<hN>` around the toggle. When the source title was
+            // no heading, the user agent's heading margins are not the source's.
+            $parts[] = '.wp-block-accordion-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '{margin:0}';
+        }
         foreach ($this->accordionTogglePresentation as $className => $declarations) {
             if (str_contains($serializedBlocks, $className)) {
                 // core/accordion-heading saves its own bare toggle button, so the
@@ -603,6 +629,13 @@ final class GeneratedSupportStylesheetState
             }
             foreach ($rules as $condition => $declarations) {
                 $parts[] = $condition . '{' . $selector . '{' . $declarations . '}' . str_repeat('}', substr_count($condition, '{') + 1);
+            }
+        }
+        foreach ($this->accordionHeadingBoxes as $className => $boxes) {
+            if (!str_contains($serializedBlocks, $className)) continue;
+            foreach ($boxes as $width => $declarations) {
+                $rule = '.wp-block-accordion-heading.' . $className . '{' . $declarations . '}';
+                $parts[] = 0 === $width ? $rule : '@media (min-width:' . $width . 'px){' . $rule . '}';
             }
         }
         foreach ($this->accordionTitlePresentation as $className => $declarations) {
