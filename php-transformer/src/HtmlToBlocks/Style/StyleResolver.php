@@ -1151,6 +1151,21 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether an interaction-state rule matching the element gives the
+     * property a value that a block's own setting would override. An
+     * `!important` one still applies over the setting.
+     */
+    public function hasStateValueBlockSettingOverrides(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'state-families') as $rule ) {
+            if ( isset($rule['declarations'][ $property ]) && ! CssValueInspector::isImportant((string) $rule['declarations'][ $property ]) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Every family an interaction-state rule matching the element declares,
      * found once per element through the state rules' resting-selector index.
      *
