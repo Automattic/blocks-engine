@@ -31,12 +31,17 @@ final class TabsPattern implements PatternRecognizerInterface
             ? $this->ariaControls($tabList)
             : $this->radioControls($element);
         $panels = $this->panelElements($element);
+        $panelHost = null;
+        if ( $tabList instanceof DOMElement && array() === $panels ) {
+            $panelHost = $this->panelHostElement($element, $tabList);
+            $panels = $panelHost instanceof DOMElement ? $this->panelElements($panelHost) : array();
+        }
         $allowPositionalPairing = $tabList instanceof DOMElement
             && ($this->hasTabIdentity($element) || $this->hasTabIdentity($tabList));
         if ( count($controls) < 2 || count($controls) !== count($panels) ) {
             return null;
         }
-        $siblings = $this->unconsumedSiblings($element, $tabList, $panels);
+        $siblings = $this->unconsumedSiblings($element, $tabList, $panelHost instanceof DOMElement ? array( $panelHost ) : $panels);
         if ( null === $siblings ) {
             return null;
         }
@@ -83,6 +88,12 @@ final class TabsPattern implements PatternRecognizerInterface
                     unset($panelPresentation['style']);
                 }
             }
+            // The tabs block shows and hides its panels itself, so a panel the
+            // source rests hidden by a class carries the shown panel's display.
+            $shownClass = $index === $activeIndex ? '' : $context->tabPanelShownClass($panel, $panels[$activeIndex]);
+            if ( '' !== $shownClass ) {
+                $panelPresentation['className'] = trim((string) ( $panelPresentation['className'] ?? '' ) . ' ' . $shownClass);
+            }
             $panelBlocks[] = $this->createBlock->createBlock('core/tab-panel', array_filter(array_merge(
                 $panelPresentation,
                 array(
@@ -99,7 +110,7 @@ final class TabsPattern implements PatternRecognizerInterface
             unset($tabListPresentation['anchor']);
             // core/tab-list saves bare buttons, so the source tab classes match
             // nothing; their look travels as a class on the tab list.
-            $triggerClass = $context->tabTriggerClass(array_column($controls, 'element'), $activeIndex);
+            $triggerClass = $context->tabTriggerClass(array_column($controls, 'element'), $activeIndex, $tabList);
             if ( '' !== $triggerClass ) {
                 $tabListPresentation['className'] = trim((string) ( $tabListPresentation['className'] ?? '' ) . ' ' . $triggerClass);
             }
@@ -110,6 +121,10 @@ final class TabsPattern implements PatternRecognizerInterface
             $tabListAttributes['ariaLabel'] = $ariaLabel;
         }
 
+        $panelsAttributes = $panelHost instanceof DOMElement
+            ? array_diff_key($context->presentationAttributes($panelHost), array( 'layout' => true, 'anchor' => true ))
+            : array();
+
         $wrapped = array() !== $siblings['leading'] || array() !== $siblings['trailing'];
         $tabsAttributes = $wrapped ? array() : $context->presentationAttributes($element);
         if ( null !== $activeIndex && 0 !== $activeIndex ) {
@@ -117,7 +132,7 @@ final class TabsPattern implements PatternRecognizerInterface
         }
         $tabs = $this->createBlock->createBlock('core/tabs', $tabsAttributes, array(
             $this->createBlock->createBlock('core/tab-list', $tabListAttributes, array(), $tabListSource),
-            $this->createBlock->createBlock('core/tab-panels', array(), $panelBlocks),
+            $this->createBlock->createBlock('core/tab-panels', $panelsAttributes, $panelBlocks, $panelHost),
         ), $wrapped ? null : $element);
         if ( ! $wrapped ) {
             return new PatternRecognitionResult($tabs, $fallbacks);
@@ -173,6 +188,33 @@ final class TabsPattern implements PatternRecognizerInterface
         $siblings['trailing'] = $pending;
 
         return $siblings;
+    }
+
+    /**
+     * The one box beside the tablist that holds the panels, when the source
+     * groups them: every child must be a declared panel, so nothing in it is
+     * lost when it becomes core/tab-panels.
+     */
+    private function panelHostElement(DOMElement $element, DOMElement $tabList): ?DOMElement
+    {
+        $host = null;
+        foreach ( $this->directChildElements($element) as $child ) {
+            $children = $this->directChildElements($child);
+            if ( $child->isSameNode($tabList) || array() === $children ) {
+                continue;
+            }
+            foreach ( $children as $candidate ) {
+                if ( 'tabpanel' !== strtolower($this->trimmedAttribute($candidate, 'role')) ) {
+                    continue 2;
+                }
+            }
+            if ( null !== $host ) {
+                return null;
+            }
+            $host = $child;
+        }
+
+        return $host;
     }
 
     private function tabListElement(DOMElement $element): ?DOMElement
@@ -255,11 +297,40 @@ final class TabsPattern implements PatternRecognizerInterface
 
     private function labelHtml(DOMElement $element): string
     {
-        $html = SourceDom::innerHtml($element);
+        $html = SourceDom::innerHtml($this->phrasingLabel($element));
         $html = preg_replace('/<svg\b[^>]*>.*?<\/svg>/is', '', $html) ?? $html;
         $html = preg_replace('/<([a-z][a-z0-9]*)\b[^>]*\baria-hidden\s*=\s*(["\'])?true\2[^>]*>.*?<\/\1>/is', '', $html) ?? $html;
 
         return trim($html);
+    }
+
+    /**
+     * The label without block boxes that hold all of it: core saves the label
+     * inside a button, which takes phrasing content only. A box with a class
+     * becomes a span, since the author may colour each label through it.
+     */
+    private function phrasingLabel(DOMElement $element): DOMElement
+    {
+        $children = $this->directChildElements($element);
+        if ( 1 !== count($children) || 1 !== preg_match('/^(?:div|p|h[1-6])$/', strtolower($children[0]->tagName)) ) {
+            return $element;
+        }
+        $inner = $this->phrasingLabel($children[0]);
+        $class = $this->trimmedAttribute($children[0], 'class');
+        $label = $element->cloneNode(false);
+        $inline = '' === $class ? $label : $element->ownerDocument?->createElement('span');
+        if ( ! $label instanceof DOMElement || ! $inline instanceof DOMElement ) {
+            return $element;
+        }
+        foreach ( $inner->childNodes as $child ) {
+            $inline->appendChild($child->cloneNode(true));
+        }
+        if ( '' !== $class ) {
+            $inline->setAttribute('class', $class);
+            $label->appendChild($inline);
+        }
+
+        return $label;
     }
 
     private function controlMatchesPanel(string $target, DOMElement $panel, bool $allowPositionalPairing): bool
