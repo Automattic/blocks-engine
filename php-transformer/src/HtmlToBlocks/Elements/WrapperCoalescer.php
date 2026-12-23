@@ -673,7 +673,7 @@ final class WrapperCoalescer
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
         $folded = $this->foldedSingleChildWrapper($element, $childBlock);
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextColor($element, $childBlock, $folded));
     }
 
     /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
@@ -721,10 +721,6 @@ final class WrapperCoalescer
         $childAttrs['className'] = null === $proof
             ? SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element))
             : SourceDom::mergeClassNames((string) ($childAttrs['className'] ?? ''), $this->layoutGeometryProofCarrier($proof));
-        $recipe = null === $proof && $sourceChild instanceof DOMElement
-            ? $this->foldedClassTextColor($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''))
-            : '';
-        if ('' !== $recipe) $childAttrs['style']['color']['text'] = $recipe;
         $transferredTag = $this->transferableGroupTag(strtolower($element->tagName));
         if ( null !== $transferredTag && 'core/group' === ($childBlock['blockName'] ?? null) && ! isset($childAttrs['tagName']) ) {
             $childAttrs['tagName'] = $transferredTag;
@@ -744,7 +740,7 @@ final class WrapperCoalescer
     public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
     {
         $folded = null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextColor($element, $childBlock, $folded));
     }
 
     /**
@@ -916,8 +912,6 @@ final class WrapperCoalescer
             && ! isset($own['color']) && ! $this->styleResolver->hasStateStyleFamily($child, 'color')) {
             $childAttrs['style']['color']['text'] = $text;
         }
-        $recipe = $this->foldedClassTextColor($wrapper, $child, $childAttrs, $childName);
-        if ('' !== $recipe) $childAttrs['style']['color']['text'] = $recipe;
         $family = $paint['style']['typography']['fontFamily'] ?? null;
         if (is_string($family) && ! isset($childAttrs['fontFamily']) && ! isset($childAttrs['style']['typography']['fontFamily'])
             && ! isset($own['font']) && ! isset($own['font-family'])
@@ -928,30 +922,44 @@ final class WrapperCoalescer
     }
 
     /**
-     * The static text colour a class recipe paints the folded block with,
-     * when the fold changes the class list the site plan would bind it by,
-     * else ''. The child's own recipe paints it, or, when the child declares
-     * no colour, the wrapper's, which the child inherited. The merged list
-     * (`.rel.copy`) can paint another colour elsewhere, or appear nowhere in
-     * the source, so no class-list observation describes it; the block then
-     * names the colour itself. A colour that varies by state or media stays
-     * in CSS.
+     * A folded block naming the static text colour a class recipe paints it
+     * with, when the fold changed the class list the site plan would bind
+     * that colour by. Every fold merges class lists, so this runs once on
+     * whatever any of them returns. The merged list (`.rel.copy`) can paint
+     * another colour elsewhere, or appear nowhere in the source, so no
+     * class-list observation describes it; the block then names the colour
+     * itself. The element nearest the text that declares a colour paints it.
+     * A colour that varies by state or media stays in CSS.
      *
-     * @param array<string, mixed> $childAttrs
+     * @param array<string, mixed> $childBlock The wrapper's child before the fold.
+     * @param array<string, mixed> $folded
+     * @return array<string, mixed>
      */
-    private function foldedClassTextColor(DOMElement $wrapper, DOMElement $child, array $childAttrs, string $childName): string
+    private function withFoldedClassTextColor(DOMElement $wrapper, array $childBlock, array $folded): array
     {
-        if (! in_array($childName, array('core/group', 'core/paragraph', 'core/heading'), true)
-            || isset($childAttrs['textColor']) || isset($childAttrs['style']['color']['text'])
-            || $this->styleResolver->hasStateStyleFamily($child, 'color')) return '';
-        $inherits = ! isset(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($child))['color']);
-        [$painted, $folded] = $inherits ? array($wrapper, $child) : array($child, $wrapper);
-        if (array() === array_diff(SourceDom::classNames($folded), SourceDom::classNames($painted))
-            || ($inherits && ($this->styleResolver->hasStateStyleFamily($wrapper, 'color') || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($child, 'color')))) return '';
+        $attrs = ArrayField::array($folded, 'attrs');
+        if ($folded === $childBlock || ! in_array($folded['blockName'] ?? '', array('core/group', 'core/paragraph', 'core/heading'), true)
+            || isset($attrs['textColor']) || isset($attrs['style']['color']['text'])) return $folded;
+        $chain = $this->foldedChainSourceChild($wrapper, $childBlock);
+        if (null === $chain) return $folded;
+        $elements = array($chain[0], ...array_reverse($chain[1]), $wrapper);
+        $painted = null;
+        foreach ($elements as $element) {
+            if ($this->styleResolver->hasStateStyleFamily($element, 'color') || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'color')) return $folded;
+            if (! isset(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element))['color'])) continue;
+            $painted = $element;
+            break;
+        }
+        if (null === $painted) return $folded;
+        $merged = array_intersect(array_merge(...array_map(SourceDom::classNames(...), $elements)), SourceDom::tokens((string) ($attrs['className'] ?? '')));
+        if (array() === array_diff($merged, SourceDom::classNames($painted))) return $folded;
         $color = $this->styleResolver->classRecipeTextColor($painted);
-        if ('' === $color) return '';
+        if ('' === $color) return $folded;
         $mapped = $this->styleResolver->styleAttributeMapper()->map(array('color' => $color), static fn (string $value): string => $value);
-        return (string) ($mapped['style']['color']['text'] ?? '');
+        $color = (string) ($mapped['style']['color']['text'] ?? '');
+        if ('' === $color) return $folded;
+        $attrs['style']['color']['text'] = $color;
+        return ($this->blockFactory ??= new BlockFactory())->rebuild($folded, $attrs);
     }
 
     /** Block style paths whose saved inline declaration is the keyed CSS property. */
