@@ -1433,6 +1433,7 @@ final class RouteShellVariants
         $derive = static fn (array $candidate): ?\Closure => match ($candidate['identity_markup'] ?? null) {
             ChromeIdentity::markup($candidate['markup']) => ChromeIdentity::markup(...),
             ShellCandidateDiscovery::nestedChromeIdentity($candidate['markup']) => ShellCandidateDiscovery::nestedChromeIdentity(...),
+            ShellCandidateDiscovery::deviceCopyIdentity($candidate['markup']) => ShellCandidateDiscovery::deviceCopyIdentity(...),
             default => null,
         };
         $derivations = array();

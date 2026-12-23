@@ -1144,6 +1144,12 @@ final class ShellCandidateDiscovery
         return true;
     }
 
+    /** The identity of chrome a route holds in one device copy only. */
+    public static function deviceCopyIdentity(string $markup): string
+    {
+        return self::withoutDeviceCopyIdentity(self::nestedChromeIdentity($markup));
+    }
+
     /**
      * Shell identity without the marks a capture adds to a device copy: the
      * variant id suffix (`footer-1--data-blocks-engine-capture-mobile`) and
