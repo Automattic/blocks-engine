@@ -2406,7 +2406,10 @@ final class SharedChromeStylesheets
      * it groups chrome with route content (`#frame :is(.page-root,.footer-row)`,
      * as compaction writes a per-page theme rule naming both). The lists hold
      * equal-weight compounds, so each arm keeps its specificity, and the chrome
-     * arm can follow the part the way an unfactored arm would.
+     * arm can follow the part the way an unfactored arm would. A list with one
+     * generated chrome arm targets chrome as a whole, but its other arms can
+     * still be route content's (`:is(.copy:not(…),.generated-subject)`): lifted
+     * along, they would override the route's later rules for that content.
      *
      * @param list<string> $selectors
      * @param callable(string):bool $targets
@@ -2416,8 +2419,9 @@ final class SharedChromeStylesheets
     {
         $result = array();
         foreach ($selectors as $selector) {
-            $arms = $targets($selector) ? array() : CssSelectorListCompactor::factoredArms($selector);
-            if (count($arms) > 1 && array() !== array_filter($arms, $targets)) array_push($result, ...$arms);
+            $arms = CssSelectorListCompactor::factoredArms($selector);
+            $chrome = count($arms) > 1 ? count(array_filter($arms, $targets)) : 0;
+            if ($chrome > 0 && ($chrome < count($arms) || !$targets($selector))) array_push($result, ...$arms);
             else $result[] = $selector;
         }
         return $result;

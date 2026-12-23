@@ -179,7 +179,7 @@ final class BoxTreeWrapperEvidence
         $child = null;
         foreach ($wrapper->childNodes as $childNode) {
             if ($childNode instanceof DOMText && '' !== trim($childNode->data)) return self::answer(self::LOAD_BEARING, 'text_content');
-            if (! $childNode instanceof DOMElement || $this->isEmptyZeroBox($childNode)) continue;
+            if (! $childNode instanceof DOMElement || $this->isEmptyZeroBox($childNode) || $this->isUnseenOverlay($childNode)) continue;
             if (null !== $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
             $child = $childNode;
         }
@@ -204,6 +204,8 @@ final class BoxTreeWrapperEvidence
             // A clip lands on a child sharing the wrapper's border box, with
             // no border on either: the same padding box clips the same content.
             if (null !== $paint && $restate && str_starts_with($paint, 'overflow-') && $this->clipTransfersTo($wrapper, $child)) $paint = self::paintReason($paintStyles, true);
+            // So does a clip that a box below repeats on the same box.
+            if (null !== $paint && $restate && str_starts_with($paint, 'overflow-') && $this->clipRepeatsBelow($wrapper, $child)) $paint = self::paintReason(array('overflow-x' => 'visible', 'overflow-y' => 'visible') + $paintStyles);
             if (null !== $paint) return self::answer(self::LOAD_BEARING, 'paint:' . $paint);
             // A float that fills its parent's content box, as its child
             // fills it, places nothing beside or after it differently.
@@ -309,6 +311,34 @@ final class BoxTreeWrapperEvidence
             if (($box['width'] > 0.0 && $box['height'] > 0.0) || null !== self::paintReason($styles)) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether an empty box laid over its siblings is neither seen nor hit: at
+     * every viewport it is out of flow, paints nothing and lets every pointer
+     * through, and its parent, which places it, clips on both axes, so it
+     * cannot give anything outside more to scroll. A transform only moves it.
+     */
+    public function isUnseenOverlay(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if (0 !== SourceDom::childElementCount($element) || '' !== trim($element->textContent ?? '') || ! $parent instanceof DOMElement) return false;
+        $node = $this->node($element);
+        $parentNode = $this->node($parent);
+        if (null === $node || null === $parentNode) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            $around = self::observation($parentNode, $viewport);
+            if (null === $observation || null === $around) return false;
+            $styles = $observation['used_styles'];
+            if ('absolute' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'pointer-events')
+                || 'none' !== self::style($styles, 'animation-name') || null !== self::paintReason(array('transform' => 'none') + $styles)
+                || ! in_array(self::style($around['used_styles'], 'position'), array('relative', 'absolute', 'fixed', 'sticky'), true)) return false;
+            foreach (array('overflow-x', 'overflow-y') as $property) {
+                if (! in_array(self::style($around['used_styles'], $property), array('hidden', 'clip'), true)) return false;
+            }
+        }
+        return array() !== $this->viewports;
     }
 
     /**
@@ -742,6 +772,32 @@ final class BoxTreeWrapperEvidence
                 || 'none' !== self::style($styles, 'float')) return false;
             foreach (array('top', 'right', 'bottom', 'left') as $side) {
                 if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether `$root` is out of flow and it and every element inside it lie
+     * wholly before the canvas's left edge at every captured viewport, with
+     * nothing painted beyond their boxes. A left-to-right document cannot
+     * scroll there, so none of it is ever seen or hit. A missing observation
+     * for any element fails.
+     */
+    public function subtreeIsLeftOfCanvas(DOMElement $root): bool
+    {
+        if (array() === $this->viewports) return false;
+        foreach (SourceDom::subtreeElements($root) as $element) {
+            $node = $this->node($element);
+            if (null === $node) return false;
+            foreach ($this->viewports as $viewport) {
+                $observation = self::observation($node, $viewport);
+                if (null === $observation) return false;
+                $styles = $observation['used_styles'];
+                if ($element === $root && ! in_array(self::style($styles, 'position'), array('absolute', 'fixed'), true)) return false;
+                if ('none' === self::style($styles, 'display')) continue;
+                if ($observation['border_box']['x'] + $observation['border_box']['width'] > 0.0
+                    || 'none' !== self::style($styles, 'box-shadow') || ! in_array(self::style($styles, 'text-shadow'), array('none', 'normal'), true)) return false;
             }
         }
         return true;
@@ -1231,6 +1287,8 @@ final class BoxTreeWrapperEvidence
             // an observed positioned element below the wrapper, a descendant
             // cannot rely on the wrapper, observed or not.
             if ($this->enclosedByPositioned($descendant, $wrapper, $viewport)) continue;
+            // An unseen overlay emits no block, so nothing of it is placed.
+            if ($this->isUnseenOverlay($descendant)) continue;
             $node = $this->node($descendant);
             $observation = null === $node ? null : self::observation($node, $viewport);
             if (null === $observation) return true;
@@ -1271,6 +1329,63 @@ final class BoxTreeWrapperEvidence
             }
         }
         return true;
+    }
+
+    /**
+     * Whether the wrapper's clip only repeats one below it, so that moving it
+     * onto the child changes neither what is trimmed nor what can scroll: the
+     * child, or a box reached from it through sole children, hides or clips
+     * both axes the same way on the same box. At every captured viewport every
+     * box of that run shares the wrapper's border box and has no border, so
+     * all padding boxes coincide; the wrapper rounds no corner; and no box
+     * below it paints outside its own edges, which only the wrapper would
+     * trim. A box that scrolls has scrollbars of its own and refuses. `$value`
+     * is a clip an inner fold already brought to the wrapper, which the
+     * evidence of the source does not show there.
+     */
+    public function clipRepeatsBelow(DOMElement $wrapper, DOMElement $child, ?string $value = null): bool
+    {
+        $wrapperNode = $this->node($wrapper);
+        if (null === $wrapperNode || array() === $this->viewports || $child->parentNode !== $wrapper) return false;
+        for ($box = $child; null !== $box; $box = $this->soleRenderedChild($box)) {
+            $node = $this->node($box);
+            if (null === $node) return false;
+            $repeats = true;
+            foreach ($this->viewports as $viewport) {
+                $outer = self::observation($wrapperNode, $viewport);
+                $inner = self::observation($node, $viewport);
+                if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])
+                    || 1 !== preg_match('/^(?:0(?:px|%)?\s*)+$/', self::style($outer['used_styles'], 'border-radius'))
+                    || 'none' !== self::style($inner['used_styles'], 'box-shadow') || 1 !== preg_match('/(?:^|\s)none(?:\s|$)/', self::style($inner['used_styles'], 'outline'))) return false;
+                foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                    if (! self::noBorder(self::style($outer['used_styles'], 'border-' . $side)) || ! self::noBorder(self::style($inner['used_styles'], 'border-' . $side))) return false;
+                }
+                foreach (array('overflow-x', 'overflow-y') as $property) {
+                    $own = self::style($outer['used_styles'], $property);
+                    $clip = $value ?? $own;
+                    if (! in_array($clip, array('hidden', 'clip'), true) || ! in_array($own, array('visible', $clip), true)) return false;
+                    $below = self::style($inner['used_styles'], $property);
+                    if ($below === $clip) continue;
+                    if ('visible' !== $below) return false;
+                    $repeats = false;
+                }
+            }
+            if ($repeats) return true;
+        }
+        return false;
+    }
+
+    /** The one child element that renders anything, when no text stands beside it. */
+    private function soleRenderedChild(DOMElement $element): ?DOMElement
+    {
+        $sole = null;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMText && '' !== trim($child->data)) return null;
+            if (! $child instanceof DOMElement || $this->isEmptyZeroBox($child) || $this->isUnseenOverlay($child)) continue;
+            if (null !== $sole) return null;
+            $sole = $child;
+        }
+        return $sole;
     }
 
     /** The first property that makes the wrapper paint or clip, if any; with `$clipTransfers`, a clip does not count. */

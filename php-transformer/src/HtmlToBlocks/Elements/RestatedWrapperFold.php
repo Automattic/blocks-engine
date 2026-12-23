@@ -699,6 +699,12 @@ final class RestatedWrapperFold
                 // Box sizing the child computes alike whichever declaration
                 // wins leaves every inherit chain below it as it was.
                 if ('box-sizing' === $property && array() !== $overlapping && self::boxSizingOutcomeAgrees($value, $overlapping, $wrapper, $child, $evidence)) continue;
+                // A clip the child repeats, or a box below it on the same box,
+                // trims the same whichever box declares it.
+                $clip = in_array($property, array('overflow', 'overflow-x', 'overflow-y'), true) ? self::plainValue($value) : '';
+                if (in_array($clip, array('hidden', 'clip'), true) && (array() === $overlapping || self::declaresSameValue($property, $value, $overlapping))
+                    && ! $this->session->authorStyleAnalysis()->neighboursMayBeRead($child)
+                    && $evidence->clipRepeatsBelow($wrapper, $child, $clip)) continue;
                 if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
                 $comparable = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
@@ -1164,6 +1170,7 @@ final class RestatedWrapperFold
             return self::observedEverywhere($evidence, $child, 'background-image', array('none'))
                 && array() === preg_grep('/^(?:-[a-z]+-)?background(?:-image)?$/i', array_column($competitors, 'property'));
         }
+        if ('transition' === $property) return $this->transitionRestatesOnChild($value, $child, $evidence, $competitors);
         if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');
         if ('opacity' === $property) return self::observedEverywhere($evidence, $child, 'opacity', array('1', '1.0'));
         // A clip on a box the child shares clips what the wrapper clipped;
@@ -1198,6 +1205,35 @@ final class RestatedWrapperFold
         // A keyword the child already uses at every viewport restates nothing.
         return 1 === preg_match('/^[a-z]+(?:-[a-z]+)*$/', $value) && ! in_array($value, array('inherit', 'initial', 'unset', 'revert', 'revert-layer'), true)
             && self::observedEverywhere($evidence, $child, $property, array($value));
+    }
+
+    /**
+     * Whether a transition lands on the child without animating anything new.
+     * It names its properties (`all` would reach every one of the child's),
+     * none of them inherited or custom, which boxes below the wrapper would
+     * have followed; and no rule of the child, in any state, sets one of
+     * them, so on the child only the wrapper's own rules could change it.
+     *
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
+     */
+    private function transitionRestatesOnChild(string $value, DOMElement $child, BoxTreeWrapperEvidence $evidence, array $competitors): bool
+    {
+        if ('none' === $value) return true;
+        // The child takes the wrapper's place among the wrapper's siblings.
+        if ($this->session->authorStyleAnalysis()->neighboursMayBeRead($child)) return false;
+        if (! self::observedEverywhere($evidence, $child, 'animation-name', array('none'))) return false;
+        foreach (CssValueSplitter::splitTopLevel($value, array(',')) as $layer) {
+            $names = array_values(array_filter(CssValueSplitter::splitTopLevelWhitespace(trim($layer)), static fn (string $part): bool => 1 === preg_match('/^-?[a-z][a-z-]*$/i', $part)
+                && 1 !== preg_match('/^(?:linear|ease|ease-in|ease-out|ease-in-out|step-start|step-end|normal|allow-discrete)$/i', $part)));
+            if (1 !== count($names)) return false;
+            $name = strtolower($names[0]);
+            if (in_array($name, array('all', 'none', 'inherit', 'initial', 'unset', 'revert', 'revert-layer'), true) || $this->isInherited($name)) return false;
+            foreach ($competitors as $other) {
+                $property = strtolower($other['property']);
+                if ('all' === $property || self::covers($property, $name) || self::covers($name, $property)) return false;
+            }
+        }
+        return true;
     }
 
     /**
