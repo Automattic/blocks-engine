@@ -247,7 +247,12 @@ final class PresetBlockBinding
             }
             if (null === $slug && null === $literal && 'text' === $key && 'no_matching_token' === $reason && $this->stateClassColor($d, (string) $observation)) continue;
             $safe = null !== $slug && $this->cascade->safe($property, $tokens, array_map(static fn(string $class): string => sprintf($class, $slug), $added), false, false, $reason);
-            if (null === $slug && is_string($literal) && 'text' === $key && 'no_matching_token' === $reason && $this->ownsClassColor($d, $literal)) continue;
+            if (null === $slug && is_string($literal) && 'text' === $key && 'no_matching_token' === $reason && $this->ownsClassColor($d, $literal)) {
+                // The block's own literal is what its colour control edits;
+                // it stays even where a class paints the same.
+                $this->tally->refuse($reason);
+                continue;
+            }
             if (!$safe && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->matchValuePresetSlug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
                 // A preset class would mask the hover colour; the button
                 // element or author class renders this value with its state, so the
