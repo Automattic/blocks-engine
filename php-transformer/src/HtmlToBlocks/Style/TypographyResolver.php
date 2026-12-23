@@ -448,11 +448,11 @@ final class TypographyResolver implements TypographyPresentation
     }
 
     /**
-     * The alignment a text wrapper's GENERATED inner RichText blocks must carry
-     * so the source's own alignment survives, or '' when nothing is at risk.
+     * The alignment a text wrapper's GENERATED inner RichText blocks, or a
+     * core/quote itself, must carry so the source's own alignment survives, or
+     * '' when nothing is at risk.
      *
-     * A wrapper that stays a core/group or core/quote because it owns box chrome
-     * has no native alignment attribute, and its inline `text-align` only reaches
+     * A wrapper that stays a core/group because it owns box chrome has no native alignment attribute, and its inline `text-align` only reaches
      * the generated stylesheet when the wrapper already mints a geometry carrier
      * for some other property. Padding, borders and radii are consumed into block
      * supports rather than a carrier, so the common "boxed, centred intro copy"
