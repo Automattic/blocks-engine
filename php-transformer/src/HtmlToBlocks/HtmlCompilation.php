@@ -2464,8 +2464,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             );
         }
 
-        if ( $sourceElement instanceof DOMElement && in_array($name, array( 'core/group', 'core/quote' ), true) ) {
+        if ( $sourceElement instanceof DOMElement && 'core/group' === $name ) {
             $innerBlocks = $this->withPropagatedWrapperTextAlignment($innerBlocks, $sourceElement);
+        } elseif ( $sourceElement instanceof DOMElement && 'core/quote' === $name && ! isset($attrs['textAlign']) ) {
+            // The quote aligns natively. Its generated paragraph is laid out
+            // inline, so an alignment stored there would not move any line.
+            $alignment = $this->styleResolver->typography()->generatedRichTextAlignment($sourceElement);
+            if ( '' !== $alignment ) $attrs['textAlign'] = $alignment;
         }
 
         // Every RichText carrier a block stores passes through here, so this is
@@ -2497,9 +2502,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
      * Give a text wrapper's generated inner RichText blocks the wrapper's own
      * alignment.
      *
-     * A wrapper that owns box chrome stays a core/group, and a quoted wrapper
-     * stays a core/quote; neither carries a native text alignment, and the source
-     * alignment reaches neither the block tree nor the generated stylesheet (see
+     * A wrapper that owns box chrome stays a core/group, which carries no
+     * native text alignment, and the source alignment reaches neither the block tree nor the generated stylesheet (see
      * TypographyResolver::generatedRichTextAlignment()). The paragraph generated for
      * the wrapper's own text is where the alignment belongs natively.
      *
