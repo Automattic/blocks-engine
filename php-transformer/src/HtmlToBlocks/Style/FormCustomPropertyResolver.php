@@ -98,6 +98,61 @@ final class FormCustomPropertyResolver
     }
 
     /**
+     * $value with a live reference to each custom property that another
+     * captured device's own stylesheets set to another value, falling back to
+     * the desktop value: `var(--label-font,14px/1.4 serif)`. Null when every
+     * device resolves $value alike.
+     *
+     * The capture limits such a sheet to a device by attribute, not by media,
+     * so no condition can state the other value. The device's sheet still
+     * declares the property on the source element, which the reference reads.
+     * A property that several ancestors declare stays resolved: if output drops
+     * the nearest one, the reference would read a value the source never used.
+     *
+     * @param list<array<string, mixed>> $rules
+     */
+    public function deviceReference(string $value, DOMElement $element, array $rules): ?string
+    {
+        $devices = array_unique(array_merge(...array_column($rules, 'capture_devices')));
+        if ( array() === $devices || ! str_contains($value, 'var(') ) {
+            return null;
+        }
+        $at = fn (string $device): array => $this->propertiesAt($element, null, array_values(array_filter(
+            $rules,
+            static fn (array $rule): bool => ! isset($rule['capture_devices']) || in_array($device, $rule['capture_devices'], true)
+        )), true);
+        $desktop = $at('desktop');
+        $differing = array();
+        foreach ( array_diff($devices, array( 'desktop' )) as $device ) {
+            $differing += array_diff_assoc($desktop, $at($device));
+        }
+        $live = array();
+        $reference = CssVariableExpander::expand($value, function (string $name) use ($desktop, $differing, $element, $rules, &$live): ?string {
+            if ( ! isset($differing[$name]) || ! $this->isDeclaredOnce($name, $element, $rules) ) {
+                return $desktop[$name] ?? null;
+            }
+            $live['{' . $name . '}'] = 'var(' . $name . ',' . $differing[$name] . ')';
+            return '{' . $name . '}';
+        });
+        return null === $reference || array() === $live ? null : strtr($reference, $live);
+    }
+
+    /** @param list<array<string, mixed>> $rules */
+    private function isDeclaredOnce(string $name, DOMElement $element, array $rules): bool
+    {
+        $ruleSet = $this->ruleSetKey($rules);
+        $declaring = 0;
+        for ( $ancestor = $element; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode instanceof DOMElement ? $ancestor->parentNode : null ) {
+            $names = array_column(CssRuleAnalyzer::declarations($ancestor->getAttribute('style'), array( '--*' )), 'name');
+            foreach ( $this->rulesMatching($ancestor, $rules, $ruleSet) as $index ) {
+                $names = array_merge($names, array_column($rules[$index]['declarations'], 'name'));
+            }
+            $declaring += in_array($name, $names, true) ? 1 : 0;
+        }
+        return 1 === $declaring;
+    }
+
+    /**
      * The computed custom properties at $element: each ancestor's cascaded
      * declarations, computed where declared and inherited downward.
      *
