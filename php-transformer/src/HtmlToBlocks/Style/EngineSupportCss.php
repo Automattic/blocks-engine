@@ -1033,7 +1033,10 @@ final class EngineSupportCss
             $frontEnd = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) ';
             $link = '.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . '>a';
             $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS . '){position:relative}'
-                . $link . '{color:inherit;text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
+                // The title shows its own text colour, until the block sets a
+                // link colour: core then paints the link at this weight.
+                . ':root :where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.has-link-color))>a{color:inherit}'
+                . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {
@@ -1075,7 +1078,8 @@ final class EngineSupportCss
                 // because a content-wrapping link was pushed into the block. It
                 // follows the author cascade so a later authored rule can still
                 // restyle the link deliberately.
-                $parts[] = ':root :where(.' . $carrierClass . ')>a{' . $property . ':inherit}';
+                // A link colour set on the block itself wins over it.
+                $parts[] = ':root :where(.' . $carrierClass . ('color' === $property ? ':not(.has-link-color)' : '') . ')>a{' . $property . ':inherit}';
             }
         }
 

@@ -74,6 +74,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
 
+    /** @var array<string, true> Source paths of card links whose destination moved onto the card's text. */
+    private array $stretchedLinkCards = array();
+
     /** @var list<array{control: DOMElement, states: list<array<string, string>>}> */
     private array $stateColorOwners = array();
 
@@ -652,6 +655,26 @@ final class AuthorSelectorProjectionState
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** The card link at `$path` became a group; a generated link inside its text carries the destination. */
+    public function recordStretchedLinkCard(string $path): void
+    {
+        if ( '' !== $path ) {
+            $this->stretchedLinkCards[$path] = true;
+        }
+    }
+
+    /** Whether the element at `$path` is a stretched card link, or stands around or inside one. */
+    public function holdsStretchedLink(string $path): bool
+    {
+        foreach ( array_keys($this->stretchedLinkCards) as $card ) {
+            if ( '' !== $path && ( str_starts_with($card . '/', rtrim($path, '/') . '/') || str_starts_with($path, $card . '/') ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
