@@ -102,6 +102,13 @@ final class PresetThemeStyles
      * @var array{all:array<string,true>,headings:array<string,true>,heading_lists:list<array<string,true>>}|null
      */
     private ?array $renderedClasses = null;
+    /**
+     * Rendered classes with the FONT_RESET_TAGS carrying them. A class named
+     * in the attributes of a block the server renders may be on any of them.
+     *
+     * @var array<string,array<string,true>>
+     */
+    private array $fontResetClasses = array();
     /** Rendered classes keyed by their subject class. @var array<string,string>|null */
     private ?array $renderedSubjectClasses = null;
     /** The theme's button element font family, resolved from its preset. */
@@ -129,15 +136,23 @@ final class PresetThemeStyles
             }
             $this->renderedClasses = array('all' => array(), 'headings' => array(), 'heading_lists' => array());
             foreach ($markups as $markup) {
+                preg_match_all('/<!-- wp:\S+ (\{(?:(?!-->).)*\}) \/-->/s', $markup, $dynamic);
+                // `"className":"field"`, or `class="field"` in an HTML attribute.
+                preg_match_all('/class(?:Name|es)?"?\s*[:=]\s*"([^"]*)"/i', stripcslashes(implode("\n", $dynamic[1])), $values);
+                foreach (preg_split('/\s+/', implode(' ', $values[1]), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+                    $this->fontResetClasses[$class] = array_fill_keys(self::FONT_RESET_TAGS, true);
+                }
                 if (!preg_match_all('/<([a-z][a-z0-9-]*)\b[^>]*?\sclass\s*=\s*("[^"]*"|\'[^\']*\')/i', $markup, $elements, PREG_SET_ORDER)) continue;
                 foreach ($elements as [, $tag, $classes]) {
                     $tag = strtolower($tag);
                     $heading = 1 === preg_match('/^h[1-6]$/', $tag);
+                    $resets = in_array($tag, self::FONT_RESET_TAGS, true);
                     $list = array();
                     foreach (preg_split('/\s+/', trim(html_entity_decode(substr($classes, 1, -1), ENT_QUOTES))) ?: array() as $class) {
                         if ('' === $class) continue;
                         $this->renderedClasses['all'][$class] = true;
                         if ($heading) $this->renderedClasses['headings'][$class] = $list[$class] = true;
+                        if ($resets) $this->fontResetClasses[$class][$tag] = true;
                     }
                     if ($heading && array() !== $list) $this->renderedClasses['heading_lists'][] = $list;
                 }
@@ -434,9 +449,11 @@ final class PresetThemeStyles
     private function yieldRootFont(string $selector, string $body, string $value): array
     {
         $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
-        $keepers = $this->rootFontKeepers($value);
+        $subject = PresetCascade::subjectCompound($selector);
+        $keepers = array_values(array_filter($this->rootFontKeepers($value), fn(string $keeper): bool => 1 !== preg_match('/^[a-z]+/', $keeper, $tag)
+            || !in_array($tag[0], self::FONT_RESET_TAGS, true) || !$this->classNeverOnFontReset($subject, $tag[0])));
         // A subject naming its type can only match keepers of that type.
-        if (preg_match(PresetCascade::TYPE_SELECTOR, PresetCascade::subjectCompound($selector), $type)) {
+        if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $type)) {
             $keepers = array_values(array_filter($keepers, static fn(string $keeper): bool => '.' === $keeper[0] || 1 === preg_match('/^' . preg_quote($type[1], '/') . '(?![\w-])/i', $keeper)));
         }
         $keepers = array_merge($keepers, $this->rootFontReturnKeepers($selector));
@@ -821,14 +838,10 @@ final class PresetThemeStyles
     private function classNeverOnHeadingWith(string $subject, string $withClass): bool
     {
         if (null === $this->renderedClasses || '' === $withClass || !isset($this->renderedClasses['all'][$withClass])) return false;
-        if (null === $this->renderedSubjectClasses) {
-            $this->renderedSubjectClasses = array();
-            foreach ($this->renderedClasses['all'] as $class => $_) $this->renderedSubjectClasses[EngineMarker::subjectClassClass((string) $class)] = (string) $class;
-        }
         foreach (self::subjectArms($subject) as $arm) {
             $excluded = false;
             foreach (self::requiredSubjectClasses($arm) as $class) {
-                $class = $this->renderedSubjectClasses[$class] ?? $class;
+                $class = $this->sourceClass($class);
                 if ($class === $withClass || !isset($this->renderedClasses['all'][$class])) continue;
                 $excluded = true;
                 foreach ($this->renderedClasses['heading_lists'] as $list) {
@@ -839,6 +852,34 @@ final class PresetThemeStyles
             if (!$excluded) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether every arm of a subject compound requires a class the documents
+     * render, but never on this FONT_RESET_TAGS element. A class the markup
+     * never shows proves nothing, as above.
+     */
+    private function classNeverOnFontReset(string $subject, string $tag): bool
+    {
+        $rendered = $this->renderedClasses['all'] ?? array();
+        foreach (self::subjectArms($subject) as $arm) {
+            foreach (self::requiredSubjectClasses($arm) as $class) {
+                $class = $this->sourceClass($class);
+                if (isset($rendered[$class]) && !isset($this->fontResetClasses[$class][$tag])) continue 2;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** The rendered class a subject class stands for, or the class itself. */
+    private function sourceClass(string $class): string
+    {
+        if (null === $this->renderedSubjectClasses) {
+            $this->renderedSubjectClasses = array();
+            foreach ($this->renderedClasses['all'] ?? array() as $rendered => $_) $this->renderedSubjectClasses[EngineMarker::subjectClassClass((string) $rendered)] = (string) $rendered;
+        }
+        return $this->renderedSubjectClasses[$class] ?? $class;
     }
 
     /**
