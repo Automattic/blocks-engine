@@ -69,14 +69,32 @@ final class DisclosureControlPresentation
      * `iconElements` are the control's elements that core's icon slot now
      * paints; the label must not hold them as well.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>}
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, labelDrawsIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
         $toggle = $this->disclosureControlPresentation($control, 'blocks-engine-accordion-toggle-', $row);
         $toggle['iconPosition'] = $this->accordionIconPosition($control, $row);
+        $toggle['labelDrawsIcon'] = array() === $toggle['iconElements'] && '' === $toggle['iconSvg'] && $this->labelDrawsIcon($control);
 
         return $toggle;
+    }
+
+    /**
+     * Whether an empty element of the label draws a generated box, such as an
+     * icon font glyph. It stays in the label, so core's own icon would be a
+     * second one. A source that swaps two icons only below a breakpoint is
+     * the usual case: core's one slot cannot show either at every width.
+     */
+    private function labelDrawsIcon(DOMElement $control): bool
+    {
+        foreach ( $control->getElementsByTagName('*') as $element ) {
+            if ( '' === trim($element->textContent) && null === $element->firstElementChild && $this->styles->generatesPseudoElementBox($element) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -864,7 +882,7 @@ final class DisclosureControlPresentation
         $rules = array();
         // These are the same visual families the bare core trigger cannot
         // retain. Preserve viewport conditions instead of baking a scalar box.
-        $properties = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'min-height', 'min-width', 'height', 'width', 'color', 'background-color', 'border-radius', 'align-items', 'justify-content');
+        $properties = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'min-height', 'min-width', 'height', 'width', 'color', 'background-color', 'border-radius', 'align-items', 'justify-content', 'text-align');
         if ( $carrySummaryLayout ) {
             $properties = array_merge($properties, array('gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap'));
         }
