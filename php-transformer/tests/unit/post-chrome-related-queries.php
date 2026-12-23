@@ -200,6 +200,8 @@ $realCarouselCheck = static function (array $plan, array $expect, string $case, 
         if (in_array('<span>' . $dateLabel . '</span>', $post['metadata']['post_meta'] ?? array(), true)) $failures[] = $case . ': card date for ' . $slug . ' renders through post-date, not post meta';
     }
     $relatedSingle = array_column($plan['templates'], null, 'slug')['single']['canonical_block_markup'] ?? '';
+    // Related cards several article templates repeat are stored in a part.
+    foreach ($plan['template_parts'] as $part) if (str_starts_with($part['slug'], 'article-chrome')) $relatedSingle = str_replace('<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->', $part['canonical_block_markup'], $relatedSingle);
     if (!preg_match('/<!-- wp:query .*<!-- wp:post-date \{[^}]*"format":"M j, Y"/s', $relatedSingle)) $failures[] = $case . ': related cards render their dates with core/post-date';
 };
 
