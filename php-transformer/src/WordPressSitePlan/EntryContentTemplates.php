@@ -33,8 +33,9 @@ final class EntryContentTemplates
             $groups[$identity][$i] = $candidate + array('template' => $j);
         }
         $projected = array();
+        $groups = array_filter($groups, static fn(array $group): bool => count($group) > 1);
+        self::shareWithNewPosts($pages, $templates, $groups);
         foreach ($groups as $group) {
-            if (count($group) < 2) continue;
             $markup = reset($group)['markup'];
             foreach ($group as $i => $candidate) {
                 $j = $candidate['template'];
@@ -46,6 +47,37 @@ final class EntryContentTemplates
             }
         }
         return $projected;
+    }
+
+    /**
+     * The design most posts share also serves posts written later. When every
+     * captured post left `single` for its own layout, that template renders
+     * only new posts, so it takes the design and the group folds into it.
+     * Slots without a captured fragment render nothing on a new post.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $templates
+     * @param array<string,array<int,array{markup:string,template:int}>> $groups
+     */
+    private static function shareWithNewPosts(array $pages, array &$templates, array $groups): void
+    {
+        $single = array_search('single', array_column($templates, 'slug'), true);
+        if (false === $single || array() === $groups || isset($templates[$single]['source_path'])) return;
+        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && 'single' === TemplateSlugs::forPage($page)) return;
+        usort($groups, static fn(array $a, array $b): int => count($b) <=> count($a));
+        $design = reset($groups[0]);
+        // Keep every shell part the generic template already renders.
+        if (array_diff(self::partSlugs($templates[$single]['canonical_block_markup']), self::partSlugs($design['markup']))) return;
+        $templates[$single]['canonical_block_markup'] = $design['markup'];
+        $templates[$single]['content_hash'] = WordPressSitePlan::contentHash($design['markup']);
+        $templates[$single]['shell_frame'] = array_values(array_unique(array_merge($templates[$single]['shell_frame'] ?? array(), $templates[$design['template']]['shell_frame'] ?? array())));
+    }
+
+    /** @return list<string> */
+    private static function partSlugs(string $markup): array
+    {
+        preg_match_all('/<!-- wp:template-part \{[^>]*?"slug":"([^"]+)"/', $markup, $matches);
+        return $matches[1];
     }
 
     /** @param array<string,mixed> $page @return array{markup:string,title:?string,fragments:array<string,string>}|null */
@@ -109,9 +141,9 @@ final class EntryContentTemplates
             $end = $range['offset'] + $range['length'];
             $edits[] = $range + array('markup' => $replacement);
         }
-        // Require the post lifecycle's date and entry title evidence; other
-        // microformats keep the original per-route extraction unchanged.
-        if (!isset($fields['date']) || !isset($fields['title'])) return null;
+        // An entry names its title. A date heading is optional: a blog can
+        // hide it, and layouts with and without one never compare equal.
+        if (!isset($fields['title'])) return null;
         foreach (array_reverse($edits) as $edit) $markup = substr_replace($markup, $edit['markup'], $edit['offset'], $edit['length']);
         return array('markup' => $markup, 'title' => $title, 'fragments' => $fragments);
     }

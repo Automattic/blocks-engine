@@ -91,7 +91,8 @@ $assert($shared === ($stone['route_template'] ?? 'single'), 'posts with the same
 $single = $writes['templates/' . $shared . '.html']['payload']['data'] ?? '';
 foreach (array('post-date', 'post-title', 'post-content') as $block) $assert(str_contains($single, '<!-- wp:' . $block), 'the shared template renders ' . $block);
 $assert(str_contains($single, 'Blog Archive'), 'the sidebar stays in the template');
-$assert(!str_contains($writes['templates/single.html']['payload']['data'] ?? '', 'blocksEngineSingleChrome'), 'captured chrome slots stay out of the generic single lifecycle');
+$assert(2 === count(array_filter($plan['pages'], static fn(array $entry): bool => 'post' === $entry['post_type'] && !isset($entry['route_template']))), 'a design posts share is the generic single template');
+$assert(str_contains($writes['templates/single.html']['payload']['data'] ?? '', 'Blog Archive'), 'a new post gets the sidebar');
 $frameHooks = array();
 foreach ($plan['theme']['bootstrap_units'] as $unit) {
     if ('template_frame' === $unit['feature']) $frameHooks[] = $unit['hook'];
