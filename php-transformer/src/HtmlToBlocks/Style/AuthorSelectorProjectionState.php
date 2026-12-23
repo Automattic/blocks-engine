@@ -74,6 +74,12 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
 
+    /** @var array<string, true> Source paths of card links whose destination moved onto the card's text. */
+    private array $stretchedLinkCards = array();
+
+    /** @var list<array{control: DOMElement, states: list<array<string, string>>}> */
+    private array $stateColorOwners = array();
+
     /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
     private array $compiledSelectorSources = array();
 
@@ -627,12 +633,48 @@ final class AuthorSelectorProjectionState
         return isset($this->consumedCoverBackgroundPaths[$path]);
     }
 
+    /**
+     * A control whose block owns its text colour in each state ({@see StateColorOwnership}).
+     *
+     * @param list<array<string, string>> $states The attributes each state renders.
+     */
+    public function recordStateColorOwner(DOMElement $control, array $states): void
+    {
+        $this->stateColorOwners[] = array( 'control' => $control, 'states' => $states );
+    }
+
+    /** @return list<array{control: DOMElement, states: list<array<string, string>>}> */
+    public function stateColorOwners(): array
+    {
+        return $this->stateColorOwners;
+    }
+
     /** A container block's link colour control owns the declared colour of the link at `$path`. */
     public function recordContainerOwnedLinkColor(string $path, string $value): void
     {
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** The card link at `$path` became a group; a generated link inside its text carries the destination. */
+    public function recordStretchedLinkCard(string $path): void
+    {
+        if ( '' !== $path ) {
+            $this->stretchedLinkCards[$path] = true;
+        }
+    }
+
+    /** Whether the element at `$path` is a stretched card link, or stands around or inside one. */
+    public function holdsStretchedLink(string $path): bool
+    {
+        foreach ( array_keys($this->stretchedLinkCards) as $card ) {
+            if ( '' !== $path && ( str_starts_with($card . '/', rtrim($path, '/') . '/') || str_starts_with($path, $card . '/') ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
@@ -748,6 +790,20 @@ final class AuthorSelectorProjectionState
     public function controlMarker(string $path): string
     {
         return $this->controlMarkers[$path] ?? '';
+    }
+
+    /**
+     * The source controls whose marker is among a carrier's class tokens.
+     *
+     * @param list<string> $classes
+     * @return list<DOMElement>
+     */
+    public function controlSourceElements(array $classes): array
+    {
+        return array_values(array_filter(array_map(
+            fn (int|string $path): ?DOMElement => $this->authorStyles?->sourceElementAtPath((string) $path),
+            array_keys(array_intersect($this->controlMarkers, $classes))
+        )));
     }
 
     /**

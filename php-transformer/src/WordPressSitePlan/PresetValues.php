@@ -34,18 +34,49 @@ final class PresetValues
      * or unknown roots, so a rem value names no token.
      */
     private ?float $rootPx = null;
+    /** @var array<string,true> Documents that render text in the bare `monospace` family. */
+    private array $monospaceDocuments = array();
+    /** Whether the markup being bound may render bare `monospace` text. */
+    private bool $rendersMonospace = false;
 
     /** @param array<string,array<string,mixed>> $usageBySource */
     public function __construct(private readonly DesignSystem $system, array $usageBySource)
     {
         $this->documentRoots = DesignSystem::renderedRoots($usageBySource);
         $this->siteRootPx = $this->rootPx = array() === $this->documentRoots ? $this->system->rootPx : $this->rootOf(array_map('strval', array_keys($this->documentRoots)));
+        foreach ($usageBySource as $source => $usage) {
+            foreach ($usage['text'] ?? array() as $row) {
+                if ('monospace' === DesignSystem::familyKey((string) ($row['font_family'] ?? ''))) $this->monospaceDocuments[(string) $source] = true;
+            }
+        }
+        $this->selectMonospace(array());
     }
 
     /** @param list<string> $sources */
     public function selectRoot(array $sources = array()): void
     {
         $this->rootPx = $this->rootOf($sources);
+        $this->selectMonospace($sources);
+    }
+
+    /** @param list<string> $sources Documents rendering the markup; every document when empty. */
+    private function selectMonospace(array $sources): void
+    {
+        $this->rendersMonospace = array() !== (array() === $sources ? $this->monospaceDocuments : array_intersect_key($this->monospaceDocuments, array_flip($sources)));
+    }
+
+    /**
+     * A font size with an absolute-size keyword (`x-small`) as the pixels it
+     * renders, so it matches the preset the collector measured from it. Any
+     * other value is returned as written. Browsers size keywords from a
+     * smaller table in the bare `monospace` family, where a pixel preset
+     * would change the text, so a keyword stays as written if the documents
+     * being bound render that family.
+     */
+    public function keywordFontSize(string $value): string
+    {
+        $px = CssLength::FONT_SIZE_KEYWORDS[strtolower(self::withoutImportant($value))] ?? null;
+        return null === $px || $this->rendersMonospace ? $value : CssLength::format($px);
     }
 
     public function hasVariable(string $name): bool
@@ -333,6 +364,25 @@ final class PresetValues
         // Core's editor passes custom font sizes straight to inline CSS;
         // its internal preset syntax is only resolved by frontend serialization.
         $group->{$key} = 'font-size' === $kind || $important ? $variable : 'var:preset|' . $type . '|' . $slug;
+        return true;
+    }
+
+    /**
+     * Rewrites an inline tint or near shade the palette has no room for to
+     * its custom property (DesignSystem::derivedColorSlug()), in its cascade
+     * slot, so the block still follows the palette colour it derives from.
+     * The attribute holds the CSS variable: core's style engine resolves the
+     * `var:` syntax for presets only.
+     *
+     * @param list<array{0:string,1:string}> $declarations
+     */
+    public function inlineDerivedColor(\stdClass $group, string $key, array &$declarations, string $property, string $literal): bool
+    {
+        $slug = $this->system->derivedColorSlug(self::withoutImportant($this->resolve($literal)));
+        if (null === $slug) return false;
+        $variable = 'var(--wp--custom--color--' . $slug . ')' . (self::isImportant($literal) ? ' !important' : '');
+        if (!self::replaceDeclaration($declarations, $property, $literal, $variable)) return false;
+        $group->{$key} = $variable;
         return true;
     }
 

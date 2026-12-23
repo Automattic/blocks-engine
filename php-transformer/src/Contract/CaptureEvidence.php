@@ -188,6 +188,9 @@ final class CaptureEvidence
     /** Index of an observed slideshow slide. */
     public const CAPTURED_SLIDE = 'data-blocks-engine-capture-captured-slide';
 
+    /** JSON list of `{width, framesPerView, start}`, one per captured width range, on a carousel's slide list. */
+    public const CAROUSEL_VIEWS = 'data-blocks-engine-capture-carousel-views';
+
     /** Presence marks a captured gallery root. */
     public const GALLERY = 'data-blocks-engine-capture-gallery';
     /** JSON frame sequence of a captured gallery root. */

@@ -61,6 +61,18 @@ foreach (array(
     $projected = $projector->project($files($negative));
     $assert(0 === $projected['projected_count'] && str_contains($projected['files'][0]['content'], 'function triggers()'), 'unknown/competing runtime, non-control, ambiguous endpoint and native JS controls are not falsely adopted');
 }
+// The capture's own document scripts select a device, resolve fragments and
+// replay entrances. They do not drive panels, so the panels are still adopted;
+// a script that only borrows such a marker to drive them still prevents it.
+$captureScripts = '';
+foreach (array('device-selection', 'device-body', 'responsive-fragments', 'viewport-entrances') as $marker) {
+    $captureScripts .= '<script data-blocks-engine-capture-' . $marker . '="">document.documentElement.classList.add("ready");</script>';
+}
+$projected = $projector->project($files(str_replace('</head>', $captureScripts . '</head>', $html)));
+$assert(2 === $projected['projected_count'] && !str_contains($projected['files'][0]['content'], 'function triggers()'), "the capture's own document scripts do not prevent native adoption");
+$driver = '<script data-blocks-engine-capture-device-body="">document.querySelector("[data-blocks-engine-capture-dialog-trigger]").click();</script>';
+$assert(0 === $projector->project($files(str_replace('</head>', $driver . '</head>', $html)))['projected_count'], 'a marked script that drives the panels prevents native adoption');
+
 $ambiguousScope = str_replace('<div id="mobile-menu-panel"', '<div id="mobile-menu-panel"></div><div id="mobile-menu-panel"', $html);
 $partial = $projector->project($files($ambiguousScope));
 $assert(1 === $partial['projected_count'], 'An ambiguous mobile endpoint does not veto the independent desktop scope.');

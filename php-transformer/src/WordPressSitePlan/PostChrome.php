@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
  * Moves the chrome that every post repeats out of post content and into the
@@ -54,6 +55,9 @@ final class PostChrome
      * @var array<string,array<string,array{taxonomy:string,slug:string,order_by:string,per_page:int}>|null>
      */
     private array $relatedTermScopes = array();
+
+    /** @var array<string,bool> Whether each related section leaves out the post it is shown on. */
+    private array $omitsCurrentPost = array();
 
     /**
      * The term scope each post's latest document pass gave its related
@@ -146,6 +150,7 @@ final class PostChrome
         $capturedComments = null;
         $microformats = array();
         $frozenFrames = self::needsFrozenArticleFrames($pages);
+        $entryPages = EntryContentTemplates::entryPages($pages);
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null)) continue;
             $source = $page['canonical_block_markup'];
@@ -162,7 +167,7 @@ final class PostChrome
         $ordered = $pages;
         uasort($ordered, static fn(array $a, array $b): int => (substr_count($a['canonical_block_markup'], 'wp-block-post-content') <=> substr_count($b['canonical_block_markup'], 'wp-block-post-content')) ?: (substr_count($b['canonical_block_markup'], '<!-- wp:post-navigation-link ') <=> substr_count($a['canonical_block_markup'], '<!-- wp:post-navigation-link ')));
         foreach ($ordered as $index => $post) {
-            if ('post' !== ($post['post_type'] ?? null)) continue;
+            if ('post' !== ($post['post_type'] ?? null) && !isset($entryPages[$index])) continue;
             $markup = $post['canonical_block_markup'];
             $markupIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
             $contents = array();
@@ -387,6 +392,7 @@ final class PostChrome
             $deviceRoots[$i] = PostDeviceDocuments::roots(new BlockMarkupIndex($normalized[$i]['canonical_block_markup']));
         }
         $deviceShared = count($deviceEvidence) > 1 ? $this->sharedIdentities($deviceEvidence) : array();
+        $deviceCommon = self::commonChromeValues($deviceEvidence);
         $authoredArticle = null;
         $deviceFallbacks = array();
         foreach ($bound as $slug => &$posts) {
@@ -399,7 +405,7 @@ final class PostChrome
                     continue;
                 }
                 [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
-                $device = $this->factorDeviceDocuments($post, $deviceRoots[$i], $deviceShared, $slot);
+                $device = $this->factorDeviceDocuments($post, $deviceRoots[$i], $deviceShared, $deviceCommon, $slot);
                 if (null === $device) {
                     $deviceFallbacks[$i] = self::deviceFallback($post, 'unproven_device_body', 'The article boundaries could not be established in every device document.');
                     continue;
@@ -412,6 +418,7 @@ final class PostChrome
                 } else {
                     $templateSource = $this->installRouteArticle($pages, $i, $device['body'], $prefix . $device['template'] . $suffix, $device['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords);
                     if (false === $templateSource) $deviceFallbacks[$i] = self::deviceFallback($post, 'device_binding_reprojection_failed', 'Factoring could not preserve the runtime bindings.');
+                    elseif (null !== $device['featured']) $pages[$i]['metadata']['featured_image'] = $device['featured'];
                 }
                 $authored = self::preferAuthoredRepresentative($authored, $device, $i, $post['source_path'], strlen($prefix), $templateSource ?: null);
             }
@@ -551,13 +558,14 @@ final class PostChrome
             if ('post' === $post['post_type'] && !isset($deviceEvidence[$i]) && !isset($factoredArticles[$i])) $singleEvidence[$i] = $post;
         }
         $singleShared = count($singleEvidence) > 1 ? $this->sharedIdentities($singleEvidence) : array();
+        $singleCommon = self::commonChromeValues($singleEvidence);
         foreach ($bound as $slug => $posts) {
             $owners = 0;
             $authored = null;
             foreach (array_intersect_key($posts, $singleEvidence) as $i => $post) {
                 $base = $bySlug[$slug];
                 [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
-                $cut = count($singleEvidence) < 2 ? 'missing_peer_evidence' : (1 !== substr_count($base['canonical_block_markup'], '<!-- wp:post-content') || str_contains($post['canonical_block_markup'], '<!-- wp:post-content') ? 'missing_template_slot' : $this->cutArticle($post['canonical_block_markup'], $post, $singleShared, $slot));
+                $cut = count($singleEvidence) < 2 ? 'missing_peer_evidence' : (1 !== substr_count($base['canonical_block_markup'], '<!-- wp:post-content') || str_contains($post['canonical_block_markup'], '<!-- wp:post-content') ? 'missing_template_slot' : $this->cutArticle($post['canonical_block_markup'], $post, $singleShared, $singleCommon, $slot));
                 if (is_string($cut)) {
                     ($this->recordFinding)(self::retainedFinding('wordpress_site_plan_post_chrome_retained', $post, $cut, self::ARTICLE_DECLINES[$cut]));
                     continue;
@@ -567,6 +575,7 @@ final class PostChrome
                     ($this->recordFinding)(self::retainedFinding('wordpress_site_plan_post_chrome_retained', $post, 'binding_reprojection_failed', self::ARTICLE_DECLINES['binding_reprojection_failed']));
                     continue;
                 }
+                if (null !== $cut['featured']) $pages[$i]['metadata']['featured_image'] = $cut['featured'];
                 // The route template now owns the outside variation that kept
                 // the article whole.
                 unset($this->orderRetained[$post['source_path']]);
@@ -581,10 +590,21 @@ final class PostChrome
             $base = $bySlug[$authoredArticle['base']];
             [$prefix, , $suffix] = self::deviceTemplateFrame($base);
             $authored = $prefix . $authoredArticle['markup'] . $suffix;
-            $canonical['post'] = $this->deviceTemplate($base, $authored, $bySlug, $parts);
-            $projection = self::bindAuthoredForms($runtimeDeclarations, $runtimeEntityRecords, $authoredArticle, $authored);
+            // The representative's own template already is the authored design
+            // when nothing in it names that post: move it, bindings included,
+            // to the hierarchy slot instead of keeping a second copy.
+            $hierarchySource = 'wordpress-site-plan/templates/single.html';
+            $own = $pages[$authoredArticle['representative']]['route_template'] ?? '';
+            $ownSource = ($bySlug[$own]['canonical_block_markup'] ?? null) === $authored ? $bySlug[$own]['source_path'] ?? null : null;
+            $projection = null === $ownSource ? null : BindingAnchors::reproject($runtimeDeclarations, $runtimeEntityRecords, array($ownSource => $authored), array($hierarchySource => $authored), static fn(string $path, int $offset, int $length): array => array($hierarchySource, $offset), resetProjectedAnchor: true);
             if (null !== $projection) {
-                $bySlug[$canonical['post']]['source_path'] = 'wordpress-site-plan/templates/single.html';
+                $canonical['post'] = $own;
+            } else {
+                $canonical['post'] = $this->deviceTemplate($base, $authored, $bySlug, $parts);
+                $projection = self::bindAuthoredForms($runtimeDeclarations, $runtimeEntityRecords, $authoredArticle, $authored);
+            }
+            if (null !== $projection) {
+                $bySlug[$canonical['post']]['source_path'] = $hierarchySource;
                 $runtimeDeclarations = $projection['declarations'];
                 $runtimeEntityRecords = $projection['records'];
             }
@@ -645,11 +665,13 @@ final class PostChrome
             }
             unset($page);
         }
-        // An article routed out of its per-slug override leaves that override
-        // to no document; its derived template already took its shell
-        // placement, so retire the override instead of binding it unrouted.
+        // An article routed out of its override, its own or one it shares with
+        // other articles, can leave that override to no document; the derived
+        // template already took its shell placement, so retire the override
+        // instead of binding it unrouted. Hierarchy templates stay: WordPress
+        // renders new entries through them.
         $live = array_fill_keys(array_map(TemplateSlugs::forPage(...), array_filter($pages, static fn(array $page): bool => isset($page['route_template']) || !empty($page['entrypoint']) || isset($page['slug']))), true);
-        foreach (array_keys(array_diff_key($implicit, $live)) as $retired) {
+        foreach (preg_grep('/^(?:page|single-post)-/', array_keys(array_diff_key($users, $live))) as $retired) {
             unset($bySlug[$retired]);
             foreach ($parts as &$part) {
                 foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
@@ -779,6 +801,9 @@ final class PostChrome
         return array_merge(array_values($merged), $result);
     }
 
+    /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
+    private const DIALOG_ID = '/(blocks-engine-dialog-(?:trigger-|close-)?)([a-f0-9]{16})\b/';
+
     /** Whether a layout's template renders nothing but its content slot and wrappers. */
     private static function isBareSlot(array $layout): bool
     {
@@ -787,13 +812,45 @@ final class PostChrome
     }
 
     /**
-     * The same chrome in documents with different author CSS carries a
-     * different richtext marker in each. Compare it with the marker hashes
+     * The same chrome in documents with different author CSS carries different
+     * richtext and semantic markers in each. Compare it with the marker hashes
      * zeroed: the length is unchanged, so offsets still address the original.
      */
     private static function markerNeutral(string $template): string
     {
-        return preg_replace_callback('/(?<=blocks-engine-richtext-)[a-f0-9]+(?=-\d)/', static fn(array $match): string => str_repeat('0', strlen($match[0])), $template) ?? $template;
+        return preg_replace_callback('/blocks-engine-(?:richtext|semantic)-\K[a-f0-9]+(?=-\d)/', static fn(array $match): string => str_repeat('0', strlen($match[0])), $template) ?? $template;
+    }
+
+    /**
+     * A template with the capture evidence each document measures or numbers
+     * for itself blanked: context marker hashes, generated dialog ids, and the
+     * pixel lengths of an opened panel's snapshot (a menu overlay as tall as
+     * its page). The same menu in two posts differs in nothing else. Block
+     * comments keep their count and order, so a cut maps back by position.
+     */
+    private static function evidenceNeutral(string $template): string
+    {
+        $template = preg_replace(self::DIALOG_ID, '$1', self::markerNeutral($template)) ?? $template;
+        return preg_replace_callback('/"data-blocks-engine-resting-state":"(?:\\\\.|[^"\\\\])*"/', static fn(array $match): string => preg_replace('/\d+(?:\.\d+)?px/', 'px', $match[0]) ?? $match[0], $template) ?? $template;
+    }
+
+    /** Offset in the template of a cut found in its evidence-neutral form. */
+    private static function originalOffset(string $template, string $neutral, int $offset): int
+    {
+        $before = substr($neutral, 0, $offset);
+        // A cut sits before a block comment or right after one.
+        $opens = substr_count($before, '<!-- ');
+        $after = str_ends_with($before, '-->');
+        preg_match_all($after ? '/-->/' : '/<!-- /', $template, $comments, PREG_OFFSET_CAPTURE);
+        return $after ? $comments[0][$opens - 1][1] + 3 : ($comments[0][$opens][1] ?? strlen($template));
+    }
+
+    /** Whether a dialog id occurs on both sides of a cut, so its trigger and panel would part. */
+    private static function splitsDialog(string $chrome, string $body): bool
+    {
+        preg_match_all(self::DIALOG_ID, $chrome, $kept);
+        preg_match_all(self::DIALOG_ID, $body, $moved);
+        return array() !== array_intersect($kept[2], $moved[2]);
     }
 
     /**
@@ -808,12 +865,17 @@ final class PostChrome
         // Compare every member's own template: the layout template carries one
         // representative's literal values where its members' values differ.
         $templates = array();
+        $bodies = array();
         foreach ($layouts as $layout) {
-            foreach (array_keys($layout['factored']['pages']) as $index) {
+            foreach ($layout['factored']['pages'] as $index => $page) {
                 if (!isset($layout['factored']['post_templates'][$index])) return null;
+                $bodies[$index] = (string) $page['canonical_block_markup'];
                 $templates[$index] = $layout['factored']['post_templates'][$index];
             }
         }
+        $originals = $templates;
+        $original = reset($originals);
+        $templates = array_map(self::evidenceNeutral(...), $templates);
         $first = reset($templates);
         $slots = array();
         foreach ($templates as $index => $template) {
@@ -825,8 +887,8 @@ final class PostChrome
         $prefix = min(array_column($slots, 'offset'));
         $suffix = min(array_map(static fn(string $template, array $slot): int => strlen($template) - $slot['end'], $templates, $slots));
         foreach ($templates as $template) {
-            $prefix = min($prefix, strspn(self::markerNeutral($template) ^ self::markerNeutral($first), "\0"));
-            $suffix = min($suffix, strspn(strrev(self::markerNeutral($template)) ^ strrev(self::markerNeutral($first)), "\0"));
+            $prefix = min($prefix, strspn($template ^ $first, "\0"));
+            $suffix = min($suffix, strspn(strrev($template) ^ strrev($first), "\0"));
         }
         // A middle is a balanced sequence of sibling blocks: it starts at a
         // block opener and ends after a block closer in every template. Query
@@ -857,11 +919,16 @@ final class PostChrome
                 foreach ($templates as $index => $template) {
                     $middle = substr($template, $prefix, strlen($template) - $cut - $prefix);
                     if (!$balanced($middle)) continue 2;
-                    $middles[$index] = $middle;
+                    $start = self::originalOffset($originals[$index], $template, $prefix);
+                    $end = self::originalOffset($originals[$index], $template, strlen($template) - $cut);
+                    $middles[$index] = substr($originals[$index], $start, $end - $start);
+                    if ($originals[$index] !== $original && self::splitsDialog(substr($originals[$index], 0, $start) . substr($originals[$index], $end), $middles[$index] . $bodies[$index])) continue 2;
                 }
+                $start = self::originalOffset($original, $first, $prefix);
+                $end = self::originalOffset($original, $first, strlen($first) - $cut);
                 $merged = $layouts[0];
                 $merged['merge_only'] = false;
-                $merged['factored']['single'] = substr($first, 0, $prefix) . $slot . (0 === $cut ? '' : substr($first, -$cut));
+                $merged['factored']['single'] = substr($original, 0, $start) . $slot . substr($original, $end);
                 foreach ($layouts as $i => $layout) {
                     if (0 !== $i) $merged['members'] += $layout['members'];
                     foreach ($layout['factored']['pages'] as $index => $page) {
@@ -951,9 +1018,10 @@ final class PostChrome
      * Cut each proven body in place, retaining route-specific controls in its template.
      *
      * @param list<array{offset:int,length:int,device:string}> $roots
-     * @return array{template:string,authored:string,body:?string,edits:array,omissions:array}|null
+     * @param array<string,true> $common
+     * @return array{template:string,authored:string,body:?string,edits:array,omissions:array,featured:?array{asset_token:string,alt:string}}|null
      */
-    private function factorDeviceDocuments(array $post, array $roots, array $shared, string $slot): ?array
+    private function factorDeviceDocuments(array $post, array $roots, array $shared, array $common, string $slot): ?array
     {
         $markup = $post['canonical_block_markup'];
         if (str_contains($markup, '<!-- wp:post-content')) return null;
@@ -961,13 +1029,16 @@ final class PostChrome
         $edits = array();
         $omissions = array();
         $bodies = array();
+        $featured = null;
         // Match the stored body's chosen copy, even when desktop is not first.
         $devices = array_column($roots, 'device');
         $default = in_array('desktop', $devices, true) ? 'desktop' : end($devices);
         foreach (array_reverse($roots) as $root) {
             $deviceSlot = $root['device'] === $default ? $slot : self::deviceVariantSlot($slot, $root['device']);
-            $cut = $this->cutArticle(substr($markup, $root['offset'], $root['length']), $post, $shared, $deviceSlot);
+            $cut = $this->cutArticle(substr($markup, $root['offset'], $root['length']), $post, $shared, $common, $deviceSlot);
             if (is_string($cut)) return null;
+            // One post has one featured image: a copy showing another keeps it.
+            if (null !== $cut['featured']) $post['metadata']['featured_image'] = $featured = $cut['featured'];
             $bodies[$root['device']] = $cut['body'];
             $authored = substr_replace($authored, $cut['authored'], $root['offset'], $root['length']);
             $template = substr_replace($template, $cut['template'], $root['offset'], $root['length']);
@@ -989,18 +1060,21 @@ final class PostChrome
             break;
         }
         usort($edits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
-        return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $edits, 'omissions' => $omissions);
+        return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $edits, 'omissions' => $omissions, 'featured' => $featured);
     }
 
     /**
      * Cut one captured document's proven article body in place: the body
      * becomes the slot, the title, date and byline become post blocks, and
-     * route-specific chrome stays in the route template. The authored copy
-     * also drops the leaves that name this post (anchors, self-links).
+     * route-specific chrome stays in the route template. A background image
+     * ahead of the body that some peer lacks is this post's own: it becomes the
+     * featured image. The authored copy also drops the leaves that name this
+     * post (anchors, self-links).
      *
-     * @return array{template:string,authored:string,body:string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>,omissions:list<array{offset:int,length:int,markup:string}>}|string The cut, or the reason it was declined.
+     * @param array<string,true> $common Values every peer's document carries, from commonChromeValues().
+     * @return array{template:string,authored:string,body:string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>,omissions:list<array{offset:int,length:int,markup:string}>,featured:?array{asset_token:string,alt:string}}|string The cut, or the reason it was declined.
      */
-    private function cutArticle(string $copy, array $post, array $shared, string $slot): array|string
+    private function cutArticle(string $copy, array $post, array $shared, array $common, string $slot): array|string
     {
         $route = (string) ($post['route']['path'] ?? '');
         $local = new BlockMarkupIndex($copy);
@@ -1015,6 +1089,8 @@ final class PostChrome
         $title = false;
         $date = false;
         $itemEnd = 0;
+        $featured = null;
+        $ownImage = $post['metadata']['featured_image']['asset_token'] ?? null;
         $labelSlots = $this->labelRows->slots($local, $post);
         foreach ($local->ranges() as $range) {
             $offset = $range['offset'];
@@ -1029,6 +1105,16 @@ final class PostChrome
                 $itemEnd = $offset + $range['length'];
                 continue;
             }
+            $image = $offset < $start ? FeaturedBackground::assetToken($slice) : null;
+            if (null !== $image && !isset($common[$image])) {
+                $ownImage ??= $image;
+                $own = $ownImage === $image;
+                if ($own) $featured = array('asset_token' => $image, 'alt' => '');
+                // Any other image is still this post's, not a new post's.
+                $opening = array('offset' => $offset) + FeaturedBackground::opening($slice, $own);
+                if ($own) $edits[] = $opening; else $omissions[] = $opening;
+                continue;
+            }
             if (array() !== $local->children($range)) continue;
             if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::title($slice));
@@ -1038,7 +1124,7 @@ final class PostChrome
                 $date = true;
             } elseif ($this->bylineNamesAuthor($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::author($slice));
-            } elseif (!isset($shared[($this->chromeIdentity)($slice)])
+            } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && !isset($common[self::anchoredLeafKey($slice)])
                 && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
                 && !ListingQueryLoops::isShareTrigger($slice, $local, $range)) {
                 // A share trigger is part of the authored footer's layout,
@@ -1054,7 +1140,40 @@ final class PostChrome
             return $result;
         };
         usort($edits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
-        return array('template' => $apply($edits), 'authored' => $apply(array_merge($edits, $omissions)), 'body' => substr($copy, $start, $length), 'edits' => $edits, 'omissions' => $omissions);
+        return array('template' => $apply($edits), 'authored' => $apply(array_merge($edits, $omissions)), 'body' => substr($copy, $start, $length), 'edits' => $edits, 'omissions' => $omissions, 'featured' => $featured);
+    }
+
+    /**
+     * Background images and anchored leaves that every document carries, so
+     * neither names one post. A leaf is the same when its block, anchor, text
+     * and URLs are: its compiled classes depend on each route's stylesheets.
+     *
+     * @param array<int,array<string,mixed>> $posts
+     * @return array<string,true>
+     */
+    private static function commonChromeValues(array $posts): array
+    {
+        $common = null;
+        foreach ($posts as $post) {
+            $values = array();
+            $index = new BlockMarkupIndex($post['canonical_block_markup']);
+            foreach ($index->ranges() as $range) {
+                $slice = substr($index->markup, $range['offset'], $range['length']);
+                $image = FeaturedBackground::assetToken($slice);
+                if (null !== $image) $values[$image] = true;
+                if (array() === $index->children($range)) $values[self::anchoredLeafKey($slice)] = true;
+            }
+            $common = null === $common ? $values : array_intersect_key($common, $values);
+        }
+        unset($common['']);
+        return $common ?? array();
+    }
+
+    /** Empty when the leaf has no anchor. */
+    private static function anchoredLeafKey(string $slice): string
+    {
+        $anchor = PostBlocks::sourceAttributes($slice)['anchor'] ?? null;
+        return is_string($anchor) ? PostBlocks::sourceBlockName($slice) . '#' . $anchor . ' ' . self::chromeTextKey($slice) : '';
     }
 
     /**
@@ -1070,7 +1189,7 @@ final class PostChrome
     {
         $post = $pages[$index];
         $source = $post['source_path'];
-        $bindingSource = array() === $this->postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
+        $bindingSource = array() === self::postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
         $templateSource = null;
         if (null !== $bindingSource) {
             $templateSource = 'wordpress-site-plan/templates/' . self::deviceTemplateSlug($markup, $bindingSource) . '.html';
@@ -1421,7 +1540,7 @@ final class PostChrome
      */
     private function factoringStrandsBindings(array $post, array $retained, array $declarations, array $records): bool
     {
-        $ranges = $this->postBoundBlockRanges($declarations, $records, $post);
+        $ranges = self::postBoundBlockRanges($declarations, $records, $post);
         if (array() === $ranges) return false;
         foreach ($ranges as $range) {
             foreach ($retained as $kept) {
@@ -1440,7 +1559,7 @@ final class PostChrome
      * @param array<string,mixed> $post
      * @return list<array{offset:int,length:int}>
      */
-    private function postBoundBlockRanges(array $declarations, array $records, array $post): array
+    public static function postBoundBlockRanges(array $declarations, array $records, array $post): array
     {
         $markup = (string) ($post['canonical_block_markup'] ?? '');
         if (array() === $declarations) return array();
@@ -1781,7 +1900,7 @@ final class PostChrome
             }
         }
         $this->renderedRelatedScopes[$source][$heading] = $scope;
-        return null === $scope ? PostBlocks::query($count, $template) : PostBlocks::query($scope['per_page'], $template, relatedTerm: $scope);
+        return null === $scope ? PostBlocks::query($count, $template, excludeCurrent: $this->omitsCurrentPost[$heading] ?? false) : PostBlocks::query($scope['per_page'], $template, relatedTerm: $scope);
     }
 
     /**
@@ -1839,7 +1958,7 @@ final class PostChrome
                 $slice = substr($cardMarkup, $range['offset'], $range['length']);
                 if ('paragraph' !== PostBlocks::sourceBlockName($slice)) continue;
                 $kind = $this->listings->classifyCardBlock($slice, $card['post'], $card['route'], $cardIndex);
-                if ('title' === $kind) continue;
+                if ('title' === $kind || $this->listings->isLinkedCardTitle($cardMarkup, $card, $range['offset'])) continue;
                 // Each related post's own date renders through post-date.
                 if ('date' === $kind) {
                     $bound[$range['offset']] = PostBlocks::date($slice);
@@ -1860,6 +1979,9 @@ final class PostChrome
                 if (null !== $owner) $sourceByKey[$owner] = $card['post']['source_path'] ?? null;
             }
             $cardsByPost = array_map(static fn(array $keys): array => array_map(static fn(string $key): ?string => $sourceByKey[$key] ?? null, $keys), $keysByPost);
+            // Listed by its peers but never by itself: the list omits its own post.
+            $listed = array_intersect_key($cardsByPost, array_flip(array_filter(array_merge(...array_values($cardsByPost)))));
+            $this->omitsCurrentPost[$heading] = array() !== $listed && !array_filter($listed, static fn(array $cards, string $source): bool => in_array($source, $cards, true), ARRAY_FILTER_USE_BOTH);
             $this->relatedTermScopes[$heading] = ListingQueryLoops::relatedTermScopes($cardsByPost, $this->allPosts, $this->taxonomyEntities, $this->uniformTemplate);
         }
         $featuredImages = array();

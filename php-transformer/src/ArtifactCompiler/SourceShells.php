@@ -246,7 +246,9 @@ final class SourceShells
                 foreach (iterator_to_array($node->attributes) as $attribute) {
                     if (!str_starts_with($attribute->name, 'data-')) continue;
                     if (CaptureEvidence::DEVICE_INLINE === $attribute->name) {
-                        $node->setAttribute($attribute->name, RenderEquivalentMarkup::canonicalDeviceStyles($attribute->value, true));
+                        $deviceStyles = RenderEquivalentMarkup::canonicalDeviceStyles($attribute->value, true, $node->getAttribute('style'));
+                        if ('' === $deviceStyles) $node->removeAttribute($attribute->name);
+                        else $node->setAttribute($attribute->name, $deviceStyles);
                         continue;
                     }
                     $value = json_decode($attribute->value, true);

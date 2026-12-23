@@ -89,11 +89,11 @@ final class AuthorSelectorSemanticContext
         return TableSelectorProjectionPolicy::needsStructuralProjection($parsed, $element);
     }
 
-    /** Whether the table is saved as groups or columns, so no `<table>` is left for a selector to match. */
-    public function lowersTableElement(DOMElement $table): bool
+    /** Whether the part of the table is saved as a group or columns, so no table element is left for a selector to match. */
+    public function lowersTablePart(DOMElement $part, DOMElement $table): bool
     {
         return $this->tableClassificationPolicy->hasRows($table)
-            ? $this->tableClassificationPolicy->lowersToColumns($table)
+            ? $this->tableClassificationPolicy->lowersTablePart($part)
             : ! $this->runtimeIslands->shouldPreserveRowlessTable($table);
     }
 

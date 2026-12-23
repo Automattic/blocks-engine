@@ -156,8 +156,9 @@ final class ShellRuntimeBindings
             if (count($refs) !== count($canonicalRefs)) { $uncovered[] = $index; continue; }
             foreach ($refs as $position => $ref) {
                 $kept = $canonicalRefs[$position];
-                $key = EntityEquivalence::key($entityAt($ref), $typeAt($ref));
-                if (null === $key || $typeAt($ref) !== $typeAt($kept) || ($key !== EntityEquivalence::key($entityAt($kept), $typeAt($kept)) && !EntityEquivalence::coveredBy($entityAt($ref), $entityAt($kept), $typeAt($ref)))) { $uncovered[] = $index; continue 2; }
+                $entity = EntityEquivalence::underFormIdOf($entityAt($ref), $entityAt($kept));
+                $key = EntityEquivalence::key($entity, $typeAt($ref));
+                if (null === $key || $typeAt($ref) !== $typeAt($kept) || ($key !== EntityEquivalence::key($entityAt($kept), $typeAt($kept)) && !EntityEquivalence::coveredBy($entity, $entityAt($kept), $typeAt($ref)))) { $uncovered[] = $index; continue 2; }
             }
         }
         return $uncovered;

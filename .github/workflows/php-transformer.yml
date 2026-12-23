@@ -217,6 +217,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/click-through-layer-editor-selection-browser.mjs
 
+      - name: Verify a parked off-canvas drawer takes no space in the editor until selected
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/editor-off-canvas-drawer-browser.mjs
+
       - name: Verify a floated image beside text stays selectable in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/floated-image-editor-selection-browser.mjs
@@ -317,6 +321,8 @@ jobs:
         run: |
           php tests/unit/collection-filter-block.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/collection-filter-browser.mjs
+          php tests/unit/collection-filter-choice-color.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/collection-filter-choice-color-browser.mjs
           node tests/unit/collection-table-expansion-browser.mjs
           php tests/unit/runtime-dialog-trigger-button.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/runtime-dialog-trigger-button-browser.mjs
@@ -399,6 +405,9 @@ jobs:
       - name: Verify slideshow slides with inline images stack in one stage
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-inline-image-slides-browser.mjs
+      - name: Verify slideshow controls keep the place their source gives them
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-placed-controls-browser.mjs
       - name: Verify a multi-frame slideshow paints every frame of its view
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-multi-frame-slideshow-browser.mjs
@@ -556,6 +565,12 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-partial-padding-browser.mjs
+
+      - name: Verify a button label beside a hidden sibling keeps its margin
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-hidden-sibling-inset-browser.mjs
 
       - name: Verify a social glyph keeps its own paint over Core's color reset
         working-directory: php-transformer

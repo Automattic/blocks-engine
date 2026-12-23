@@ -38,12 +38,17 @@ final class LayoutTableLowering
      */
     public const LAYOUT_TABLE_ROOT_CLASS = 'blocks-engine-layout-table-root';
 
+    /** A last row whose one cell spans every column of its table. */
+    public const LAYOUT_TABLE_SPANNING_ROW_CLASS = 'blocks-engine-layout-table-spanning-row';
+
     public function __construct(
         private readonly SourceBlockCreator $blocks,
         private readonly HtmlTransformerSession $session,
         private readonly StyleResolver $styleResolver,
         private readonly BlockFactory $blockFactory,
-        private readonly PatternTreeConverter $tree
+        private readonly PatternTreeConverter $tree,
+        private readonly TableAttributesBuilder $tableAttributes,
+        private readonly TableClassificationPolicy $classificationPolicy
     ) {
     }
 
@@ -669,6 +674,7 @@ final class LayoutTableLowering
     public function mediaLayoutTableColumnsBlock(DOMElement $table, array &$fallbacks): array
     {
         $rows = array();
+        $spanningRows = $this->layoutTableUsesAutoTracks($table) ? $this->classificationPolicy->trailingFullSpanRows($table) : array();
         foreach ($table->getElementsByTagName('tr') as $row) {
             if (! $row instanceof DOMElement || ! SourceDom::belongsToTable($row, $table)) {
                 continue;
@@ -687,7 +693,11 @@ final class LayoutTableLowering
                 );
             }
             if (array() !== $columns) {
-                $rows[] = $this->blocks->createBlock('core/columns', $this->layoutTableColumnsAttributes($row), $columns, $row);
+                $attrs = $this->layoutTableColumnsAttributes($row);
+                if (in_array($row, $spanningRows, true)) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::LAYOUT_TABLE_SPANNING_ROW_CLASS);
+                }
+                $rows[] = $this->blocks->createBlock('core/columns', $attrs, $columns, $row);
             }
         }
 
@@ -716,5 +726,46 @@ final class LayoutTableLowering
         }
 
         return $this->blocks->createBlock('core/group', $this->layoutTableRootAttributes($tableAttributes), $captionAfterRows ? array_merge($rows, $captionBlocks) : array_merge($captionBlocks, $rows), $table);
+    }
+
+    /**
+     * A table of plain text whose last rows each hold a smaller table across
+     * every column: the plain rows stay one core/table, and each last cell a
+     * group around the core/table it holds. The source table's own group keeps
+     * its box around them.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return array<string, mixed>
+     */
+    public function tableEndingInTablesBlock(DOMElement $table, array &$fallbacks): array
+    {
+        $cells = array();
+        $places = array();
+        foreach ($this->classificationPolicy->trailingFullSpanRows($table) as $row) {
+            foreach ($row->childNodes as $cell) {
+                if ($cell instanceof DOMElement) {
+                    $cells[] = $this->blocks->createBlock('core/group', $this->layoutTablePresentationCarrier($cell, $this->styleResolver->presentationAttributes($cell), 'cell'), $this->layoutTableCellBlocks($cell, $fallbacks), $cell);
+                }
+            }
+            $places[] = array($row, $row->parentNode, $row->nextSibling);
+        }
+        // The rows leave only while the others are read, last row first.
+        foreach ($places as list($row, $section)) {
+            $section->removeChild($row);
+        }
+        try {
+            $attributes = $this->tableAttributes->tableAttributes($table);
+        } finally {
+            foreach (array_reverse($places) as list($row, $section, $next)) {
+                $section->insertBefore($row, $next);
+            }
+        }
+        // The group has the source table's box; the rows only fill it.
+        $marker = $this->session->authorSelectorProjectionState()->tableMarker($table->getNodePath() ?? '');
+        $fill = $this->session->layoutGeometryState()->allocateCarrier('text-table-rows');
+        $this->session->layoutGeometryState()->registerRule($fill, '.' . $fill . '.' . $fill . ',.' . $fill . '.' . $fill . '>table{width:100%}');
+        $rows = $this->blockFactory->create('core/table', $attributes + array('className' => trim($marker . ' ' . $fill)));
+
+        return $this->blocks->createBlock('core/group', $this->layoutTablePaintHints($table, $this->styleResolver->presentationAttributes($table)), array($rows, ...$cells), $table);
     }
 }

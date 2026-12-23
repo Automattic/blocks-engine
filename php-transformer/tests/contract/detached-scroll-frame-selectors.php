@@ -54,6 +54,16 @@ if (!str_contains($css, str_replace('.frame', '.page-wrapper', $reset)) || str_c
 $css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('.drawer{overflow-y:auto}.results{overflow:auto}')), $filledParts, $drawerPages));
 if (str_contains($css, 'overflow-y:visible')) throw new RuntimeException('Side-by-side scrollers without an enclosing frame must not be opened: ' . $css);
 
+// An embed box that scrolls its iframe shares only an engine class with the
+// footer's ancestors. It never enclosed the footer and keeps its height.
+$embedParts = $parts;
+$embedParts[0]['ancestor_context'] = array('classes' => array('page-wrapper', 'blocks-engine-css-owned-layout'), 'ids' => array('site-root'));
+$embedPages = array(array('source_path' => 'index.html', 'canonical_block_markup' => '<div id="site-root" class="page-wrapper blocks-engine-css-owned-layout"><main><div id="embed" class="blocks-engine-css-owned-layout"><iframe src="https://example.test/"></iframe></div></main></div>'));
+$css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('#embed{height:1776px;overflow:scroll}#site-root{height:100%}')), $embedParts, $embedPages));
+if (str_contains($css, '#embed') || str_contains($css, 'overflow-y:visible')) throw new RuntimeException('A scrolling embed that shares only an engine class with the ancestors must keep its height: ' . $css);
+$css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('#embed{height:1776px;overflow:scroll}#site-root{height:100vh;overflow-y:auto}')), $embedParts, $embedPages));
+if (!str_contains($css, str_replace('.frame', '#site-root', $reset)) || str_contains($css, '#embed')) throw new RuntimeException('The real frame around a scrolling embed must still open, without the embed: ' . $css);
+
 $clipped = array_fill(0, 100, $asset('.frame{height:100%}.scroll-frame-unread-height{height:100vh}'));
 if (str_contains($context(SharedChromeStylesheets::projectDetachedPaintOrder($clipped, $parts, $pages)), 'overflow-y:visible')) throw new RuntimeException('Without a scroll container no frame is opened.');
 $parse = new ReflectionMethod(CssSelectorMatcher::class, 'parse');

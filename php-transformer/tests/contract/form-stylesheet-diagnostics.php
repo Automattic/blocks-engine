@@ -58,7 +58,7 @@ FormPresentationGraphBuilder::assertElement($element);
 // Pin complete transform output except diagnostics and timings, including styles,
 // provenance, responsive variants and compiled blocks (not just selected values).
 $withoutDiagnostics = static function (array $value) use (&$withoutDiagnostics): array {
-    unset($value['diagnostics'], $value['metrics']);
+    unset($value['diagnostics'], $value['unsupported_rules'], $value['metrics']);
     foreach ($value as &$item) if (is_array($item)) $item = $withoutDiagnostics($item);
     return $value;
 };

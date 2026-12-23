@@ -730,7 +730,9 @@ final class RouteStylesheetDeliveries
      * There the guard is true of every element it tests, and it weighs
      * nothing, so leaving it out changes neither matching nor specificity.
      * With no known root tokens (a script whose bytes are not known could
-     * add any class) only guards after a combinator leave.
+     * add any class) only guards after a combinator leave, and the pairs a
+     * gate writes: `:where(:root) X` beside `X:where(:root)` select X below
+     * the root and X as the root, which is every X.
      *
      * @param array<string,true>|null $rootTokens
      */
@@ -742,7 +744,9 @@ final class RouteStylesheetDeliveries
             foreach ($ancestors as $ancestor) if (1 === preg_match('/^@scope\b/i', $ancestor)) return $prelude;
             $arms = CssStylesheetTransformer::splitSelectorList($prelude);
             if (null === $arms) return $prelude;
-            $changed = false;
+            $written = count($arms);
+            $arms = self::withoutRootGuardPairs(array_map('trim', $arms));
+            $changed = count($arms) !== $written;
             foreach ($arms as &$arm) {
                 $satisfied = self::withoutSatisfiedArmGuards(trim($arm), $rootTokens);
                 if ($satisfied === trim($arm)) continue;
@@ -752,6 +756,38 @@ final class RouteStylesheetDeliveries
             unset($arm);
             return $changed ? implode(',', array_map('trim', $arms)) : $prelude;
         });
+    }
+
+    /**
+     * The arms with each `:where(:root) X` whose list also has X with
+     * `:where(:root)` on its leading compound written as one plain X.
+     *
+     * @param list<string> $arms
+     * @return list<string>
+     */
+    private static function withoutRootGuardPairs(array $arms): array
+    {
+        $guard = ':where(:root)';
+        $roots = array();
+        foreach ($arms as $index => $arm) {
+            $at = strpos($arm, $guard);
+            if (false === $at || 0 === $at || str_contains($arm, '&')) continue;
+            $tokens = CssSelectorTokenizer::tokenize($arm);
+            // Only a guard on the leading compound itself, not one in an argument.
+            if (!$tokens['supported'] || array() === $tokens['compounds']) continue;
+            $leading = $tokens['compounds'][0];
+            $bare = self::withoutSubjectGuards($leading, $guard);
+            $span = $tokens['compound_spans'][0];
+            if ($bare !== $leading) $roots[substr($arm, 0, $span['start']) . $bare . substr($arm, $span['end'])] = $index;
+        }
+        foreach (array() === $roots ? array() : $arms as $index => $arm) {
+            if (!str_starts_with($arm, $guard . ' ')) continue;
+            $rest = ltrim(substr($arm, strlen($guard)));
+            if (!isset($roots[$rest])) continue;
+            $arms[$index] = $rest;
+            unset($arms[$roots[$rest]], $roots[$rest]);
+        }
+        return array_values($arms);
     }
 
     /** @param array<string,true>|null $rootTokens */
@@ -782,10 +818,9 @@ final class RouteStylesheetDeliveries
         return $arm;
     }
 
-    /** $compound without its top-level `:where(:root *)` guards (none inside parentheses or strings). */
-    private static function withoutSubjectGuards(string $compound): string
+    /** $compound without its top-level root guards (none inside parentheses or strings). */
+    private static function withoutSubjectGuards(string $compound, string $guard = ':where(:root *)'): string
     {
-        $guard = ':where(:root *)';
         $out = '';
         $depth = 0;
         $quote = null;

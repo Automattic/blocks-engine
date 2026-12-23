@@ -288,4 +288,23 @@ foreach (array(false, true) as $wrapped) {
     $assert(3 === $diagnostic['page_count'] && 3 === $diagnostic['applicable_page_count'] && empty($diagnostic['exclusions']), 'All routes share the header: ' . json_encode($diagnostic));
 }
 
+// The same header inside a page wrapper is referenced in place. The route's own
+// remainder follows that one reference; its landmark's end is not a second one.
+$files = array();
+foreach (array('Home', 'About', 'Pricing', 'Visit') as $position => $title) {
+    $files[0 === $position ? 'index.html' : strtolower($title) . '/index.html'] = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' . $title . '</title><style>.app{background:#fafafa;min-height:100vh}</style></head><body><div class="app"><header class="bar"><a href="/">Acme</a><nav><ul><li><a href="/">Home</a></li><li><a href="/about/">About</a></li><li><a href="/pricing/">Pricing</a></li></ul></nav>'
+        . '<div class="banner"><h1>Welcome to ' . $title . '</h1></div></header>'
+        . '<main><h2>' . $title . '</h2><p>' . $title . ' text.</p></main><footer><p>© Acme</p></footer></div></body></html>';
+}
+$framed = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+WordPressSitePlan::assertValid($framed);
+$framedTemplates = array_column($framed['templates'], 'canonical_block_markup', 'slug');
+foreach ($framed['pages'] as $page) {
+    if (!isset($files[$page['source_path']])) continue;
+    $template = (string) ($framedTemplates[$page['route_template'] ?? ''] ?? $framedTemplates[!empty($page['entrypoint']) ? 'front-page' : 'page-' . $page['slug']] ?? $framedTemplates['page'] ?? '');
+    $served = str_contains($template, 'wp:post-content') ? preg_replace_callback('/<!-- wp:post-content\b.*?-->/s', static fn(): string => $page['canonical_block_markup'], $template) : $page['canonical_block_markup'];
+    $assert(1 === substr_count($served, '"slug":"header"'), 'A wrapped page references its header once: ' . $served);
+    $assert(strpos($served, '"slug":"header"') < strpos($served, 'Welcome to') && strpos($served, 'Welcome to') < strpos($served, ' text.'), 'The route banner follows the header reference: ' . $served);
+}
+
 fwrite(STDOUT, "Route edge shared shell contract passed.\n");

@@ -32,4 +32,19 @@ $assert(str_contains($markup, 'data-blocks-engine-capture-viewport-entrance=') &
 foreach ($plan['templates'] as $template) {
     $assert(str_contains($template['canonical_block_markup'], '"slug":"' . $footer['slug'] . '"'), 'Every route template binds the shared footer.');
 }
+
+// Every route observed the same entrance, but the entry route's capture missed
+// one startup canvas. The shared part keeps the copy that observed them all.
+$canvases = array(array('width' => 320, 'height' => 738, 'started' => false), array('width' => 320, 'height' => 375, 'started' => false), array('width' => 320, 'height' => 200, 'started' => false));
+$files = array();
+foreach (array('index.html' => 2, 'about.html' => 3, 'team.html' => 2) as $path => $observed) {
+    $evidence = htmlspecialchars((string) json_encode(array('attributes' => array('data-motion-enter' => array('before' => null, 'after' => 'done')), 'threshold' => array(0.15), 'startupContexts' => array_slice($canvases, 0, $observed))), ENT_QUOTES);
+    $files[$path] = '<!doctype html><html><head><title>Site</title></head><body><main><h1>Route ' . $path . '</h1></main><footer><div id="reveal" data-motion-enter="done" data-blocks-engine-capture-viewport-entrance="' . $evidence . '">Shared footer</div></footer></body></html>';
+}
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+WordPressSitePlan::assertValid($plan);
+$footers = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'footer' === ($part['area'] ?? null)));
+$assert(1 === count($footers), 'Startup canvases do not split the shared footer.');
+$assert(1 === preg_match('/<!-- wp:\S+ (\{.*?viewport-entrance.*?\}) -->|(<[^>]*viewport-entrance="[^>]*>)/', $footers[0]['canonical_block_markup'], $match), 'The shared footer keeps its entrance.');
+$assert(str_contains(html_entity_decode(str_replace('\u0022', '"', $match[0])), '{"width":320,"height":200,"started":false}'), 'The shared footer keeps the member copy that observed every startup canvas: ' . $match[0]);
 fwrite(STDOUT, "Viewport entrance shared footer contract passed.\n");

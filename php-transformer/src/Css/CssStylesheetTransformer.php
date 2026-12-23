@@ -492,6 +492,200 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * The stylesheet without each rule an identical earlier rule already
+     * applies wherever this one does. A source that writes its breakpoints
+     * from one mixin restates the same rule under `(min-width:577px)`,
+     * `(min-width:768px)` and `(min-width:992px)`; the first of them holds at
+     * every width the others hold.
+     *
+     * Dropping the later rule leaves its weight and values in place and only
+     * moves them earlier in source order. Order decides nothing unless a rule
+     * between the two has the same importance and exactly the same
+     * specificity, sets a property of the same family to something else, and
+     * can apply in the same viewport. Even then the repeat decides nothing
+     * when that rule is itself restated after it (`a b | a b | a b`), because
+     * the restatement wins either way. Any other such rule, or one this
+     * cannot read, keeps the repeat. Malformed input is returned unchanged.
+     */
+    public function withoutRulesImpliedByWiderMedia(string $css): string
+    {
+        if ( false === stripos($css, '@media') || ! $this->isWellFormedStylesheet($css) ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        $keys = array();
+        $repeats = array();
+        $facts = array();
+        $disjoint = array();
+        $dropped = false;
+        foreach ( $units as $index => $unit ) {
+            $parts = $this->repeatableDeclarationRuleParts($unit, true);
+            if ( null !== $parts && self::onlyConditional($unit['context']) ) {
+                $keys[ $index ] = md5(self::normalizedCss($parts[1]) . "\0" . self::normalizedCss($parts[2]), true);
+                $repeats[ $keys[ $index ] ][] = $index;
+            }
+        }
+        foreach ( $keys as $index => $key ) {
+            $first = $repeats[ $key ][0];
+            $unit = $units[ $index ];
+            // Never drop a comment (a license, say) with the rule.
+            if ( $first === $index || str_contains(self::splitLeadingComments($unit['text'])[0], '/*') ) {
+                continue;
+            }
+            for ( $earlier = $index - 1; $earlier >= $first; --$earlier ) {
+                if ( ! isset($units[ $earlier ]) ) {
+                    continue;
+                }
+                if ( ( $keys[ $earlier ] ?? null ) === $key ) {
+                    if ( self::contextImplies($unit['context'], $units[ $earlier ]['context']) ) {
+                        unset($units[ $index ]);
+                        $dropped = true;
+                        break;
+                    }
+                    continue;
+                }
+                $pair = implode("\0", $unit['context']) . "\0\0" . implode("\0", $units[ $earlier ]['context']);
+                if ( $disjoint[ $pair ] ??= self::contextsDisjoint($unit['context'], $units[ $earlier ]['context']) ) {
+                    continue;
+                }
+                $facts[ $index ] ??= $this->orderFacts($unit);
+                $facts[ $earlier ] ??= $this->orderFacts($units[ $earlier ]);
+                if ( self::orderDecides($facts[ $index ], $facts[ $earlier ]) ) {
+                    $both = array_merge($unit['context'], $units[ $earlier ]['context']);
+                    foreach ( $repeats[ $keys[ $earlier ] ?? '' ] ?? array() as $later ) {
+                        if ( $later > $index && self::contextImplies($both, $units[ $later ]['context']) ) {
+                            continue 2;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        return $dropped ? $this->serializeRuleUnits(array_values($units)) : $css;
+    }
+
+    /** @param list<string> $context */
+    private static function onlyConditional(array $context): bool
+    {
+        foreach ( $context as $group ) {
+            if ( ! preg_match('/^@(?:media|supports|container)\b/i', $group) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wide conditional groups all hold wherever the narrow ones do.
+     *
+     * @param list<string> $narrow @param list<string> $wide
+     */
+    private static function contextImplies(array $narrow, array $wide): bool
+    {
+        foreach ( $wide as $group ) {
+            if ( in_array($group, $narrow, true) ) {
+                continue;
+            }
+            $condition = self::mediaCondition($group);
+            if ( null === $condition ) {
+                return false;
+            }
+            foreach ( $narrow as $own ) {
+                $own = self::mediaCondition($own);
+                if ( null !== $own && MediaCondition::implies($own, $condition) ) {
+                    continue 2;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** @param list<string> $first @param list<string> $second */
+    private static function contextsDisjoint(array $first, array $second): bool
+    {
+        foreach ( $first as $group ) {
+            $condition = self::mediaCondition($group);
+            foreach ( null === $condition ? array() : $second as $other ) {
+                $other = self::mediaCondition($other);
+                if ( null !== $other && MediaCondition::disjoint($condition, $other) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static function mediaCondition(string $group): ?string
+    {
+        return preg_match('/^@media\b\s*(.+)$/is', CssSyntaxScanner::withoutComments($group), $match) ? trim($match[1]) : null;
+    }
+
+    /**
+     * What source order can decide for a unit: the specificities of its arms
+     * and its declarations by cascade family and importance. Null for a unit
+     * whose place in the cascade is not read.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null
+     */
+    private function orderFacts(array $unit): ?array
+    {
+        $parts = self::onlyConditional($unit['context']) ? $this->repeatableDeclarationRuleParts($unit, true) : null;
+        if ( null === $parts ) {
+            return null;
+        }
+        $weights = array();
+        foreach ( self::splitSelectorList($parts[1]) ?? array() as $arm ) {
+            $weight = CssSpecificity::of(trim($arm));
+            if ( null === $weight ) {
+                return null;
+            }
+            $weights[ implode(',', $weight) ] = true;
+        }
+        $declarations = array();
+        foreach ( CssValueSplitter::splitTopLevel($parts[2], array( ';' )) as $declaration ) {
+            $declaration = self::normalizedCss($declaration);
+            if ( '' === $declaration ) {
+                continue;
+            }
+            $important = preg_match('/!\s*important$/i', $declaration) ? '!' : '';
+            foreach ( self::cascadePropertyFamilies('x{' . $declaration . '}') as $family => $true ) {
+                if ( '*' === $family ) {
+                    return null;
+                }
+                $declarations[ $important . $family ][ $declaration ] = true;
+            }
+        }
+        return array( 'weights' => $weights, 'declarations' => $declarations );
+    }
+
+    /**
+     * Whether the order of two rules can decide a value: they weigh the same
+     * and set one cascade family differently. One identical declaration
+     * each is the same value in either order.
+     *
+     * @param array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null $first
+     * @param array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null $second
+     */
+    private static function orderDecides(?array $first, ?array $second): bool
+    {
+        if ( null === $first || null === $second ) {
+            return true;
+        }
+        if ( array() === array_intersect_key($first['weights'], $second['weights']) ) {
+            return false;
+        }
+        foreach ( array_intersect_key($first['declarations'], $second['declarations']) as $family => $own ) {
+            if ( 1 !== count($own) || $own !== $second['declarations'][ $family ] ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The selector list of a plain style rule unit, or null for anything else
      * (at-rules, nested rules, statements, comments inside the selector).
      *

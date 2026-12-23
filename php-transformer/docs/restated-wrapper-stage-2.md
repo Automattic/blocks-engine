@@ -21,6 +21,15 @@ scroll container and its content; see `BoxTreeWrapperEvidence::isPassThroughFram
 for the conditions. `restated-wrapper-fold-app-frame.php` covers these three and
 the wrappers that stay.
 
+An empty overlay beside the child is no second child when the capture shows it
+unseen: absolute, paint-free, `pointer-events: none`, in a positioned parent that
+clips both axes. It emits no block either, as long as no rule at any width lets
+it paint or catch a pointer and nothing names or refers to it. A `transition`
+moves when it names its properties and no rule of the child sets one; `all` and
+inherited properties stay. A `hidden` clip moves only when a box below repeats
+it on the same box. `redundant-image-clip-wrapper-fold.php` covers the three and
+the wrappers that stay.
+
 Trailing pseudo-elements are matched on their originating element; declarations
 style the generated box, not the host. A generated box already styled separately
 on the child refuses transfer to avoid merging two generated boxes.

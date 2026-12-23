@@ -374,6 +374,7 @@ final class SourceStyleResolutionState
             'state-families' => array_map(static fn (array $rule): array => array(
                 'selector' => (string) ($rule['base_selector'] ?? ''),
                 'families' => array_fill_keys(array_map(static fn (int|string $property): string => ResponsivePropertyFamily::of((string) $property), array_keys($rule['declarations'] ?? array())), true),
+                'declarations' => $rule['declarations'] ?? array(),
             ), $this->navigationStateRules),
         };
         // Every reader confirms these candidates with the matcher, or (for

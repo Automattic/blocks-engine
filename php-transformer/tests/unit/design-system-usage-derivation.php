@@ -92,8 +92,8 @@ $neutralElements = $neutralTheme['styles']['elements'];
 $assert(!isset($neutralElements['h1']['typography']['lineHeight']) && !str_starts_with($neutralElements['h1']['typography']['fontSize'] ?? '', 'var:preset|') && !isset($neutralElements['h1']['typography']['fontWeight']), 'contextual heading: no dominant sibling typography leaks into an inherited heading');
 $assert(!isset($neutralElements['h3']['typography']['lineHeight']), 'class-owned size does not prove ownership of inherited line height');
 
-// Solved-site promotion regression: baseline presets are byte-identical to
-// trunk; h1's matched .hero h1 rule alone proves weight and leading.
+// Solved-site promotion regression: baseline steps keep their slug, name and
+// size. Steps no block carries give their place to sizes blocks do. h1's matched .hero h1 rule alone proves weight and leading.
 $solvedRoot = dirname(__DIR__, 3) . '/fixtures/solved/89-static-site-importer-architecture';
 $solvedFiles = array();
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($solvedRoot)) as $file) {
@@ -104,7 +104,9 @@ $trunkSizes = array();
 foreach (array('xx-small' => '12.48px', 'x-small' => '13.12px', 'small' => '13.76px', 'medium' => '16px', 'large' => '16.8px', 'x-large' => '18.72px', 'xx-large' => '20px', 'xxx-large' => '24px') as $slug => $size) {
     $trunkSizes[] = array('slug' => $slug, 'name' => ucwords(str_replace('-', ' ', preg_replace_callback('/^x+(?=-)/', static fn(array $m): string => strtoupper($m[0]), $slug))), 'size' => $size);
 }
-$assert(json_encode($trunkSizes) === json_encode(array_slice($solvedTheme['settings']['typography']['fontSizes'], 0, 8)), 'solved architecture: original body presets remain byte-identical to trunk');
+$solvedSizes = $solvedTheme['settings']['typography']['fontSizes'];
+$keptSteps = array_values(array_filter($trunkSizes, static fn(array $size): bool => in_array($size['slug'], array('x-small', 'small', 'medium', 'xx-large'), true)));
+$assert(8 === count($solvedSizes) && json_encode($keptSteps) === json_encode(array_slice($solvedSizes, 0, 4)), 'solved architecture: the baseline steps that keep a place are unchanged: ' . json_encode($solvedSizes));
 $solvedTypography = array();
 foreach ($solvedTheme['styles']['elements'] as $level => $element) {
     if (1 !== preg_match('/^h[1-6]$/', $level)) continue;
@@ -710,11 +712,14 @@ $classColors = array('g1' => '#1a1a1a', 'g1b' => '#212121', 'g2' => '#3a3a3a', '
 $literalBindings = array();
 foreach ($classColors as $class => $hex) {
     preg_match('/"className":"' . $class . '","textColor":"([a-z0-9-]+)"/', $accentMarkup, $bound);
-    // A grey with no token of its own names its derived near-shade token,
-    // which paints its exact value at the default palette.
-    $expected = in_array($hex, $accentLiterals, true) ? (string) array_key_first(array_filter($accentPalette, static fn(string $color, string $slug): bool => $derivedShade($slug, $color) && $hex === $paint($color, $accentPalette), ARRAY_FILTER_USE_BOTH)) : (string) array_search($hex, $accentPalette, true);
+    // Twelve distinct colours fill the palette, so a near grey names no
+    // preset: its class rule derives it from its representative.
+    $expected = in_array($hex, $accentLiterals, true) ? null : (string) array_search($hex, $accentPalette, true);
     if (($bound[1] ?? null) !== $expected) $literalBindings[$class] = array('expected' => $expected, 'bound' => $bound[1] ?? null);
 }
+$accentDerived = array_values(array_map(static fn(string $color): ?string => $paint($color, $accentPalette), $accentSystem['derived_colors'] ?? array()));
+sort($accentDerived);
+$assert(12 === count($accentPalette) && array('#212121', '#424242', '#646464', '#858585', '#a6a6a6', '#cbcbcb') === $accentDerived, 'near-duplicate-neutrals-small-accent: the six near greys are derived outside the full palette (' . json_encode($accentSystem['derived_colors'] ?? null) . ')');
 $assert(array() === $literalBindings, 'near-duplicate-neutrals-small-accent: each grey binds to the token of its exact value, and a grey with no token keeps its literal (' . json_encode($literalBindings) . ')');
 $accentCss = implode('', array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($accentPlan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
 $assert(str_contains($accentCss, '--cyan:var(--wp--preset--color--' . $cyan . ',#22d3ee)') && 1 === preg_match('/(?:\\.dot|\\.' . EngineMarker::subjectClassClass('dot') . ')[^{]*\\{color:var\\(--wp--preset--color--' . $cyan . ',var\\(--cyan\\)\\)/', $accentCss), 'near-duplicate-neutrals-small-accent: the authored --cyan custom property reads the accent token, so every rule using it follows the palette');
@@ -723,13 +728,13 @@ $assert(str_contains($accentCss, '--cyan:var(--wp--preset--color--' . $cyan . ',
 // distinct accents. Those accents retain their original preset slots.
 [$heavyPlan, $heavyTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/heavy-near-shade-tiny-accents.php');
 $heavyPalette = array_column($heavyTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
-$assert('#2f855a' === ($heavyPalette['accent-2'] ?? null) && '#34d399' === ($heavyPalette['accent-9'] ?? null) && '#80a690' === ($heavyPalette['accent-10'] ?? null) && !isset($heavyPalette['accent-1']), 'omitting white reserves accent-1; surviving preset slugs retain their original slots');
+$assert('#2f855a' === ($heavyPalette['accent-2'] ?? null) && '#34d399' === ($heavyPalette['accent-9'] ?? null) && !isset($heavyPalette['accent-1']), 'omitting white reserves accent-1; surviving preset slugs retain their original slots');
 $heavySystem = $heavyPlan['theme']['design_system'] ?? array();
 $heavyLiterals = $heavySystem['literal_colors'] ?? array();
 sort($heavyLiterals);
-$assert('#f7fafc' === ($heavyPalette['base'] ?? null) && 13 === count($independent($heavyPalette)) && (CssColor::distance('#ffffff', '#f7fafc') ?? INF) <= DesignSystem::COLOR_CONSOLIDATION_DISTANCE, 'heavy-near-shade-tiny-accents: the palette omits white, a near shade of base (' . json_encode($heavyPalette) . ')');
+$assert('#f7fafc' === ($heavyPalette['base'] ?? null) && 12 === count($heavyPalette) && (CssColor::distance('#ffffff', '#f7fafc') ?? INF) <= DesignSystem::COLOR_CONSOLIDATION_DISTANCE, 'heavy-near-shade-tiny-accents: the palette omits white, a near shade of base (' . json_encode($heavyPalette) . ')');
 $assert(false === array_search('#ffffff', $heavyPalette, true), 'heavy-near-shade-tiny-accents: the heavily painted near shade of base does not get a duplicate token (' . json_encode($heavyPalette) . ')');
-$assert(array('#ffffff') === $heavyLiterals && 1 === ($heavySystem['metrics']['literal_color_count'] ?? null), 'heavy-near-shade-tiny-accents: only white stays local; tiny distinct accents still receive tokens (' . json_encode($heavySystem['literal_colors'] ?? null) . ')');
+$assert(array('#ffffff') === $heavyLiterals && 1 === ($heavySystem['metrics']['literal_color_count'] ?? null), 'heavy-near-shade-tiny-accents: only white stays local; tiny distinct accents still fill the twelve palette slots (' . json_encode($heavySystem['literal_colors'] ?? null) . ')');
 $heavyMarkup = implode('', array_column($heavyPlan['pages'], 'canonical_block_markup'));
 preg_match_all('/<!-- wp:group (\{.*?\}) -->/', $heavyMarkup, $heavyGroups);
 $cardColors = array();
@@ -897,7 +902,7 @@ $assert($inline('<mark style="color:var(--wp--preset--color--' . $slug . ')">b</
 [$nestedPlan, $nestedTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/nested-inline-accent.php');
 $nestedSlug = (string) array_search('#35c9f0', array_column($nestedTheme['settings']['color']['palette'] ?? array(), 'color', 'slug'), true);
 $nestedMarkup = implode('', array_column($nestedPlan['pages'], 'canonical_block_markup'));
-$assert('' !== $nestedSlug && 2 === preg_match_all('/<mark style="background-color:rgba\(0, 0, 0, 0\);background:transparent;letter-spacing:\.2em;--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]+-0" class="has-inline-color has-' . $nestedSlug . '-color text-\[color:var\(--cyan\)\] blocks-engine-role-richtext blocks-engine-subject [^"]*">(?:Studio|Process)<\/mark>/', $nestedMarkup), 'nested-inline-accent: each highlighted word is one mark carrying the token it renders (' . $nestedSlug . ')');
+$assert('' !== $nestedSlug && 2 === preg_match_all('/<mark style="background-color:rgba\(0, 0, 0, 0\);background:transparent;letter-spacing:\.2em;--blocks-engine-richtext-marker:1" class="has-inline-color has-' . $nestedSlug . '-color text-\[color:var\(--cyan\)\] blocks-engine-role-richtext blocks-engine-subject [^"]*">(?:Studio|Process)<\/mark>/', $nestedMarkup), 'nested-inline-accent: each highlighted word is one mark carrying the token it renders (' . $nestedSlug . ')');
 $assert(!preg_match('/style="[^"]*(?<![-\w])color:var\(--cyan\)/', $nestedMarkup) && !preg_match('/<mark[^>]*><mark[^>]*>(?:Studio|Process)/', $nestedMarkup), 'nested-inline-accent: no literal colour and no wrapping mark is left on the bound words');
 $assert(1 === preg_match('/<mark class="blocks-engine-role-richtext blocks-engine-subject [^"]*" style="color:(?:#93a8ce|var\(--wp--preset--color--[a-z0-9-]+\));letter-spacing:\.2em;--blocks-engine-richtext-marker:[^"]*"><mark class="text-\[color:var\(--glow\)\]" style="[^"]*color:var\(--glow\)[^"]*">Soon<\/mark><\/mark>/', $nestedMarkup) && 1 === ($nestedPlan['theme']['design_system']['metrics']['refusal_reasons']['unresolved_value'] ?? null), 'nested-inline-accent: a word whose colour is no token keeps its markup and counts one refusal');
 $carrier = static fn(string $inner): string => $inline('<mark style="color:#111111;letter-spacing:.2em;--blocks-engine-richtext-marker:blocks-engine-richtext-0a-0">' . $inner . '</mark>');

@@ -92,7 +92,7 @@ final class TableClassificationPolicy
      */
     public function isNestedLayoutTable(DOMElement $table): bool
     {
-        if ( 'table' !== strtolower($table->tagName) || ! $this->hasDescendantTable($table) ) {
+        if ( 'table' !== strtolower($table->tagName) || ! $this->hasDescendantTable($table) || $this->isTextTableEndingInTables($table) ) {
             return false;
         }
 
@@ -520,6 +520,95 @@ final class TableClassificationPolicy
         }
 
         return $cells;
+    }
+
+    /**
+     * A table of plain text rows, such as a price list, whose last rows each
+     * hold one smaller table of plain text across every column. Both are
+     * tables the owner edits as tables: only the last rows' cells, which a
+     * core/table cell cannot hold, need blocks of their own.
+     */
+    public function isTextTableEndingInTables(DOMElement $table): bool
+    {
+        $last = $this->trailingFullSpanRows($table);
+        if ( array() === $last ) {
+            return false;
+        }
+        foreach ( $last as $row ) {
+            $cell = $this->cellsForRow($row)[0];
+            $nested = SourceDom::firstChildElement($cell, 'table');
+            if ( null === $nested || trim($cell->textContent) !== trim($nested->textContent) || $cell->getElementsByTagName('table')->length !== 1 || ! $this->hasPlainTextRows($this->rowsForTable($nested)) ) {
+                return false;
+            }
+        }
+
+        return $this->hasPlainTextRows(array_filter($this->rowsForTable($table), static fn (DOMElement $row): bool => ! in_array($row, $last, true)));
+    }
+
+    /**
+     * Whether a `<table>`, `<tr>` or cell is saved as a block of its own rather
+     * than as part of a core/table, so its rules need that block's class.
+     */
+    public function lowersTablePart(DOMElement $part): bool
+    {
+        $table = 'table' === strtolower($part->tagName) ? $part : SourceDom::ancestorElement($part, 'table');
+        if ( ! $table instanceof DOMElement ) {
+            return false;
+        }
+        if ( ! $this->isTextTableEndingInTables($table) ) {
+            return $this->lowersToColumns($table);
+        }
+
+        return $part->isSameNode($table) || in_array($part->parentNode, $this->trailingFullSpanRows($table), true);
+    }
+
+    /**
+     * Whether the rows say something, in cells that hold text and nothing else.
+     *
+     * @param array<int, DOMElement> $rows
+     */
+    private function hasPlainTextRows(array $rows): bool
+    {
+        $text = '';
+        foreach ( $rows as $row ) {
+            foreach ( $this->cellsForRow($row) as $cell ) {
+                if ( 0 < $cell->getElementsByTagName('*')->length ) {
+                    return false;
+                }
+                $text .= trim($cell->textContent);
+            }
+        }
+
+        return '' !== $text;
+    }
+
+    /**
+     * The last rows of a table that each hold one cell across every column.
+     *
+     * CSS has no `colspan`, so such a cell would sit in the first column and
+     * widen it. After every shared row it needs no column at all: it is as wide
+     * as the table. A caption would share that place, so it leaves none.
+     *
+     * @return list<DOMElement>
+     */
+    public function trailingFullSpanRows(DOMElement $table): array
+    {
+        if ( 0 < $table->getElementsByTagName('caption')->length ) {
+            return array();
+        }
+        $rows = $this->rowsForTable($table);
+        $columns = max(array( 0, ...array_map($this->rowGridWidth(...), $rows) ));
+        $spanning = array();
+        while ( array() !== $rows ) {
+            $row = array_pop($rows);
+            if ( 1 !== count($this->cellsForRow($row)) || $columns !== $this->rowGridWidth($row) || 2 > $columns ) {
+                return $spanning;
+            }
+            array_unshift($spanning, $row);
+        }
+
+        // Nothing but full-width rows: the table has one real column.
+        return array();
     }
 
     /**

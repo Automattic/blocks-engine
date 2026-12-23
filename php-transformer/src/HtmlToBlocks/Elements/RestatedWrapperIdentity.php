@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -47,6 +48,7 @@ final class RestatedWrapperIdentity
         'core/group', 'core/paragraph', 'core/heading', 'core/image', 'core/buttons', 'core/list', 'core/quote',
         'core/columns', 'core/separator', 'core/table', 'core/details', 'core/code', 'core/preformatted',
         'core/gallery', 'core/media-text', 'core/cover', 'core/pullquote', 'core/video', 'core/audio', 'core/file',
+        'core/tabs',
     );
 
     /** Attributes whose value names other elements' ids (IDREF or IDREFS). */
@@ -101,12 +103,18 @@ final class RestatedWrapperIdentity
         // geometry proof showed the child shares; the state attributes it sets
         // go with it, so what reads them reads the child that now takes them.
         if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) return array(self::MOVE, $name);
+        // The original id a hash link names, when the element's own id was
+        // renamed per device document: the box that takes the wrapper's place
+        // is where the link lands.
+        if (CaptureEvidence::RESPONSIVE_FRAGMENT === $name) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
         // An ordinary inline style goes where the wrapper's classes go; the
         // fold's declaration proof reads it as the wrapper's strongest rule.
         if ('style' === $name && $childTakesClass && null !== self::provableInlineDeclarations($wrapper)) return array(self::DROP, $name);
         if ('lang' === $name && $this->languageIsInherited($wrapper)) return array(self::DROP, $name);
+        if (in_array($name, array('role', 'aria-labelledby'), true) && $this->isUnsavedListOrPanelSemantics($wrapper, $name)) return array(self::DROP, $name);
+        if ('name' === $name && $this->isUnsavedName($wrapper)) return array(self::DROP, $name);
         // Names a RichText run this wrapper would have been. Folded or kept as
         // a group, a wrapper around a block is none.
         if ('data-blocks-engine-richtext-marker' === $name) return array(self::DROP, $name);
@@ -118,6 +126,41 @@ final class RestatedWrapperIdentity
         if (array('css') === $readers) return array(self::PROJECT, $name);
         if (array_key_exists($name, $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'))) return array(self::MOVE, $name);
         return array(self::KEEP, $name . ':' . implode('+', $readers));
+    }
+
+    /**
+     * Whether `$name` is the list-item or tab-panel role of the wrapper, or
+     * the name of such a panel, and its group block never saves it: core/group
+     * has no role, so keeping the wrapper keeps the box, not the semantics. A
+     * selector or a runtime reading the attribute keeps the wrapper.
+     */
+    private function isUnsavedListOrPanelSemantics(DOMElement $wrapper, string $name): bool
+    {
+        $role = strtolower(trim($wrapper->getAttribute('role')));
+        if (! in_array($role, 'role' === $name ? array('listitem', 'tabpanel') : array('tabpanel'), true)) return false;
+        return array() === $this->attributeSelectorReaders($name, $wrapper->getAttribute($name))
+            && ! array_key_exists($name, $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'));
+    }
+
+    /**
+     * Whether the wrapper is an element name HTML does not define
+     * (`<content>`): its group is a `div`, as if the source had one. A
+     * hyphenated name is a custom element, which a script may define.
+     */
+    public static function isMeaninglessElement(DOMElement $wrapper): bool
+    {
+        return RichTextInlineTags::isUnknownHtmlElement($wrapper) && 1 !== preg_match('/[-:]/', $wrapper->tagName);
+    }
+
+    /**
+     * Whether `name` sits on an element it means nothing on, and its group
+     * block never saves it. A selector or a runtime reading it keeps the wrapper.
+     */
+    private function isUnsavedName(DOMElement $wrapper): bool
+    {
+        return self::isMeaninglessElement($wrapper)
+            && array() === $this->attributeSelectorReaders('name', $wrapper->getAttribute('name'))
+            && ! array_key_exists('name', $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'));
     }
 
     /**
@@ -150,12 +193,7 @@ final class RestatedWrapperIdentity
      */
     private function languageIsInherited(DOMElement $wrapper): bool
     {
-        $language = $wrapper->getAttribute('lang');
-        for ($ancestor = $wrapper->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-            if (! $ancestor->hasAttribute('lang')) continue;
-            return 0 === strcasecmp($language, $ancestor->getAttribute('lang')) && array() === $this->attributeSelectorReaders('lang', $language);
-        }
-        return false;
+        return ! isset(FoldedWrapperLanguage::declaredBy($wrapper)['lang']) && array() === $this->attributeSelectorReaders('lang', $wrapper->getAttribute('lang'));
     }
 
     /**
@@ -364,6 +402,22 @@ final class RestatedWrapperIdentity
         $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
         if ('' !== $script && str_contains($script, $id)) return 'script';
         return null;
+    }
+
+    /**
+     * What navigates to the fragment `$fragment` in `$element`'s document: an
+     * attribute holding a `#fragment` reference, or page script text naming
+     * it. Null when nothing does. Selectors do not count: they read the id.
+     */
+    public function fragmentReference(DOMElement $element, string $fragment): ?string
+    {
+        $document = $element->ownerDocument;
+        if ($document instanceof DOMDocument) {
+            $urls = $this->documentReferences($document)['urls'];
+            if (isset($urls[$fragment])) return $urls[$fragment];
+        }
+        $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
+        return '' !== $script && '' !== $fragment && str_contains($script, $fragment) ? 'script' : null;
     }
 
     /** @return list<string> What reads a `data-*` attribute carrying `$value`, of `css`, `runtime_selector` and `script`; empty when nothing does. */

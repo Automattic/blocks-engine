@@ -136,6 +136,7 @@ See [Captured image galleries](../captured-galleries.md).
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-captured-slide` | attribute | integer | Index of an observed slideshow slide. |
+| `data-blocks-engine-capture-carousel-views` | attribute on the slide list | JSON list of `{width, framesPerView, start}` | What a track carousel shows at rest from `width` px up to the next wider entry: how many slides, and the index of the first. |
 | `data-blocks-engine-capture-gallery` | attribute (flag) | ignored | A captured gallery root. |
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |
@@ -266,6 +267,11 @@ A capture may ship helper scripts that keep captured interactions working in
 the static page. Blocks Engine replaces them with native blocks only when it
 can prove it owns them, and a marker attribute alone never proves that. The
 body has to be the exact published script.
+
+Any other executable script on the page may drive a captured panel, so it stops
+that replacement. The capture's own device-selection, device-body,
+responsive-fragment and viewport-entrance scripts do not, unless their body names
+the dialog wiring.
 
 **Producer requirement.** Emit each helper as one inline `<script>` that
 carries its marker attribute, with the **exact** published body as its text
@@ -423,6 +429,9 @@ script. Blocks Engine excludes it from author runtime selector evidence; an
 unmarked author script selecting the same elements remains runtime evidence.
 `data-blocks-engine-capture-device-inline` holds per-device inline styles. Native
 blocks retain this attribute through render metadata so the overlay still works.
+An entry replaces the element's whole `style` on that device; a device without an
+entry keeps it. When source headers and footers are compared across routes, an
+entry that repeats the element's own `style` therefore counts as no entry.
 `data-blocks-engine-capture-device-class` holds per-device class lists, keyed by
 device; the overlay swaps the selected device's tokens in. Native blocks retain
 it the same way, and the author rules for those tokens stay in the theme CSS.

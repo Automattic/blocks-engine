@@ -136,6 +136,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->conditionalStyle()->conditionedCustomProperties(...),
             $this->stylesheetRuleAnalyzer()->cssDeclarationString(...),
             $this->authorNormalDeclarationSpecificity(...),
+            $this->authorImportantDeclarationSpecificity(...),
             $this->authorDeclaredPropertyValues(...),
             $this->geometryStructuralPath(...),
             $this->conditionalStyle()->conditionsApplyAtReferenceViewport(...)
@@ -1147,6 +1148,21 @@ final class StyleResolver implements ElementPresentationResolver
     public function hasStateStyleFamily(DOMElement $element, string $family): bool
     {
         return isset($this->session->sourceStyleResolutionState()->stateStyleFamilies($element, $this->computeStateStyleFamilies(...))[$family]);
+    }
+
+    /**
+     * Whether an interaction-state rule matching the element gives the
+     * property a value that a block's own setting would override. An
+     * `!important` one still applies over the setting.
+     */
+    public function hasStateValueBlockSettingOverrides(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'state-families') as $rule ) {
+            if ( isset($rule['declarations'][ $property ]) && ! CssValueInspector::isImportant((string) $rule['declarations'][ $property ]) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -3173,11 +3189,16 @@ final class StyleResolver implements ElementPresentationResolver
         return $declared;
     }
 
-    /** A `<br>` breaks a line only in flow: a flex or grid parent blockifies each run into its own item. */
+    /** Whether a `<br>` run in this parent belongs to the anonymous flex or grid item wrapping the text around it. */
+    public function breakContinuesItem(DOMElement $parent): bool
+    {
+        return in_array(strtolower($this->resolvedPresentationDeclarations($parent)['display'] ?? 'block'), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+    }
+
+    /** A `<br>` after an inline paragraph ends its line in flow; in a flex or grid parent that paragraph is an item of its own. */
     public function breakEndsInlineLine(DOMElement $break): bool
     {
         $parent = $break->parentNode;
-        $display = $parent instanceof DOMElement ? strtolower($this->resolvedPresentationDeclarations($parent)['display'] ?? 'block') : 'block';
-        return ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+        return ! $parent instanceof DOMElement || ! $this->breakContinuesItem($parent);
     }
 }

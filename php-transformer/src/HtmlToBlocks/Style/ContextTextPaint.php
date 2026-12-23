@@ -30,8 +30,10 @@ final class ContextTextPaint
      * text block, carried into the block's colour and typography support.
      * Class-list observations cannot identify such an element, so without
      * the handoff its paint stays in the projected rule, where Global Styles
-     * cannot reach it. Only the static winner moves: a property a state,
-     * media condition, `!important` or conditional custom property varies
+     * cannot reach it. Only the static winner moves: a property a state
+     * (unless its rule is `!important`, which still outranks the block's
+     * colour), media condition (unless its rules agree at every width),
+     * `!important` or conditional custom property varies
      * stays with the stylesheet, as does an element-local class recipe,
      * which site-plan preset binding already owns. The exception is a class
      * list whose elements differ in colour (`.label` beside `.hero .label`):
@@ -42,17 +44,18 @@ final class ContextTextPaint
      */
     public function apply(string $name, array $attrs, DOMElement $sourceElement): array
     {
-        // A group can be the source's own colour boundary when it binds a
-        // theme token: its paragraphs inherit from it, not from a surrounding
-        // block. Put that token's colour on the group rather than duplicating
-        // it on every descendant. Keep its responsive type scale in the
-        // stylesheet.
+        // A group can be the source's own colour boundary, whether its rule
+        // names a theme token or a plain colour: its paragraphs inherit from
+        // it, not from a surrounding block. Put that colour on the group
+        // rather than duplicating it on every descendant. Keep its responsive
+        // type scale in the stylesheet.
         // A RichText mark already owns its paint; do not duplicate it on the
         // generated paragraph around it.
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
         $group = 'core/group' === $name;
         $paragraph = 'core/paragraph' === $name;
-        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group )
+        $listItem = 'core/list-item' === $name;
+        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $listItem )
             || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
             return $attrs;
         }
@@ -70,28 +73,38 @@ final class ContextTextPaint
         }
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
+        // Media rules that together cover every width with one colour leave
+        // no resting rule behind, but the colour is as static as one.
+        $everyWidthColor = isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
+        if ( '' !== $everyWidthColor ) {
+            $resting['color'] = $everyWidthColor;
+        }
+        // A list item already takes the colour a resting rule gives it.
+        if ( $listItem && '' === $everyWidthColor ) {
+            return $attrs;
+        }
         // A `font` shorthand with a fluid size or a token (`clamp(…)/1.3
         // var(--serif)`) stays whole, so it has no family longhand.
         $fontShorthand = $paragraph ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
         $setsFont = $paragraph && ( null !== $fontShorthand || isset($resting['font-family']) );
-        // A contextual typography recipe can bind the wrapper's font and
-        // color together. Promote its color and invariant family, leaving
-        // ordinary layout palettes and the recipe's responsive sizes in CSS.
-        if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
-                || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
-            || ( ! isset($resting['color']) && ! $setsFont ) ) {
+        if ( ! isset($resting['color']) && ! $setsFont ) {
             return $attrs;
         }
+        // A contextual typography recipe can bind the wrapper's font and
+        // color together. Promote its invariant family with its color,
+        // leaving the recipe's responsive sizes in CSS.
+        $typographyRecipe = $group && str_contains($resting['color'], 'var(')
+            && str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(');
         // Only a context selector's paint: a class recipe is the site plan's,
         // unless the colour it reads is the instance's own or its class list
         // paints more than one colour (below).
         $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
         $wanted = array();
-        $contextColor = '!context' === ( $origins['color'] ?? null )
+        $contextColor = '' !== $everyWidthColor || '!context' === ( $origins['color'] ?? null )
             || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
             || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
         if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
+            && ! $this->styleResolver->hasStateValueBlockSettingOverrides($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
         if ( $setsFont && '!context' === ( $origins[null !== $fontShorthand ? 'font' : 'font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
@@ -111,7 +124,7 @@ final class ContextTextPaint
         // keeps it: the shorthand's token is then redefined only to scale the
         // size, which stays in the stylesheet, while the family moves to
         // native typography support where Global Styles can reach it.
-        if ( $group && '!context' === ( $origins['font'] ?? null ) && ! isset($resting['font-family']) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        if ( $typographyRecipe && '!context' === ( $origins['font'] ?? null ) && ! isset($resting['font-family']) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')
@@ -122,6 +135,9 @@ final class ContextTextPaint
             return $attrs;
         }
         $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
+        if ( '' !== $everyWidthColor ) {
+            $declarations['color'] = $everyWidthColor;
+        }
         $relativeValues = array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' );
         foreach ( $wanted as $property => $spellings ) {
             $value = (string) ( $declarations[$property] ?? '' );

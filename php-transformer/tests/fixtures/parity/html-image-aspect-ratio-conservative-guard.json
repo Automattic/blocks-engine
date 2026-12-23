@@ -16,10 +16,10 @@
     "content": "<html><head><style>.card img{border-radius:6px}.only-fit img{object-fit:cover}.zero-height img{aspect-ratio:0 / 3;object-fit:cover}.zero-width img{aspect-ratio:4 / 0;object-fit:cover}</style></head><body><figure class=\"card\"><img src=\"https://example.com/plain.jpg\" alt=\"Plain\"></figure><figure class=\"only-fit\"><img src=\"https://example.com/fit.jpg\" alt=\"Fit only\"></figure><figure class=\"zero-height\"><img src=\"https://example.com/zero-height.jpg\" alt=\"Zero height\"></figure><figure class=\"zero-width\"><img src=\"https://example.com/zero-width.jpg\" alt=\"Zero width\"></figure></body></html>"
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/image", "attrs": { "className": "card", "url": "https://example.com/plain.jpg", "alt": "Plain" } },
-    { "path": "blocks.1", "name": "core/image", "attrs": { "className": "only-fit", "url": "https://example.com/fit.jpg", "alt": "Fit only" } },
-    { "path": "blocks.2", "name": "core/image", "attrs": { "className": "zero-height", "url": "https://example.com/zero-height.jpg", "alt": "Zero height" } },
-    { "path": "blocks.3", "name": "core/image", "attrs": { "className": "zero-width", "url": "https://example.com/zero-width.jpg", "alt": "Zero width" } }
+    { "path": "blocks.0", "name": "core/image", "attrs": { "className": "card blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf", "url": "https://example.com/plain.jpg", "alt": "Plain" } },
+    { "path": "blocks.1", "name": "core/image", "attrs": { "className": "only-fit blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf", "url": "https://example.com/fit.jpg", "alt": "Fit only" } },
+    { "path": "blocks.2", "name": "core/image", "attrs": { "className": "zero-height blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf", "url": "https://example.com/zero-height.jpg", "alt": "Zero height" } },
+    { "path": "blocks.3", "name": "core/image", "attrs": { "className": "zero-width blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf", "url": "https://example.com/zero-width.jpg", "alt": "Zero width" } }
   ],
   "expected_fallbacks": [],
   "expect": [

@@ -115,6 +115,89 @@ final class AuthorViewportDeclarations
     }
 
     /**
+     * Whether a captured device's own stylesheets give the element another
+     * value than the desktop ones. The capture limits such a sheet to a device
+     * by attribute, not by media, so its rules carry no condition.
+     */
+    public function differsByCaptureDevice(DOMElement $element, string $property): bool
+    {
+        return array() !== $this->propertiesDifferingByCaptureDevice($element, array( $property ));
+    }
+
+    /**
+     * The given properties {@see differsByCaptureDevice()} holds for, reading
+     * the element's rules once for all of them.
+     *
+     * @param list<string> $properties
+     * @return list<string>
+     */
+    public function propertiesDifferingByCaptureDevice(DOMElement $element, array $properties): array
+    {
+        $authorStyles = $this->session->authorStyleAnalysis();
+        $devices = $authorStyles->captureDevices();
+        if ( array() === $devices ) {
+            return array();
+        }
+        $requested = array_flip($properties);
+        $selectorCache = $authorStyles->selectorMatchCache();
+        $rules = array();
+        // Only a matching rule limited to a device or a condition can make devices differ.
+        $candidates = array();
+        foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
+            $declarations = array_intersect_key($rule['declarations'], $requested);
+            if ( array() === $declarations ) {
+                continue;
+            }
+            $selectors = array();
+            foreach ( $rule['selectors'] as $record ) {
+                if ( ! StyleResolver::selectorCarriesPseudoState($record['selector'])
+                    && ( $selectorCache->matches($element, $record['selector'], $record['parsed'])['matches'] ?? false )
+                ) {
+                    $selectors[] = $record['selector'];
+                }
+            }
+            if ( array() === $selectors ) {
+                continue;
+            }
+            $ruleDevices = $rule['capture_devices'] ?? array();
+            $conditions = $rule['conditions'] ?? array();
+            if ( array() !== $ruleDevices || array() !== $conditions ) {
+                $candidates += $declarations;
+            }
+            $rules[] = array(
+                'selectors' => $selectors,
+                'declarations' => $declarations,
+                'conditions' => $conditions,
+                'layer' => $rule['layer'] ?? null,
+                'capture_devices' => $ruleDevices,
+            );
+        }
+        $candidates = array_keys($candidates);
+        if ( array() === $candidates ) {
+            return array();
+        }
+        $values = fn (string $device): array => $this->cascade->declarationsAtViewport(
+            $element,
+            $candidates,
+            array_filter($rules, static fn (array $rule): bool => array() === $rule['capture_devices'] || in_array($device, $rule['capture_devices'], true)),
+            static fn (string $selector): bool => true,
+            'mobile' === $device ? StyleResolver::MOBILE_REFERENCE_WIDTH : StyleResolver::DESKTOP_REFERENCE_WIDTH
+        );
+        $desktop = $values('desktop');
+        $differing = array();
+        foreach ( $devices as $device ) {
+            $current = 'desktop' === $device ? $desktop : $values($device);
+            foreach ( $candidates as $property ) {
+                if ( CssValueInspector::comparable($desktop[ $property ] ?? '') !== CssValueInspector::comparable($current[ $property ] ?? '') ) {
+                    $differing[ $property ] = true;
+                }
+            }
+        }
+
+        return array_keys($differing);
+    }
+
+    /**
      * Viewport widths at which an author `@media` condition can switch, in
      * pixels, ascending. Between two consecutive breakpoints every author
      * declaration resolves the same, so a caller can sample them to find

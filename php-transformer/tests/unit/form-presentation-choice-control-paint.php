@@ -113,6 +113,9 @@ $proxyCases = array(
     'a visible input keeps its own paint' => array( $proxyConsent, '.review-consent>span{width:17px;height:17px}.review-consent input:checked+span{background:#000}', null, null ),
     'a sibling without a box is not a proxy' => array( $proxyConsent, '.review-consent input{opacity:0}.review-consent>span{color:red}', null, null ),
     'a sibling with text is not a proxy' => array( '<label class="review-consent"><input type="checkbox" name="consent" required><span>I agree</span></label>', '.review-consent input{opacity:0}.review-consent>span{width:17px;height:17px}', null, null ),
+    // The option's text can sit between the input and the box it draws.
+    'a box after the option text' => array( '<label class="choice"><input type="checkbox" name="consent" required><span class="choice-label">I agree</span><span class="choice-mark"></span><span class="choice-outline"></span></label>', '.choice{display:inline-flex;align-items:center;column-gap:11px;position:relative}.choice input{opacity:0;width:20px;height:20px}.choice-mark,.choice-outline{position:absolute;left:0;width:20px;height:20px}.choice-mark{box-sizing:border-box;border:1px solid #1a1a1a;border-radius:25%}.choice input:checked~.choice-mark{background-color:#1a1a1a}', array( 'border' => '1px solid #1a1a1a', 'border_radius' => '25%', 'box_sizing' => 'border-box', 'height' => '20px', 'width' => '20px' ), array( 'background_color' => '#1a1a1a' ) ),
+    'a later sibling holding another control is not a proxy' => array( '<label class="choice"><input type="checkbox" name="other"><span>Other</span><span class="choice-mark"><input type="text" name="other_text"></span></label>', '.choice input[type=checkbox]{opacity:0}.choice-mark{width:20px;height:20px}', null, null ),
 );
 foreach ( $proxyCases as $name => [ $fields, $css, $expected, $checked ] ) {
     $presentation = $graph($fields, $css);

@@ -123,11 +123,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function classOwnedResponsiveDeclarations(DOMElement $element, array $declarations): array
     {
-        if (array() === $declarations || array() === $this->session->sourceStyleResolutionState()->conditionalRules()) {
+        if (array() === $declarations) {
             return $declarations;
         }
 
-        $conditionalFamilies = $this->conditionalFamiliesInPlay($element);
+        $conditionalFamilies = array() === $this->session->sourceStyleResolutionState()->conditionalRules()
+            ? array()
+            : $this->conditionalFamiliesInPlay($element);
+        // A sheet the capture limits to one device is conditional too, although
+        // its rules carry no condition of their own. Margins and paddings are
+        // read per side, so a side every device agrees on stays native.
+        foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
+            if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property)) {
+                unset($declarations[$property]);
+            } else {
+                $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
+            }
+        }
 
         if (array() === $conditionalFamilies) {
             return $declarations;
@@ -1054,6 +1066,33 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         }
 
         return true;
+    }
+
+    /**
+     * The value media rules alone give the property on a screen when they all
+     * agree and one of them applies at every width (`@media (max-width:
+     * 576px){.intro p{color:#345}}` beside its `min-width: 577px` twin), or
+     * ''. No resting rule sets it, yet it varies no more than one that does.
+     * A rule that a stronger one overrides under the same conditions
+     * (`.list li` beside `.list li.active`) paints nothing and is not compared.
+     */
+    public function viewportInvariantConditionalValue(DOMElement $element, string $property): string
+    {
+        $winners = array();
+        foreach ( $this->declaringRules($element, $property) as $rule ) {
+            if ( array() === $rule['queries'] || $rule['important'] || str_contains($rule['value'], 'var(') ) {
+                return '';
+            }
+            $winners[ (string) json_encode($rule['queries']) ] = $rule['value'];
+        }
+        $value = (string) reset($winners);
+        foreach ( $winners as $winner ) {
+            if ( CssValueInspector::comparable($value) !== CssValueInspector::comparable($winner) ) {
+                return '';
+            }
+        }
+
+        return '' !== $value && $this->hasPropertyValueAtEveryViewport($element, $property, $value) ? $value : '';
     }
 
     /** First displayed pixel after a responsive narrow-screen display:none. */

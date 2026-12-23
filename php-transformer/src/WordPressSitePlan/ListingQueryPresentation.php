@@ -15,7 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 final class ListingQueryPresentation
 {
     /** Zero-weight route gate added by route-variant scoping (`be-r-…`/`be-rs-…` root classes). */
-    private const ROUTE_SCOPE = ':where\\(:root(?:\\.be-rs?(?:-[0-9a-f]+)?(?::not\\((?:\\.be-rs?-[0-9a-f]+,?)+\\))?|:(?:is|not)\\((?:\\.be-rs?-[0-9a-f]+,?)+\\))\\)';
+    private const ROUTE_SCOPE = ':where\\(:root(?:\\.be-rs?(?:-[0-9a-f]+)?(?::not\\((?:\\.be-rs?-[0-9a-f]+,?)+\\))?|:(?:is|not)\\((?:\\.be-rs?-[0-9a-f]+,?)+\\))(?: \\*)?\\)';
 
     /** Collection adapters attach these classes to their transport boxes, not the source grid or card. */
     public const COLLECTION_WRAPPERS = array('collection' => 'blocks-engine-collection-transport', 'items' => 'blocks-engine-collection-items-transport', 'item' => 'blocks-engine-collection-item-transport');
@@ -122,7 +122,7 @@ final class ListingQueryPresentation
                         $subject = ':where(' . $element['root'] . ')';
                         if ('' !== $childSelector && '*' !== $childSelector) {
                             if (!isset($element['card'])) continue;
-                            $parsedChild = CssSelectorMatcher::parse($childSelector);
+                            $parsedChild = CssSelectorMatcher::parse(self::withoutRouteScope($childSelector));
                             if (!($parsedChild['supported'] ?? false) || !CssSelectorMatcher::matches($element['card'], $parsedChild)['matches']) continue;
                             $subject = $childSelector;
                         }
@@ -141,7 +141,11 @@ final class ListingQueryPresentation
         return $assets;
     }
 
-    /** A scoped compound (`.parent:where(:root:not(.be-r-…))`) keeps its gate on the alias but matches as `.parent`. */
+    /**
+     * A scoped compound (`.parent:where(:root:not(.be-r-…))`, `.child:where(:root.be-rs-… *)`)
+     * keeps its gate on the alias but matches without it: the fragments
+     * matched here have no document root to carry the route's classes.
+     */
     private static function withoutRouteScope(string $selector): string
     {
         return preg_replace('/' . self::ROUTE_SCOPE . '/', '', $selector) ?? $selector;

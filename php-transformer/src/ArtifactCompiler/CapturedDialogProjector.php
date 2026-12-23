@@ -1161,6 +1161,7 @@ final class CapturedDialogProjector
             } elseif ($script->hasAttribute(CaptureEvidence::GALLERY_RUNTIME)) {
                 if (!self::isRecognizedRuntimeScript($script, CaptureEvidence::GALLERY_RUNTIME)) return false;
             } elseif (!$script->hasAttribute(CaptureEvidence::NATIVE_CONTROL_RUNTIME)
+                && !self::isUninvolvedCaptureScript($script)
                 && \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentScripts::isExecutableType($script->getAttribute('type'), 'module' === $script->getAttribute('type'))
             ) {
                 return false;
@@ -1194,6 +1195,25 @@ final class CapturedDialogProjector
             if (isset($snapshots[$key]) && $snapshots[$key] !== $snapshot) return false;
             $snapshots[$key] = $snapshot;
         }
+        return true;
+    }
+
+    /**
+     * A script the capture itself adds to select a device document, resolve
+     * fragments or replay entrances. It is not author code and does not drive
+     * panels. The marker alone does not prove that, so a body that names the
+     * disclosure wiring still counts as a possible driver.
+     */
+    private static function isUninvolvedCaptureScript(DOMElement $script): bool
+    {
+        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR);
+        if (array() === array_filter($markers, static fn(string $marker): bool => $script->hasAttribute($marker))) return false;
+
+        // Every dialog wiring attribute starts with the dialog marker.
+        foreach (array(CaptureEvidence::DIALOG_CLASS, CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DROPDOWN_CLASS, 'aria-controls', 'aria-expanded') as $wiring) {
+            if (str_contains($script->textContent ?? '', $wiring)) return false;
+        }
+
         return true;
     }
 

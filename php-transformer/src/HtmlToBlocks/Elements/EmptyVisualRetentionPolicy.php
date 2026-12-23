@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -83,6 +84,9 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
      * fully transparent box their own script listens on. It takes no flex gap
      * or grid cell, paints nothing at rest or in any state, and nothing in
      * WordPress interacts with it, so it is not a box the author can see or edit.
+     * An empty overlay the capture shows unseen and unhit inside a clipping
+     * parent ({@see BoxTreeWrapperEvidence::isUnseenOverlay()}) is the same,
+     * where it carries no name, role or reference either.
      */
     public function isInertOutOfFlowEmptyElement(DOMElement $element): bool
     {
@@ -93,7 +97,11 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         ) {
             return false;
         }
+        $unseen = $this->isUnseenOverlay($element);
         foreach ( array( 'opacity', 'visibility', 'background', 'border', 'outline', 'box-shadow', 'filter', 'layout' ) as $family ) {
+            if ( 'layout' === $family && $unseen ) {
+                continue;
+            }
             if ( $this->styleResolver->hasStateStyleFamily($element, $family)
                 || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
             ) {
@@ -109,9 +117,191 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         $opacity = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations['opacity'] ?? ''), $element));
         $authoredPaint = array() !== array_intersect_key($declarations, array_flip(array( 'background', 'background-color', 'background-image', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'box-shadow', 'outline', 'mask', 'mask-image' )));
 
-        return in_array($position, array( 'absolute', 'fixed' ), true)
-            && is_numeric($opacity) && 0.0 === (float) $opacity
-            && ! $authoredPaint;
+        if ( $authoredPaint || ! in_array($position, array( 'absolute', 'fixed' ), true) ) {
+            return false;
+        }
+
+        return ( is_numeric($opacity) && 0.0 === (float) $opacity ) || $unseen;
+    }
+
+    /**
+     * The evidence proves the captured widths. Between them, no rule may take
+     * the overlay's position or let it catch a pointer, nor take the parent's
+     * position or clip: its size may follow the width, since nothing shows it.
+     * Nor may a rule count it among its siblings (`:only-child`, `+`, `:has()`).
+     */
+    private function isUnseenOverlay(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement || ! $this->session->boxTreeWrapperEvidence()->isUnseenOverlay($element) ) {
+            return false;
+        }
+        foreach ( array( 'role', 'title', 'aria-label', 'aria-labelledby', 'aria-describedby' ) as $attribute ) {
+            if ( '' !== trim(SourceDom::attr($element, $attribute)) ) {
+                return false;
+            }
+        }
+        $id = SourceDom::namedFragmentTargetId($element);
+        if ( '' !== $id && SourceDom::documentReferencesFragmentId($element, $id) ) {
+            return false;
+        }
+
+        return ! $this->session->authorStyleAnalysis()->omissionMayBeObserved($element)
+            && $this->declaresOnly($element, array( 'position' => array( 'absolute' ), 'pointer-events' => array( 'none' ) ))
+            && $this->declaresOnly($parent, array(
+                'position'   => array( 'relative', 'absolute', 'fixed', 'sticky' ),
+                'overflow'   => array( 'hidden', 'clip' ),
+                'overflow-x' => array( 'hidden', 'clip' ),
+                'overflow-y' => array( 'hidden', 'clip' ),
+            ));
+    }
+
+    /**
+     * Whether every value author rules give the properties at any width is one of those allowed.
+     *
+     * @param array<string, list<string>> $allowed
+     */
+    private function declaresOnly(DOMElement $element, array $allowed): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($allowed));
+        foreach ( $allowed as $property => $values ) {
+            foreach ( $declared[$property] ?? array() as $value ) {
+                if ( ! in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $value)), $values, true) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Themes stack empty boxes behind their content to paint borders, corners
+     * and column backgrounds. Where the author's styles paint none of them, the
+     * captured boxes prove the whole tree unseen, and either out of flow or
+     * without any height in it, as an unused region is. Nothing may give it
+     * paint, room or a role elsewhere: no conditional or state rule reaches
+     * it, no script, fragment link or attribute addresses it, and no selector
+     * counts it among its siblings.
+     */
+    public function isUnseenDecorationTree(DOMElement $element): bool
+    {
+        $evidence = $this->session->boxTreeWrapperEvidence();
+        if ( $evidence->isOmitted($element) ) {
+            return true;
+        }
+        if ( '' !== trim($element->textContent ?? '') ) {
+            return false;
+        }
+        $flat = ! $evidence->isUnseenOutOfFlowTree($element);
+        if ( $flat && ! ( $evidence->isUnseenFlatTree($element) && $this->clearsNothing($element) && $this->widensNothing($element) ) ) {
+            return false;
+        }
+        // Without its inside, an empty box around it that is kept for what is in it would be dropped as a bare leaf.
+        $around = $element->parentNode;
+        if ( $flat && $around instanceof DOMElement && '' === trim($around->textContent ?? '') && ! $this->shouldPreserveEmptyVisualElement($around) ) {
+            return false;
+        }
+        $rules = $this->session->sourceStyleResolutionState();
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            $id = trim(SourceDom::attr($node, 'id'));
+            if ( ! in_array(strtolower($node->tagName), array( 'div', 'section', 'article', 'aside', 'span', 'i', 'b' ), true)
+                || $this->runtimeIslands->isRuntimeDomTarget($node)
+                || ( '' !== $id && SourceDom::documentReferencesFragmentId($node, $id) )
+                // A fill folded into its frame since the capture paints there inline.
+                || $this->emptyElementFootprint->hasVisibleEmptyVisualPaint(SourceDeclarations::inline($node), $node)
+                || array() !== $rules->matchingRules($node, 'conditional')
+                || array() !== $rules->matchingRules($node, 'state-families')
+                // In flow, a state that gives it any size moves what follows.
+                || ( $flat && $this->hasStateRule($node) )
+                || $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($node, array( 'background', 'background-color', 'background-image', 'border', 'box-shadow', 'outline' ))
+            ) {
+                return false;
+            }
+            foreach ( BoxTree::authoredAttributes($node) as $attribute ) {
+                if ( ! in_array(strtolower($attribute->name), array( 'class', 'id', 'name', 'style', 'aria-hidden' ), true) ) {
+                    return false;
+                }
+            }
+        }
+
+        if ( ! $this->session->authorStyleAnalysis()->isUnreadByOtherElements($element) ) {
+            return false;
+        }
+        $evidence->omit($element);
+        return true;
+    }
+
+    /** Whether any author rule for an interaction state could match the element, whatever it declares. */
+    private function hasStateRule(DOMElement $element): bool
+    {
+        $authorStyles = $this->session->authorStyleAnalysis();
+        foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $resting = (string) preg_replace('/(?<!:):(?:hover|focus-visible|focus-within|focus|active|checked|target)(?![\w-])/i', ':not(:not(*))', (string) $selector['selector'], -1, $states);
+                if ( 0 < $states && $authorStyles->selectorMatchCache()->matches($element, $resting, CssSelectorMatcher::parse($resting))['matches'] ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether the element declares no `clear`, or no float comes before it in its formatting context, at any width. */
+    private function clearsNothing(DOMElement $element): bool
+    {
+        if ( ! $this->emptyElementFootprint->hasFlowClear($element) ) {
+            return true;
+        }
+        $evidence = $this->session->boxTreeWrapperEvidence();
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node !== $element && $evidence->holdsItsFloats($node) ) {
+                return true;
+            }
+            for ( $before = $node->previousElementSibling; null !== $before; $before = $before->previousElementSibling ) {
+                if ( $this->mayFloat($before) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /** Whether no ancestor takes its width from its content, or nothing in the element has a width to give. */
+    private function widensNothing(DOMElement $element): bool
+    {
+        if ( ! $this->session->boxTreeWrapperEvidence()->mayWidenAnAncestor($element) ) {
+            return true;
+        }
+        $properties = array( 'width', 'min-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'border', 'border-left', 'border-right', 'border-width' );
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            if ( array() !== array_filter($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($node, $properties)) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function mayFloat(DOMElement $element): bool
+    {
+        $observed = $this->session->boxTreeWrapperEvidence()->usedValues($element, 'float');
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'float' ))['float'] ?? array();
+        if ( null === $observed || array() !== array_diff(array_map(CssValueInspector::comparable(...), array( ...$observed, ...$declared )), array( 'none' )) ) {
+            return true;
+        }
+        if ( $this->session->boxTreeWrapperEvidence()->holdsItsFloats($element) ) {
+            return false;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && $this->mayFloat($child) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function isInertHiddenEmptyElement(DOMElement $element): bool
@@ -197,6 +387,9 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
             || $this->runtimeIslands->isRuntimeDomTarget($element)
         ) {
             return false;
+        }
+        if ( $this->isUnseenDecorationTree($element) ) {
+            return true;
         }
         foreach ( $element->childNodes as $child ) {
             if ( $child instanceof DOMElement && ! $this->isDroppedEmptyFlowElement($child) ) {

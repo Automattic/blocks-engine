@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
@@ -396,6 +397,7 @@ final class AuthorSelectorProjector
         ++$this->selectorArmProjections;
         $diagnostics = count($context->evidence->conversionDiagnostics());
         $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
+        $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered = $this->projectedArms[$context] ?? array();
             $remembered[$key] = $arms;
@@ -403,6 +405,85 @@ final class AuthorSelectorProjector
         }
 
         return $arms;
+    }
+
+    /**
+     * Keep a link selector's arms off the link a card's text now holds.
+     *
+     * The source link stood around the card. Its destination moved onto a
+     * generated `<a>` inside the card's title ({@see LinkWrapperPropagator::propagateStretchedLink()}),
+     * where an author rule for links inside the card (`.panel a`) reaches it,
+     * although it painted nothing there in the source. A rule that matched
+     * the source link itself (`main section a`) still paints the group that
+     * link became. One constant zero-specificity guard covers every card.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutGeneratedCardLinks(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( ! $this->reachesGeneratedCardLink($selector, $context) ) {
+            return $arms;
+        }
+        // An image under a covering link carries that source link itself.
+        $guard = ':not(:where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.wp-block-image)>a))';
+        $link = '/^(?::is\(a,:where\(\.' . preg_quote(EngineMarker::subjectTagClass('a'), '/') . ':not\(\.blocks-engine-role-control\)\)\)|a(?![\w.-]))/i';
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $spans = CssSelectorTokenizer::tokenize($target)['compound_spans'];
+                $start = array() === $spans ? 0 : (int) $spans[count($spans) - 1]['start'];
+                $guarded[] = substr($target, 0, $start) . preg_replace($link, '$0' . $guard, substr($target, $start), 1);
+            }
+        }
+        return $guarded;
+    }
+
+    /**
+     * Whether a source selector for links would match a link inside the text
+     * of a stretched card, and outweigh the paint that link inherits.
+     *
+     * The generated link inherits at the weight of core's link colour control,
+     * so only a selector of at least that weight has to step aside. A bare
+     * `a`, with or without a state, is the site's link default and stays as
+     * authored. So do focus rules: the generated link is what takes focus.
+     */
+    private function reachesGeneratedCardLink(string $selector, AuthorStylesheetProjectionContext $context): bool
+    {
+        if ( ! str_contains($context->emittedMarkup, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
+            return false;
+        }
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $last = count($tokens['compounds']) - 1;
+        if ( $last < 1 || ! in_array($tokens['combinators'][$last - 1] ?? null, array( ' ', '>' ), true) ) {
+            return false;
+        }
+        $subject = CssSelectorMatcher::parse($tokens['compounds'][$last]);
+        $compound = $subject['compounds'][0] ?? array();
+        if ( ! ( $subject['supported'] ?? false ) || 'a' !== strtolower((string) ( $compound['type'] ?? '' ))
+            || array() !== ( $compound['classes'] ?? array() ) || array() !== ( $compound['ids'] ?? array() )
+            || array() !== array_diff(array_column($compound['attributes'] ?? array(), 'name'), array( 'href' ))
+        ) {
+            return false;
+        }
+        $container = rtrim(substr($selector, 0, (int) $tokens['compound_spans'][$last]['start']), " \t\n\r\f>");
+        $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $container) ?? $container;
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if ( ! ( $parsed['supported'] ?? false ) ) {
+            return false;
+        }
+        $weight = CssSelectorMatcher::specificityCounts($parsed);
+        if ( 0 === $weight['ids'] && 0 === $weight['classes'] && $resting === $container
+            && 0 === CssSelectorMatcher::specificityCounts($subject)['classes'] ) {
+            return false;
+        }
+        foreach ( $this->matchingSourceElements($resting, $parsed, $context) as $element ) {
+            if ( $context->selectorProjections->holdsStretchedLink($context->authorStyles->sourcePath($element)) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -510,8 +591,8 @@ final class AuthorSelectorProjector
         }
         $entrancePose = $this->projectEntrancePoseSelector($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
         if ( null !== $entrancePose ) {
-            array_push($arms, ...$entrancePose);
-            return $arms;
+            array_push($arms, ...$entrancePose['arms']);
+            if ($entrancePose['complete']) return $arms;
         }
         $runtimeProjection = $this->projectRuntimeAttributeSelector($selector, $context);
         if ( null !== $runtimeProjection ) {
@@ -760,7 +841,12 @@ final class AuthorSelectorProjector
      * into an attribute-state marker.
      * Stylesheet selector arms can include whitespace before the brace.
      *
-     * @return array<int, string>|null
+     * A selector can also match subjects that never replay: a device copy
+     * whose document saw no entrance shares its rule with the copy that did.
+     * The live arms then name only the replay owners, and the caller still
+     * projects the captured pose of the others.
+     *
+     * @return array{arms: array<int, string>, complete: bool}|null
      */
     private function projectEntrancePoseSelector(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): ?array
     {
@@ -782,13 +868,15 @@ final class AuthorSelectorProjector
                 $state = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
                 return is_array($state) && array_key_exists($pose[2], $state['attributes'] ?? array());
             });
-            if (array() !== $driven && count($driven) === count($subjects)) {
+            if (array() !== $driven) {
+                $complete = count($driven) === count($subjects);
+                $owner = $complete ? '' : ':where([' . CaptureEvidence::VIEWPORT_ENTRANCE . '])';
                 $projected = $this->rewriteSelectorPreludeOnce($base, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
                 $arms = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($projected) ?? array() as $target) {
-                    $arms[] = $target . $pose[1];
+                    $arms[] = $target . $owner . $pose[1];
                 }
-                return $arms;
+                return array('arms' => $arms, 'complete' => $complete);
             }
         }
         return null;
@@ -2783,7 +2871,7 @@ final class AuthorSelectorProjector
         $table = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
         if (in_array($tag, array('table', 'tr', 'td'), true)
             && $table instanceof DOMElement
-            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersToColumns($table)
+            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersTablePart($element)
         ) {
             $marker = $context->selectorProjections->semanticMarker($element->getNodePath() ?? '');
             if ('' !== $marker) {
@@ -3069,7 +3157,7 @@ final class AuthorSelectorProjector
     }
 
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
-    private function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
+    public function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
         if ( ! str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') ) {
             return '';

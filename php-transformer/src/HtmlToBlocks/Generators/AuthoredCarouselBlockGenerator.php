@@ -42,6 +42,8 @@ final class AuthoredCarouselBlockGenerator
     public const LOCAL_NAME = 'authored-carousel';
     /** Marks a rebuilt control whose artwork is author-painted generated content. */
     private const SOURCE_PAINTED_CONTROL_CLASS = 'blocks-engine-authored-carousel__control--source-painted';
+    /** Marks a rebuilt slideshow control that keeps the place its source rules give it over the slides. */
+    private const SOURCE_PLACED_CONTROL_CLASS = 'blocks-engine-authored-carousel__control--source-placed';
     /** Marks a track carousel whose source slides float, so the engine owns the track row. */
     private const FLOATED_SLIDES_CLASS = 'blocks-engine-authored-carousel--floated-slides';
     /**
@@ -267,15 +269,19 @@ const syncDots = ( root, context ) => {
     } );
 };
 
+// Captured widths are steps: the widest capture not wider than the
+// viewport applies, and the narrowest capture covers smaller viewports.
+const capturedView = ( root ) => {
+    const views = JSON.parse( root.dataset.carouselViews || '[]' );
+    const ordered = views.filter( ( item ) => Number( item.width ) > 0 ).sort( ( a, b ) => Number( b.width ) - Number( a.width ) );
+    return ordered.find( ( item ) => Number( item.width ) <= window.innerWidth ) ?? ordered[ ordered.length - 1 ];
+};
+
 const syncSlideshow = ( root, context, reveal = false ) => {
     if ( 'slideshow' !== context.presentation ) {
         return;
     }
-    const views = JSON.parse( root.dataset.carouselViews || '[]' );
-    // Captured widths are steps: the widest capture not wider than the
-    // viewport applies, and the narrowest capture covers smaller viewports.
-    const ordered = views.filter( ( item ) => Number( item.width ) > 0 ).sort( ( a, b ) => Number( b.width ) - Number( a.width ) );
-    const view = ordered.find( ( item ) => Number( item.width ) <= window.innerWidth ) ?? ordered[ ordered.length - 1 ];
+    const view = capturedView( root );
     const visible = Math.max( 1, Number( view?.framesPerView ) || 1 );
     root.classList.toggle( 'blocks-engine-authored-carousel--multiple', visible > 1 );
     root.style.setProperty( '--blocks-engine-carousel-visible', String( visible ) );
@@ -353,6 +359,22 @@ const show = ( requested, reveal = true ) => {
     }
 };
 
+// The slide a captured track opens on at this width.
+const restingIndex = ( root, context ) => 'track' === context.presentation
+    ? Math.min( Number( capturedView( root )?.start ) || 0, maximumIndex( context ) )
+    : 0;
+
+const restTrack = ( root, context ) => {
+    context.index = restingIndex( root, context );
+    const viewport = root.querySelector( '.blocks-engine-authored-carousel__viewport' );
+    const slides = slidesOf( root );
+    const slide = slides[ context.index ];
+    if ( ! viewport || ! slide ) return;
+    // The static page shifts its slides to the opening one; scrolling replaces that.
+    slides.forEach( ( item ) => item.style.setProperty( 'translate', 'none', 'important' ) );
+    scrollerOf( viewport ).scrollTo( { left: slide.offsetLeft, behavior: 'instant' } );
+};
+
 store( 'blocks-engine/carousel', {
     state: {
         get atStart() {
@@ -385,9 +407,12 @@ store( 'blocks-engine/carousel', {
             context.count = slidesOf( ref ).length;
             context.visible = 'slideshow' === context.presentation || 'src-swap' === context.presentation ? 1 : visibleCount( ref );
             context.index = Math.min( context.index, maximumIndex( context ) );
+            const root = rootOf( ref ) ?? ref;
+            const captured = 'track' === context.presentation && undefined !== capturedView( root );
+            if ( captured ) restTrack( root, context );
+            let resting = context.index;
             syncSlideshow( ref, context );
             syncDots( ref, context );
-            const root = rootOf( ref ) ?? ref;
             if ( 'src-swap' === context.presentation ) syncSrcSwap( root, context );
             let start = null;
             const touchStart = ( event ) => { start = event.touches[ 0 ] ? [ event.touches[ 0 ].clientX, event.touches[ 0 ].clientY ] : null; };
@@ -408,13 +433,18 @@ store( 'blocks-engine/carousel', {
             } );
             const resize = withScope( () => {
                 if ( 'track' === context.presentation ) context.visible = visibleCount( root );
+                // A track nobody has moved keeps to the slide its width opens on.
+                if ( captured && context.index === resting ) {
+                    restTrack( root, context );
+                    resting = context.index;
+                }
                 context.index = Math.min( context.index, maximumIndex( context ) );
                 syncSlideshow( root, context );
                 syncDots( root, context );
             } );
             window.addEventListener( 'resize', resize );
             root.addEventListener( 'blocks-engine-carousel-select', select );
-            if ( 'slideshow' === context.presentation && context.playing ) startAutoplay( root, context );
+            if ( context.playing ) startAutoplay( root, context );
             return () => { window.removeEventListener( 'resize', resize ); root.removeEventListener( 'touchstart', touchStart ); root.removeEventListener( 'touchend', touchEnd ); root.removeEventListener( 'blocks-engine-carousel-select', select ); stopAutoplay( root ); };
         },
     },
@@ -471,7 +501,7 @@ JS;
         // fills a track sized by any rule (inline, stylesheet px, vh or vw)
         // and stays auto when the track is content-sized. A percentage would
         // resolve against an ancestor in quirks mode when the track is auto.
-        $style .= '.blocks-engine-authored-carousel--full-bleed{width:100vw;max-width:none;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}.blocks-engine-authored-carousel--slideshow{display:block;gap:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__viewport,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{width:100%;height:var(--blocks-engine-carousel-height,auto)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{position:relative;display:block!important}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{position:absolute!important;inset:0!important;width:100%;opacity:0;visibility:hidden;transition:opacity var(--blocks-engine-carousel-transition,300ms) ease,visibility var(--blocks-engine-carousel-transition,300ms) ease}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>:first-child,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{position:relative!important;inset:auto!important;height:inherit!important;opacity:1;visibility:visible;z-index:1}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track:has(>.blocks-engine-authored-carousel__slide--active)>:first-child:not(.blocks-engine-authored-carousel__slide--active){position:absolute!important;inset:0!important;height:auto!important;opacity:0;visibility:hidden;z-index:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.wp-block-image img{width:100%;height:100%;aspect-ratio:auto;object-fit:cover}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted)),.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted)){position:absolute;top:50%;z-index:3;width:3rem;height:3rem;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.32);color:#fff;font-size:0}:where(.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__previous:not(.blocks-engine-authored-carousel__control--source-painted),.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__next:not(.blocks-engine-authored-carousel__control--source-painted)){transform:translateY(-50%)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted)){left:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted)){right:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{display:block;font-size:2rem;line-height:1;content:"\\2039"}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{content:"\\203a"}.blocks-engine-authored-carousel__dots{position:absolute;right:0;bottom:1.25rem;left:0;z-index:3;display:flex;justify-content:center;gap:.65rem}.blocks-engine-authored-carousel__dot{width:.75rem;height:.75rem;padding:0;border:1px solid currentColor;border-radius:50%;background:transparent;color:#fff;cursor:pointer}.blocks-engine-authored-carousel__dot--active{background:currentColor}@media(prefers-reduced-motion:reduce){.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{transition:none}}';
+        $style .= '.blocks-engine-authored-carousel--full-bleed{width:100vw;max-width:none;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}.blocks-engine-authored-carousel--slideshow{display:block;gap:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__viewport,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{width:100%;height:var(--blocks-engine-carousel-height,auto)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{position:relative;display:block!important}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{position:absolute!important;inset:0!important;width:100%;opacity:0;visibility:hidden;transition:opacity var(--blocks-engine-carousel-transition,300ms) ease,visibility var(--blocks-engine-carousel-transition,300ms) ease}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>:first-child,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{position:relative!important;inset:auto!important;height:inherit!important;opacity:1;visibility:visible;z-index:1}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track:has(>.blocks-engine-authored-carousel__slide--active)>:first-child:not(.blocks-engine-authored-carousel__slide--active){position:absolute!important;inset:0!important;height:auto!important;opacity:0;visibility:hidden;z-index:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>.wp-block-image img{width:100%;height:100%;aspect-ratio:auto;object-fit:cover}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted,.blocks-engine-authored-carousel__control--source-placed)),.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted,.blocks-engine-authored-carousel__control--source-placed)){position:absolute;top:50%;z-index:3;width:3rem;height:3rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted)),.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted)){padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.32);color:#fff;font-size:0}:where(.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__previous:not(.blocks-engine-authored-carousel__control--source-painted):not(.blocks-engine-authored-carousel__control--source-placed),.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--source-control-topology) .blocks-engine-authored-carousel__next:not(.blocks-engine-authored-carousel__control--source-painted):not(.blocks-engine-authored-carousel__control--source-placed)){transform:translateY(-50%)}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted,.blocks-engine-authored-carousel__control--source-placed)){left:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted,.blocks-engine-authored-carousel__control--source-placed)){right:1rem}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{display:block;font-size:2rem;line-height:1;content:"\\2039"}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{content:"\\203a"}.blocks-engine-authored-carousel__dots{position:absolute;right:0;bottom:1.25rem;left:0;z-index:3;display:flex;justify-content:center;gap:.65rem}.blocks-engine-authored-carousel__dot{width:.75rem;height:.75rem;padding:0;border:1px solid currentColor;border-radius:50%;background:transparent;color:#fff;cursor:pointer}.blocks-engine-authored-carousel__dot--active{background:currentColor}@media(prefers-reduced-motion:reduce){.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track>*{transition:none}}';
         // A positioned slideshow stage fills its root: the viewport and track
         // take the root height (a pixel viewport height still wins inline) and
         // every slide fills the track, as the source percentage chain did.
@@ -1070,10 +1100,17 @@ JS;
             $initialSlide = 0;
         }
 
+        $capturedViews = 'track' === $presentation ? $this->capturedTrackViews($list, count($slides)) : array();
+        if ( array() !== $capturedViews ) {
+            $visibleSlides = $capturedViews[0]['framesPerView'];
+            $initialSlide = $capturedViews[0]['start'];
+        }
+
         $bullets = $this->bulletControls($element, $list, count($slides));
         $showDots = $paginationCount >= 2 || $this->hasSlideIndexControl($element) || count($this->paginationControls($element)) >= 2 || array() !== $bullets;
 
         [$transitionDuration, $autoplayInterval] = $this->slideTimings($items);
+        $declaredInterval = $this->declaredAutoplayInterval($element);
 
         $geometryList = $localList instanceof DOMElement ? $localList : $list;
         $geometryDeclarations = $styleResolver->structuralPresentationDeclarations($geometryList);
@@ -1112,6 +1149,8 @@ JS;
             }
             if ( $this->sourcePaintsControlArtwork($control, $styleResolver) ) {
                 $tokens[] = self::SOURCE_PAINTED_CONTROL_CLASS;
+            } elseif ( 'slideshow' === $presentation && '' === $controlsTopology && $this->sourcePlacesControl($control, $direction, $element, $styleResolver) ) {
+                $tokens[] = self::SOURCE_PLACED_CONTROL_CLASS;
             }
             $controlClasses[$direction] = implode(' ', $tokens);
             $position = strtolower(trim(CssValueInspector::withoutImportant((string) ($styleResolver->structuralPresentationDeclarations($control)['position'] ?? ''))));
@@ -1142,6 +1181,7 @@ JS;
                 SourceDom::boundedClassTokens((string) $sourceScope['stageClassName']),
                 $positionedStage ? array('blocks-engine-authored-carousel--positioned-stage') : array(),
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
+                array() !== $capturedViews ? array($this->recordCapturedTrackViews($capturedViews, $element, $session)) : array(),
                 'track' === $presentation && $this->hasFloatedSlides($items, $styleResolver) ? array(self::FLOATED_SLIDES_CLASS) : array(),
                 $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
@@ -1151,8 +1191,8 @@ JS;
             'sourceCustomProperties' => $sourceScope['customProperties'],
             'previousControlClasses' => $controlClasses['previous'],
             'nextControlClasses' => $controlClasses['next'],
-            'previousControlVisual' => $sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous']) : '',
-            'nextControlVisual' => $sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next']) : '',
+            'previousControlVisual' => $sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous'], $styleResolver) : '',
+            'nextControlVisual' => $sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next'], $styleResolver) : '',
             'previousControlPresentation' => $sourceControls['previous'] instanceof DOMElement ? $this->resolvedControlPresentation($sourceControls['previous'], $styleResolver) : array(),
             'previousControlOrientation' => 'slideshow' === $presentation && '' === $controlsTopology && $sourceControls['previous'] instanceof DOMElement ? $this->sourceControlOrientation($sourceControls['previous'], $styleResolver) : array(),
             'nextControlPresentation' => $sourceControls['next'] instanceof DOMElement ? $this->resolvedControlPresentation($sourceControls['next'], $styleResolver) : array(),
@@ -1164,13 +1204,16 @@ JS;
             'initialSlide' => $initialSlide,
             'viewportHeight' => 'slideshow' === $presentation ? $viewportHeight : 0,
             'stageMinHeight' => 'slideshow' === $presentation ? $stageMinHeight : '',
-            'sourceControlArtwork' => '' !== ($sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous']) : '') || '' !== ($sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next']) : ''),
+            'sourceControlArtwork' => '' !== ($sourceControls['previous'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['previous'], $styleResolver) : '') || '' !== ($sourceControls['next'] instanceof DOMElement ? $this->sourceControlVisual($sourceControls['next'], $styleResolver) : ''),
             'stageWrappers' => $this->stageWrappers($element, $geometryList, $styleResolver, $items),
             'stageTrackClassName' => $styleResolver->safeTrackClassName($geometryList, $items),
             'stageGap' => $styleResolver->carouselTrackGap($items),
             'sourceRootGeometry' => $this->sourceRootGeometry($element, $styleResolver),
             'transitionDuration' => 'slideshow' === $presentation ? $transitionDuration : 300,
-            'autoplayInterval' => !$capturedGallery && 'slideshow' === $presentation ? $autoplayInterval : 0,
+            // A declared interval is the source's own setting, whatever moves the
+            // slides. One read from animation durations is only evidence of a
+            // slideshow, and never of a captured cycle's timing.
+            'autoplayInterval' => 0 < $declaredInterval ? $declaredInterval : (!$capturedGallery && 'slideshow' === $presentation ? $autoplayInterval : 0),
             // A captured gallery paints its counter unless the source's only
             // status is a silent live region, which has no visible box.
             'showStatus' => $status instanceof DOMElement || ($capturedGallery && ! $this->hasSilentLiveRegion($element, $list)),
@@ -1186,6 +1229,7 @@ JS;
             'playControlPosition' => $playbackPlacement['position'],
             'playControlInset' => $playbackPlacement['inset'],
         );
+        if ( array() !== $capturedViews ) $attributes['capturedViews'] = $capturedViews;
         if ($status instanceof DOMElement && preg_match('~^\s*[0-9]+(\s*/\s*)[0-9]+\s*$~', $status->textContent ?? '', $statusMatch)) {
             $attributes['statusFormat'] = '{index}' . $statusMatch[1] . '{count}';
         }
@@ -1549,6 +1593,61 @@ JS;
     }
 
     /**
+     * The slides per view a capture measured at each width, widest first.
+     * Evidence that is not a complete list of possible views is ignored.
+     *
+     * @return list<array{width: int, framesPerView: int, start: int}>
+     */
+    private function capturedTrackViews(DOMElement $list, int $slideCount): array
+    {
+        $captured = json_decode($list->getAttribute(CaptureEvidence::CAROUSEL_VIEWS), true);
+        if ( ! is_array($captured) ) {
+            return array();
+        }
+        $views = array();
+        foreach ( $captured as $view ) {
+            $width = is_array($view) ? ($view['width'] ?? null) : null;
+            $visible = is_array($view) ? ($view['framesPerView'] ?? null) : null;
+            $start = is_array($view) ? ($view['start'] ?? 0) : null;
+            if ( ! is_int($width) || $width < 1 || ! is_int($visible) || $visible < 1 || $visible > min(6, $slideCount) || ! is_int($start) || $start < 0 || $start >= $slideCount ) {
+                return array();
+            }
+            $views[$width] = array('width' => $width, 'framesPerView' => $visible, 'start' => $start);
+        }
+        krsort($views);
+        return array_values($views);
+    }
+
+    /**
+     * Size the track's slides for each captured width through the generated
+     * stylesheet, which both canvases load, so the count is right before any
+     * script runs.
+     *
+     * @param non-empty-list<array{width: int, framesPerView: int, start: int}> $views
+     * @return string The root class the rules are scoped to.
+     */
+    private function recordCapturedTrackViews(array $views, DOMElement $element, HtmlTransformerSession $session): string
+    {
+        $class = 'blocks-engine-authored-carousel--views';
+        foreach ( $views as $view ) {
+            $class .= '-' . $view['width'] . 'x' . $view['framesPerView'];
+        }
+        foreach ( $views as $index => $view ) {
+            $conditions = array();
+            if ( $index < count($views) - 1 ) $conditions[] = '(min-width:' . $view['width'] . 'px)';
+            if ( 0 < $index ) $conditions[] = '(max-width:' . ($views[$index - 1]['width'] - 1) . 'px)';
+            $gaps = $view['framesPerView'] - 1;
+            $session->sourceTargetProjectionState()->record(
+                SourceDom::elementSelector($element),
+                '.blocks-engine-authored-carousel.' . $class . ' .blocks-engine-authored-carousel__track',
+                'grid-auto-columns:' . (0 === $gaps ? '100%' : 'calc((100% - ' . $gaps . '*var(--blocks-engine-carousel-gap))/' . $view['framesPerView'] . ')'),
+                array() === $conditions ? array() : array('@media ' . implode(' and ', $conditions))
+            );
+        }
+        return $class;
+    }
+
+    /**
      * The original slide a looping track's resting window opens on: its first
      * slide not hidden from assistive technology, a copy standing for its
      * original.
@@ -1724,6 +1823,21 @@ JS;
             $transitionDuration = 300;
         }
         return array($transitionDuration, $autoplayInterval);
+    }
+
+    /**
+     * The autoplay interval the source declares on the carousel itself, in
+     * milliseconds: `data-autoplay="true"` with its `data-delay`. Autoplay
+     * without a readable delay, or with a limit after which the source stops
+     * advancing, stays held rather than guessed.
+     */
+    private function declaredAutoplayInterval(DOMElement $element): int
+    {
+        if ( 'true' !== strtolower(trim(SourceDom::attr($element, 'data-autoplay'))) || 0 < (int) SourceDom::attr($element, 'data-autoplay-limit') ) {
+            return 0;
+        }
+        $delay = trim(SourceDom::attr($element, 'data-delay'));
+        return 1 === preg_match('/^[1-9][0-9]{2,5}$/D', $delay) ? (int) $delay : 0;
     }
 
     /**
@@ -2044,7 +2158,7 @@ JS;
                 $class[] = self::SOURCE_PAINTED_CONTROL_CLASS;
             }
             $direction = $controls[$key]['next'];
-            return $this->navigationButtonMarkup($direction, implode(' ', $class), $this->sourceControlVisual($control), $this->resolvedControlPresentation($control, $styleResolver), $control);
+            return $this->navigationButtonMarkup($direction, implode(' ', $class), $this->sourceControlVisual($control, $styleResolver), $this->resolvedControlPresentation($control, $styleResolver), $control);
         }
         $tag = strtolower($element->tagName);
         if (!in_array($tag, array('div', 'span', 'nav', 'ul', 'ol', 'li', 'section'), true)) {
@@ -2677,10 +2791,34 @@ JS;
      */
     private function sourcePaintsControlArtwork(DOMElement $control, StyleResolver $styleResolver): bool
     {
-        return '' === $this->sourceControlVisual($control) && $styleResolver->paintsGeneratedContent($control);
+        return '' === $this->sourceControlVisual($control, $styleResolver) && $styleResolver->paintsGeneratedContent($control);
     }
 
-    private function sourceControlVisual(DOMElement $control): string
+    /**
+     * Whether the source positions a control over the carousel root by its top
+     * and its own side. The rebuilt control sits in a box that covers the root,
+     * so the source classes it keeps give it the same place there. A control
+     * placed in another positioned box, or by other edges, keeps the engine's
+     * place, since those rules would measure from a different box.
+     */
+    private function sourcePlacesControl(DOMElement $control, string $direction, DOMElement $root, StyleResolver $styleResolver): bool
+    {
+        $declared = static fn (array $declarations, string $property): string => strtolower(trim(CssValueInspector::withoutImportant((string) ($declarations[$property] ?? ''))));
+        $declarations = $styleResolver->structuralPresentationDeclarations($control);
+        if ( 'absolute' !== $declared($declarations, 'position') ) return false;
+        if ( in_array($declared($declarations, 'inset'), array('', 'auto'), true) ) {
+            foreach ( array('top', 'previous' === $direction ? 'left' : 'right') as $edge ) {
+                if ( in_array($declared($declarations, $edge), array('', 'auto'), true) ) return false;
+            }
+        }
+        for ( $box = $control->parentNode; $box instanceof DOMElement; $box = $box->parentNode ) {
+            $positioned = ! in_array($declared($styleResolver->structuralPresentationDeclarations($box), 'position'), array('', 'static'), true);
+            if ( $box === $root || $positioned ) return $box === $root && $positioned;
+        }
+        return false;
+    }
+
+    private function sourceControlVisual(DOMElement $control, StyleResolver $styleResolver): string
     {
         $parts = array();
         foreach ($control->childNodes as $child) {
@@ -2694,7 +2832,10 @@ JS;
             $class = strtolower(SourceDom::attr($child, 'class'));
             // An arrow drawn by an image is the control's artwork just as an
             // inline SVG is; without it the rebuilt button paints nothing.
-            if (in_array(strtolower($child->tagName), array('span', 'svg', 'img'), true) || $child->getElementsByTagName('svg')->length > 0 || $child->getElementsByTagName('img')->length > 0 || str_contains($class, 'background')) {
+            if (in_array(strtolower($child->tagName), array('span', 'svg', 'img'), true) || $child->getElementsByTagName('svg')->length > 0 || $child->getElementsByTagName('img')->length > 0 || str_contains($class, 'background')
+                // So is an element whose arrow is an icon-font glyph the author
+                // stylesheet paints as its generated content.
+                || $styleResolver->paintsGeneratedContent($child)) {
                 $parts[] = $this->serializeSafeControlNode($child);
             }
         }

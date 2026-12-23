@@ -1067,7 +1067,7 @@ final class CapturedSelectableSetProjector
      */
     private function keepSafeVisualIframes(\DOMXPath $xpath): void
     {
-        $allowed = array('src', 'title', 'width', 'height', 'class', 'allow', 'allowfullscreen', 'loading', 'referrerpolicy');
+        $allowed = array('src', 'title', 'width', 'height', 'class', 'allow', 'allowfullscreen', 'loading', 'referrerpolicy', 'frameborder');
         $classifier = new SourceElementClassifier();
         foreach (iterator_to_array($xpath->query('//iframe') ?: array()) as $iframe) {
             if (! $iframe instanceof DOMElement) {

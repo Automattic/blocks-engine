@@ -104,6 +104,20 @@ final class CssColor
     }
 
     /**
+     * Whether a colour function takes a whole colour where CSS requires bare
+     * channels, as `rgba(var(--ink), .75)` does once `--ink: #212121` is
+     * substituted. No browser paints such a value. Relative colour syntax
+     * (`rgb(from <colour> …)`) does take a colour, and a value that still
+     * reads `var()` is undecided, so neither counts.
+     */
+    public static function takesColorAsChannel(string $value): bool
+    {
+        if (str_contains(strtolower($value), 'var(')) return false;
+        if (1 !== preg_match('/^\s*(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*(?!from\s)(.*)\)\s*$/is', $value, $match)) return false;
+        return 1 === preg_match('/#|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/i', $match[1]);
+    }
+
+    /**
      * The light and dark arguments of a `light-dark()` value, or null when the
      * value is not exactly one well-formed `light-dark()` call.
      *

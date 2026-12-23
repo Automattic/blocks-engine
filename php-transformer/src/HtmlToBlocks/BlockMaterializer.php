@@ -6,9 +6,11 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Records source ownership and builds the final canonical block representation. */
 final class BlockMaterializer
@@ -121,6 +123,8 @@ final class BlockMaterializer
             if ( array() !== $runtimeAttributes ) {
                 $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes + ($attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] ?? array());
             }
+            $dropped = self::deviceDroppedInline($element);
+            if ('' !== $dropped) $attrs['metadata'][RenderMetadataVocabulary::DEVICE_DROPPED_INLINE] = $dropped;
             if (str_starts_with($name, 'core/') && 'core/html' !== $name) {
                 $viewports = EngineMarker::deviceViewportVisibility($sourceFacts->sourceElement, $this->selectedDocumentVisibility);
                 if (array() !== $viewports) {
@@ -151,6 +155,24 @@ final class BlockMaterializer
         }
 
         return $block;
+    }
+
+    /**
+     * Preset-capable properties the element's own inline style declares and
+     * some device's captured inline style does not. The block's style also
+     * carries values resolved from classes, so only the source can tell them.
+     */
+    private static function deviceDroppedInline(\DOMElement $element): string
+    {
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if (!is_array($devices)) return '';
+        $declared = array_intersect_key(SourceDeclarations::inline($element), array_flip(array('color', 'background', 'background-color', 'font-size', 'font-family')));
+        $dropped = array();
+        foreach ($devices as $style) {
+            if (is_string($style)) $dropped += array_diff_key($declared, SourceDeclarations::parse($style));
+        }
+        ksort($dropped);
+        return implode(' ', array_keys($dropped));
     }
 
     /** `aria-*` supported by the render filter alongside hidden or inert state. */

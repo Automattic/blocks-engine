@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutGeometryState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -205,9 +206,23 @@ final class TableAttributesBuilder
         $tablePresentation = array();
         foreach ( array( 'border-collapse', 'border-spacing', 'width' ) as $property ) {
             $value = trim((string) ($tableDeclarations[$property] ?? ''));
+            if ( 'width' === $property && str_ends_with($value, '%') ) {
+                // The figure takes the source classes, and with them this
+                // width. The table inside fills it: a second share of the
+                // share would be too narrow.
+                $rules[] = '.' . $marker . '{width:' . $value . '}';
+                $value = '100%';
+            }
             if ( '' !== $value ) {
                 $tablePresentation[] = $property . ':' . $value;
             }
+        }
+        // In a collapsed table the table's border and its cells' are one line.
+        // On the figure, which takes the source classes, it is a second one.
+        $border = $this->collapsedTableBorder($table, $tableDeclarations);
+        if ( array() !== $border ) {
+            array_push($tablePresentation, ...$border);
+            $rules[] = str_repeat('.' . $marker, 3) . '{border:0}';
         }
         // Core's unlayered `.wp-block-table table{width:100%}` beats the layered
         // `width` hint. Unless author CSS sets the width, roll core back to the
@@ -290,6 +305,41 @@ final class TableAttributesBuilder
         }
 
         $this->layoutGeometry()->registerRule($marker, implode("\n", $rules));
+    }
+
+    /**
+     * The border author rules give a `border-collapse:collapse` table, as
+     * declarations; none when a condition or inline style also decides it.
+     *
+     * @param array<string, string> $declarations
+     * @return list<string>
+     */
+    private function collapsedTableBorder(DOMElement $table, array $declarations): array
+    {
+        if ( 'collapse' !== strtolower(CssValueInspector::withoutImportant($declarations['border-collapse'] ?? '')) ) {
+            return array();
+        }
+        $isBorder = static fn (string $property): bool => 1 === preg_match('/^border(?:-(?:top|right|bottom|left|width|style|color))*$/', $property);
+        if ( array() !== array_filter(array_keys(SourceDeclarations::inline($table)), $isBorder) ) {
+            return array();
+        }
+        foreach ( $this->sourceStyles()->matchingRules($table, 'conditional') as $rule ) {
+            foreach ( $rule['declarations'] as $property => $value ) {
+                // A print rule that repeats `collapse` (Bootstrap) changes nothing.
+                $collapses = 'collapse' === strtolower(CssValueInspector::withoutImportant((string) $value));
+                if ( $isBorder((string) $property) || ('border-collapse' === $property && ! $collapses) ) {
+                    return array();
+                }
+            }
+        }
+        $border = array();
+        foreach ( $declarations as $property => $value ) {
+            if ( $isBorder($property) && '' !== trim($value) ) {
+                $border[] = $property . ':' . trim(CssValueInspector::withoutImportant($value));
+            }
+        }
+
+        return $border;
     }
 
     /**

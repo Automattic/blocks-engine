@@ -16,4 +16,7 @@ final class RenderMetadataVocabulary
 
     /** Button metadata holding a copy control's payload, feedback and authored name: the theme publishes the copy contract on the button. */
     public const COPY_TO_CLIPBOARD = 'blocksEngineCopyToClipboard';
+
+    /** Block metadata listing the preset-capable properties the source's own inline style declares and another device's style drops. Preset binding keeps them literal; nothing renders it. */
+    public const DEVICE_DROPPED_INLINE = 'blocksEngineDeviceDroppedInline';
 }

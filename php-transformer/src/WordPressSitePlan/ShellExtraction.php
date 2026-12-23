@@ -1182,9 +1182,20 @@ final class ShellExtraction
                 array_push($diagnostics, ...$population['diagnostics']);
                 $excluded = array_diff_key($excluded, $population['indexes']);
             }
+            // A route left out for its bound entities does show this area's
+            // shell. Its device copies can still move into a part of their own
+            // below; a route with one document keeps its shell in content.
+            if ('shared_shell' === $placement) foreach (array_intersect_key($excluded, $uncoveredRoutes[$area] ?? array()) as $index => $_) {
+                $bundled = array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null) && !empty($candidate['device_document_bundle']));
+                if (array() !== $bundled) $excluded[$index] = 'non_equivalent';
+            }
             $diagnostics[] = array('code' => $singlePage ? 'wordpress_site_plan_shell_entry_extracted' : 'wordpress_site_plan_shell_extracted', 'severity' => 'info', 'message' => $singlePage ? "Extracted the entry {$area} shell for the front-page template." : "Extracted the dominant semantically equivalent {$area} shell cluster.", 'area' => $area, 'page_count' => count($cluster['indexes']), 'applicable_page_count' => count($applicable), 'exclusions' => array_map(static fn(int $index, string $reason): array => array('source_path' => $pages[$index]['source_path'], 'reason' => $reason), array_keys($excluded), $excluded));
         }
         ['pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics] = $this->routeVariants->withRouteLocalShellVariants($pages, $parts, $diagnostics, $runtimeDeclarations, $this->withoutNestedShell(...), $this->withReanchoredPageBindings(...), $stylesheetIds);
+        foreach ($uncoveredRoutes as $area => $indexes) {
+            $placed = array_filter(array_intersect_key($pages, $indexes), static fn(array $page): bool => array() !== array_filter($parts, static fn(array $part): bool => $area === $part['area'] && isset($part['provenance']['sources'][$page['source_path']])));
+            $diagnostics = self::withoutAdoptedBindingRetentions($diagnostics, $area, $placed);
+        }
         $runtimeDeclarations = $this->withSourceAnchoredPageBindings($runtimeDeclarations);
         foreach ($pages as &$page) unset($page['shell_candidates'], $page['_source_shared_variant_identities']); unset($page);
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
@@ -1855,13 +1866,18 @@ final class ShellExtraction
      * between the shells, a main landmark inside the frame, a second reference,
      * or a runtime binding anchored in the frame.
      *
+     * A native archive is left alone too: its captured markup becomes its own
+     * template, with no post-content slot to frame, so a hoisted wrapper would
+     * be lost with the page template it moved to.
+     *
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
+     * @param array<int,string> $archiveSources Source paths of native archives.
      * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,generic_source:?string}
      */
-    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array()): array
+    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array(), array $archiveSources = array()): array
     {
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
@@ -1903,10 +1919,11 @@ final class ShellExtraction
             }
         }
         $mixedHeaders = array_keys(array_filter($placements, static fn(array $kinds): bool => 2 === count($kinds)));
+        $archives = array_fill_keys($archiveSources, true);
         $frames = array();
         $split = array();
         foreach ($pages as $index => $page) {
-            if (!empty($page['synthetic'])) continue;
+            if (!empty($page['synthetic']) || isset($archives[$page['source_path'] ?? ''])) continue;
             $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
             $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader) ?? ($invariant[$index] ?? null);
             if (null === $frame) continue;
@@ -1952,7 +1969,17 @@ final class ShellExtraction
         // A header written after the content is that route's own order: a new
         // page takes such a frame only when no page leads with its header.
         $leadsWithHeader = static fn(array $indexes): bool => array() === array_filter($areas, static fn(string $area, string $slug): bool => 'header' === $area && str_contains($split[$indexes[0]]['closing'], '"slug":"' . $slug . '"'), ARRAY_FILTER_USE_BOTH);
-        foreach ($groups as $indexes) if (null === $generic || array($leadsWithHeader($indexes), count($indexes)) > array($leadsWithHeader($generic), count($generic))) $generic = $indexes;
+        // Several routes can share a frame around their own variant of an area.
+        // The site part is the one most captured routes render, posts and the
+        // entry included. A new page takes a frame that holds only site parts
+        // when some page has one, however many pages share a variant's frame.
+        $routeCounts = array();
+        foreach ($parts as $part) if (isset($areas[(string) $part['slug']])) $routeCounts[$areas[(string) $part['slug']]][(string) $part['slug']] = count($part['placement']['source_paths'] ?? array());
+        $variantSlugs = array();
+        foreach ($routeCounts as $counts) foreach ($counts as $slug => $count) if ($count < max($counts)) $variantSlugs[] = (string) $slug;
+        $rendersSiteParts = static fn(array $indexes): bool => array() === array_filter($variantSlugs, static fn(string $slug): bool => str_contains($split[$indexes[0]]['opening'] . $split[$indexes[0]]['closing'], '"slug":"' . $slug . '"'));
+        $rank = static fn(array $indexes): array => array($leadsWithHeader($indexes), $rendersSiteParts($indexes), count($indexes));
+        foreach ($groups as $indexes) if (null === $generic || $rank($indexes) > $rank($generic)) $generic = $indexes;
         $genericSource = null !== $generic ? (string) $pages[$generic[0]]['source_path'] : null;
         $generic = null !== $generic ? $split[$generic[0]] : null;
         $postGroups = array();
@@ -3110,13 +3137,16 @@ final class ShellExtraction
             }
         }
         usort($matches, static fn(array $left, array $right): int => $right['offset'] <=> $left['offset']);
-        foreach ($matches as $row) $markup = substr($markup, 0, $row['offset']) . $replacement . substr($markup, $row['offset'] + $row['length']);
+        foreach ($matches as $row) $markup = substr($markup, 0, $row['offset']) . (empty($row['landmark_end']) ? $replacement : '') . substr($markup, $row['offset'] + $row['length']);
         return $markup;
     }
 
     /**
+     * One range per shell copy. Leading chrome is one copy in two ranges; the
+     * second only closes its landmark, so a reference replaces the first alone.
+     *
      * @param array<string,mixed> $candidate
-     * @return array<int,array{offset:int,length:int}>
+     * @return array<int,array{offset:int,length:int,landmark_end?:true}>
      */
     private function nestedShellRanges(string $markup, array $candidate, string $area): array
     {
@@ -3129,7 +3159,7 @@ final class ShellExtraction
                 // Unwrap the landmark as its chrome leaves, retaining native route blocks.
                 return array(
                     array('offset' => $box['offset'], 'length' => $leading['end'] - $candidate['offset']),
-                    array('offset' => $leading['closing'] + $shift, 'length' => $candidate['offset'] + $candidate['length'] - $leading['closing']),
+                    array('offset' => $leading['closing'] + $shift, 'length' => $candidate['offset'] + $candidate['length'] - $leading['closing'], 'landmark_end' => true),
                 );
             }
             $ranges = array();
@@ -3181,7 +3211,10 @@ final class ShellExtraction
      * whole member copy rather than combining evidence across members: the
      * member that observed the most entrances among those the cluster's own
      * preferences (the entry route's wordmark, scroll state) treat alike.
-     * Ties keep the cluster's copy, then the earliest member.
+     * Among equal entrance counts, prefer the member that observed the most
+     * startup canvases: the runtime cannot prove an entrance on a canvas its
+     * evidence does not name. Ties keep the cluster's copy, then the earliest
+     * member.
      *
      * @param array<int,array<string,mixed>> $pages @param array<string,mixed> $first @param list<int> $indexes @param array<int,array<int,array<string,mixed>>> $candidates
      * @return array<string,mixed>
@@ -3189,7 +3222,11 @@ final class ShellExtraction
     private static function entranceRepresentative(array $pages, array $first, array $indexes, array $candidates): array
     {
         foreach ($indexes as $index) if (!empty($first['wordmark_route_state']) && !empty($pages[$index]['entrypoint']) && ($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) return $first;
-        $entrances = static fn(array $row): int => substr_count((string) ($row['template_part_markup'] ?? ''), CaptureEvidence::VIEWPORT_ENTRANCE);
+        $entrances = static function (array $row): array {
+            $markup = (string) ($row['template_part_markup'] ?? '');
+            // The evidence's quotes are literal, entities, or block-comment escapes of either.
+            return array(substr_count($markup, CaptureEvidence::VIEWPORT_ENTRANCE), (int) preg_match_all('/started(?:"|&quot;|\\\\u0022|\\\\u0026quot;):/', $markup));
+        };
         $best = $first;
         $most = $entrances($first);
         foreach ($indexes as $index) {

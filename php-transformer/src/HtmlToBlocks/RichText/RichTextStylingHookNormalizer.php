@@ -349,6 +349,7 @@ final class RichTextStylingHookNormalizer
         // can win and freeze a value the first pass deliberately left to the
         // author's class rules (a responsive padding, say). Keep it as is.
         if ( $this->isMaterializedRichTextCarrier($element) ) {
+            $this->richTextMaterializer->carryDeclarationsIntoDeviceStyles($element, array_intersect_key(SourceDeclarations::inline($element), array( '--blocks-engine-richtext-marker' => true )));
             return true;
         }
 
@@ -430,8 +431,11 @@ final class RichTextStylingHookNormalizer
                 }
             }
         }
+        // Declarations the carrier needs beyond the source's own inline style.
+        $carrierDeclarations = null !== $inlineColor ? array( 'color' => $inlineColor ) : array();
         if ( '' !== $marker ) {
             $declarations['--blocks-engine-richtext-marker'] = $marker;
+            $carrierDeclarations['--blocks-engine-richtext-marker'] = $marker;
         }
 
         // A `background` shorthand already sets the background color; a later
@@ -441,6 +445,7 @@ final class RichTextStylingHookNormalizer
         if ( '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background'])
             && ! ( $carrierReplacesSource && $this->authorRulesPaintBackground($element) ) ) {
             $declarations['background-color'] = 'transparent';
+            $carrierDeclarations['background-color'] = 'transparent';
         }
         // When projected rules still own colour, leave them in charge. When
         // the source simply inherited, restate that over the UA mark colour.
@@ -449,6 +454,7 @@ final class RichTextStylingHookNormalizer
                 && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($semanticSource, array( 'color', '-webkit-text-fill-color' ))
                 && ! $this->styleResolver->hasStateStyleFamily($semanticSource, 'color') ) ) ) {
             $declarations['color'] = 'inherit';
+            $carrierDeclarations['color'] = 'inherit';
         }
 
         $document = $element->ownerDocument;
@@ -464,6 +470,7 @@ final class RichTextStylingHookNormalizer
         if ( '' !== $style ) {
             $mark->setAttribute('style', $style);
         }
+        $this->richTextMaterializer->carryDeclarationsIntoDeviceStyles($mark, $carrierDeclarations);
         if ( ! $sourceTagWasMark ) {
             $mark->setAttribute('role', 'none');
         }
@@ -640,6 +647,14 @@ final class RichTextStylingHookNormalizer
                 if ( in_array($size, array( 'inherit', 'unset' ), true)
                     || 1 === preg_match('/^(?:100(?:\.0+)?%|1(?:\.0+)?em)$/', $size) ) {
                     unset($wrapperDeclarations['font-size']);
+                }
+                // A capture that measured the host's own font adding height to
+                // each line decides it for a font family as well: the span's
+                // font stays inline, and the host keeps its strut.
+                if ( $sourceElement instanceof DOMElement && '' === SourceDom::attr($wrapper, 'class') && ! isset($wrapperDeclarations['line-height'])
+                    && ( isset($wrapperDeclarations['font-size']) || isset($wrapperDeclarations['font-family']) )
+                    && $this->session->boxTreeWrapperEvidence()->hostFontHeightensLines($sourceElement) ) {
+                    break;
                 }
                 if ( isset($wrapperDeclarations['font-size']) ) {
                     // The host's own font still sets a strut in the source
