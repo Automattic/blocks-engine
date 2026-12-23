@@ -87,5 +87,17 @@ $assert(1 !== preg_match('/[{;]color:/', $plain), 'A link class that repeats the
 $assert(1 === preg_match('/[{;]color:/', $rules('legal-link')), 'and a stronger rule keeps recolouring it: ' . $rules('legal-link'));
 $assert(1 === preg_match('/[{;]color:[^}]*(?:123456|--wp--)/', $rules('mixed-link')), 'A class another rule recolours keeps its own: ' . $rules('mixed-link'));
 
+
+// Headings whose class overrides the bare rule's font: the theme states that
+// font too, but the class keeps painting it, so the block has to own it.
+$css = '@font-face{font-family:Brand;src:url(brand.woff2) format("woff2")}body{font-family:Brand,sans-serif;font-size:16px;color:#222;background:#fff}h3{font-family:Phantomhead;font-size:26px}.card-title{font-family:Brand,sans-serif;font-size:20px;font-weight:600}.article h3{font-family:Phantomhead}';
+$cards = '<h1>Cards</h1><div><h3 class="card-title">First</h3><p>Words</p></div><div><h3 class="card-title">Second</h3><p>Words</p></div><div class="article"><h3>Third</h3></div>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('site.css' => $css, 'brand.woff2' => 'wOF2', 'index.html' => $page('Home', $cards), 'terms/index.html' => $page('Terms', $cards))))->toArray()['source_reports']['wordpress_site_plan'];
+$home = array_column($plan['pages'], 'canonical_block_markup', 'source_path')['index.html'];
+$styles = implode('', array_map(static fn(array $write): string => str_ends_with($write['target_path'], '.css') ? (string) ($write['payload']['data'] ?? '') : '', $plan['writes']));
+$painted = 1 === preg_match('/\.card-title[^{}]*\{[^{}]*font-family/', $styles);
+$assert($painted, 'The class keeps its font beside a rule that gives headings another: ' . $styles);
+$assert(1 === preg_match('/<!-- wp:heading (\{(?:(?!-->).)*\}) -->\s*<h3[^>]*>First</s', $home, $match) && isset(json_decode($match[1], true)['fontFamily']), 'A heading whose class keeps the theme font states it on its block: ' . ($match[0] ?? $home));
+
 if (array() !== $failures) throw new RuntimeException("\n- " . implode("\n- ", $failures));
 echo "Class-stated text style ownership passed\n";

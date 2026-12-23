@@ -1183,7 +1183,7 @@ final class PresetThemeStyles
     {
         $keepers = array();
         foreach (array('h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $tag) {
-            if (!$this->headingInheritsRootFont($tag) && (!$this->rendersDefaultFont($tag, $value) || $this->hasCompetingFont($tag))) $keepers[] = $tag;
+            if ($this->headingKeepsRootFont($tag, $value)) $keepers[] = $tag;
         }
         foreach (self::FONT_RESET_TAGS as $tag) {
             // A phrasing element no document renders cannot carry the rule's classes.
@@ -1195,6 +1195,12 @@ final class PresetThemeStyles
         }
         if (null !== $this->buttonFontDefault && !$this->buttonInheritsRootFont()) $keepers[] = '.wp-block-button__link';
         return $keepers;
+    }
+
+    /** Whether a heading would not render the root font once a class rule restating it yields. */
+    private function headingKeepsRootFont(string $tag, string $value): bool
+    {
+        return !$this->headingInheritsRootFont($tag) && (!$this->rendersDefaultFont($tag, $value) || $this->hasCompetingFont($tag));
     }
 
     /** Whether the theme's button element renders the root font: it inherits it or states it. */
@@ -1263,7 +1269,10 @@ final class PresetThemeStyles
                 $matches = $matches || (array() !== $classes && array() === array_filter($classes, static fn(string $class): bool => !isset($tokens['class:' . $class])));
             }
             if (!$matches) continue;
-            if ($this->mayYieldRootFont($rule['selector'], $rule['value']) && (!$this->hasInheritedFontCompetitor() || ($rule['unconditional'] && $this->selectsRootFontWrapper($rule['selector'])))) continue;
+            if ($this->mayYieldRootFont($rule['selector'], $rule['value']) && (!$this->hasInheritedFontCompetitor() || ($rule['unconditional'] && $this->selectsRootFontWrapper($rule['selector'])))) {
+                if (1 === preg_match('/^h[1-6]$/', $tag) && $this->headingKeepsRootFont($tag, $rule['value'])) return true;
+                continue;
+            }
             $class = $this->soleClassArm(trim($rule['selector']));
             if ('body' !== $target && $rule['unconditional'] && null !== $class && !$this->hasCompetingFont($tag, $class)) continue;
             return true;
