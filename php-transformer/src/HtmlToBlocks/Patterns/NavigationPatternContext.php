@@ -2722,7 +2722,7 @@ final class NavigationPatternContext
             // author rules would otherwise stop the owned values there.
             array( '%s .wp-block-navigation__container', array_fill_keys(array_keys($owned), 'inherit'), array() ),
             array(
-                ':where(%s .wp-block-navigation__container>.wp-block-navigation-item[class*="blocks-engine-navigation-"])',
+                ':where(%s .wp-block-navigation__container>.wp-block-navigation-item%2$s)',
                 $important($analyzer->cssDeclarationString($inherited)),
                 array_map(static fn (array $variant): array => array( 'declarations' => $important($variant['declarations']) ) + $variant, $variants),
             ),
@@ -2779,9 +2779,29 @@ final class NavigationPatternContext
                 $scope = $existing[1] ?? $this->navigationInstance($source, $pending['declarations']);
                 $block['attrs']['className'] = SourceDom::mergeClassNames($block['attrs']['className'] ?? '', $scope);
             }
-            $this->recordInheritedNavigationPresentationRules($pending, sprintf($pending['target'] ?? '%s .wp-block-navigation-item__content', '.wp-block-navigation.' . $scope));
+            $target = $pending['target'] ?? '%s .wp-block-navigation-item__content';
+            // Imported items by their own markers: a class predicate would keep
+            // every navigation class of the site at its internal name.
+            $items = str_contains($target, '%2$s') ? self::topLevelItemMarkers($block) : '';
+            if ('' !== $items || !str_contains($target, '%2$s')) {
+                $this->recordInheritedNavigationPresentationRules($pending, sprintf($target, '.wp-block-navigation.' . $scope, $items));
+            }
             unset($this->pendingInheritedPresentations[$index]);
         }
+    }
+
+    /** @param array<string, mixed> $block @return string A compound selecting the menu's imported top-level items, or ''. */
+    private static function topLevelItemMarkers(array $block): string
+    {
+        $markers = array();
+        foreach ($block['innerBlocks'] ?? array() as $item) {
+            foreach (preg_grep('/^blocks-engine-navigation-(?:item|anchor)-/', SourceDom::tokens((string) ($item['attrs']['className'] ?? ''))) ?: array() as $marker) {
+                $markers['.' . $marker] = true;
+                break;
+            }
+        }
+
+        return array() === $markers ? '' : ':is(' . implode(',', array_keys($markers)) . ')';
     }
 
     /** @param array{source: string, declarations: string, variants: list<array{conditions: list<string>, declarations: string}>} $pending */

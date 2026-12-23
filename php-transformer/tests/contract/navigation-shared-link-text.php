@@ -13,6 +13,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
 
 $base = 'body{color:#111;font-size:16px;line-height:1.5}.bar{display:flex;list-style:none;margin:0;padding:0}'
     . '.item{color:#224466;font-size:14px;font-weight:700}.item:hover{color:#cc0000}';
@@ -58,8 +59,9 @@ foreach ( $cases as $name => [ $css, $dropdown, $last, $expected ] ) {
         $stylesheet .= str_ends_with((string) ($asset['path'] ?? ''), '.css') ? (string) ($asset['content'] ?? '') : '';
     }
     // The imported items keep what they inherited; an added link has no
-    // engine class, so it takes the navigation's values.
-    preg_match('/>\.wp-block-navigation-item\[class\*="blocks-engine-navigation-"\]\)\{([^}]*)\}/', $stylesheet, $kept);
+    // engine class, so it takes the navigation's values. The rule names their
+    // markers: a class predicate would keep them from being published.
+    preg_match('/>\.wp-block-navigation-item(?::is\([^)]*\)|\.blocks-engine-navigation-[\w-]+)\)\{([^}]*)\}/', $stylesheet, $kept);
     $inherited = array_intersect_key(array( 'color' => 'color:#111', 'fontSize' => 'font-size:16px', 'fontWeight' => 'font-weight:initial' ), $expected);
     if ( implode(';', $inherited) !== ($kept[1] ?? '') ) {
         $failures[] = $name . ': imported items keep ' . implode(';', $inherited) . ', got ' . ($kept[1] ?? 'nothing');
@@ -68,6 +70,10 @@ foreach ( $cases as $name => [ $css, $dropdown, $last, $expected ] ) {
         if ( ! str_contains($stylesheet, '-container-' . $button . '{' . implode(';', $inherited) . '}') ) {
             $failures[] = $name . ': the overlay ' . $button . ' button keeps what it inherited';
         }
+    }
+    $plan = ClassPublisher::publish($result['source_reports']['wordpress_site_plan'], 'example');
+    if ( array() === preg_grep('/^blocks-engine-navigation-instance-/', array_keys($plan[ClassPublisher::MAP_KEY] ?? array())) ) {
+        $failures[] = $name . ': the menu ships published class names';
     }
     if ( 1 !== preg_match('/\.wp-block-navigation-item__content[^{}]*:hover\{color:#cc0000\}/', $stylesheet) ) {
         $failures[] = $name . ': the links keep their hover colour';
