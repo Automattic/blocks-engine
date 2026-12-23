@@ -92,6 +92,37 @@ final class UnreachableSelectorPruner
     }
 
     /**
+     * Evidence that answers like the given texts, with JSON reduced to its
+     * distinct values. Capture reports repeat the same class lists and styles
+     * for every element of every page: tens of megabytes hold a few hundred
+     * kilobytes of distinct strings, and each page worker reads all of it.
+     *
+     * Every question put to the evidence is whether a name or a substring
+     * occurs in it, so a second copy of a string never changes the answer.
+     * String literals stay whole, with their quotes and escapes, so names,
+     * prefixes and phrases inside one are found as before. A match that
+     * needed JSON punctuation between two values names nothing. A text that
+     * holds a complete document is judged by its markup and stays whole.
+     *
+     * @param list<string> $texts
+     * @return list<string>
+     */
+    public static function condensedEvidence(array $texts): array
+    {
+        $condensed = $values = array();
+        foreach ($texts as $text) {
+            if (1 !== preg_match('/^\s*[\[{]/', $text) || 1 === preg_match('/<html\b/i', $text) || !json_validate($text)
+                || !preg_match_all('/"(?:[^"\\\\]++|\\\\.)*+"|[^\s",:\[\]{}]++/', $text, $matches)) {
+                $condensed[] = $text;
+                continue;
+            }
+            foreach ($matches[0] as $value) $values[$value] = true;
+        }
+        if (array() !== $values) $condensed[] = implode("\n", array_keys($values));
+        return $condensed;
+    }
+
+    /**
      * Keep the site-wide selector evidence while adding page-owned property readers.
      * Pruned output belongs to the page, not the shared evidence cache.
      *
