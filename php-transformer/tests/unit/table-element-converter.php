@@ -60,6 +60,7 @@ $makeConverter = static function (array $overrides = array()): TableElementConve
         $c['nested'],
         $c['group'],
         $c['media'],
+        $c['media'],
         $c['tableAttrs'],
         static fn (DOMElement $e): bool => $policy->cellsRoundTripRichText($e),
         static fn (DOMElement $e, array &$fallbacks): ?array => null

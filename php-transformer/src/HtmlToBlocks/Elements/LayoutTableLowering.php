@@ -46,7 +46,9 @@ final class LayoutTableLowering
         private readonly HtmlTransformerSession $session,
         private readonly StyleResolver $styleResolver,
         private readonly BlockFactory $blockFactory,
-        private readonly PatternTreeConverter $tree
+        private readonly PatternTreeConverter $tree,
+        private readonly TableAttributesBuilder $tableAttributes,
+        private readonly TableClassificationPolicy $classificationPolicy
     ) {
     }
 
@@ -672,7 +674,7 @@ final class LayoutTableLowering
     public function mediaLayoutTableColumnsBlock(DOMElement $table, array &$fallbacks): array
     {
         $rows = array();
-        $spanningRows = $this->layoutTableUsesAutoTracks($table) ? $this->trailingFullSpanRows($table) : array();
+        $spanningRows = $this->layoutTableUsesAutoTracks($table) ? $this->classificationPolicy->trailingFullSpanRows($table) : array();
         foreach ($table->getElementsByTagName('tr') as $row) {
             if (! $row instanceof DOMElement || ! SourceDom::belongsToTable($row, $table)) {
                 continue;
@@ -727,37 +729,43 @@ final class LayoutTableLowering
     }
 
     /**
-     * The last rows of a table that each hold one cell across every column.
+     * A table of plain text whose last rows each hold a smaller table across
+     * every column: the plain rows stay one core/table, and each last cell a
+     * group around the core/table it holds. The source table's own group keeps
+     * its box around them.
      *
-     * CSS has no `colspan`, so such a cell would sit in the first column and
-     * widen it. After every shared row it needs no column at all: it is as wide
-     * as the table. A caption would share that place, so it leaves none.
-     *
-     * @return list<DOMElement>
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return array<string, mixed>
      */
-    private function trailingFullSpanRows(DOMElement $table): array
+    public function tableEndingInTablesBlock(DOMElement $table, array &$fallbacks): array
     {
-        if (0 < $table->getElementsByTagName('caption')->length) {
-            return array();
+        $cells = array();
+        $places = array();
+        foreach ($this->classificationPolicy->trailingFullSpanRows($table) as $row) {
+            foreach ($row->childNodes as $cell) {
+                if ($cell instanceof DOMElement) {
+                    $cells[] = $this->blocks->createBlock('core/group', $this->layoutTablePresentationCarrier($cell, $this->styleResolver->presentationAttributes($cell), 'cell'), $this->layoutTableCellBlocks($cell, $fallbacks), $cell);
+                }
+            }
+            $places[] = array($row, $row->parentNode, $row->nextSibling);
         }
-        $rows = array();
-        foreach ($table->getElementsByTagName('tr') as $row) {
-            if ($row instanceof DOMElement && SourceDom::belongsToTable($row, $table)) {
-                $cells = array_values(array_filter(iterator_to_array($row->childNodes), static fn (\DOMNode $cell): bool => $cell instanceof DOMElement && in_array(strtolower($cell->tagName), array('td', 'th'), true)));
-                $rows[] = array($row, count($cells), array_sum(array_map(static fn (DOMElement $cell): int => max(1, (int) $cell->getAttribute('colspan')), $cells)));
+        // The rows leave only while the others are read, last row first.
+        foreach ($places as list($row, $section)) {
+            $section->removeChild($row);
+        }
+        try {
+            $attributes = $this->tableAttributes->tableAttributes($table);
+        } finally {
+            foreach (array_reverse($places) as list($row, $section, $next)) {
+                $section->insertBefore($row, $next);
             }
         }
-        $columns = max(array(0, ...array_column($rows, 2)));
-        $spanning = array();
-        while (array() !== $rows) {
-            list($row, $cells, $width) = array_pop($rows);
-            if (1 !== $cells || $columns !== $width || 2 > $columns) {
-                return $spanning;
-            }
-            array_unshift($spanning, $row);
-        }
+        // The group has the source table's box; the rows only fill it.
+        $marker = $this->session->authorSelectorProjectionState()->tableMarker($table->getNodePath() ?? '');
+        $fill = $this->session->layoutGeometryState()->allocateCarrier('text-table-rows');
+        $this->session->layoutGeometryState()->registerRule($fill, '.' . $fill . '.' . $fill . ',.' . $fill . '.' . $fill . '>table{width:100%}');
+        $rows = $this->blockFactory->create('core/table', $attributes + array('className' => trim($marker . ' ' . $fill)));
 
-        // Nothing but full-width rows: the table has one real column.
-        return array();
+        return $this->blocks->createBlock('core/group', $this->layoutTablePaintHints($table, $this->styleResolver->presentationAttributes($table)), array($rows, ...$cells), $table);
     }
 }
