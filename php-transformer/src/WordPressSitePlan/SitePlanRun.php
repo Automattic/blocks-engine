@@ -848,6 +848,9 @@ final class SitePlanRun
             // repeated projected list once; author-written repeats stay as
             // authored, and the merger never crosses competing declarations.
             if (in_array($asset['source'] ?? null, array('files', 'inline-style'), true)) $compacted = $compactor->mergeRepeatedSelectorRules($compacted, true);
+            // Breakpoints written from one mixin restate a rule under each
+            // wider width; the widest range already applies it.
+            if (in_array($asset['source'] ?? null, array('files', 'inline-style'), true)) $compacted = $compactor->withoutRulesImpliedByWiderMedia($compacted);
             if ($compacted !== $asset['content']) $asset = CompiledAssets::withRewrittenTextContent($asset, $compacted);
         }
         unset($asset);
