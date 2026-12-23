@@ -428,6 +428,9 @@ script. Blocks Engine excludes it from author runtime selector evidence; an
 unmarked author script selecting the same elements remains runtime evidence.
 `data-blocks-engine-capture-device-inline` holds per-device inline styles. Native
 blocks retain this attribute through render metadata so the overlay still works.
+An entry replaces the element's whole `style` on that device; a device without an
+entry keeps it. When source headers and footers are compared across routes, an
+entry that repeats the element's own `style` therefore counts as no entry.
 `data-blocks-engine-capture-device-class` holds per-device class lists, keyed by
 device; the overlay swaps the selected device's tokens in. Native blocks retain
 it the same way, and the author rules for those tokens stay in the theme CSS.
