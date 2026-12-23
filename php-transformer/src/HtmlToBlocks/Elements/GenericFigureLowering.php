@@ -90,7 +90,7 @@ final class GenericFigureLowering
         }
 
         if ( 1 === count($children) && array() === $this->styleResolver->presentationAttributes($figure) ) {
-            return $children[0];
+            return FoldedWrapperLanguage::carry($figure, $children[0]);
         }
 
         return $this->blocks->createBlock('core/group', $this->styleResolver->presentationAttributes($figure), $children, $figure);
