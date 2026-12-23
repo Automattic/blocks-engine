@@ -2054,6 +2054,54 @@ final class NavigationPatternContext
     }
 
     /**
+     * Whether every submenu of the list is contained by a box outside the
+     * landmark, so the landmark's overflow does not clip it: the outermost
+     * positioned box from the submenu up to the landmark is an out-of-flow
+     * panel inside the item, not the item, the list or the landmark itself.
+     */
+    public function submenusEscapeLandmark(DOMElement $landmark, ?DOMElement $list): bool
+    {
+        $escapes = false;
+        foreach ( $list?->childNodes ?? array() as $item ) {
+            if ( ! $item instanceof DOMElement ) {
+                continue;
+            }
+            $submenu = $item->getElementsByTagName('ul')->item(0) ?? $item->getElementsByTagName('ol')->item(0);
+            if ( ! $submenu instanceof DOMElement ) {
+                continue;
+            }
+            $outermost = array();
+            $inItem = true;
+            for ( $box = $submenu; $box instanceof DOMElement; $box = $box->parentNode ) {
+                $inItem = $inItem && ! $box->isSameNode($item);
+                $positions = preg_grep(
+                    '/^(?:static|initial|unset|revert|revert-layer)$/',
+                    array_map(
+                        static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)),
+                        $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($box, array( 'position' ))['position'] ?? array()
+                    ),
+                    PREG_GREP_INVERT
+                );
+                if ( array() !== $positions ) {
+                    if ( ! $inItem ) {
+                        return false;
+                    }
+                    $outermost = $positions;
+                }
+                if ( $box->isSameNode($landmark) ) {
+                    break;
+                }
+            }
+            if ( array() === $outermost || array() !== array_diff($outermost, array( 'absolute', 'fixed' )) ) {
+                return false;
+            }
+            $escapes = true;
+        }
+
+        return $escapes;
+    }
+
+    /**
      * Whether the element is hidden once its authored cascade — inline, static,
      * AND media/feature-conditional rules that apply at the desktop reference
      * viewport — is fully resolved. A `hidden md:flex` element correctly reads

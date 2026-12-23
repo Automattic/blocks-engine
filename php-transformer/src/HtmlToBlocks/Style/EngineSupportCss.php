@@ -1357,6 +1357,21 @@ final class EngineSupportCss
                 ? '.wp-block-group:not(.' . NavigationPattern::SCROLLING_LANDMARK_CLASS . ')'
                 : '.wp-block-group';
             $parts[] = ':where(' . $released . ':has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            if ( str_contains($serializedBlocks, NavigationPattern::UNCLIPPED_SUBMENU_CLASS) ) {
+                // Core positions the menu and its items, which would put the
+                // submenu's containing block inside the scrolling landmark and
+                // clip it. Leave them unpositioned, as in the source, so an
+                // open submenu takes its static place under the item. Core
+                // hides a closed submenu without removing its box: keep that
+                // box at the left edge, or an item scrolled out of view would
+                // widen the page. Nested submenus and Core's opened mobile
+                // overlay keep Core's positioning.
+                $landmark = '.' . NavigationPattern::UNCLIPPED_SUBMENU_CLASS . ':not(:has(.is-menu-open))';
+                $item = ' .wp-block-navigation__container>.wp-block-navigation-item';
+                $parts[] = $landmark . ',' . $landmark . ' :is(.wp-block-navigation,.wp-block-navigation__responsive-container,.wp-block-navigation__responsive-dialog,.wp-block-navigation__container),' . $landmark . $item . '{position:static!important}';
+                $parts[] = $landmark . $item . '>.wp-block-navigation__submenu-container{inset:auto!important}';
+                $parts[] = $landmark . $item . ':not(:hover,:focus-within,:has(>[aria-expanded="true"]))>.wp-block-navigation__submenu-container{left:0!important}';
+            }
         }
 
         return array_map(
