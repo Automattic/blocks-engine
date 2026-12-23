@@ -1013,6 +1013,20 @@ final class SharedChromeStylesheets
         // clipped document, not frames inside post-content. Keep all ancestor
         // candidates here: scroll frames validate their hooks after matching.
         $elements = array_filter(self::detachedAncestorElements($parts, $pages, rejectBranchingHooks: false), static fn(array $row): bool => !in_array($row[0]->tagName, array('html', 'body'), true));
+        // Engine classes also sit on ordinary content, so sharing one with a
+        // part's ancestors does not make a box (a scrolling embed) an ancestor.
+        // An ancestor that can be named is still found by its id or own class.
+        $hooks = array();
+        foreach ($parts as $part) {
+            if ('shared_shell' !== ($part['placement']['kind'] ?? null)) continue;
+            foreach ((array) ($part['ancestor_context']['classes'] ?? array()) as $class) if (!self::isSharedClass((string) $class)) $hooks['.' . $class] = true;
+            foreach ((array) ($part['ancestor_context']['ids'] ?? array()) as $id) $hooks['#' . $id] = true;
+        }
+        $elements = array_filter($elements, static function (array $row) use ($hooks): bool {
+            if (isset($hooks['#' . $row[0]->getAttribute('id')])) return true;
+            foreach (preg_split('/\s+/', trim($row[0]->getAttribute('class'))) ?: array() as $class) if (isset($hooks['.' . $class])) return true;
+            return false;
+        });
         if (array() === $elements) return '';
         // Route stylesheet projections repeat the same selectors, and a
         // percentage height is common: collect each distinct selector once,
@@ -1219,7 +1233,7 @@ final class SharedChromeStylesheets
         $id = $element->getAttribute('id');
         $candidates = '' !== $id ? array('id' => $id) : array();
         foreach (preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array() as $class) {
-            if ('' === $class || 1 === preg_match('/^(?:wp-|has-|is-|be-|' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '|blocks-engine-(?!editor-anchor-)|align(?:wide|full|left|right|center)$)/', $class)) continue;
+            if (self::isSharedClass($class)) continue;
             $candidates[] = $class;
         }
         $documents = array();
@@ -1238,6 +1252,12 @@ final class SharedChromeStylesheets
             if ($unique) return ($byId ? '#' : '.') . CssIdent::escape($name);
         }
         return null;
+    }
+
+    /** Core block, state and engine classes: any content can carry them. */
+    private static function isSharedClass(string $class): bool
+    {
+        return '' === $class || 1 === preg_match('/^(?:wp-|has-|is-|be-|' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '|blocks-engine-(?!editor-anchor-)|align(?:wide|full|left|right|center)$)/', $class);
     }
 
     private static function containsNode(\DOMNode $ancestor, \DOMNode $node): bool
