@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
  * Moves chrome the front page repeats from the article templates out of the
@@ -13,7 +14,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
  * column. The article templates hold theirs, yet the front page keeps a copy
  * in its content, so no template part can own the sidebar and an owner edits
  * it once per copy. With the front page's frame in a template, that chrome
- * is shared like any other the templates repeat.
+ * is shared like any other the templates repeat. The layout boxes the article
+ * templates render around their content belong to that frame too.
  */
 final class FrontPageChrome
 {
@@ -42,12 +44,13 @@ final class FrontPageChrome
         $entry = array_key_first($entries);
         $page = $pages[$entry];
         $markup = $page['canonical_block_markup'];
-        $slot = self::ownContent($markup, self::articleBoxes($templates, $articleTemplates));
+        $index = new BlockMarkupIndex($markup);
+        $articles = self::articleBoxes($templates, $articleTemplates);
+        $slot = self::ownContent($index, array_map(count(...), $articles['boxes']));
         if (null === $slot) return $bindings;
-        [$start, $end] = $slot;
         $bound = PostChrome::postBoundBlockRanges($declarations, $records, $page);
-        // A block a runtime entity binds stays in the page that declares it.
-        foreach ($bound as $range) if ($range['offset'] < $start || $range['offset'] + $range['length'] > $end) return $bindings;
+        if (!self::holds($slot, $bound)) return $bindings;
+        [$start, $end] = self::insideArticleFrames($index, $slot, $articles, $bound);
         $content = substr($markup, $start, $end - $start);
         if (array() !== $bound) {
             $source = $page['source_path'];
@@ -74,24 +77,87 @@ final class FrontPageChrome
     }
 
     /**
-     * Every box the article templates render, with the number of templates
-     * rendering it.
+     * A block a runtime entity binds stays in the page that declares it.
+     *
+     * @param array{int,int} $slot
+     * @param array<int,array{offset:int,length:int}> $bound
+     */
+    private static function holds(array $slot, array $bound): bool
+    {
+        foreach ($bound as $range) if ($range['offset'] < $slot[0] || $range['offset'] + $range['length'] > $slot[1]) return false;
+        return true;
+    }
+
+    /**
+     * Every box the article templates render, and every frame they render
+     * around their content, each with the templates rendering it.
      *
      * @param array<int,array<string,mixed>> $templates
      * @param array<string,true> $articleTemplates
-     * @return array<string,int>
+     * @return array{boxes:array<string,array<string,true>>,frames:array<string,array<string,true>>}
      */
     private static function articleBoxes(array $templates, array $articleTemplates): array
     {
-        $boxes = array();
+        $articles = array('boxes' => array(), 'frames' => array());
         foreach ($templates as $template) {
-            if (!isset($articleTemplates[$template['slug']])) continue;
-            $markup = $template['canonical_block_markup'];
-            $own = array();
-            foreach ((new BlockMarkupIndex($markup))->ranges() as $range) $own[substr($markup, $range['offset'], $range['length'])] = true;
-            foreach (array_keys($own) as $box) $boxes[$box] = ($boxes[$box] ?? 0) + 1;
+            $slug = $template['slug'];
+            if (!isset($articleTemplates[$slug])) continue;
+            $index = new BlockMarkupIndex($template['canonical_block_markup']);
+            $content = strpos($index->markup, '<!-- wp:post-content ');
+            foreach ($index->ranges() as $range) {
+                $articles['boxes'][substr($index->markup, $range['offset'], $range['length'])][$slug] = true;
+                if (false === $content || $range['offset'] >= $content || $range['offset'] + $range['length'] <= $content) continue;
+                $articles['frames'][self::frame($index, $range)][$slug] = true;
+            }
         }
-        return $boxes;
+        return $articles;
+    }
+
+    /**
+     * A box without the blocks it holds.
+     *
+     * @param array{offset:int,length:int} $range
+     */
+    private static function frame(BlockMarkupIndex $index, array $range): string
+    {
+        $children = $index->children($range);
+        if (array() === $children) return substr($index->markup, $range['offset'], $range['length']);
+        $last = $children[count($children) - 1];
+        $end = $last['offset'] + $last['length'];
+        return substr($index->markup, $range['offset'], $children[0]['offset'] - $range['offset']) . "\0" . substr($index->markup, $end, $range['offset'] + $range['length'] - $end);
+    }
+
+    /**
+     * Continues into the page's one box while the article templates render
+     * that box around their content too. What two of them also show is chrome
+     * and stays with the box. Anything else is the page's: a title is its
+     * entry's even where that entry's own template repeats it, and so is a
+     * date, which two entries can share.
+     *
+     * @param array{int,int} $slot
+     * @param array{boxes:array<string,array<string,true>>,frames:array<string,array<string,true>>} $articles
+     * @param array<int,array{offset:int,length:int}> $bound
+     * @return array{int,int} Start and end offsets.
+     */
+    private static function insideArticleFrames(BlockMarkupIndex $index, array $slot, array $articles, array $bound): array
+    {
+        $box = array('offset' => $slot[0], 'length' => $slot[1] - $slot[0]);
+        // A run of several blocks is no box, so it has no children to look at.
+        while (in_array($box, $index->ranges(), true) && array() !== $index->children($box)) {
+            $owners = $articles['frames'][self::frame($index, $box)] ?? array();
+            if (2 > count($owners)) break;
+            $own = array_values(array_filter($index->children($box), static function (array $range) use ($index, $articles, $owners): bool {
+                $markup = substr($index->markup, $range['offset'], $range['length']);
+                return 2 > count(array_intersect_key($owners, $articles['boxes'][$markup] ?? array())) || null !== PublicationDate::visibleFormat(ListingExcerptProjection::text($markup));
+            }));
+            if (array() === $own) break;
+            $last = $own[count($own) - 1];
+            $inner = array($own[0]['offset'], $last['offset'] + $last['length']);
+            if (!self::holds($inner, $bound)) break;
+            $slot = $inner;
+            $box = array('offset' => $slot[0], 'length' => $slot[1] - $slot[0]);
+        }
+        return $slot;
     }
 
     /**
@@ -103,9 +169,9 @@ final class FrontPageChrome
      * @param array<string,int> $boxes
      * @return array{int,int}|null Start and end offsets.
      */
-    private static function ownContent(string $markup, array $boxes): ?array
+    private static function ownContent(BlockMarkupIndex $index, array $boxes): ?array
     {
-        $index = new BlockMarkupIndex($markup);
+        $markup = $index->markup;
         $box = static fn(array $range): string => substr($markup, $range['offset'], $range['length']);
         // Chrome an owner edits, stored by more than one template.
         $shared = static fn(array $range): bool => 1 < ($boxes[$box($range)] ?? 0) && ThemeTemplates::worthSharing($box($range)) && !ShellCandidateDiscovery::hasEmptyContent($box($range)) && !ShellCandidateDiscovery::containsMainLandmark($box($range)) && 1 === substr_count($markup, $box($range));
