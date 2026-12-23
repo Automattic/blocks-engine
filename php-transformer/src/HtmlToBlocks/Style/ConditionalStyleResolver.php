@@ -720,7 +720,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * and speech rules never paint a screen and are left out; a caller that
      * needs one resting value reads `queries` to refuse a viewport variant.
      *
-     * @return list<array{selector: string, value: string, queries: list<string>, important: bool}>
+     * @return list<array{selector: string, value: string, queries: list<string>, important: bool, layer: int|null}>
      */
     public function declaringRules(DOMElement $element, string $property): array
     {
@@ -755,6 +755,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             'value' => $entry['value'],
             'queries' => $entry['queries'],
             'important' => $entry['important'],
+            'layer' => $entry['layer'],
         ), $entries);
     }
 
