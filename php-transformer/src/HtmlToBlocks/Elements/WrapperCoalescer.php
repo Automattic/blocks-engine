@@ -672,6 +672,13 @@ final class WrapperCoalescer
      */
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
+        $folded = $this->foldedSingleChildWrapper($element, $childBlock);
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
+    }
+
+    /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
+    private function foldedSingleChildWrapper(DOMElement $element, array $childBlock): ?array
+    {
         // A frame around a background ratio box folds into the box's figure
         // before the generic guards, which keep any wrapper whose geometry
         // differs from its child's (#4397).
@@ -729,7 +736,8 @@ final class WrapperCoalescer
      */
     public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
     {
-        return null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+        $folded = null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
     }
 
     /**
@@ -2052,7 +2060,7 @@ final class WrapperCoalescer
         $childAttrs = array_filter($childAttrs, static fn (mixed $value): bool => !is_string($value) || '' !== trim($value));
         $this->session->layoutGeometryState()->recordProof($proof);
         array_push($fallbacks, ...$childFallbacks);
-        return $this->createBlock->createBlock((string) $children[0]['blockName'], $childAttrs, $children[0]['innerBlocks'] ?? array(), $sourceChild);
+        return FoldedWrapperLanguage::carry($element, $this->createBlock->createBlock((string) $children[0]['blockName'], $childAttrs, $children[0]['innerBlocks'] ?? array(), $sourceChild));
     }
 
     /**
