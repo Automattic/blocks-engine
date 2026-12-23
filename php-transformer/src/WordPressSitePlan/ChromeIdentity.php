@@ -457,18 +457,15 @@ final class ChromeIdentity
     /**
      * A subject class restates one class token of its carrier. When that token
      * is itself an allocated engine marker (a state marker the page's own
-     * cascade added before projection), the restatement is as generated as the
-     * marker and leaves identity with it.
+     * cascade added before projection) or the capture's device pairing class,
+     * the restatement is as generated as the token and leaves identity with it.
      */
     private static function withoutMarkerSubjectClasses(string $markup): string
     {
-        if (!preg_match_all('/' . EngineMarker::patternBody() . '/', $markup, $markers)) return $markup;
-        // One fixed pattern for the subject-class token shape and a set lookup:
-        // an alternation of every marker's subject class outgrows PCRE's
-        // pattern size on large sites.
-        $subjects = array();
+        $subjects = ShellLandmarkPolicy::responsiveCounterpartSubjectClasses($markup);
+        preg_match_all('/' . EngineMarker::patternBody() . '/', $markup, $markers);
         foreach (array_unique($markers[0]) as $marker) $subjects[EngineMarker::subjectClassClass($marker)] = true;
-        return preg_replace_callback('/\s*(' . preg_quote(EngineMarker::SUBJECT_CLASS_PREFIX, '/') . '[a-f0-9]{12})(?![\w-])/', static fn(array $match): string => isset($subjects[$match[1]]) ? '' : $match[0], $markup) ?? $markup;
+        return ShellLandmarkPolicy::withoutSubjectClasses($markup, $subjects);
     }
 
     /**
