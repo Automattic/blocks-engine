@@ -99,7 +99,7 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,
             // including when core/image inserts an anchor around the image.
-            $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){max-width:100%}';
+            $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){display:block;max-width:100%}';
         }
         $sourceSizeClass = ImageLowering::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS;
         if (str_contains($serializedBlocks, $sourceSizeClass)) {
