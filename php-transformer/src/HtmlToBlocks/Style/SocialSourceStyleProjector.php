@@ -104,7 +104,12 @@ final class SocialSourceStyleProjector
                 return $attrs;
             }
         }
-        if ($fontOnly && !$fontGlyph) return $originalAttrs;
+        // The link's text colour never painted an image icon. The native glyph
+        // would take it, and its hover, in place of the block's icon colour.
+        $imageIcon = !$fontGlyph && $glyph instanceof DOMElement && 'img' === strtolower($glyph->tagName)
+            && array() !== $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, array('color'));
+        if ($imageIcon) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . '>a', 'color:inherit!important');
+        if ($fontOnly && !$fontGlyph) return $imageIcon ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {
                 $attrs['className'] .= ' blocks-engine-social-source-glyph';

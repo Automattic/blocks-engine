@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -55,6 +56,7 @@ final class ImageBoxResolver
         private readonly Closure $conditionedCustomProperties,
         private readonly Closure $cssDeclarationString,
         private readonly Closure $authorNormalDeclarationSpecificity,
+        private readonly Closure $authorImportantDeclarationSpecificity,
         private readonly Closure $authorDeclaredPropertyValues,
         private readonly Closure $geometryStructuralPath,
         private readonly Closure $conditionsApplyAtReferenceViewport
@@ -513,6 +515,8 @@ final class ImageBoxResolver
         $declarationList = array();
         $inlineDeclarationList = array();
         $inlineProperties = array();
+        $importantInlineDeclarationList = array();
+        $importantInlineProperties = array();
         // core/image's save writes `height:auto` inline whenever the block has
         // a width and no height. A height this carrier states for the same
         // image is the source's used height, so it has to outrank that inline
@@ -528,26 +532,117 @@ final class ImageBoxResolver
                 $inlineProperties[] = $property;
                 continue;
             }
+            if (($declarations[$property]['inline'] ?? false)
+                && array(0, 0, 0) !== ($this->authorImportantDeclarationSpecificity)($image, array($property))) {
+                $importantInlineDeclarationList[] = $property . ':' . $value . $important;
+                $importantInlineProperties[] = $property;
+                continue;
+            }
             $declarationList[] = $property . ':' . $value . $important;
         }
-        $signature = ($this->geometryStructuralPath)($image) . "\nimage-box-constraint\n" . implode(';', array_merge($declarationList, $inlineDeclarationList));
+        $signature = ($this->geometryStructuralPath)($image) . "\nimage-box-constraint\n" . implode(';', array_merge($declarationList, $importantInlineDeclarationList, $inlineDeclarationList));
         $className = $this->session->layoutGeometryState()->allocateCarrier($signature);
         $rules = array() === $declarationList ? '' : '.' . $className . ' img{' . implode(';', $declarationList) . '}';
         if (array() !== $inlineDeclarationList) {
             // A source inline declaration outranks every normal author rule.
-            // Projection moves an author image rule's subject onto the figure
-            // and adds the leaf step (`.photo{}` becomes
-            // `.photo.wp-block-image>img`, one class and one type more), so the
-            // carrier must out-specify the source rule by more than that.
-            [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($image, $inlineProperties);
-            $compound = 0 < $ids
-                ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
-                : str_repeat('.' . $className, $classes + 1);
-            $rules .= ':root ' . $compound . ' img{' . implode(';', $inlineDeclarationList) . '}';
+            $rules .= self::outrankingImageSelector($className, ($this->authorNormalDeclarationSpecificity)($image, $inlineProperties))
+                . '{' . implode(';', $inlineDeclarationList) . '}';
+        }
+        if (array() !== $importantInlineDeclarationList) {
+            // An inline `!important` declaration outranks every author rule,
+            // `!important` ones included.
+            $rules .= self::outrankingImageSelector($className, ($this->authorImportantDeclarationSpecificity)($image, $importantInlineProperties))
+                . '{' . implode(';', $importantInlineDeclarationList) . '}';
         }
         $this->session->layoutGeometryState()->registerRule($className, $rules);
 
         return $className;
+    }
+
+    /**
+     * The carrier's image selector, more specific than an author image rule.
+     *
+     * Projection moves an author image rule's subject onto the figure and adds
+     * the leaf step (`.photo{}` becomes `.photo.wp-block-image>img`, one class
+     * and one type more), so the carrier must out-specify the source rule by
+     * more than that.
+     *
+     * @param array{int, int, int} $specificity
+     */
+    private static function outrankingImageSelector(string $className, array $specificity): string
+    {
+        [$ids, $classes] = $specificity;
+        $compound = 0 < $ids
+            ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
+            : str_repeat('.' . $className, $classes + 1);
+
+        return ':root ' . $compound . ' img';
+    }
+
+    /**
+     * The height cap of an image whose own padding moved to its figure.
+     *
+     * A `border-box` cap includes the image's padding. The figure takes that
+     * padding along with the author's class, and projection repeats the cap
+     * on the image inside it, which would then be as tall as the whole
+     * source box and overflow the figure by the padding.
+     */
+    public function paddedFigureImageCapClassName(DOMElement $image): string
+    {
+        $properties = array('max-height', 'box-sizing', 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'padding-block-start', 'padding-block-end');
+        $normalize = static fn (array $declarations): array => array_map(static fn (string $value): string => trim(CssValueInspector::withoutImportant($value)), $declarations);
+        $box = $normalize($this->authorViewport->reference($image, $properties));
+        $cap = $box['max-height'] ?? '';
+        if ('border-box' !== strtolower($box['box-sizing'] ?? '') || ! self::isCarriableLength($cap)
+            || $normalize($this->authorViewport->collapsed($image, $properties)) != $box
+            || $this->imageAxisVariesByViewport($image, 'max-height')
+            || array() === $this->paddingMovedToFigure($image)) {
+            return '';
+        }
+        $sides = isset($box['padding']) ? CssValueInspector::expandBoxShorthand($box['padding']) : array('0', '0', '0', '0');
+        $block = isset($box['padding-block']) ? CssValueInspector::expandBoxShorthand($box['padding-block']) : array($sides[0], '', $sides[2]);
+        $insets = array(
+            $box['padding-block-start'] ?? $box['padding-top'] ?? $block[0],
+            $box['padding-block-end'] ?? $box['padding-bottom'] ?? (isset($box['padding-block']) ? $block[1] : $block[2]),
+        );
+        $insets = array_values(array_filter($insets, static fn (string $inset): bool => 1 !== preg_match('/^0(?:\.0+)?[a-z]*$/i', $inset)));
+        if (array() === $insets || array() !== array_filter($insets, static fn (string $inset): bool => ! self::isCarriableLength($inset))) {
+            return '';
+        }
+        $value = 'calc(' . $cap . ' - ' . implode(' - ', $insets) . ')';
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($image) . "\npadded-image-cap\n" . $value);
+        // Projection adds a class and the leaf step to the author's selector.
+        [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($image, array('max-height'));
+        $compound = 0 < $ids
+            ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
+            : str_repeat('.' . $className, $classes + 1);
+        $this->session->layoutGeometryState()->registerRule($className, ':root ' . $compound . ' img{max-height:' . $value . '}');
+
+        return $className;
+    }
+
+    /** @return list<string> Selectors whose padding follows the image's class to its figure; a bare `img` rule stays on the image. */
+    private function paddingMovedToFigure(DOMElement $image): array
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        $moved = array();
+        foreach ($state->matchingRules($image, 'static-conditional') as $rule) {
+            if (array() === preg_grep('/^padding(?:-|$)/', array_map(strval(...), array_keys($rule['declarations'] ?? array())))) {
+                continue;
+            }
+            $parsed = $state->parsedSelector((string) $rule['selector']);
+            if (CssSelectorCompoundInspector::isBareImageSubject(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()))) {
+                return array();
+            }
+            $moved[] = (string) $rule['selector'];
+        }
+
+        return $moved;
+    }
+
+    private static function isCarriableLength(string $value): bool
+    {
+        return '' !== $value && 1 === preg_match('/^(?:\d*\.?\d+[a-z]+|(?:calc|min|max|clamp|var)\([^{}<>;%]*\))$/i', $value);
     }
 
     /**

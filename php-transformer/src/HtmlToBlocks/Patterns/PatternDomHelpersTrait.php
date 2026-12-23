@@ -21,8 +21,10 @@ trait PatternDomHelpersTrait
      * `div > div > div + div` — is removed from a clone of the DOM before
      * serializing. Removing whole nodes keeps the label balanced whatever the
      * icon's nesting.
+     *
+     * @param list<DOMElement> $carriedIcons Elements the toggle icon already paints.
      */
-    private function disclosureLabelHtml(DOMElement $element, callable $innerHtml): string
+    private function disclosureLabelHtml(DOMElement $element, callable $innerHtml, array $carriedIcons = array()): string
     {
         $label = $element->cloneNode(true);
         if ( ! $label instanceof DOMElement ) {
@@ -30,8 +32,10 @@ trait PatternDomHelpersTrait
         }
 
         $decorative = array();
-        foreach ( $label->getElementsByTagName('*') as $descendant ) {
-            if ( $descendant instanceof DOMElement && $this->isDecorativeDisclosureIcon($descendant) ) {
+        $sources = $element->getElementsByTagName('*');
+        foreach ( $label->getElementsByTagName('*') as $index => $descendant ) {
+            $carried = array_filter($carriedIcons, static fn (DOMElement $icon): bool => $icon->isSameNode($sources->item($index)));
+            if ( $descendant instanceof DOMElement && ( array() !== $carried || $this->isDecorativeDisclosureIcon($descendant) ) ) {
                 $decorative[] = $descendant;
             }
         }

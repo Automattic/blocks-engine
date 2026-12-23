@@ -91,7 +91,6 @@ $cases = array(
     'fill paints an image' => $compile(array('f' => array('styles' => array('background-image' => 'url("x.png")')))),
     'generated box paints' => $compile(array('f' => array('pseudo' => array('before' => array('content' => '" "', 'styles' => array('background-color' => 'rgb(0, 0, 0)')))))),
     'colour varies' => $compile(array('f' => array('viewports' => array('mobile' => array('styles' => array('background-color' => 'rgb(1, 2, 3)')))))),
-    'transparent fill' => $compile(array('f' => array('styles' => array('background-color' => 'rgba(0, 0, 0, 0)')))),
     'hover repaints' => $compile(array(), '.fill:hover{background-color:red}'),
     'link names the fill' => $compile(array(), '', '<a href="#bg-1">Background</a>'),
     'selector reads emptiness' => $compile(array(), '.layer:empty{display:none}'),
@@ -102,5 +101,9 @@ $cases = array(
 foreach ($cases as $case => $blocks) {
     sfl_assert($kept($blocks), $case . ': the fill should be kept: ' . $blocks);
 }
+
+// 3. A fill that shows no colour gives the box none: the empty layer is unseen, and not saved.
+$unseen = $compile(array('f' => array('styles' => array('background-color' => 'rgba(0, 0, 0, 0)'))));
+sfl_assert(! $kept($unseen) && ! str_contains($unseen, '"background"'), 'a transparent fill should neither be saved nor lend its colour: ' . $unseen);
 
 echo "solid-fill-layer-lowering: ok\n";

@@ -4,6 +4,9 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
@@ -12,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
 use DOMElement;
+use DOMText;
 
 /** Omits inert capture iframe, live-region, and empty-container scaffolding before content dispatch. */
 final class InertScaffoldingSuppressor implements ElementConverter
@@ -49,7 +53,8 @@ final class InertScaffoldingSuppressor implements ElementConverter
         private readonly RuntimeIslandAnalyzer $runtimeIslands,
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly Closure $soleElementChild,
-        private readonly Closure $shouldPreserveEmptyVisualElement
+        private readonly Closure $shouldPreserveEmptyVisualElement,
+        private readonly HtmlTransformerSession $session
     ) {
     }
 
@@ -425,6 +430,233 @@ final class InertScaffoldingSuppressor implements ElementConverter
         }
 
         return true;
+    }
+
+    /** Properties that could bring a box parked off the canvas back into view. @var array<int, string> */
+    private const REVEALING_PROPERTIES = array(
+        'all', 'direction', 'display', 'inset', 'inset-inline', 'inset-inline-end', 'inset-inline-start', 'left', 'margin', 'margin-inline',
+        'margin-inline-start', 'margin-left', 'position', 'right', 'transform', 'translate', 'visibility', 'width', 'min-width',
+    );
+
+    /** Elements that hold nothing beyond text and links. @var array<int, string> */
+    private const TEXT_COPY_TAGS = array(
+        'a', 'b', 'br', 'div', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'i', 'li', 'ol', 'p', 'small', 'span', 'strong', 'ul',
+    );
+
+    /**
+     * A copy a script parks off the canvas to measure, such as a menu row
+     * whose items decide when the menu collapses. Its descendants may state
+     * `visibility: visible`, so {@see self::isHiddenPresentationScaffolding()}
+     * cannot prove it hidden; its captured position does. It is dropped only
+     * when all of this holds:
+     *
+     * - it is `aria-hidden` and `inert`: no one can read, focus or click it;
+     * - it is out of flow and lies, with everything in it, left of the canvas
+     *   at every captured viewport, in a left-to-right document;
+     * - no script addresses it, and no author rule for another state of it (a
+     *   class a script adds, `:hover`, a media query) could bring it back;
+     * - no author rule reads its siblings' positions or neighbours;
+     * - each of its links, with its label, and all of its text also exist
+     *   outside every such inert copy, so no content or destination is lost.
+     */
+    public function isOffCanvasMeasuringCopy(DOMElement $element): bool
+    {
+        if ( ! in_array(strtolower($element->tagName), array( 'div', 'span', 'ul', 'ol' ), true)
+            || ! SourceDom::isAriaHidden($element)
+            || ! $element->hasAttribute('inert')
+            || '' === self::comparableText($element->textContent)
+            || ! $this->session->boxTreeWrapperEvidence()->subtreeIsLeftOfCanvas($element)
+            || $this->anotherStateCouldReveal($element)
+            || $this->session->authorStyleAnalysis()->omissionMayBeObserved($element) ) {
+            return false;
+        }
+
+        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            if ( $this->runtimeIslands->isRuntimeDomTarget($ancestor)
+                || 'rtl' === strtolower(trim(SourceDom::attr($ancestor, 'dir')))
+                || in_array(strtolower($ancestor->tagName), array( 'dialog', 'details' ), true) ) {
+                return false;
+            }
+            foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($ancestor, array( 'direction' ))['direction'] ?? array() as $direction ) {
+                if ( 'rtl' === CssValueInspector::comparable($direction) ) {
+                    return false;
+                }
+            }
+        }
+
+        foreach ( SourceDom::subtreeElements($element) as $candidate ) {
+            $id = SourceDom::namedFragmentTargetId($candidate);
+            if ( ! in_array(strtolower($candidate->tagName), self::TEXT_COPY_TAGS, true)
+                || $this->runtimeIslands->isRuntimeDomTarget($candidate)
+                || array() !== SourceDom::eventMetadata($candidate)
+                || $this->sourceElementClassifier->hasMotionStructureToken($candidate)
+                || ( '' !== $id && SourceDom::documentReferencesFragmentId($candidate, $id) ) ) {
+                return false;
+            }
+        }
+
+        return $this->contentExistsOutsideInertCopies($element);
+    }
+
+    /**
+     * Whether an author rule that does not style the element now, but could in
+     * another state, moves or shows it: its subject names one of the element's
+     * classes or its id, or names neither while the rest of the selector names
+     * a class or id of an ancestor (`.menu.open > div`). The author CSS is
+     * read as written, since the installed rules leave out selectors nothing
+     * matches yet. A selector that cannot be evaluated (`:hover`) counts as one
+     * that could match, unless its subject plainly names other classes only.
+     */
+    private function anotherStateCouldReveal(DOMElement $element): bool
+    {
+        $own = self::selectorNames($element);
+        $ancestors = array();
+        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            $ancestors += self::selectorNames($ancestor);
+        }
+        $reveals = false;
+        ( new CssStylesheetTransformer() )->visitStyleRules(
+            $this->session->authorStyleAnalysis()->combinedCss(),
+            static function ( string $prelude, string $body, array $conditions = array() ) use ( $element, $own, $ancestors, &$reveals ): void {
+                if ( $reveals || array() === CssRuleAnalyzer::declarations($body, self::REVEALING_PROPERTIES) ) {
+                    return;
+                }
+                foreach ( CssValueSplitter::splitTopLevel($prelude, array( ',' )) as $selector ) {
+                    // A pseudo-element rule styles a generated box, never the element.
+                    if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)\s*$/i', $selector) ) {
+                        continue;
+                    }
+                    $parsed = CssSelectorMatcher::parse(trim($selector), false);
+                    $compounds = $parsed['compounds'];
+                    $subject = array_pop($compounds);
+                    $names = null === $subject ? array() : self::compoundNames($subject);
+                    if ( null === $subject ) {
+                        $related = self::subjectCouldBe($selector, $element->tagName, $own);
+                    } elseif ( array() !== $names ) {
+                        $related = array() !== array_intersect_key($names, $own);
+                    } else {
+                        $type = strtolower((string) ( $subject['type'] ?? '' ));
+                        $related = in_array($type, array( '', '*', strtolower($element->tagName) ), true)
+                            && array() !== array_intersect_key(array_merge(array(), ...array_map(self::compoundNames(...), $compounds)), $ancestors);
+                    }
+                    if ( $related && ( array() !== $conditions || ! $parsed['supported'] || ! CssSelectorMatcher::matches($element, $parsed)['matches'] ) ) {
+                        $reveals = true;
+                        return;
+                    }
+                }
+            }
+        );
+
+        return $reveals;
+    }
+
+    /**
+     * Whether the last compound of a selector that cannot be evaluated could
+     * still be the element, read from its text: another type rules it out, and
+     * so do classes and ids of which the element has none. One it has beside
+     * one it lacks (`.menu.open`) is a state a script could add. An escape
+     * makes the reading uncertain and counts as a match.
+     *
+     * @param array<string, true> $own
+     */
+    private static function subjectCouldBe(string $selector, string $tagName, array $own): bool
+    {
+        if ( str_contains($selector, '\\') ) {
+            return true;
+        }
+        do {
+            $selector = (string) preg_replace('/\([^()]*\)|\[[^\[\]]*\]/', '', $selector, -1, $removed);
+        } while ( 0 < $removed );
+        $compounds = preg_split('/[\s>+~]+/', trim($selector)) ?: array();
+        $subject = (string) end($compounds);
+        preg_match_all('/[.#][\w-]+/', $subject, $matches);
+        if ( 1 === preg_match('/^[a-z][\w-]*/i', $subject, $type) && strtolower($type[0]) !== strtolower($tagName) ) {
+            return false;
+        }
+
+        return array() === $matches[0] || array() !== array_intersect($matches[0], array_keys($own));
+    }
+
+    /** @return array<string, true> The element's classes and id as selectors name them. */
+    private static function selectorNames(DOMElement $element): array
+    {
+        $names = array();
+        foreach ( SourceDom::classNames($element) as $class ) {
+            $names[ '.' . $class ] = true;
+        }
+        $id = trim(SourceDom::attr($element, 'id'));
+        if ( '' !== $id ) {
+            $names[ '#' . $id ] = true;
+        }
+
+        return $names;
+    }
+
+    /**
+     * @param array<string, mixed> $compound
+     * @return array<string, true>
+     */
+    private static function compoundNames(array $compound): array
+    {
+        $names = array();
+        foreach ( $compound['classes'] ?? array() as $class ) {
+            $names[ '.' . $class ] = true;
+        }
+        foreach ( $compound['ids'] ?? array() as $id ) {
+            $names[ '#' . $id ] = true;
+        }
+
+        return $names;
+    }
+
+    private function contentExistsOutsideInertCopies(DOMElement $element): bool
+    {
+        $root = $element->ownerDocument?->documentElement;
+        if ( ! $root instanceof DOMElement ) {
+            return false;
+        }
+
+        $links = array();
+        $text = '';
+        $visit = static function ( DOMElement $parent ) use ( &$visit, &$links, &$text ): void {
+            foreach ( $parent->childNodes as $child ) {
+                if ( $child instanceof DOMText ) {
+                    $text .= $child->data;
+                }
+                if ( ! $child instanceof DOMElement
+                    || in_array(strtolower($child->tagName), array( 'head', 'script', 'style', 'template', 'noscript' ), true)
+                    || ( $child->hasAttribute('inert') && SourceDom::isAriaHidden($child) ) ) {
+                    continue;
+                }
+                if ( 'a' === strtolower($child->tagName) ) {
+                    $links[ self::linkIdentity($child) ] = true;
+                }
+                $text .= ' ';
+                $visit($child);
+                $text .= ' ';
+            }
+        };
+        $visit($root);
+        $text = ' ' . self::comparableText($text) . ' ';
+
+        foreach ( SourceDom::subtreeElements($element) as $candidate ) {
+            if ( 'a' === strtolower($candidate->tagName) && ! isset($links[ self::linkIdentity($candidate) ]) ) {
+                return false;
+            }
+            foreach ( $candidate->childNodes as $child ) {
+                $own = $child instanceof DOMText ? self::comparableText($child->data) : '';
+                if ( '' !== $own && ! str_contains($text, ' ' . $own . ' ') ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static function linkIdentity(DOMElement $link): string
+    {
+        return trim(SourceDom::attr($link, 'href')) . '|' . self::comparableText($link->textContent);
     }
 
     public function isInertHiddenCaptureIframe(DOMElement $element): bool

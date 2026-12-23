@@ -8,7 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 use InvalidArgumentException;
 
 /**
@@ -19,6 +19,7 @@ use InvalidArgumentException;
  * The decision reads the whole site, not one document: explicit declarations
  * win, then structured and visible publication evidence, then listing pages
  * that date the entries they link to, then the site's dominant permalink shape.
+ * A post's own byline outranks a timestamp several posts share to the second.
  * Native date archive captures bypass publication inference.
  */
 final class ContentDecisions
@@ -502,6 +503,8 @@ final class ContentDecisions
                 $document['publication_timestamp'] = $timestamp;
                 if (isset($localTimesByIndex[$index][$timestamp])) {
                     $document['publication_local_time'] = $localTimesByIndex[$index][$timestamp];
+                } elseif ('post' === $postType && null !== ($shown = self::localTimeShownBesideTitle($document, $route, $timestamp))) {
+                    $document['publication_local_time'] = $shown;
                 }
             }
         }
@@ -519,6 +522,7 @@ final class ContentDecisions
                 $documents[$index]['content_decision']['evidence'][] = array('source' => 'site:dated-post-routes');
             }
         }
+        $documents = self::withBylineDates($documents, $routes);
         // Shared H1 text is chrome, even when its wrappers are plain divs.
         // Count routes rather than occurrences so duplicate captures cannot vote.
         $headlineRoutes = array();
@@ -539,12 +543,107 @@ final class ContentDecisions
             if (isset($declaredByIndex[$index]['title'])) continue;
             // The page's own article headline is authored title evidence; a
             // body H1 that contradicts it is content, not the post's name.
-            $headline = self::conflictingArticleHeadline((string) ($document['html'] ?? ''), $routes[$index], ArrayField::array($document, 'document_metadata'), mb_strtolower($headline, 'UTF-8')) ?? $headline;
+            $headline = self::conflictingArticleHeadline($document, $routes[$index], ArrayField::array($document, 'document_metadata'), mb_strtolower($headline, 'UTF-8')) ?? $headline;
             // Preserve equivalent existing labels (including their casing).
             if ($headline !== (string) ($document['title'] ?? '')) $document['title'] = $headline;
         }
         unset($document);
         return $documents;
+    }
+
+    /**
+     * A structured timestamp that several posts share to the second is a
+     * template or bulk-import value. It does not date a post whose own byline
+     * names a different day: that post takes its byline's date, and the
+     * outranked evidence stays behind the byline's.
+     *
+     * @param array<int,array<string,mixed>> $documents
+     * @param array<int,string> $routes
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withBylineDates(array $documents, array $routes): array
+    {
+        $shared = array();
+        $localTimes = array();
+        foreach ($documents as $index => $document) {
+            if ('post' !== $document['content_decision']['post_type']) continue;
+            $timestamp = $document['publication_timestamp'] ?? null;
+            $localTime = $document['publication_local_time'] ?? null;
+            if (null === $timestamp) {
+                // A page node classifies its document without dating it, so
+                // its date is not in the evidence rows.
+                $timestamp = PublicationDate::normalize(self::jsonLdPageDate($document), $localTime);
+            } else {
+                $structured = static fn(array $row): bool => $timestamp === ($row['publication_timestamp'] ?? null) && (DeclaredContent::PROVENANCE === $row['source'] || 1 === preg_match('/^(?:meta|json-ld|microdata):/', $row['source']));
+                if (!array_filter($document['content_decision']['evidence'], $structured)) continue;
+            }
+            if (null === $timestamp) continue;
+            // Count routes, so duplicate captures of one post share nothing.
+            $shared[$timestamp][$routes[$index]][] = $index;
+            $localTimes[$index] = $localTime ?? $timestamp;
+        }
+        foreach ($shared as $indexesByRoute) {
+            if (count($indexesByRoute) < 2) continue;
+            foreach (array_merge(...array_values($indexesByRoute)) as $index) {
+                $byline = self::bylineDate($documents[$index], $routes[$index]);
+                if (null === $byline || substr($byline, 0, 10) === substr($localTimes[$index], 0, 10)) continue;
+                $row = array('source' => 'html:visible-date', 'publication_timestamp' => $byline);
+                $evidence = array_filter($documents[$index]['content_decision']['evidence'], static fn(array $other): bool => $row !== $other);
+                $documents[$index]['content_decision']['evidence'] = array_slice(array($row, ...$evidence), 0, 16);
+                $documents[$index]['publication_timestamp'] = $byline;
+                unset($documents[$index]['publication_local_time']);
+            }
+        }
+        return $documents;
+    }
+
+    /**
+     * The date printed closest to the post's title. A date under a heading of
+     * its own section (related entries, comments, widgets) or inside a link to
+     * another route describes something else.
+     *
+     * @param array<string,mixed> $document
+     */
+    private static function bylineDate(array $document, string $route): ?string
+    {
+        $html = ArrayField::string($document, 'html');
+        if ('' === trim($html)) $html = ArrayField::string($document, 'block_markup');
+        if ('' === trim($html)) return null;
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument($html));
+        $headings = 'self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6';
+        $title = self::comparableText(ArrayField::string($document, 'title'));
+        $titles = array();
+        foreach ($xpath->query("//*[{$headings}]") ?: array() as $heading) {
+            $text = self::comparableText($heading->textContent);
+            if ('' !== $text && ($text === $title || str_starts_with($title, $text . ' '))) $titles[] = $heading;
+        }
+        if (array() === $titles) $titles = iterator_to_array($xpath->query('//h1') ?: array(), false);
+        foreach ($titles as $heading) {
+            for ($scope = $heading->parentNode; $scope instanceof \DOMElement; $scope = $scope->parentNode) {
+                foreach ($xpath->query('.//*[@class or @id or @itemprop]', $scope) ?: array() as $node) {
+                    $attributes = array('class' => $node->getAttribute('class'), 'id' => $node->getAttribute('id'), 'itemprop' => $node->getAttribute('itemprop'));
+                    if (!PublicationDate::isVisibleElement($node->nodeName, $attributes) || null === ($date = PublicationDate::fromVisibleText($node->textContent))) continue;
+                    if ($scope === $xpath->query("ancestor::*[.//*[{$headings}]][1]", $node)->item(0) && !self::linksElsewhere($node, $xpath, $route)) return $date;
+                }
+                // Dates outside the article (a masthead's current day) are site chrome.
+                if (in_array($scope->nodeName, array('article', 'main'), true) || 'body' === $scope->parentNode?->nodeName) break;
+            }
+        }
+        return null;
+    }
+
+    /** @param array<string,mixed> $document The publication date a JSON-LD page node states, as written. */
+    private static function jsonLdPageDate(array $document): string
+    {
+        $find = static function (mixed $value) use (&$find): string {
+            if (!is_array($value)) return '';
+            $types = array_map(static fn(mixed $type): string => is_string($type) ? (string) preg_replace('~^https?://schema\.org/~', '', $type) : '', (array) ($value['@type'] ?? array()));
+            if (in_array('WebPage', $types, true) && is_string($value['datePublished'] ?? null)) return $value['datePublished'];
+            foreach ($value as $child) if ('' !== ($date = $find($child))) return $date;
+            return '';
+        };
+        foreach (JsonLd::records($document) as $record) if ('' !== ($date = $find($record))) return $date;
+        return '';
     }
 
     private static function titleText(string $text): string
@@ -553,10 +652,11 @@ final class ContentDecisions
     }
 
     /**
+     * @param array<string,mixed> $document
      * @param array<string,mixed> $metadata
      * @return string|null The page's own article headline when it names the post otherwise than its H1.
      */
-    private static function conflictingArticleHeadline(string $html, string $route, array $metadata, string $headingKey): ?string
+    private static function conflictingArticleHeadline(array $document, string $route, array $metadata, string $headingKey): ?string
     {
         $pageRoutes = array($route);
         foreach ($metadata['links'] ?? array() as $link) {
@@ -587,9 +687,7 @@ final class ContentDecisions
             $collect($value['@graph'] ?? null);
             $collect($value['mainEntity'] ?? null);
         };
-        foreach (HtmlTagScanner::scan($html, 'script') as $script) {
-            if ('application/ld+json' === strtolower(trim(HtmlTagScanner::attribute($script['tag'], 'type')))) $collect(json_decode($script['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         // Without a route claim, only a lone unscoped article can name the page.
         if (array() === $matching && 1 === count($unscoped)) $matching = $unscoped;
         foreach ($matching as $headline) {
@@ -654,9 +752,7 @@ final class ContentDecisions
             if (array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $types) && is_string($value['description'] ?? null) && '' !== trim($value['description'])) $descriptions[] = trim($value['description']);
             foreach ($value as $child) if (is_array($child)) $collect($child);
         };
-        foreach (HtmlMarkupParser::htmlMarkupNodes((string) ($document['html'] ?? '')) as $node) {
-            if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) $collect(json_decode($node['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         return 1 === count($descriptions) ? $descriptions[0] : null;
     }
 
@@ -681,9 +777,7 @@ final class ContentDecisions
             }
             if (isset($value['@graph'])) $collect($value['@graph']);
         };
-        foreach (HtmlMarkupParser::htmlMarkupNodes((string) ($document['html'] ?? '')) as $node) {
-            if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) $collect(json_decode($node['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         return count($identities['url']) > 1 || count($identities['datePublished']) > 1;
     }
 
@@ -698,9 +792,7 @@ final class ContentDecisions
             }
             foreach ($value as $child) if (is_array($child)) $collect($child);
         };
-        foreach (HtmlMarkupParser::htmlMarkupNodes((string) ($document['html'] ?? '')) as $node) {
-            if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) $collect(json_decode($node['content'], true));
-        }
+        foreach (JsonLd::records($document) as $record) $collect($record);
         return array_values(array_unique($types));
     }
 
@@ -719,7 +811,7 @@ final class ContentDecisions
         };
         foreach (($document['document_metadata']['meta'] ?? array()) as $meta) if (is_array($meta) && is_string($meta['content'] ?? null) && in_array(strtolower((string) ($meta['property'] ?? $meta['name'] ?? '')), array('article:published_time', 'article:published', 'pubdate', 'publishdate', 'date', 'dc.date.issued', 'dc.date', 'parsely-pub-date', 'releasedate'), true)) if (null !== ($date = $timestamp($meta['content']))) $add($evidence, 'meta:' . strtolower((string) ($meta['property'] ?? $meta['name'])), $date);
         foreach (HtmlMarkupParser::htmlMarkupNodes($html) as $node) if ('tag' === ($node['kind'] ?? null)) { $attributes = $node['attributes']; if ('time' === ($node['name'] ?? null) && is_string($attributes['datetime'] ?? null)) $timestamp(html_entity_decode($attributes['datetime'], ENT_QUOTES | ENT_HTML5, 'UTF-8')); if (preg_match('~\b(?:Article|BlogPosting)\b~', (string) ($attributes['itemtype'] ?? ''))) $add($evidence, 'microdata:itemtype'); if ('datePublished' === ($attributes['itemprop'] ?? null)) foreach (array('datetime', 'content') as $key) if (is_string($attributes[$key] ?? null) && null !== ($date = $timestamp(html_entity_decode($attributes[$key], ENT_QUOTES | ENT_HTML5, 'UTF-8')))) { $add($evidence, 'microdata:datePublished', $date); break; } }
-        foreach (HtmlMarkupParser::htmlMarkupNodes($html) as $node) if ('rawtext' === ($node['kind'] ?? null) && 'script' === ($node['name'] ?? null) && 'application/ld+json' === strtolower(trim((string) ($node['attributes']['type'] ?? '')))) foreach (self::jsonLdPublicationEvidence(json_decode($node['content'], true), $timestamp) as $row) $add($evidence, $row['source'], $row['publication_timestamp'] ?? null);
+        foreach (JsonLd::records($document) as $record) foreach (self::jsonLdPublicationEvidence($record, $timestamp) as $row) $add($evidence, $row['source'], $row['publication_timestamp'] ?? null);
         $route = is_string($document['metadata']['route_path'] ?? null) ? $document['metadata']['route_path'] : PageRoute::fromSource((string) $document['source_path'], PageRoute::entryRoot(array($document)));
         if (preg_match('~/(?:[0-9]{4})/(?:0[1-9]|1[0-2])(?:/|$)~', $route)) $add($evidence, 'route:dated');
         foreach (self::visiblePublicationEvidence($html, $route, $timestamp, $dateSlots) as $row) {
@@ -813,6 +905,51 @@ final class ContentDecisions
             }
         }
         return null;
+    }
+
+    /**
+     * The publication instant in the offset its page shows it in. Metadata can
+     * state an instant in UTC only, while the byline prints the author's local
+     * day. The one day printed directly beside the post's title is that day
+     * when a real UTC offset reaches it; the nearest whole hour stands for it.
+     */
+    private static function localTimeShownBesideTitle(array $document, string $route, string $timestamp): ?string
+    {
+        // Midnight UTC is how a date without a time of day is stored.
+        if (str_ends_with($timestamp, 'T00:00:00Z')) return null;
+        $html = ArrayField::string($document, 'html');
+        $title = self::comparableText((string) ($document['title'] ?? $document['document_metadata']['title'] ?? ''));
+        if ('' === trim($html) || '' === $title) return null;
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument($html));
+        $texts = array();
+        foreach ($xpath->query('//body//text()[normalize-space() and not(ancestor::script or ancestor::style or ancestor::noscript or ancestor::template)]') ?: array() as $node) $texts[] = $node;
+        $days = array();
+        foreach ($texts as $position => $node) {
+            $heading = $xpath->query('ancestor::*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][1]', $node)->item(0);
+            if (null === $heading) continue;
+            $text = self::comparableText((string) $heading->textContent);
+            // Document titles commonly append the site's name.
+            if ('' === $text || ($text !== $title && !str_starts_with($title, $text . ' '))) continue;
+            foreach (array(-1, 1) as $step) {
+                $beside = $texts[$position + $step] ?? null;
+                if (null === $beside || self::linksElsewhere($beside, $xpath, $route)) continue;
+                $format = PublicationDate::visibleFormat((string) $beside->textContent);
+                if (null !== $format) $days[(string) PublicationDate::fromVisibleText((string) $beside->textContent)] = true;
+            }
+        }
+        if (1 !== count($days)) return null;
+        $instant = new \DateTimeImmutable($timestamp);
+        $start = new \DateTimeImmutable((string) array_key_first($days));
+        $seconds = $instant->getTimestamp() - $start->getTimestamp();
+        if ($seconds >= 0 && $seconds < 86400) return null;
+        $hours = $seconds < 0 ? intdiv(-$seconds + 3599, 3600) : -intdiv($seconds - 86400 + 3600, 3600);
+        if ($hours > 14 || $hours < -12) return null;
+        return $instant->setTimezone(new \DateTimeZone(sprintf('%+03d:00', $hours)))->format('Y-m-d\\TH:i:sP');
+    }
+
+    private static function comparableText(string $text): string
+    {
+        return trim(preg_replace('/[\s\x{00A0}]+/u', ' ', html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? $text);
     }
 
     /** @return array<int,string> */

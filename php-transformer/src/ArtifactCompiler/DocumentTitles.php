@@ -192,7 +192,7 @@ final class DocumentTitles
                 continue;
             }
             $route = ArtifactPath::routePath((string) ($file['path'] ?? ''));
-            if ( $route !== $section && dirname($route) !== $section ) {
+            if ( $route !== $section && ArtifactPath::directory($route) !== $section ) {
                 continue;
             }
             $html = (string) ($file['content'] ?? '');
@@ -353,7 +353,7 @@ final class DocumentTitles
             }
             if ( array() !== $own && count($own) < count($segments) ) {
                 $route = ArtifactPath::routePath($path);
-                $brands = $this->sectionTitleBrands(dirname($route), $files, $siteNameSegments);
+                $brands = $this->sectionTitleBrands(ArtifactPath::directory($route), $files, $siteNameSegments);
                 $sectionLength = 0;
                 foreach ( $brands as $brand ) {
                     $sectionLength = max($sectionLength, self::siteNameEdgeRun($own, array($brand), true));

@@ -94,7 +94,7 @@ $scan = static function (string $name, string $source) use (&$failures, $standal
         }
     }
 };
-$files = array_merge(array($src . '/Path/ArtifactPath.php'), glob($src . '/WordPressSitePlan/*.php') ?: array());
+$files = array_merge(array($src . '/Path/ArtifactPath.php', $src . '/ArtifactCompiler/DocumentTitles.php'), glob($src . '/WordPressSitePlan/*.php') ?: array());
 foreach ( $files as $file ) {
     $source = file_get_contents($file);
     if ( false === $source ) {

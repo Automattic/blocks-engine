@@ -34,10 +34,10 @@ foreach ( $result['assets'] ?? array() as $asset ) {
     }
 }
 
-// Placement does not make the authored display bridge redundant. Keep the
-// existing projection contract even when a rule also declares position:absolute:
+// Placement does not make the inline display redundant. The figure's support
+// rule keeps it even when an authored rule declares position:absolute:
 // later responsive rules can return that same image to normal flow.
-if ( ! str_contains($css, ':is(.fa-stack-1x.wp-block-image:where(.blocks-engine-synthetic-image-figure-inline),.fa-stack-2x.wp-block-image:where(.blocks-engine-synthetic-image-figure-inline)) > a > img{display:inline}') ) {
+if ( ! str_contains($css, ':root .blocks-engine-synthetic-image-figure-inline img{display:inline}') ) {
     fwrite(STDERR, "FAIL: positioned layers must retain the inline display bridge\n" . $css . "\n");
     exit(1);
 }

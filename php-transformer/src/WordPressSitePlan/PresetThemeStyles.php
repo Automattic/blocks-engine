@@ -31,6 +31,9 @@ final class PresetThemeStyles
      */
     private const ROUTE_GATE = ':where\((?::root(?:\.be-rs?-[0-9a-f]+|:(?:not|is)\(\.be-rs?-[0-9a-f]+\))?(?:\s+\*)?(?:\s*,\s*(?=:root))?)+\)';
 
+    /** A selector with a condition the static documents cannot prove (`:hover`). */
+    private const STATE_SELECTOR = '/(?<!:):(?!:|(?:where|is|not|root|first-child|last-child|nth-child)(?![\w-]))/i';
+
     /** CSS-wide keywords a link element colour may state instead of a colour. */
     private const CSS_WIDE_KEYWORDS = array('inherit', 'initial', 'revert', 'revert-layer', 'unset');
 
@@ -52,6 +55,12 @@ final class PresetThemeStyles
 
     /** @var array<string,true> Classes that only a page wrapper setting the root font carries, on every document that uses them. */
     private array $rootFontWrapperClasses = array();
+
+    /** @var array<string,array<string,true>> Per root font wrapper class, the classes setting the other fonts it also returns from. */
+    private array $rootFontWrapperContexts = array();
+
+    /** @var array<string,bool> Primary family other than the root font => whether, on some document, it meets an element stating the root font. */
+    private array $otherFontFamilies = array();
 
     /** Projected font defaults, keyed by the HTML target that inherits them. @var array<string,string> */
     private array $fontDefaults = array();
@@ -77,6 +86,8 @@ final class PresetThemeStyles
 
     /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool}> */
     private array $fontRules = array();
+    /** Fonts the author's bare heading rules state, null for one that is not a plain family. @var array<string,list<?string>> */
+    private array $elementFonts = array();
     /** @var array<string,true> SHORTHAND_RESETS properties some author rule or inline style sets. */
     private array $declaredShorthandResets = array();
     /** @var array<string,true>|null OWN_FONT_PHRASING_TAGS the documents render; null when unknown. */
@@ -91,6 +102,13 @@ final class PresetThemeStyles
      * @var array{all:array<string,true>,headings:array<string,true>,heading_lists:list<array<string,true>>}|null
      */
     private ?array $renderedClasses = null;
+    /**
+     * Rendered classes with the FONT_RESET_TAGS carrying them. A class named
+     * in the attributes of a block the server renders may be on any of them.
+     *
+     * @var array<string,array<string,true>>
+     */
+    private array $fontResetClasses = array();
     /** Rendered classes keyed by their subject class. @var array<string,string>|null */
     private ?array $renderedSubjectClasses = null;
     /** The theme's button element font family, resolved from its preset. */
@@ -118,21 +136,32 @@ final class PresetThemeStyles
             }
             $this->renderedClasses = array('all' => array(), 'headings' => array(), 'heading_lists' => array());
             foreach ($markups as $markup) {
+                preg_match_all('/<!-- wp:\S+ (\{(?:(?!-->).)*\}) \/-->/s', $markup, $dynamic);
+                // `"className":"field"`, or `class="field"` in an HTML attribute.
+                preg_match_all('/class(?:Name|es)?"?\s*[:=]\s*"([^"]*)"/i', stripcslashes(implode("\n", $dynamic[1])), $values);
+                foreach (preg_split('/\s+/', implode(' ', $values[1]), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+                    $this->fontResetClasses[$class] = array_fill_keys(self::FONT_RESET_TAGS, true);
+                }
                 if (!preg_match_all('/<([a-z][a-z0-9-]*)\b[^>]*?\sclass\s*=\s*("[^"]*"|\'[^\']*\')/i', $markup, $elements, PREG_SET_ORDER)) continue;
                 foreach ($elements as [, $tag, $classes]) {
                     $tag = strtolower($tag);
                     $heading = 1 === preg_match('/^h[1-6]$/', $tag);
+                    $resets = in_array($tag, self::FONT_RESET_TAGS, true);
                     $list = array();
                     foreach (preg_split('/\s+/', trim(html_entity_decode(substr($classes, 1, -1), ENT_QUOTES))) ?: array() as $class) {
                         if ('' === $class) continue;
                         $this->renderedClasses['all'][$class] = true;
                         if ($heading) $this->renderedClasses['headings'][$class] = $list[$class] = true;
+                        if ($resets) $this->fontResetClasses[$class][$tag] = true;
                     }
                     if ($heading && array() !== $list) $this->renderedClasses['heading_lists'][] = $list;
                 }
             }
         }
-        $this->rootFontWrapperClasses = self::rootFontWrapperClasses($usageBySource);
+        $this->indexRootFontWrapperClasses($usageBySource);
+        foreach ($usageBySource as $usage) {
+            foreach (ArrayField::array($usage, 'other_font_families') as $family => $meets) $this->otherFontFamilies[$family] = ($this->otherFontFamilies[$family] ?? false) || true === $meets;
+        }
     }
 
     /** Records which SHORTHAND_RESETS properties a rule body or markup sets. */
@@ -159,7 +188,10 @@ final class PresetThemeStyles
             $value = str_contains($body, '{') ? null : (null === $shorthand ? $font : (null === $font ? self::shorthandFamily($body) : null));
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                 // Unconditional element defaults yield in bindStylesheet().
-                if (array() === $ancestors && preg_match('/^(?:body|h[1-6])$/i', trim($selector))) continue;
+                if (array() === $ancestors && preg_match('/^(?:body|h[1-6])$/i', trim($selector))) {
+                    if (!$inherits) $this->elementFonts[strtolower(trim($selector))][] = $value;
+                    continue;
+                }
                 $this->fontRules[] = array('selector' => $selector, 'value' => $value, 'inherits' => $inherits, 'unconditional' => $unconditional);
             }
         }
@@ -240,11 +272,15 @@ final class PresetThemeStyles
         // scoped away from engine roles. Keep that exclusion; :where preserves
         // the original specificity.
         return $transformer->transform($css, function (string $prelude, string $body, array $ancestors) use ($raised, $defaultColor): string|array {
-            foreach ($ancestors as $ancestor) {
-                if (!preg_match('/^@layer(?:\s|$)/', $ancestor)) return $prelude;
-            }
-            $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
             if (str_contains($body, '{')) return $prelude;
+            $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
+            $conditional = false;
+            foreach ($ancestors as $ancestor) {
+                if (preg_match('/^@layer(?:\s|$)/', $ancestor)) continue;
+                if (!preg_match('/^@(?:media|supports|container)(?![\w-])/i', $ancestor)) return $prelude;
+                $conditional = true;
+            }
+            if ($conditional) return $this->yieldConditionalRootFont($prelude, $body, $value);
             // A lone `font` shorthand restating the root font or a heading
             // element font yields its family like the longhand, from its
             // expanded longhands.
@@ -328,27 +364,21 @@ final class PresetThemeStyles
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
-                } elseif (!CssStylesheetTransformer::namesPseudoElement($subject = PresetCascade::subjectCompound($selector)) && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
-                    && $this->rendersDefaultFont('body', $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
+                } elseif ($this->mayYieldRootFont($selector, $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
                     // other author font can sit between its elements and
                     // body: they inherit that font, so the rule yields it
-                    // to Global Styles. A page wrapper's own class qualifies
-                    // even beside other author fonts: it only selects that
-                    // wrapper, which sits directly under body. Targets that would render another
+                    // to Global Styles. A class that only states the root font
+                    // qualifies even beside other author fonts; inside
+                    // those it keeps it. Targets that would render another
                     // font without it keep it (rootFontKeepers()); a rule
                     // on elements with their own font (`code`, `button`)
                     // is what gives them the root font, so it stays. The
                     // root element's own font stays too: it is what body
                     // inherits where editor-only defaults out-weigh Global
                     // Styles on the canvas body.
-                    $keepers = $this->rootFontKeepers($rawValue);
-                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
-                    if (array() !== $keepers) {
-                        if ('' !== $kept) $rules[] = array('prelude' => $selector, 'body' => $kept);
-                        $kept = 'font-family:' . $rawValue;
-                        $selector .= ':where(' . implode(',', $keepers) . ')';
-                    }
+                    [$yielded, $selector, $kept] = $this->yieldRootFont($selector, $longhands, $rawValue);
+                    if (null !== $yielded) $rules[] = $yielded;
                 } elseif (null !== ($ownClass = $this->soleClassArm(trim($selector)))
                     // A rule proven to style no heading has nothing to yield:
                     // keep its shorthand, or its compiled selector, whole.
@@ -370,6 +400,65 @@ final class PresetThemeStyles
             if ($longhands !== $body && array() === array_filter($rules, static fn(array $rule): bool => $rule['body'] !== $body)) return $prelude;
             return array_merge(...array_map(fn(array $rule): array => $this->yieldBodyRestatement($rule['prelude'], $rule['body'], $raised), $rules));
         });
+    }
+
+    /**
+     * A rule in a condition restating the root font (`@media (min-width:768px)
+     * {.card .text{...}}`) yields it only when no other author font can reach
+     * its elements: they then render the root font whether it applies or not.
+     *
+     * @return string|list<array{prelude:string,body:string}>
+     */
+    private function yieldConditionalRootFont(string $prelude, string $body, ?string $value): string|array
+    {
+        if (null === $value || !$this->rendersDefaultFont('body', $value) || $this->hasInheritedFontCompetitor()) return $prelude;
+        $rules = array();
+        $yields = false;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+            $selector = trim($selector);
+            if (1 === preg_match('/(?:^|\s)body(?:\.editor-styles-wrapper)?$/i', $selector) || !$this->mayYieldRootFont($selector, $value)) {
+                $rules[] = array('prelude' => $selector, 'body' => $body);
+                continue;
+            }
+            $yields = true;
+            [$yielded, $selector, $kept] = $this->yieldRootFont($selector, $body, $value);
+            if (null !== $yielded) $rules[] = $yielded;
+            $rules[] = array('prelude' => $selector, 'body' => $kept);
+        }
+        return $yields ? $rules : $prelude;
+    }
+
+    /** Whether a selector restating the root font styles elements that can inherit it instead. */
+    private function mayYieldRootFont(string $selector, string $value): bool
+    {
+        $subject = PresetCascade::subjectCompound($selector);
+        return !CssStylesheetTransformer::namesPseudoElement($subject)
+            && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject)
+            && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $type) && in_array(strtolower($type[1]), self::FONT_RESET_TAGS, true))
+            && $this->rendersDefaultFont('body', $value);
+    }
+
+    /**
+     * Splits a rule restating the root font: its other declarations, and the
+     * font on the targets that would not render it by inheritance.
+     *
+     * @return array{0:?array{prelude:string,body:string},1:string,2:string} The
+     *     rule without the font when a second one keeps it, and the last
+     *     rule's selector and body.
+     */
+    private function yieldRootFont(string $selector, string $body, string $value): array
+    {
+        $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+        $subject = PresetCascade::subjectCompound($selector);
+        $keepers = array_values(array_filter($this->rootFontKeepers($value), fn(string $keeper): bool => 1 !== preg_match('/^[a-z]+/', $keeper, $tag)
+            || !in_array($tag[0], self::FONT_RESET_TAGS, true) || !$this->classNeverOnFontReset($subject, $tag[0])));
+        // A subject naming its type can only match keepers of that type.
+        if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $type)) {
+            $keepers = array_values(array_filter($keepers, static fn(string $keeper): bool => '.' === $keeper[0] || 1 === preg_match('/^' . preg_quote($type[1], '/') . '(?![\w-])/i', $keeper)));
+        }
+        $keepers = array_merge($keepers, $this->rootFontReturnKeepers($selector));
+        if (array() === $keepers) return array(null, $selector, $kept);
+        return array('' === $kept ? null : array('prelude' => $selector, 'body' => $kept), $selector . ':where(' . implode(',', $keepers) . ')', 'font-family:' . $value);
     }
 
     /**
@@ -749,14 +838,10 @@ final class PresetThemeStyles
     private function classNeverOnHeadingWith(string $subject, string $withClass): bool
     {
         if (null === $this->renderedClasses || '' === $withClass || !isset($this->renderedClasses['all'][$withClass])) return false;
-        if (null === $this->renderedSubjectClasses) {
-            $this->renderedSubjectClasses = array();
-            foreach ($this->renderedClasses['all'] as $class => $_) $this->renderedSubjectClasses[EngineMarker::subjectClassClass((string) $class)] = (string) $class;
-        }
         foreach (self::subjectArms($subject) as $arm) {
             $excluded = false;
             foreach (self::requiredSubjectClasses($arm) as $class) {
-                $class = $this->renderedSubjectClasses[$class] ?? $class;
+                $class = $this->sourceClass($class);
                 if ($class === $withClass || !isset($this->renderedClasses['all'][$class])) continue;
                 $excluded = true;
                 foreach ($this->renderedClasses['heading_lists'] as $list) {
@@ -767,6 +852,34 @@ final class PresetThemeStyles
             if (!$excluded) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether every arm of a subject compound requires a class the documents
+     * render, but never on this FONT_RESET_TAGS element. A class the markup
+     * never shows proves nothing, as above.
+     */
+    private function classNeverOnFontReset(string $subject, string $tag): bool
+    {
+        $rendered = $this->renderedClasses['all'] ?? array();
+        foreach (self::subjectArms($subject) as $arm) {
+            foreach (self::requiredSubjectClasses($arm) as $class) {
+                $class = $this->sourceClass($class);
+                if (isset($rendered[$class]) && !isset($this->fontResetClasses[$class][$tag])) continue 2;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** The rendered class a subject class stands for, or the class itself. */
+    private function sourceClass(string $class): string
+    {
+        if (null === $this->renderedSubjectClasses) {
+            $this->renderedSubjectClasses = array();
+            foreach ($this->renderedClasses['all'] ?? array() as $rendered => $_) $this->renderedSubjectClasses[EngineMarker::subjectClassClass((string) $rendered)] = (string) $rendered;
+        }
+        return $this->renderedSubjectClasses[$class] ?? $class;
     }
 
     /**
@@ -870,42 +983,78 @@ final class PresetThemeStyles
     }
 
     /**
-     * Whether a class-only rule selects nothing but page wrappers that set
-     * the root font (DesignUsageCollector::pageWrapperFont()): its targets
-     * inherit from body, so no other author font can reach them.
+     * Whether every element a rule selects carries a class that only states
+     * the root font (indexRootFontWrapperClasses()), so other author fonts
+     * reach it in known places only (rootFontReturnKeepers()).
      */
     private function selectsRootFontWrapper(string $selector): bool
     {
-        if (!preg_match('/^(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)+$/', trim($selector))) return false;
-        foreach (explode('.', substr(trim($selector), 1)) as $class) if (isset($this->rootFontWrapperClasses[$class])) return true;
-        return false;
+        if (array() === $this->rootFontWrapperClasses) return false;
+        foreach (self::subjectArms(PresetCascade::subjectCompound($selector)) as $arm) {
+            foreach (self::requiredSubjectClasses($arm) as $class) if (isset($this->rootFontWrapperClasses[$class])) continue 2;
+            return false;
+        }
+        return true;
     }
 
     /**
-     * Page wrapper classes from every document's usage, less any class a
-     * document renders on another element.
+     * Indexes classes that only state the root font: a page wrapper's own
+     * class, or one restating the body font (DesignUsageCollector), less any
+     * class a document renders otherwise. Where such a class also returns to
+     * the root font inside another one, the classes setting that other font
+     * must be in the published markup, so the rule can stay there. Subject
+     * classes stand for the same elements.
      *
      * @param array<string,array<string,mixed>> $usageBySource
-     * @return array<string,true>
      */
-    private static function rootFontWrapperClasses(array $usageBySource): array
+    private function indexRootFontWrapperClasses(array $usageBySource): void
     {
-        $wrappers = $used = array();
+        $wrappers = $used = $contexts = array();
         foreach ($usageBySource as $usage) {
+            $places = ArrayField::array($usage, 'root_font_wrapper_contexts');
             $own = array_fill_keys(array_map('strval', ArrayField::array($usage, 'root_font_wrapper_classes')), true);
             $wrappers += $own;
+            foreach ($places as $class => $lists) foreach ($lists as $setters) {
+                $published = array_filter($setters, fn(string $setter): bool => isset($this->renderedClasses['all'][$setter]) && 1 === preg_match('/^-?[a-zA-Z_][\w-]*$/D', $setter));
+                if (array() === $published) $used[$class] = true;
+                foreach ($published as $setter) $contexts[$class][$setter] = true;
+            }
             foreach (ArrayField::array($usage, 'class_styles') as $row) {
-                foreach (explode(' ', (string) ($row['classes'] ?? '')) as $class) if ('' !== $class && !isset($own[$class])) $used[$class] = true;
+                if (array() === ArrayField::array($row, 'properties')) continue;
+                foreach (explode(' ', (string) ($row['classes'] ?? '')) as $class) if ('' !== $class && !isset($own[$class]) && !isset($places[$class])) $used[$class] = true;
             }
         }
-        return array_diff_key($wrappers, $used);
+        foreach (array_keys(array_diff_key($wrappers, $used)) as $class) {
+            foreach (array((string) $class, EngineMarker::subjectClassClass((string) $class)) as $name) {
+                $this->rootFontWrapperClasses[$name] = true;
+                $this->rootFontWrapperContexts[$name] = $contexts[$class] ?? array();
+            }
+        }
+    }
+
+    /**
+     * Descendant selectors of the other fonts a rule's root font wrapper
+     * classes return from: there its elements do not inherit the root font.
+     *
+     * @return list<string>
+     */
+    private function rootFontReturnKeepers(string $selector): array
+    {
+        $setters = array();
+        foreach (self::subjectArms(PresetCascade::subjectCompound($selector)) as $arm) {
+            foreach (self::requiredSubjectClasses($arm) as $class) $setters += $this->rootFontWrapperContexts[$class] ?? array();
+        }
+        ksort($setters, SORT_STRING);
+        return array_map(static fn(int|string $class): string => '.' . $class . ' *', array_keys($setters));
     }
 
     /**
      * Whether some author font other than the root Global Styles font can
      * reach an element by inheritance. Rules whose subject never holds block
      * text (headings, code, form controls, button links, pseudo-elements),
-     * rules restating the root font and `font: inherit` resets cannot; any
+     * rules restating the root font and `font: inherit` resets cannot, nor
+     * can a font the documents never put on or around an element stating the
+     * root font (an icon font on empty `<i>` elements); any
      * other font rule, including shorthand, conditional or nested ones,
      * conservatively can.
      */
@@ -914,10 +1063,45 @@ final class PresetThemeStyles
         return $this->inheritedFontCompetitor ??= $this->findInheritedFontCompetitor();
     }
 
+    /**
+     * Whether a rule's font never meets an element that states the root font,
+     * on any document (DesignUsageCollector::observeOtherFonts()): yielding
+     * the root font there cannot expose it.
+     *
+     * @param array{selector:string,value:?string,inherits:bool,unconditional:bool} $rule
+     */
+    private function staysApartFromRootFont(array $rule): bool
+    {
+        return null !== $rule['value'] && false === ($this->otherFontFamilies[DesignSystem::familyKey($this->values->resolve($rule['value']))] ?? true)
+            && 1 !== preg_match(self::STATE_SELECTOR, (string) preg_replace('/"[^"]*"|\'[^\']*\'/', '', $rule['selector']));
+    }
+
+    /**
+     * Whether a heading level renders the root font once a rule stating it
+     * yields: neither its element default nor a bare heading rule sets
+     * another font, no other font can be inherited, and every rule that may
+     * reach a heading passes its parent's font on, restates the root font or
+     * stays apart from it.
+     */
+    private function headingInheritsRootFont(string $tag): bool
+    {
+        if ($this->hasInheritedFontCompetitor() || (isset($this->fontDefaults[$tag]) && !$this->rendersDefaultFont('body', $this->fontDefaults[$tag]))) return false;
+        foreach ($this->elementFonts[$tag] ?? array() as $font) if (null === $font || !$this->rendersDefaultFont('body', $font)) return false;
+        foreach ($this->fontRules as $rule) {
+            if ($rule['inherits'] || (null !== $rule['value'] && $this->rendersDefaultTypeface('body', $rule['value'])) || $this->staysApartFromRootFont($rule)) continue;
+            $subject = PresetCascade::subjectCompound($rule['selector']);
+            if (CssStylesheetTransformer::namesPseudoElement($subject) || self::selectsDocumentRoot($subject)) continue;
+            if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $type) && strtolower($type[1]) !== $tag) continue;
+            return false;
+        }
+        return true;
+    }
+
     private function findInheritedFontCompetitor(): bool
     {
         foreach ($this->fontRules as $rule) {
             if ($rule['inherits'] || (null !== $rule['value'] && $this->rendersDefaultTypeface('body', $rule['value']))) continue;
+            if ($this->staysApartFromRootFont($rule)) continue;
             $subject = PresetCascade::subjectCompound($rule['selector']);
             // A button's link holds its label's inline text, never blocks.
             if (CssStylesheetTransformer::namesPseudoElement($subject) || 1 === preg_match('/\.wp-block-button__link(?![\w-])/', $subject) || self::selectsDocumentRoot($subject)) continue;
@@ -940,7 +1124,7 @@ final class PresetThemeStyles
     {
         $keepers = array();
         foreach (array('h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $tag) {
-            if (!$this->rendersDefaultFont($tag, $value) || $this->hasCompetingFont($tag)) $keepers[] = $tag;
+            if (!$this->headingInheritsRootFont($tag) && (!$this->rendersDefaultFont($tag, $value) || $this->hasCompetingFont($tag))) $keepers[] = $tag;
         }
         foreach (self::FONT_RESET_TAGS as $tag) {
             // A phrasing element no document renders cannot carry the rule's classes.
@@ -973,8 +1157,10 @@ final class PresetThemeStyles
             if (!preg_match(PresetCascade::TYPE_SELECTOR, PresetCascade::subjectCompound($rule['selector']), $match) || strtolower($match[1]) !== $tag) continue;
             $root = $rule['inherits'] || (null !== $rule['value'] && $this->rendersDefaultFont('body', $rule['value']));
             if (!$root) return false;
-            // `code:not(.weight)`: engine specificity guards still select every element.
-            if ($rule['unconditional'] && strtolower(trim((string) preg_replace('/:not\([^()]*\)/', '', $rule['selector']))) === $tag) $covered = true;
+            // `code:not(.weight)`: engine specificity guards still select every
+            // element; the one keeping author buttons off core's menu toggles
+            // excludes only their icons.
+            if ($rule['unconditional'] && strtolower(trim((string) preg_replace('/:not\((?:[^()]*|:where\(\s*\.wp-block-navigation__responsive-container-[^()]*\))\)/', '', $rule['selector']))) === $tag) $covered = true;
         }
         return $covered;
     }

@@ -83,24 +83,45 @@ final class PageStylesheets
         }
         if (null === $members || array() === $members) return $assets;
         $loads = array_fill_keys(array_keys($members), 0);
-        $support = array();
-        foreach ($assets as $index => $asset) {
-            if ('css' !== ($asset['kind'] ?? null)) continue;
-            $scopes = $asset['scopes'] ?? array();
-            if (in_array('global', array_column($scopes, 'kind'), true)) continue;
-            $owners = array_intersect_key($members, array_fill_keys(array_column($scopes, 'source_path'), true));
-            if (in_array($asset['source'] ?? '', array('engine-support', 'wordpress-compat'), true)) {
-                $support[$index] = $owners;
-                continue;
-            }
-            if (2 * count($owners) <= count($members)) continue;
+        foreach (self::majorityAuthorSheets($assets, $members) as $index => $owners) {
             $assets[$index]['frame_fallback'] = true;
             foreach ($owners as $source => $_) ++$loads[$source];
         }
         // The page loading most of the lent sheets is the most typical one.
         $lender = array_search(max($loads), $loads, true);
-        foreach ($support as $index => $owners) if (isset($owners[$lender])) $assets[$index]['frame_fallback'] = true;
+        foreach ($assets as $index => $asset) if (self::isPageSheet($asset) && self::isSupportSheet($asset) && in_array($lender, array_column($asset['scopes'] ?? array(), 'source_path'), true)) $assets[$index]['frame_fallback'] = true;
         return $assets;
+    }
+
+    /**
+     * The page-scoped author sheets that most of a group of documents load,
+     * each with the members that load it.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<string,mixed> $members Keyed by source path.
+     * @return array<int,array<string,mixed>>
+     */
+    public static function majorityAuthorSheets(array $assets, array $members): array
+    {
+        $sheets = array();
+        foreach ($assets as $index => $asset) {
+            if (!self::isPageSheet($asset) || self::isSupportSheet($asset)) continue;
+            $owners = array_intersect_key($members, array_fill_keys(array_column($asset['scopes'] ?? array(), 'source_path'), true));
+            if (2 * count($owners) > count($members)) $sheets[$index] = $owners;
+        }
+        return $sheets;
+    }
+
+    /** @param array<string,mixed> $asset */
+    private static function isPageSheet(array $asset): bool
+    {
+        return 'css' === ($asset['kind'] ?? null) && !in_array('global', array_column($asset['scopes'] ?? array(), 'kind'), true);
+    }
+
+    /** @param array<string,mixed> $asset */
+    private static function isSupportSheet(array $asset): bool
+    {
+        return in_array($asset['source'] ?? '', array('engine-support', 'wordpress-compat'), true);
     }
 
     /**

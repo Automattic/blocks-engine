@@ -599,13 +599,17 @@ final class RouteStateProjector
         // route its own link names (a store's Home on the front page).
         $marking = array();
         foreach ($items as $rows) foreach ($rows as $row) if ($row['current']) $marking[$row['navigation']] = true;
+        $markedClasses = array();
+        foreach ($items as $rows) foreach ($rows as $row) if ($row['current'] || self::marksCurrent($row['node'])) $markedClasses[$row['navigation']] = ($markedClasses[$row['navigation']] ?? array()) + array_fill_keys(self::classes($row['node']), true);
         $changed = array();
         foreach ($items as $rows) {
             // A URL-less submenu parent whose own link reads differently by
-            // route is painted as the section holding the served item.
+            // route is painted as the section holding the served item. So is
+            // a parent that dresses like a marked item only where it holds one.
             $first = reset($rows);
-            if (count($rows) > 1 && $first['section'] && ('' === $first['href'] || '#' === $first['href'][0])
-                && count(array_unique(array_map(static fn(array $row): string => self::sortedClasses($row['classes']), $rows))) > 1) {
+            if (count($rows) > 1 && $first['section'] && ((('' === $first['href'] || '#' === $first['href'][0])
+                && count(array_unique(array_map(static fn(array $row): string => self::sortedClasses($row['classes']), $rows))) > 1)
+                || self::dressesAsCurrentSection($rows, $markedClasses[$first['navigation']] ?? array()))) {
                 foreach ($rows as $index => $row) {
                     $row['node']->setAttribute(self::CURRENT_SECTION_ATTRIBUTE, 'true');
                     $changed[$index] = true;
@@ -634,6 +638,30 @@ final class RouteStateProjector
             if (is_string($html)) $files[$index]['content'] = $html;
         }
         return $files;
+    }
+
+    /**
+     * Whether a submenu parent wears a class of its navigation's marked items
+     * on every capture where its submenu holds the marked item, and on no
+     * capture where neither is marked. Builders name such a class with a hash,
+     * so what wears it is the only evidence of what it means.
+     *
+     * @param array<int, array<string, mixed>> $rows The parent's copies by capture.
+     * @param array<string, true> $markedClasses
+     */
+    private static function dressesAsCurrentSection(array $rows, array $markedClasses): bool
+    {
+        $dress = null; $resting = array();
+        foreach ($rows as $row) {
+            if ($row['current'] || self::marksCurrent($row['node'])) continue;
+            $holds = false;
+            foreach ($row['node']->getElementsByTagName('*') as $descendant) {
+                if (in_array(strtolower($descendant->tagName), array('li', 'a'), true) && self::marksCurrent($descendant)) { $holds = true; break; }
+            }
+            $classes = array_fill_keys(self::classes($row['node']), true);
+            if ($holds) $dress = null === $dress ? $classes : array_intersect_key($dress, $classes); else $resting += $classes;
+        }
+        return null !== $dress && array() !== $resting && array() !== array_diff_key(array_intersect_key($dress, $markedClasses), $resting);
     }
 
     /**

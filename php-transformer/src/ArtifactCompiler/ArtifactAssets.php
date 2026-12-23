@@ -482,7 +482,7 @@ final class ArtifactAssets
                 }
             }
 
-            if ( isset($widthFamilyPaths[$path]) ) {
+            if ( isset($widthFamilyPaths[$path]) || ( 'image/svg+xml' === $mimeType && isset($capturedGlyphPaths[$path]) ) ) {
                 $dimensions = $this->imageDimensions($file);
                 if ( null !== $dimensions ) {
                     $asset['image_dimensions'] = $dimensions;
@@ -498,8 +498,9 @@ final class ArtifactAssets
     }
 
     /**
-     * Only width-descriptor images need intrinsic size evidence for choosing
-     * an attachment. Index their references, not every raster in the site.
+     * Width-descriptor images need intrinsic size evidence for choosing an
+     * attachment (as captured SVG icons do for choosing an icon size). Index
+     * their references, not every raster in the site.
      *
      * @param array<int, array<string, mixed>> $files
      * @return array<string, true>
@@ -537,9 +538,23 @@ final class ArtifactAssets
         if ( '' === $bytes ) return null;
         $size = @getimagesizefromstring($bytes);
         $dimensions = false !== $size && $size[0] > 0 && $size[1] > 0
-            ? array('width' => $size[0], 'height' => $size[1]) : null;
+            ? array('width' => $size[0], 'height' => $size[1]) : self::svgRootDimensions($bytes);
         if ( '' !== $hash ) $this->imageDimensionsByHash[$hash] = $dimensions;
         return $dimensions;
+    }
+
+    /**
+     * The pixel size an SVG file's root element gives it.
+     *
+     * @return array{width: int, height: int}|null
+     */
+    private static function svgRootDimensions(string $bytes): ?array
+    {
+        if ( 1 !== preg_match('/<svg\b[^>]*>/i', $bytes, $root) ) return null;
+        $attributes = HtmlTagScanner::attributes($root[0]);
+        $pixels = array_map(static fn (string $name): int => 1 === preg_match('/^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i', $attributes[$name] ?? '', $value) ? (int) round((float) $value[1]) : 0, array('width', 'height'));
+
+        return 0 < min($pixels) ? array('width' => $pixels[0], 'height' => $pixels[1]) : null;
     }
 
     /**

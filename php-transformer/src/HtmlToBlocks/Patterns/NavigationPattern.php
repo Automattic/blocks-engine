@@ -41,6 +41,12 @@ final class NavigationPattern implements PatternRecognizerInterface
 
     private const SIDEBAR_NAVIGATION_CARRIER_CLASS = 'blocks-engine-sidebar-navigation-carrier';
 
+    /** A landmark that scrolls the menu inside it, so its overflow must stay clipped. */
+    public const SCROLLING_LANDMARK_CLASS = 'blocks-engine-scrolling-navigation-landmark';
+
+    /** A scrolling landmark whose source submenus open outside its clip. */
+    public const UNCLIPPED_SUBMENU_CLASS = 'blocks-engine-unclipped-navigation-submenu';
+
     public function recognize(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
     {
         $navigationContext = $context->navigationContext();
@@ -90,6 +96,12 @@ final class NavigationPattern implements PatternRecognizerInterface
         // its list of same-document anchor links stays editable content
         // instead of a saved navigation entity per post (#8841).
         if ( $this->discovery->isInContentFragmentIndex($element) ) {
+            return null;
+        }
+        // Links that each print an entry's title and date list posts, not menu
+        // destinations. Converted as cards they can become a query of posts; a
+        // menu would freeze them, one saved copy per page that lists others.
+        if ( $this->discovery->listsDatedEntries($element) ) {
             return null;
         }
         $presentationAttributes = $context->presentationAttributes(...);
@@ -272,7 +284,9 @@ final class NavigationPattern implements PatternRecognizerInterface
         $listSource = null === $navigationContext->toggleSuppressor()
             ? $this->discovery->navigationListSource($element)
             : $navigationContext->session()->navigationProjectionState()->model($element)?->listSource;
-        $splitLandmarkOwnership = $this->discovery->shouldSplitLandmarkOwnership($element, $listSource, $navigationContext);
+        $listStacksInOwnHost = $this->discovery->shouldSplitLandmarkOwnership($element, $listSource, $navigationContext);
+        $landmarkScrollsList = $navigationContext->scrollsSizedList($element, $listSource);
+        $splitLandmarkOwnership = $listStacksInOwnHost || $landmarkScrollsList;
         // Under split ownership core/navigation stands in for the list
         // and a core/group keeps the wrapper; the list is then the element whose
         // classes and declarations the navigation block carries.
@@ -346,7 +360,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                     'padding:0!important;margin:0!important;border-width:0!important'
                 );
             }
-            $this->responsive->projectBlockListDisplay($listSource, $navigationContext, $splitLandmarkOwnership);
+            $this->responsive->projectBlockListDisplay($listSource, $navigationContext, $listStacksInOwnHost);
         }
         $navigationAttrs = array_replace_recursive(
 			$navigationAttrs,
@@ -404,8 +418,13 @@ final class NavigationPattern implements PatternRecognizerInterface
                     $createBlock(
                         'core/group',
                         $this->responsive->withClassName(
-                            array_merge($presentationAttributes($element), array( 'tagName' => strtolower($element->tagName) )),
-                            'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? self::SIDEBAR_NAVIGATION_CARRIER_CLASS : ''
+                            $this->responsive->withClassName(
+                                array_merge($presentationAttributes($element), array( 'tagName' => strtolower($element->tagName) )),
+                                'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? self::SIDEBAR_NAVIGATION_CARRIER_CLASS : ''
+                            ),
+                            $landmarkScrollsList
+                                ? self::SCROLLING_LANDMARK_CLASS . ($navigationContext->submenusEscapeLandmark($element, $listSource) ? ' ' . self::UNCLIPPED_SUBMENU_CLASS : '')
+                                : ''
                         ),
                         array( $navigation ),
                         $element

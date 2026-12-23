@@ -106,9 +106,11 @@ final class ThemeTemplates
     private static function unwrappedParts(array $plan): array
     {
         $inlined = array();
+        // Publishing renames the reference's own class with every other.
+        $transport = $plan[ClassPublisher::MAP_KEY]['blocks-engine-shell-transport'] ?? 'blocks-engine-shell-transport';
         foreach (ArrayField::array($plan, 'template_parts') as $part) {
             if (!is_array($part) || empty($part['placement']['unwrap_frontend']) || !is_string($part['slug'] ?? null) || !is_string($part['canonical_block_markup'] ?? null)) continue;
-            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->'] = $part['canonical_block_markup'];
+            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"' . $transport . '"} /-->'] = $part['canonical_block_markup'];
         }
         return $inlined;
     }
@@ -255,6 +257,43 @@ final class ThemeTemplates
         return false;
     }
 
+    /**
+     * The content box, per viewport, of the innermost group a frame leaves
+     * open around its content. A group is matched to the elements around the
+     * column by landmark, ID or source classes, which its block keeps. The
+     * outermost match is the frame's: the page's own content can repeat a
+     * class inside it. Null when no group is found around both columns.
+     *
+     * @param array<string,mixed> $first
+     * @param array<string,mixed> $last
+     * @return array<int,array{left:float,width:float}>|null
+     */
+    private static function frameContentBoxes(string $opening, array $first, array $last): ?array
+    {
+        $open = array();
+        preg_match_all('~<!--\s+(/?)wp:([a-z][a-z0-9/-]*)\s+(\{.*?\}\s+)?(/?)-->~s', $opening, $blocks, PREG_SET_ORDER);
+        foreach ($blocks as $block) {
+            if ('/' === $block[1]) array_pop($open);
+            elseif ('/' !== $block[4]) $open[] = '' === trim($block[3]) ? array() : (json_decode($block[3], true) ?? array());
+        }
+        foreach (array_reverse($open) as $group) {
+            $classes = preg_split('/\s+/', (string) ($group['className'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            $boxes = array();
+            foreach (array($first, $last) as $column) {
+                foreach ($column['wrappers'] ?? array() as $wrapper) {
+                    $same = 'main' === ($group['tagName'] ?? 'div') || 'main' === $wrapper['tag']
+                        ? ($group['tagName'] ?? 'div') === $wrapper['tag']
+                        : ('' !== $wrapper['id'] && $wrapper['id'] === ($group['anchor'] ?? '')) || (array() !== $wrapper['classes'] && array() === array_diff($wrapper['classes'], $classes));
+                    if (!$same) continue;
+                    $boxes[$column['viewport']] = array('left' => $wrapper['left'], 'width' => $wrapper['width']);
+                    continue 2;
+                }
+            }
+            if (isset($boxes[$first['viewport']], $boxes[$last['viewport']])) return $boxes;
+        }
+        return null;
+    }
+
     private static function px(float $value): string
     {
         return round($value, 3) . 'px';
@@ -321,9 +360,10 @@ final class ThemeTemplates
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
      *        than a lone entry page render through page.html.
+     * @param array<string,array{page:float,main:float}> $headerClearances Space the content of a generated template needs below an out-of-flow header, by header part slug.
      * @return array<int,array<string,mixed>>
      */
-    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false): array
+    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array()): array
      {
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
@@ -352,9 +392,10 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances): string {
              $before = ''; $after = '';
              $container = null;
+             $clearance = null;
              $listingFallback = in_array($templateSlug, self::LISTING_TEMPLATES, true) ? $fallbackShells : array();
              foreach (array_merge($bound, $listingFallback) as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug) || in_array($part, $listingFallback, true)
                  || ('archive' === $templateSlug && 'header' === $part['area'] && in_array('index', $part['placement']['template_slugs'] ?? array(), true) && !in_array($part['slug'], $frames['archive']['shells'] ?? array(), true))) {
@@ -374,6 +415,7 @@ final class ThemeTemplates
                  $wrapper = $part['placement']['template_wrappers'][$templateSlug] ?? null;
                  if (is_array($wrapper) && is_string($wrapper['opening'] ?? null) && is_string($wrapper['closing'] ?? null)) $reference = $wrapper['opening'] . "\n" . $reference . $wrapper['closing'] . "\n";
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
+                 $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
               if (in_array($templateSlug, self::LISTING_TEMPLATES, true)) {
                   // Each title renders only in its own context, so one listing
@@ -396,12 +438,15 @@ final class ThemeTemplates
             $title = $authored && $authoredTitle ? '<!-- wp:post-title {"level":1} /-->' : '';
             if ($authored && null !== $fallbackProseWidth && '<!-- wp:post-content /-->' === $content) {
                 $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($fallbackProseWidth)));
+                // The slot constrains its blocks itself. Without the size they
+                // take the theme's content width, not the title's column.
+                $slot = BlockAttributes::encode($layout);
                 $style = '';
                 if ($fallbackProsePadding[0] > 0 || $fallbackProsePadding[1] > 0) {
                     $layout = array('style' => array('spacing' => array('padding' => array('left' => self::px($fallbackProsePadding[0]), 'right' => self::px($fallbackProsePadding[1]))))) + $layout;
                     $style = ' style="padding-right:' . self::px($fallbackProsePadding[1]) . ';padding-left:' . self::px($fallbackProsePadding[0]) . '"';
                 }
-                $content = '<!-- wp:group ' . BlockAttributes::encode($layout) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content {"layout":{"type":"constrained"}} /--></div><!-- /wp:group -->';
+                $content = '<!-- wp:group ' . BlockAttributes::encode($layout) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content ' . $slot . ' /--></div><!-- /wp:group -->';
             }
             if ($authored && array() !== $fallbackProseColumns && !isset($postTemplates['page'])) {
                 usort($fallbackProseColumns, static fn(array $a, array $b): int => $a['viewport'] <=> $b['viewport']);
@@ -413,13 +458,12 @@ final class ThemeTemplates
                     $offset = $start - $slope * $first['viewport'];
                     return 'clamp(' . min($start, $end) . 'px,calc(' . round(100 * $slope, 6) . 'vw + ' . round($offset, 6) . 'px),' . max($start, $end) . 'px)';
                 };
-                // Columns are measured from the viewport. A frame that is the
-                // page's main landmark already insets its content by the
-                // main's padding, so the margins count from its content box.
-                $inMain = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] && str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')
-                    && isset($first['main'], $last['main']);
-                $start = static fn(array $column): float => $inMain ? $column['left'] - $column['main']['left'] : $column['left'];
-                $end = static fn(array $column): float => $inMain ? $column['main']['left'] + $column['main']['width'] - $column['left'] - $column['width'] : $column['viewport'] - $column['left'] - $column['width'];
+                // Columns are measured from the viewport. The frame's innermost
+                // group already insets its content, so the margins count from
+                // that group's content box.
+                $frame = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
+                $start = static fn(array $column): float => null === $frame ? $column['left'] : $column['left'] - $frame[$column['viewport']]['left'];
+                $end = static fn(array $column): float => (null === $frame ? $column['viewport'] : $frame[$column['viewport']]['left'] + $frame[$column['viewport']]['width']) - $column['left'] - $column['width'];
                 $left = $margin($start($first), $start($last));
                 // A column resolved at one viewport keeps its left edge and
                 // width there; elsewhere its right margin yields to what the
@@ -433,13 +477,21 @@ final class ThemeTemplates
             if ($hasCommentForm && !str_contains($content, '<!-- wp:post-comments-form') && ('single' === $templateSlug || str_starts_with($templateSlug, 'single-'))) {
                 $content .= "\n" . '<!-- wp:comments --><div class="wp-block-comments"><!-- wp:post-comments-form /--></div><!-- /wp:comments -->';
             }
+            $framed = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'];
+            if ($framed) foreach ($frames[$templateSlug]['shells'] as $shell) $clearance ??= $headerClearances[$shell] ?? null;
+            // Captured content already starts below the header.
+            $generated = 'single' === $templateSlug ? !$hasCapturedPosts : !isset($postTemplates[$templateSlug]);
             // Keep each lifecycle's native content inside the shared app frame.
-            if (isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells']) {
+            if ($framed) {
                 if ('<!-- wp:post-content /-->' === $content) $content = '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
                 // A frame that is the page's main landmark already holds the
                 // lifecycle content; a document has one main.
                 if (str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')) $content = str_replace(array('<!-- wp:group {"tagName":"main",', '<main class="wp-block-group">', '</main>'), array('<!-- wp:group {', '<div class="wp-block-group">', '</div>'), $content);
+                // The captured main landmark insets its content by its own padding.
+                if ($generated && null !== $clearance) $content = HeaderClearance::pad($content, str_contains($frames[$templateSlug]['opening'], '"tagName":"main"') ? $clearance['main'] : $clearance['page']);
                 $content = $frames[$templateSlug]['opening'] . $content . $frames[$templateSlug]['closing'];
+            } elseif ($generated && null !== $clearance) {
+                $content = HeaderClearance::pad($content, $clearance['page']);
             }
             if (is_array($container) && is_string($container['opening'] ?? null) && is_string($container['closing'] ?? null)) return $container['opening'] . $before . $content . "\n" . $container['closing'] . $after;
             return $before . $content . "\n" . $after;
@@ -577,7 +629,9 @@ final class ThemeTemplates
             $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
-                if (str_contains($box, '{{') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
+                // An image URL resolves the same in a part as in a template;
+                // any other token stands for the template's own route.
+                if (str_contains(str_replace(WordPressSitePlan::TOKEN_PREFIX, '', $box), '{{') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
                 // A layer may carry shell part references, never another part,
                 // and a bare reference stays the template's own.
                 preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);
@@ -634,6 +688,110 @@ final class ThemeTemplates
         }
     }
 
+    /**
+     * Store chrome that article templates repeat byte for byte once. Posts
+     * whose captured chrome differs somewhere (a header control only some of
+     * them have) keep their own templates, yet most of that chrome is the
+     * same: a footer, a menu dialog, a logo. Each repeated subtree moves to a
+     * template part that every owner references in place, largest first.
+     *
+     * Unlike a generic frame, an article template is wholly captured chrome,
+     * so its landmarks and navigation are shared too, with any shell part
+     * they reference. The content slot and a runtime-bound block stay in the
+     * template; bindings are re-anchored on the shortened markup.
+     *
+     * @param list<array<string,mixed>> $templates
+     * @param list<array<string,mixed>> $parts
+     * @param array<string,true> $articleTemplates Slugs of the templates holding article chrome.
+     * @param array<string,mixed> $theme
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
+     * @param list<array<string,mixed>> $pages
+     * @return array{declarations:array<int,array<string,mixed>>,records:array<int,array<string,mixed>>}
+     */
+    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records, array $pages): array
+    {
+        $content = implode("\n", array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $pages));
+        $bindings = array('declarations' => $declarations, 'records' => $records);
+        $shells = array();
+        foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
+        $occurrences = array();
+        foreach ($templates as $index => $template) {
+            if (!isset($articleTemplates[$template['slug']])) continue;
+            $markup = $template['canonical_block_markup'];
+            $bound = isset($template['source_path']) ? PostChrome::postBoundBlockRanges($declarations, $records, $template) : array();
+            $nodes = ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup));
+            foreach ($nodes as $node) {
+                // Only a layout container accepts a template part: a button
+                // row, list or menu takes its own item blocks.
+                if (null !== $node['parent'] && 1 !== preg_match('~^(?:core/)?(?:group|column|cover)$|/layout-shell$~D', $nodes[$node['parent']]['name'])) continue;
+                $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                if (str_starts_with($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box) || preg_match('~<!-- wp:(?:core/)?post-content[\s/]~', $box)) continue;
+                preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);
+                if (array() !== array_diff($references[1], array_keys($shells)) || substr_count($box, 'wp:template-part') !== count($references[1])) continue;
+                foreach ($bound as $range) if ($range['offset'] < $node['end'] && $node['offset'] < $range['offset'] + $range['length']) continue 2;
+                $occurrences[$box][$index][] = array($node['offset'], $node['end']);
+            }
+        }
+        uksort($occurrences, static fn(string $a, string $b): int => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
+        $used = array_fill_keys(array_column($parts, 'slug'), true);
+        $claimed = array();
+        $edits = array();
+        $shared = array();
+        foreach ($occurrences as $markup => $owners) {
+            $owners = array_filter($owners, static function (array $ranges, int $index) use ($claimed): bool {
+                if (1 !== count($ranges)) return false;
+                foreach ($claimed[$index] ?? array() as [$start, $end]) if ($ranges[0][0] >= $start && $ranges[0][1] <= $end) return false;
+                return true;
+            }, ARRAY_FILTER_USE_BOTH);
+            // Markup a page also carries is that page's content: a part
+            // holding it would store chrome the page still owns.
+            if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
+            $slug = 'article-chrome';
+            for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
+            $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
+            // A single short block is not worth its own file in the Site Editor.
+            if (4 * strlen($reference) > strlen($markup)) continue;
+            $used[$slug] = true;
+            foreach ($owners as $index => [$range]) {
+                $claimed[$index][] = $range;
+                $edits[$index][$range[0]] = array($reference, $range[1] - $range[0]);
+            }
+            $shared[] = self::sharedContentPart($slug, 'Article chrome' . ($suffix > 2 ? ' ' . ($suffix - 1) : ''), $markup, array_map(static fn(int $index): string => $templates[$index]['slug'], array_keys($owners)), true);
+        }
+        if (array() === $shared) return $bindings;
+        $rewritten = $templates;
+        $before = array();
+        $after = array();
+        $sources = array();
+        foreach ($edits as $index => $replacements) {
+            krsort($replacements);
+            $markup = $templates[$index]['canonical_block_markup'];
+            foreach ($replacements as $offset => [$reference, $length]) $markup = substr_replace($markup, $reference, $offset, $length);
+            $rewritten[$index]['canonical_block_markup'] = $markup;
+            $rewritten[$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
+            if (!isset($templates[$index]['source_path'])) continue;
+            $source = $templates[$index]['source_path'];
+            $before[$source] = $templates[$index]['canonical_block_markup'];
+            $after[$source] = $markup;
+            $sources[$source] = $replacements;
+        }
+        if (array() !== $before) {
+            $bindings = BindingAnchors::reproject($declarations, $records, $before, $after, static function (string $source, int $offset) use ($sources): array {
+                $moved = $offset;
+                foreach ($sources[$source] as $start => [$reference, $length]) if ($start < $offset) $moved += strlen($reference) - $length;
+                return array($source, $moved);
+            });
+            if (null === $bindings) return array('declarations' => $declarations, 'records' => $records);
+        }
+        $templates = $rewritten;
+        foreach ($shared as $part) {
+            $parts[] = $part;
+            $theme['templateParts'][] = array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']);
+        }
+        return $bindings;
+    }
+
     /** Share the generated native title without replacing either lifecycle's layout. */
     public static function shareAuthoredTitle(array &$templates, array &$parts, array $pages): void
     {
@@ -684,13 +842,14 @@ final class ThemeTemplates
 
     /**
      * A captured archive restores extracted chrome, not the generic archive's
-     * fallback. A route population's part binds its member routes' override
-     * templates; a member that projects onto an archive renders through its
-     * archive template instead, which restores the population's part.
+     * fallback. The part of a route population, or of one route's device
+     * copies, binds its routes' override templates; a route that projects onto
+     * an archive renders through its archive template instead, which restores
+     * that part.
      */
     private static function archiveOwnsBoundShell(string $sourcePath, array $part): bool
     {
-        return (in_array('archive', $part['placement']['template_slugs'] ?? array(), true) || 'route_population' === ($part['provenance']['reason'] ?? null))
+        return (in_array('archive', $part['placement']['template_slugs'] ?? array(), true) || in_array($part['provenance']['reason'] ?? null, array('route_population', 'route_device_bundle'), true))
             && 'native_template_fallback' !== ($part['provenance']['reason'] ?? null)
             && isset($part['provenance']['sources'][$sourcePath]);
     }
@@ -741,7 +900,7 @@ final class ThemeTemplates
             // Shared footer content is also referenced once per footer its
             // source document authors, as extraction recorded.
             $allowed = 'inline_shared_shell' === ($part['placement']['kind'] ?? null) ? max(self::documentCopyCount($template['canonical_block_markup']), (int) ($part['placement']['references_per_source'][$template['source_path'] ?? ''] ?? 0)) : 1;
-            $contentOwnsChrome = self::contentCarriesChrome($template['canonical_block_markup'], $part['area']);
+            $contentOwnsChrome = self::contentCarriesChrome(strtr($template['canonical_block_markup'], $inlined), $part['area']);
             foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::pageRetainsChrome($page, $part)) $contentOwnsChrome = true;
             if (0 === $references && $contentOwnsChrome) continue;
             if (in_array($template['slug'], $boundTemplates, true) && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');

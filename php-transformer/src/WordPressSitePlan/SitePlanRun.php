@@ -124,7 +124,7 @@ final class SitePlanRun
         $markups = array_values(array_filter(array_column($documents, 'block_markup'), 'is_string'));
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
-        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups);
+        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups)->withinOwnerScale($markups, $usageBySource);
         $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))));
         $this->timer?->start('compose.site_plan.routes');
         $tokens = $this->tokens($assets);
@@ -187,51 +187,84 @@ final class SitePlanRun
      */
     private function authoredPage(array $pages): array
     {
-        $column = static function (array $document): ?array {
-            $usage = ArrayField::array($document, 'design_usage');
-            $column = array('prose_width' => $usage['prose_width_px'] ?? null, 'prose_padding' => $usage['prose_padding_px'] ?? null, 'prose_columns' => $usage['prose_columns'] ?? array());
-            return null === $column['prose_width'] && array() === $column['prose_columns'] ? null : $column;
-        };
         $lone = 1 === count($this->initialDocuments) && !empty($pages[0]['entrypoint']);
         if (!$lone) {
             $siblings = array();
             foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && empty($page['whole_page_candidates']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
-            $shared = array();
-            $carried = array();
-            foreach ($this->initialDocuments as $document) {
-                if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
-                $key = json_encode($observed);
-                $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0);
-                ++$shared[$key]['pages'];
-                $carried[] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
-            }
-            // Text boxes may each carry their own width, so siblings can
-            // disagree on their widest paragraph while every one of them sets
-            // body text in a narrower column they share. Prefer the column the
-            // most siblings carry anywhere, then the one most show widest.
-            foreach ($shared as &$candidate) {
-                foreach ($carried as $paragraphs) if (self::carriesColumn($paragraphs, $candidate['column']['prose_columns'])) ++$candidate['carried'];
-                $candidate['carried'] = max($candidate['carried'], $candidate['pages']);
-            }
-            unset($candidate);
-            // A column measured at fewer viewports than another it agrees with
-            // (a page whose only full-width text is on phones, say) proves
-            // nothing against it: every sibling carries it by default.
-            $shared = array_filter($shared, static function (array $candidate) use ($shared): bool {
-                $columns = $candidate['column']['prose_columns'];
-                foreach ($shared as $other) {
-                    $wider = $other['column']['prose_columns'];
-                    if (count($wider) > count($columns) && self::carriesColumn($wider, $columns)) return false;
-                }
-                return true;
-            });
-            $best = null;
-            foreach ($shared as $candidate) if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
+            $best = $this->siblingColumn($siblings);
             if (null !== $best) return $best['column'] + array('separate' => true);
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();
-        return ($column($entry) ?? array()) + array('separate' => !$lone);
+        return (self::proseColumn($entry) ?? array()) + array('separate' => !$lone);
+    }
+
+    /** @param array<string,mixed> $document @return array<string,mixed>|null */
+    private static function proseColumn(array $document): ?array
+    {
+        $usage = ArrayField::array($document, 'design_usage');
+        $column = array('prose_width' => $usage['prose_width_px'] ?? null, 'prose_padding' => $usage['prose_padding_px'] ?? null, 'prose_columns' => $usage['prose_columns'] ?? array());
+        return null === $column['prose_width'] && array() === $column['prose_columns'] ? null : $column;
+    }
+
+    /**
+     * The prose column most of the given captured documents set their text in.
+     *
+     * @param array<string,true> $siblings Source paths.
+     * @return array{column:array<string,mixed>,pages:int,carried:int}|null
+     */
+    private function siblingColumn(array $siblings): ?array
+    {
+        $shared = array();
+        $carried = array();
+        foreach ($this->initialDocuments as $document) {
+            if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = self::proseColumn($document))) continue;
+            // Pages that share a column can wrap it differently.
+            $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true)), $observed['prose_columns'])) + $observed);
+            $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0);
+            ++$shared[$key]['pages'];
+            $carried[] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
+        }
+        // Text boxes may each carry their own width, so siblings can
+        // disagree on their widest paragraph while every one of them sets
+        // body text in a narrower column they share. Prefer the column the
+        // most siblings carry anywhere, then the one most show widest.
+        foreach ($shared as &$candidate) {
+            foreach ($carried as $paragraphs) if (self::carriesColumn($paragraphs, $candidate['column']['prose_columns'])) ++$candidate['carried'];
+            $candidate['carried'] = max($candidate['carried'], $candidate['pages']);
+        }
+        unset($candidate);
+        // A column measured at fewer viewports than another it agrees with
+        // (a page whose only full-width text is on phones, say) proves
+        // nothing against it: every sibling carries it by default.
+        $shared = array_filter($shared, static function (array $candidate) use ($shared): bool {
+            $columns = $candidate['column']['prose_columns'];
+            foreach ($shared as $other) {
+                $wider = $other['column']['prose_columns'];
+                if (count($wider) > count($columns) && self::carriesColumn($wider, $columns)) return false;
+            }
+            return true;
+        });
+        $best = null;
+        foreach ($shared as $candidate) if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
+        return $best;
+    }
+
+    /**
+     * The centred column a post authored after the import sets its text in.
+     * Captured post bodies carry their own column, so a bare body has none:
+     * it takes the one more than half of the captured posts share.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array{prose_width:float|int,prose_padding:?list<float|int>}|null
+     */
+    private function authoredPostColumn(array $pages): ?array
+    {
+        $posts = array();
+        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['source_path'])) $posts[$page['source_path']] = true;
+        $best = $this->siblingColumn($posts);
+        if (null === $best || null === $best['column']['prose_width'] || 2 * $best['pages'] <= count($posts)) return null;
+        return array('prose_width' => $best['column']['prose_width'], 'prose_padding' => $best['column']['prose_padding']);
     }
 
     /**
@@ -417,6 +450,7 @@ final class SitePlanRun
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $bindingTemplates), $paginationOwners);
         $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations, $runtimeEntityRecords);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
+        $this->listings->useClassBackgrounds(ClassBackgroundImages::collect($assets, $this->references));
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
         // A post whose article frame becomes its own route template still
@@ -455,12 +489,16 @@ final class SitePlanRun
         // markup for the template units that replace them.
         $pageSourceMarkup = array_column($pages, '_projected_source_block_markup', 'source_path');
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
-        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']));
+        $authoredPostColumn = $this->authoredPostColumn($pages);
+        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
+        $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
         $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities']);
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
+        // Templates that now render an article's own captured chrome.
+        $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
         $parts = $articleChrome['parts'];
         $runtimeDeclarations = $articleChrome['runtime_declarations'];
         $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
@@ -571,8 +609,11 @@ final class SitePlanRun
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
         ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array(), $pages);
+        ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = ThemeTemplates::shareArticleChrome($templates, $parts, $articleTemplates, $themeProjection['theme'], $runtimeDeclarations, $runtimeEntityRecords, $pages);
         $templates = SharedTagTemplate::fold($templates, $taxonomyProjection['entities'], $pages, $runtimeDeclarations, $runtimeEntityRecords);
         $taxonomyProjection = TaxonomyProjection::withSharedTagPresentation($taxonomyProjection, $templates);
+        // Template markup is final: the slot now holds what each post keeps.
+        $templates = AuthoredPostColumn::project($templates, $authoredPostColumn);
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);

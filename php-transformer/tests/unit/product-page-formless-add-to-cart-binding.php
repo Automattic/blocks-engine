@@ -93,4 +93,28 @@ foreach (array(
         $assert(!in_array('commerce_add_to_cart_form', array_column($rows[$slug]['bindings'] ?? array(), 'role'), true), $case . ': related cards retain card ownership.');
     }
 }
+
+// A script-driven stepper shows its quantity as text between two buttons.
+// The purchase finding describes it as the quantity control it stands for.
+$readoutControls = static function (string $step) use ($teeSchema, $details, $assert): array {
+    $html = '<head>' . $teeSchema . '<style>.step{display:flex;border:1px solid #333}</style></head><main><div>' . $details
+        . '<div class="buy"><div class="row"><span>Quantity</span><div class="step">' . $step . '</div></div><button type="button">Add to Cart</button></div></div></main>';
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'products/field-tee.html', 'files' => array('products/field-tee.html' => $html)))->toArray();
+    foreach ($result['source_reports']['wordpress_site_plan']['runtime_declarations'] ?? array() as $declaration) {
+        if ('products' === ($declaration['type'] ?? null)) return $declaration['payload']['entities'][0];
+    }
+    $assert(false, 'The stepper page declares its product.');
+    return array();
+};
+$minus = '<button type="button" disabled aria-label="Decrease quantity">-</button>';
+$plus = '<button type="button" aria-label="Increase quantity">+</button>';
+$entity = $readoutControls($minus . '<span aria-label="Quantity to add">1</span>' . $plus);
+$quantity = $entity['controls'][1] ?? array();
+$assert(array('span', 'number', '1', 'Quantity') === array($quantity['tag'] ?? null, $quantity['type'] ?? null, $quantity['value'] ?? null, $quantity['label'] ?? null) && !isset($quantity['label_visible']), 'The readout is the quantity control, under its visible caption: ' . json_encode($entity['controls'] ?? null));
+$row = $entity['presentation_graph']['control_rows'][0] ?? array();
+$assert(array(0, 1, 2) === array_column($row['members'] ?? array(), 'index') && 'flex' === ($row['styles']['display'] ?? null), 'The stepper row holds both buttons and the readout: ' . json_encode($row));
+$assert(true === ($entity['controls'][3]['purchase_action'] ?? null), 'The cart action stays marked after the readout joins the controls.');
+foreach (array('a word' => $minus . '<span>one</span>' . $plus, 'no flanking button' => $minus . '<span>1</span>', 'a second value' => $minus . '<span>1</span>' . $plus . '<em>of 9</em>') as $case => $step) {
+    $assert(!in_array('number', array_column($readoutControls($step)['controls'] ?? array(), 'type'), true), $case . ': no quantity control is invented.');
+}
 echo "product-page-formless-add-to-cart-binding: ok\n";

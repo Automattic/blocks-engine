@@ -16,6 +16,11 @@ use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 /** Conservative supplements for a sole product with an already joined purchase binding. */
 final class ProductDetailPageEvidence
 {
+    /** Elements that become a block of their own, apart from the price beside them. */
+    private const BLOCK_TEXT_TAGS = array('address', 'blockquote', 'dd', 'div', 'dl', 'dt', 'figcaption', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ol', 'p', 'pre', 'section', 'table', 'ul');
+    /** Separates blocks in painted text; authored newlines are plain whitespace. */
+    private const BLOCK_BREAK = "\x1E";
+
     private static function imageIdentity(string $url, string $source): string
     {
         // Resolve relative paths without dropping queries (often rendition selectors).
@@ -96,7 +101,7 @@ final class ProductDetailPageEvidence
      *
      * @param \Closure(DOMElement): bool $hidden
      */
-    private static function paintedText(DOMElement $element, \Closure $hidden): string
+    private static function paintedText(DOMElement $element, \Closure $hidden, string $blockBreak = ''): string
     {
         $text = '';
         foreach ($element->childNodes as $child) {
@@ -105,9 +110,21 @@ final class ProductDetailPageEvidence
                 continue;
             }
             if (in_array(strtolower($child->tagName), array('script', 'style', 'template'), true) || $hidden($child)) continue;
-            $text .= self::paintedText($child, $hidden);
+            $break = in_array(strtolower($child->tagName), self::BLOCK_TEXT_TAGS, true) ? $blockBreak : '';
+            $text .= $break . self::paintedText($child, $hidden, $blockBreak) . $break;
         }
         return $text;
+    }
+
+    /**
+     * The one text block that holds the amount. A neighbouring block (`<p>Excl
+     * tax</p>`) stays its own block on the page, so it is no price affix.
+     * Text with amounts in several blocks is returned whole.
+     */
+    private static function amountLine(string $text): string
+    {
+        $lines = array_values(array_filter(explode(self::BLOCK_BREAK, $text), static fn (string $line): bool => 1 === preg_match('/\d/', $line)));
+        return 1 === count($lines) ? $lines[0] : $text;
     }
 
     /** Resolve only the caption of this control's own option group. */
@@ -246,23 +263,26 @@ final class ProductDetailPageEvidence
         if (!$owner instanceof DOMElement) return;
         if ('form' === strtolower($owner->tagName) && !array_key_exists('hasVariant', $schema) && !isset($row['variants'])) self::fillPricedChoiceVariants($row, $schema, $owner, $source, $diagnostics, $record);
         $recognizer = new CommerceStructureRecognizer();
-        $hidden = null;
+        $hidden = $whole = null;
         for ($scope = $owner; $scope instanceof DOMElement && !in_array($scope->tagName, array('body', 'html'), true); $scope = $scope->parentNode) {
             $facts = array();
             foreach ($scope->getElementsByTagName('*') as $field) {
                 if (!in_array($field->tagName, array('p', 'div', 'span', 'ins'), true) || !$recognizer->isPriceElement($field)) continue;
                 $price = (string) ($row['sale_price'] ?? $row['regular_price'] ?? '');
+                $whole ??= CommerceStructureRecognizer::showsWholeAmount($field->textContent, $price);
                 $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, $price);
                 if (!$fact) continue;
                 // Only an affix candidate pays for the cascade: drop what the source hides.
                 $hidden ??= self::hiddenBoxTest($sourceStylesheets ? $sourceStylesheets($html, $source) : array());
-                $fact = CommerceStructureRecognizer::pricePresentation(self::paintedText($field, $hidden), $price);
+                $fact = CommerceStructureRecognizer::pricePresentation(self::amountLine(self::paintedText($field, $hidden, self::BLOCK_BREAK)), $price);
                 if ($fact) $facts[serialize($fact)] = $fact;
             }
             if (!$facts) continue;
             if (1 === count($facts)) $row['price_presentation'] = reset($facts);
             break;
         }
+        $presentation = CommerceStructureRecognizer::withWholeAmount($row['price_presentation'] ?? array(), true === $whole);
+        if ($presentation) $row['price_presentation'] = $presentation;
         $known = array_column($row['images'] ?? array(), 'src');
         if (!$known && isset($row['image'])) $known[] = $row['image'];
         if (!isset($row['images']) && isset($row['image'])) {

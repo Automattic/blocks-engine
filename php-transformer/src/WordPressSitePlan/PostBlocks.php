@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
  * The core post blocks a source block becomes in a listing card or a post
@@ -209,8 +210,9 @@ final class PostBlocks
      *        The current post's term a related listing is scoped to, from
      *        ListingQueryLoops::relatedTermScopes().
      * @param 'asc'|'desc' $order The date order the source listed its posts in.
+     * @param bool $excludeCurrent Whether the list leaves out the post it is shown on.
      */
-    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc'): string
+    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false): string
     {
         $attrs = array(
             'queryId' => 1,
@@ -233,8 +235,8 @@ final class PostBlocks
         if (null !== $relatedTerm) {
             $attrs['query']['orderBy'] = $relatedTerm['order_by'];
             $attrs['query']['taxQuery'] = array('include' => array($relatedTerm['taxonomy'] => array('{{wordpress-site-plan:term:' . $relatedTerm['taxonomy'] . ':' . $relatedTerm['slug'] . '}}')));
-            $attrs['query']['excludeCurrent'] = true;
         }
+        if (null !== $relatedTerm || $excludeCurrent) $attrs['query']['excludeCurrent'] = true;
         $encoded = BlockAttributes::encode($attrs);
         $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit
             ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
