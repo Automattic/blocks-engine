@@ -94,12 +94,14 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
                     }
                 }
             }
-            if ( 'button' === ( $block['attrs']['metadata']['blocksEngineControlTagName'] ?? null ) ) {
+            $control_tag = $block['attrs']['metadata']['blocksEngineControlTagName'] ?? null;
+            if ( in_array( $control_tag, array( 'button', 'span', 'i', 'b', 'em', 'strong', 'small' ), true ) ) {
                 // Core's editor keeps a selectable group; the published control
-                // must remain a native button, without an extra containing box.
-                $content = preg_replace( '/^<div\b/', '<button', $content, 1 );
+                // must remain a native button, and an icon inside it the inline
+                // element it was, without an extra containing box.
+                $content = preg_replace( '/^<div\b/', '<' . $control_tag, $content, 1 );
                 if ( null === $content ) return $original;
-                return preg_replace( '/<\/div>\s*$/', '</button>', $content, 1 ) ?? $original;
+                return preg_replace( '/<\/div>\s*$/', '</' . $control_tag . '>', $content, 1 ) ?? $original;
             }
             return $content;
         }
