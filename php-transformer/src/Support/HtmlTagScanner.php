@@ -173,18 +173,14 @@ final class HtmlTagScanner
         return $tags;
     }
 
-    /**
-     * The offset after a tag whose attributes start at $attributeStart, and
-     * after the end tag of a raw text element; null when either never ends.
-     */
-    public static function elementEnd(string $html, int $attributeStart, string $tagName): ?int
+    /** The offset after the start tag that ends at $tagEnd, or after a raw text element's end tag; null when it has none. */
+    public static function elementEnd(string $html, int $tagEnd, string $tagName): ?int
     {
-        $end = self::tagEnd($html, $attributeStart);
-        if (null === $end) return null;
-        return in_array($tagName, self::RAW_TEXT_ELEMENTS, true) ? self::closingTag($html, $end + 1, $tagName)['end_offset'] ?? null : $end + 1;
+        return in_array($tagName, self::RAW_TEXT_ELEMENTS, true) ? self::closingTag($html, $tagEnd + 1, $tagName)['end_offset'] ?? null : $tagEnd + 1;
     }
 
-    private static function tagEnd(string $html, int $offset): ?int
+    /** The offset of the `>` that ends a tag whose attributes start at $offset. */
+    public static function tagEnd(string $html, int $offset): ?int
     {
         $length = strlen($html);
         while ($offset < $length) {

@@ -31,6 +31,7 @@ $content = '<header><a href="index.html">Blue Fern</a></header><main><h1>Fresh b
 $page = '<!doctype html><html lang="en"><head>' . $head . '</head><body>' . $content;
 $decoys = '<!-- <body class="draft"> --></1 <body><script>var sample = "<body class=\'demo\'>";</script>'
     . '<template><template><body></template><!-- </template> --><p title="</template>">Row</p></template>';
+$icon = '<svg><title>Bread</title></svg>';
 $late = '<div><template shadowrootmode="open"><body>Panel</body></template></div>';
 $openers = array(
     'index.html' => '<noscript><p>Call us.</p></noscript>' . $content,
@@ -59,13 +60,18 @@ $written = array(
     // Neither text that spells the tag nor a template's own markup is the tag,
     // before the body opens or after.
     'a body tag only in comments, scripts and templates' => array(
-        array('index.html' => '<!doctype html><html lang="en">' . $head . $decoys . $content . $decoys . $late),
-        array('index.html' => '<!doctype html><html lang="en"><head>' . $head . $decoys . '</head><body>' . $content . $decoys . $late),
+        array('index.html' => '<!doctype html><html lang="en">' . $head . $decoys . $content . $icon . $decoys . $late),
+        array('index.html' => '<!doctype html><html lang="en"><head>' . $head . $decoys . '</head><body>' . $content . $icon . $decoys . $late),
     ),
     // Each piece after the head opens the body in a browser.
     'a noscript or an end tag after the head' => array(
         array_map(static fn (string $rest): string => '<!doctype html><html><head>' . $head . '</head>' . $rest, $openers),
         array_map(static fn (string $rest): string => '<!doctype html><html><head>' . $head . '</head><body>' . $rest, $openers),
+    ),
+    // Only an SVG closes a script in place, so a body tag further on leaves no doubt.
+    'a script tag that ends in a slash' => array(
+        array('index.html' => '<!doctype html><html lang="en"><script src="menu.js"/></script>' . $head . $content . $decoys),
+        array('index.html' => '<!doctype html><html lang="en"><head><script src="menu.js"/></script>' . $head . '</head><body>' . $content . $decoys),
     ),
     // Each page is read on its own: a sibling's tag does not stand in for it.
     'two pages where only one has the tag' => array(
@@ -86,6 +92,10 @@ $kept = array(
     'a frameset, which a body tag would replace' => '<!doctype html><html><head><title>Menu</title></head><frameset cols="50%,*"><frame src="a.html"><frame src="b.html"></frameset></html>',
     'a body tag after an SVG title closed in place' => '<!doctype html><html lang="en">' . $head . '<svg><title/></svg><body class="shop">' . $content,
     'a body tag after an SVG template closed in place' => '<!doctype html><html lang="en">' . $head . '<svg><template/></svg><body class="shop">' . $content,
+    'a body tag between an SVG title closed in place and a later title' => '<!doctype html><html lang="en">' . $head . '<svg><title/></svg><body class="shop"><svg><title>Logo</title></svg>' . $content,
+    'a body tag after an SVG title closed in place and an end tag in a comment' => '<!doctype html><html lang="en">' . $head . '<svg><title/></svg><!-- </title><script> --><body class="shop">' . $content . '<script>1</script>',
+    'a body tag after a template that never closes' => '<!doctype html><html lang="en">' . $head . '<div><template></div><body class="shop">' . $content,
+    'a body tag between an SVG template closed in place and a stray end tag' => '<!doctype html><html lang="en">' . $head . '<svg><template/></svg><body class="shop"></template>' . $content,
     'a fragment' => '<style>body{background:#fff6e5}</style><template><!doctype html></template>' . $content,
 );
 

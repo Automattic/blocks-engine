@@ -19,6 +19,8 @@ final class OmittedDocumentTags
     /** End tags a browser acts on before the body; it ignores the others. */
     private const END_TAGS = array('/head', '/body', '/html', '/br');
 
+    private const BODY_TAG = '/<body[\s\/>]/i';
+
     /** A fragment, a frameset and a document with a `<body>` tag are returned as they are. */
     public static function written(string $html): string
     {
@@ -49,8 +51,8 @@ final class OmittedDocumentTags
     /**
      * Tag names by offset, with a slash before an end tag's. Text, and the end
      * of the document, are ''. Comments, whitespace and template contents are
-     * skipped. Markup that never ends stops the walk, and a body tag spelled
-     * after that counts as one, so no page gets a second.
+     * skipped. Markup that never ends or reads two ways stops the walk, and a
+     * body tag spelled after that counts as one, so no page gets a second.
      *
      * @return \Generator<int,string>
      */
@@ -59,6 +61,7 @@ final class OmittedDocumentTags
         $length = strlen($html);
         $offset = str_starts_with($html, "\xEF\xBB\xBF") ? 3 : 0;
         $templates = $openTemplate = 0;
+        $svg = false;
         while ( true ) {
             $offset += strspn($html, " \t\n\r\f", $offset);
             if ( 1 === preg_match('/\G<(!--|[!?]|\/(?![a-z]))/i', $html, $match, 0, $offset) ) {
@@ -69,8 +72,12 @@ final class OmittedDocumentTags
                 $offset = $end[0][1] + strlen($end[0][0]);
             } elseif ( 1 === preg_match('/\G<(\/?[a-z][^\s\/><]*+)(?=[\s\/>])/i', $html, $match, 0, $offset) ) {
                 $token = strtolower($match[1]);
-                $end = HtmlTagScanner::elementEnd($html, $offset + strlen($match[0]), $token);
+                $tagEnd = HtmlTagScanner::tagEnd($html, $offset + strlen($match[0]));
+                $end = null === $tagEnd ? null : HtmlTagScanner::elementEnd($html, $tagEnd, $token);
                 if ( null === $end ) break;
+                $svg = $svg || 'svg' === $token;
+                // SVG closes `<title/>` and `<template/>` in place, HTML reads on, and a later body tag may be the page's own.
+                if ( $svg && '/' === $html[$tagEnd - 1] && ( 'template' === $token || $end > $tagEnd + 1 ) ) break;
                 if ( 0 === $templates && ( '/' !== $token[0] || in_array($token, self::END_TAGS, true) ) ) yield $offset => $token;
                 if ( 'plaintext' === $token ) break;
                 if ( 'template' === $token && 1 === ++$templates ) $openTemplate = $offset;
@@ -82,7 +89,6 @@ final class OmittedDocumentTags
                 $offset += 1 + strcspn($html, '<', $offset + 1);
             }
         }
-        // SVG can close `<title/>` or `<template/>`, which HTML reads as open.
-        if ( 1 === preg_match('/<body[\s\/>]/i', $html, $match, PREG_OFFSET_CAPTURE, 0 < $templates ? $openTemplate : $offset) ) yield $match[0][1] => 'body';
+        if ( 1 === preg_match(self::BODY_TAG, $html, $match, PREG_OFFSET_CAPTURE, 0 < $templates ? $openTemplate : $offset) ) yield $match[0][1] => 'body';
     }
 }

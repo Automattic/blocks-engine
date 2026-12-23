@@ -320,6 +320,11 @@ final class ArtifactNormalizer
                 $normalized['intent'] = $intent;
             }
             if ( 'html' === $kind ) {
+                $hash = $normalized['provenance']['hash'];
+                $authoredHash = is_array($file['authored_hash'] ?? null) ? ( $file['authored_hash'][$hash] ?? null ) : null;
+                if ( is_string($authoredHash) && 1 === preg_match('/^[a-f0-9]{64}$/D', $authoredHash) ) {
+                    $normalized['authored_hash'] = array($hash => $authoredHash);
+                }
                 $intakeHash = $expandInlineFiles
                     ? ( $intakeHashes[$intakePath] ?? null )
                     // A partition envelope carries the digest its full pass took.
@@ -731,7 +736,9 @@ final class ArtifactNormalizer
     }
 
     /**
-     * Every later reader sees the document a browser builds from the page.
+     * Every later reader sees the document a browser builds from the page. A
+     * page changed here records `authored_hash`: its new provenance hash => the
+     * one it had as it came in, which a producer measured.
      *
      * @param array<int, array<string, mixed>> $files
      * @param array<string, true> $declaredReports
@@ -745,10 +752,12 @@ final class ArtifactNormalizer
             if ( isset($declaredReports[$path]) || 'html' !== $this->kindAndMimeType($file, $path, '')[0] ) {
                 continue;
             }
-            $content = $this->payload($file, $path)['content'];
-            $written = OmittedDocumentTags::written($content);
-            if ( $written !== $content ) {
+            $payload = $this->payload($file, $path);
+            $written = OmittedDocumentTags::written($payload['content']);
+            if ( $written !== $payload['content'] ) {
                 $files[$index] = self::withTextPayload($file, $written);
+                $hash = hash('sha256', $this->payload($files[$index], $path)['content']);
+                $files[$index]['authored_hash'] = array($hash => hash('sha256', '' !== $payload['content_base64'] ? $payload['content_base64'] : $payload['content']));
             }
         }
 
