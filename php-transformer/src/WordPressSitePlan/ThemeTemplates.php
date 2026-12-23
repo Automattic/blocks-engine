@@ -771,9 +771,8 @@ final class ThemeTemplates
             if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
             $slug = 'article-chrome';
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
-            $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
-            // A single short block is not worth its own file in the Site Editor.
-            if (4 * strlen($reference) > strlen($markup)) continue;
+            if (!self::worthSharing($markup, $slug)) continue;
+            $reference = self::partReference($slug);
             $used[$slug] = true;
             foreach ($owners as $index => $ranges) foreach ($ranges as $range) {
                 $claimed[$index][] = $range;
@@ -812,6 +811,17 @@ final class ThemeTemplates
             $theme['templateParts'][] = array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']);
         }
         return $bindings;
+    }
+
+    /** A single short block is not worth its own file in the Site Editor. */
+    public static function worthSharing(string $markup, string $slug = 'article-chrome'): bool
+    {
+        return 4 * strlen(self::partReference($slug)) <= strlen($markup);
+    }
+
+    private static function partReference(string $slug): string
+    {
+        return '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
     }
 
     /** Share the generated native title without replacing either lifecycle's layout. */

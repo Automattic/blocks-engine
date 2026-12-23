@@ -488,6 +488,9 @@ final class SitePlanRun
         $parts = $articleChrome['parts'];
         $runtimeDeclarations = $articleChrome['runtime_declarations'];
         $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
+        // Chrome the front page repeats leaves its content for its template,
+        // where it can be shared with the templates that render it too.
+        ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = FrontPageChrome::extract($pages, $templates, $parts, $articleTemplates, $runtimeDeclarations, $runtimeEntityRecords);
         ThemeTemplates::shareAuthoredTitle($templates, $parts, $pages);
         if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         // Template-group lifting settles post bodies and can add featured images.
