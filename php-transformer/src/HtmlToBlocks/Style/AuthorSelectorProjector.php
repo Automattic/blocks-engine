@@ -3150,7 +3150,7 @@ final class AuthorSelectorProjector
     }
 
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
-    private function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
+    public function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
         if ( ! str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') ) {
             return '';
