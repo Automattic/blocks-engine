@@ -841,6 +841,45 @@ final class AuthorStyleAnalysis
     }
 
     /**
+     * Whether every other element would match the same author selectors with
+     * this one gone: none reads it as a neighbour, counts it or finds it inside.
+     */
+    public function isUnreadByOtherElements(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( null === $parent ) {
+            return true;
+        }
+        $own = new \SplObjectStorage();
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            $own[$node] = true;
+        }
+        $watched = array();
+        foreach ( $this->styleRules as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $parsed = ($selector['parsed']['supported'] ?? false) ? $selector['parsed'] : ($selector['direct_child_parsed'] ?? array());
+                if ( ! ($parsed['supported'] ?? false) || CssSelectorMatcher::dependsOnlyOnAncestors($parsed) || ! $this->selectorCanMatch($parsed) ) {
+                    continue;
+                }
+                $others = array_filter($this->selectorCandidates($parsed), static fn (DOMElement $candidate): bool => ! isset($own[$candidate]));
+                $watched[] = array( $parsed, $others, CssSelectorMatcher::filterMatching($others, $parsed, true) );
+            }
+        }
+        $next = $element->nextSibling;
+        $parent->removeChild($element);
+        try {
+            foreach ( $watched as [$parsed, $others, $matched] ) {
+                if ( $matched !== CssSelectorMatcher::filterMatching($others, $parsed, true) ) {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            $parent->insertBefore($element, $next);
+        }
+    }
+
+    /**
      * The element's ancestor chain as author CSS can observe it. At a level
      * whose children's order a positional selector observes, the siblings and
      * the position among them count too.
