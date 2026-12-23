@@ -745,11 +745,15 @@ final class ThemeTemplates
         $edits = array();
         $shared = array();
         foreach ($occurrences as $markup => $owners) {
-            $owners = array_filter($owners, static function (array $ranges, int $index) use ($claimed): bool {
-                if (1 !== count($ranges)) return false;
-                foreach ($claimed[$index] ?? array() as [$start, $end]) if ($ranges[0][0] >= $start && $ranges[0][1] <= $end) return false;
-                return true;
-            }, ARRAY_FILTER_USE_BOTH);
+            // A template that repeats the box (a menu its header and its opened
+            // overlay both show) references the part at each place.
+            foreach ($owners as $index => $ranges) {
+                $owners[$index] = array_filter($ranges, static function (array $range) use ($claimed, $index): bool {
+                    foreach ($claimed[$index] ?? array() as [$start, $end]) if ($range[0] >= $start && $range[1] <= $end) return false;
+                    return true;
+                });
+            }
+            $owners = array_filter($owners);
             // Markup a page also carries is that page's content: a part
             // holding it would store chrome the page still owns.
             if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
@@ -759,7 +763,7 @@ final class ThemeTemplates
             // A single short block is not worth its own file in the Site Editor.
             if (4 * strlen($reference) > strlen($markup)) continue;
             $used[$slug] = true;
-            foreach ($owners as $index => [$range]) {
+            foreach ($owners as $index => $ranges) foreach ($ranges as $range) {
                 $claimed[$index][] = $range;
                 $edits[$index][$range[0]] = array($reference, $range[1] - $range[0]);
             }
@@ -865,8 +869,9 @@ final class ThemeTemplates
      * else: every template it binds (its placement's template slugs, the
      * route overrides it applies to, the archives it covers, and for an inline
      * shell the templates whose frame or archive carries it) references it at
-     * least once and at most once per captured document copy, unless the
-     * content already carries that chrome. Any other template must not
+     * least once and at most once per captured document copy (shared template
+     * content as often as the template repeats it), unless the content already
+     * carries that chrome. Any other template must not
      * reference it.
      *
      * @param array<string,mixed> $part @param array<string,mixed> $plan @param array<string,bool> $overrideTemplateSlugs
@@ -905,7 +910,12 @@ final class ThemeTemplates
             // keeps every captured document copy binds it once per copy.
             // Shared footer content is also referenced once per footer its
             // source document authors, as extraction recorded.
-            $allowed = 'inline_shared_shell' === ($part['placement']['kind'] ?? null) ? max(self::documentCopyCount($template['canonical_block_markup']), (int) ($part['placement']['references_per_source'][$template['source_path'] ?? ''] ?? 0)) : 1;
+            // Shared template content replaces every place the template holds it.
+            $allowed = match ($part['placement']['kind'] ?? null) {
+                'inline_shared_shell' => max(self::documentCopyCount($template['canonical_block_markup']), (int) ($part['placement']['references_per_source'][$template['source_path'] ?? ''] ?? 0)),
+                'shared_template_content' => PHP_INT_MAX,
+                default => 1,
+            };
             $contentOwnsChrome = self::contentCarriesChrome(strtr($template['canonical_block_markup'], $inlined), $part['area']);
             foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::pageRetainsChrome($page, $part)) $contentOwnsChrome = true;
             if (0 === $references && $contentOwnsChrome) continue;
