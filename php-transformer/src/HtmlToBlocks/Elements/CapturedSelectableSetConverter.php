@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
-use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -333,60 +332,11 @@ final class CapturedSelectableSetConverter implements ElementConverter
         } elseif (str_contains($display, 'flex')) {
             // Core's tab list wraps by default; a source row that scrolled
             // sideways (`nowrap`, the flex initial value) must stay one row.
-            [$wrap, $conditionalWrap] = $this->rowFlexWrap($row, $rowDeclarations);
+            [$wrap, $conditionalWrap] = $this->triggers->rowFlexWrap($row, $rowDeclarations);
             $listRule['flex-wrap'] = $wrap;
         }
 
         return $this->triggers->className($triggers, count($triggers) === $memberCount ? $selectedIndex : null, $listRule, $conditionalWrap);
-    }
-
-    /**
-     * The source row's `flex-wrap`: its resting value plus every viewport
-     * query that changes it. An inline declaration wins over all of them.
-     *
-     * @param array<string, string> $rowDeclarations
-     * @return array{0: string, 1: array<string, string>}
-     */
-    private function rowFlexWrap(DOMElement $row, array $rowDeclarations): array
-    {
-        if (array() !== CssRuleAnalyzer::declarations(SourceDom::attr($row, 'style'), array('flex-wrap', 'flex-flow'))) {
-            return array($this->wrapToken((string) ($rowDeclarations['flex-wrap'] ?? ''), (string) ($rowDeclarations['flex-flow'] ?? '')), array());
-        }
-        $wrap = $this->presentation->conditionalStyle()->declaredPresentation($row, 'flex-wrap');
-        $flow = $this->presentation->conditionalStyle()->declaredPresentation($row, 'flex-flow');
-        if ($wrap->isEmpty() && $flow->isEmpty()) {
-            $base = $this->wrapToken((string) ($rowDeclarations['flex-wrap'] ?? ''), (string) ($rowDeclarations['flex-flow'] ?? ''));
-        } else {
-            $base = $this->wrapToken($wrap->base(), $flow->base());
-        }
-        $conditional = array();
-        foreach ($flow->conditional() as $condition => $value) {
-            $conditional[$condition] = $this->wrapToken('', $value);
-        }
-        foreach ($wrap->conditional() as $condition => $value) {
-            $conditional[$condition] = $this->wrapToken($value, '');
-        }
-        $conditional = array_filter(
-            $conditional,
-            static fn (string $value, string $condition): bool => 1 === preg_match('/^@(?:media|supports|container)\b[^;<>}]*$/i', $condition),
-            ARRAY_FILTER_USE_BOTH
-        );
-
-        return array($base, $conditional);
-    }
-
-    /** Resolve `flex-wrap` (or the `flex-flow` shorthand) to its keyword; unset is `nowrap`. */
-    private function wrapToken(string $wrap, string $flow): string
-    {
-        foreach (array($wrap, $flow) as $value) {
-            foreach (preg_split('/\s+/', CssValueInspector::comparable($value)) ?: array() as $token) {
-                if (in_array($token, array('nowrap', 'wrap', 'wrap-reverse'), true)) {
-                    return $token;
-                }
-            }
-        }
-
-        return 'nowrap';
     }
 
     private function triggerRowSource(DOMElement $tabList): ?DOMElement
