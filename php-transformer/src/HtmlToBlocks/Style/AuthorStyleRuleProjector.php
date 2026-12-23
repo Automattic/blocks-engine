@@ -651,7 +651,8 @@ final class AuthorStyleRuleProjector
         if ( $this->isDefiniteBlockSize($height) || $this->isDefiniteBlockSize($minHeight) ) {
             return false;
         }
-        if ( $this->isStretchedBesideGridSibling($element, $declarations, $height) ) {
+        if ( $this->isStretchedBesideGridSibling($element, $declarations, $height)
+            || $this->fillsItemStretchedBesideSibling($element, $height) ) {
             return false;
         }
 
@@ -710,6 +711,32 @@ final class AuthorStyleRuleProjector
         }
 
         return $this->hasInFlowGridItemSibling($parent, $item, $display);
+    }
+
+    /**
+     * Whether a percentage height fills a grid or row-flex item that an
+     * in-flow sibling can make taller than the element's own content.
+     *
+     * The stretched item's size is definite, so the percentage resolves and
+     * {@see percentageHeightFillsStretchedItem} keeps it. The grid is then as
+     * tall as the row, and its `fr` row has to take the spare height: with a
+     * content-sized track instead, the `auto` rows beside it absorb all of it.
+     */
+    private function fillsItemStretchedBesideSibling(DOMElement $element, string $height): bool
+    {
+        if ( ! $this->isPercentageBlockSize($height) ) {
+            return false;
+        }
+        $read = fn (DOMElement $node, string $property): string => $this->presentationValueUnderConditions($node, $property, $this->gridConditions ?? array());
+        $item = $this->stretchedItemFilledByPercentageHeight($element, $read);
+        if ( null === $item || ! $item->parentNode instanceof DOMElement ) {
+            return false;
+        }
+
+        return $this->hasInFlowGridItemSibling($item->parentNode, $item, fn (DOMElement $node): string => strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant($read($node, 'display')),
+            $node
+        )));
     }
 
     /** @param callable(DOMElement): string $display */
@@ -928,18 +955,29 @@ final class AuthorStyleRuleProjector
      * that used size. `height:100%` on the item or its descendants resolves
      * against that area even when a section ancestor's own height is auto.
      * Collapsing it to `height:auto` drops the shared baseline. Fractional
-     * grid tracks use their own proof, {@see isStretchedBesideGridSibling}.
+     * grid tracks also need a sibling that can make the item taller,
+     * {@see isStretchedBesideGridSibling} and {@see fillsItemStretchedBesideSibling}.
      */
     private function percentageHeightFillsStretchedItem(DOMElement $element, ?callable $read = null): bool
     {
-        $read ??= $this->structuralReader();
+        return null !== $this->stretchedItemFilledByPercentageHeight($element, $read ?? $this->structuralReader());
+    }
+
+    /**
+     * The stretched item whose used block size a percentage height on
+     * `$element` resolves against, which can be `$element` itself.
+     *
+     * @param callable(DOMElement, string): string $read
+     */
+    private function stretchedItemFilledByPercentageHeight(DOMElement $element, callable $read): ?DOMElement
+    {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
             $parent = $node->parentNode;
             if ( ! $parent instanceof DOMElement ) {
-                return false;
+                return null;
             }
             if ( $node !== $element && in_array(strtolower($node->tagName), array( 'footer', 'header', 'section' ), true) ) {
-                return false;
+                return null;
             }
             $parentDeclarations = array();
             foreach ( array( 'display', 'flex-direction', 'flex-flow', 'align-items' ) as $property ) {
@@ -964,17 +1002,17 @@ final class AuthorStyleRuleProjector
                 }
             }
             if ( $this->stretchesOnBlockAxis($node, $parent, $parentDeclarations, $parentDisplay, $flexDirection, $read) ) {
-                return true;
+                return $node;
             }
             // An intermediate box that does not fill its parent breaks the
             // chain. A non-growing column-flex item keeps content height, so a
             // descendant percentage does not resolve against the stretched card.
             if ( $node !== $element && ! $this->fillsParentBlockSize($node, $parent, $parentDisplay, $flexDirection, $read) ) {
-                return false;
+                return null;
             }
         }
 
-        return false;
+        return null;
     }
 
     private function fillsParentBlockSize(DOMElement $element, DOMElement $parent, string $parentDisplay, string $flexDirection, callable $read): bool
