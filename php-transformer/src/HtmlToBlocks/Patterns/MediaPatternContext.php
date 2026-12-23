@@ -78,7 +78,7 @@ final class MediaPatternContext
      */
     public function hasConditionalMinHeight(DOMElement $element, string $property = 'min-height'): bool { return array() === $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array( $property => '0' )); }
     /** Whether the source declares no `min-height` for the box at any viewport, however else it is sized. */
-    public function declaresNoMinHeight(DOMElement $element): bool { return ! isset($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'min-height' ))['min-height']); }
+    public function isSizedWithoutMinHeight(DOMElement $element): bool { return ! isset($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'min-height' ))['min-height']); }
     /** @return array<string, string> */
     public function presentationDeclarations(DOMElement $element): array { return $this->styleResolver->resolvedPresentationDeclarations($element); }
     public function documentRootFontSize(DOMElement $element): ?float { return $this->styleResolver->typography()->documentRootFontSize($element); }
