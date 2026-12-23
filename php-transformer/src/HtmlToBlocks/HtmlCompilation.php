@@ -1872,7 +1872,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             },
             $this->session,
             $this,
-            $this->renderNeutral
+            $this->renderNeutral,
+            $this->standaloneBreaks
         );
         $formCompositionPlanner = new FormCompositionPlanner(
             $this->session,

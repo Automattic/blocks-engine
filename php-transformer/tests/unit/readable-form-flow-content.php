@@ -36,6 +36,18 @@ $wrapped = (string) ((new HtmlTransformer())->transform(
 )->toArray()['serialized_blocks'] ?? '');
 $assert(1 >= substr_count($wrapped, 'Message'), 'Text inside a wrapping label belongs to its control and is not converted again as flow content.', $wrapped);
 
+// A `<br>` between block boxes is an empty line inside a form as it is outside
+// one, including beside a wrapper chain that folds into one shell. A `<br>`
+// that ends a caption's line is not.
+$breaks = (new HtmlTransformer())->transform(
+    '<style>body{line-height:24px}.terms{line-height:18px}</style><form method="post"><div class="outer"><div class="field"><label>Name</label><br><input name="n" type="text"></div><br></div><div class="terms"><label><input type="checkbox" name="a" value="a"> I agree</label><div class="clear"></div><br><p>Terms text</p></div><button type="submit">Send</button></form>'
+)->toArray();
+$heights = array();
+array_walk_recursive($breaks['fallbacks'][0]['readable_blocks'], static function (mixed $value, string|int $key) use (&$heights): void {
+    if ( 'height' === $key ) $heights[] = $value;
+});
+$assert(array('24px', '18px') === $heights, 'Each blank line between boxes of a form keeps its height, and a caption line break adds none.', (string) json_encode($heights));
+
 // A form or fieldset the author lays out as a flex column stays CSS-owned like
 // any author layout container. A core flex layout would add
 // align-items:flex-start and shrink every field to its content width.
