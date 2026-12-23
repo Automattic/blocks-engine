@@ -699,6 +699,49 @@ final class RouteShellVariants
     }
 
     /**
+     * One part where two route variants of an area are the same chrome and
+     * differ only because one was compiled from routes captured without a box
+     * tree {@see UncompiledRouteCopy}. The variant more routes use keeps its
+     * name and takes the markup that serves both; the other one's routes
+     * reference it. A variant that owns a runtime binding stays apart.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $runtimeDeclarations @param array<int,array<string,mixed>> $assets
+     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,diagnostics:list<array<string,mixed>>}
+     */
+    public static function sharedAcrossBoxTrees(array $pages, array $parts, array $runtimeDeclarations, array $assets): array
+    {
+        $diagnostics = array(); $inventory = null; $declared = null;
+        $variants = array_filter($parts, static fn(array $part): bool => 'route_variant' === ($part['provenance']['reason'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null));
+        $serves = static fn(int $key): array => array($parts[$key]['slug'] === $parts[$key]['area'], count($parts[$key]['provenance']['sources'] ?? array()));
+        foreach (array_keys($variants) as $left) foreach (array_keys($variants) as $right) {
+            if ($left >= $right || !isset($parts[$left], $parts[$right]) || $parts[$left]['area'] !== $parts[$right]['area']) continue;
+            if (UncompiledRouteCopy::isCompiled($parts[$left]['canonical_block_markup']) === UncompiledRouteCopy::isCompiled($parts[$right]['canonical_block_markup'])) continue;
+            $inventory ??= self::stylesheetReferencedShellIds($assets, self::pageSourcePaths($pages));
+            $markup = UncompiledRouteCopy::serving($parts[$left]['canonical_block_markup'], $parts[$right]['canonical_block_markup'], $inventory);
+            if (null === $markup) continue;
+            $declared ??= (string) json_encode($runtimeDeclarations, JSON_UNESCAPED_SLASHES);
+            if (str_contains($declared, $parts[$left]['placement']['source_path']) || str_contains($declared, $parts[$right]['placement']['source_path'])) continue;
+            [$kept, $dropped] = $serves($right) > $serves($left) ? array($right, $left) : array($left, $right);
+            $from = '"slug":"' . $parts[$dropped]['slug'] . '","area":"' . $parts[$dropped]['area'] . '"';
+            $to = '"slug":"' . $parts[$kept]['slug'] . '","area":"' . $parts[$kept]['area'] . '"';
+            foreach ($pages as &$page) {
+                if (!str_contains((string) $page['canonical_block_markup'], $from)) continue;
+                $page['canonical_block_markup'] = str_replace($from, $to, $page['canonical_block_markup']);
+                $page['content_hash'] = WordPressSitePlan::contentHash($page['canonical_block_markup']);
+            }
+            unset($page);
+            $parts[$kept]['canonical_block_markup'] = $markup;
+            $parts[$kept]['content_hash'] = WordPressSitePlan::contentHash($markup);
+            $parts[$kept]['placement']['source_paths'] = array_values(array_unique(array_merge($parts[$kept]['placement']['source_paths'], $parts[$dropped]['placement']['source_paths'])));
+            $parts[$kept]['provenance']['sources'] += $parts[$dropped]['provenance']['sources'];
+            ksort($parts[$kept]['provenance']['sources'], SORT_STRING);
+            $diagnostics[] = array('code' => 'wordpress_site_plan_shell_route_variants_shared', 'severity' => 'info', 'message' => "Shared one {$parts[$kept]['area']} between routes captured with and without a box tree.", 'area' => $parts[$kept]['area'], 'slug' => $parts[$kept]['slug'], 'replaced_slug' => $parts[$dropped]['slug'], 'source_paths' => $parts[$dropped]['placement']['source_paths']);
+            unset($parts[$dropped]);
+        }
+        return array('pages' => $pages, 'parts' => array_values($parts), 'diagnostics' => $diagnostics);
+    }
+
+    /**
      * Readable title for a route variant that is not the area's main part:
      * the area and the first route using it, `Header (Pricing)`. A route
      * without a title falls back to its slug, then to the variant number.
@@ -1755,11 +1798,11 @@ final class RouteShellVariants
      * through their carrier's style attribute (`mark[style*=…]`) as well as
      * classes, and any marker a selector names is identity, not noise.
      *
-     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,markers:array<string,true>,device_scoped_styles:bool}
+     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,class_patterns:list<string>,markers:array<string,true>,device_scoped_styles:bool}
      */
     public static function stylesheetReferencedShellIds(array $assets, array $sourcePaths): array
     {
-        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'markers' => array(), 'device_scoped_styles' => false);
+        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'class_patterns' => array(), 'markers' => array(), 'device_scoped_styles' => false);
         if (array() === $sourcePaths) return $inventory;
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || '' === trim($asset['content']) || !StylesheetActivation::active($asset)) continue;
@@ -1774,6 +1817,7 @@ final class RouteShellVariants
                     }
                 }
                 foreach ((bool) preg_match_all('/\.(-?[_a-zA-Z][\w-]*)/', $prelude, $classes) ? $classes[1] : array() as $class) $inventory['classes'][(string) $class] = true;
+                foreach ((bool) preg_match_all('/\[\s*class\s*[*~^$|]?=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s]+))/i', $prelude, $patterns, PREG_SET_ORDER) ? $patterns : array() as $pattern) $inventory['class_patterns'][] = trim((string) end($pattern));
                 foreach ((bool) preg_match_all(EngineMarker::pattern(), $prelude, $markers) ? $markers[0] : array() as $marker) $inventory['markers'][(string) $marker] = true;
                 foreach (self::selectorIdReferences($prelude) as $reference) {
                     if (is_string($reference)) $inventory['ids'][$reference] = true;

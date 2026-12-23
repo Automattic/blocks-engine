@@ -191,7 +191,18 @@ final class ThemeTemplates
             }
             $groups[$page['post_type'] . "\0" . $template['canonical_block_markup']][] = $index;
         }
-        $titles = array(); $shared = array(); $layouts = array();
+        // A route captured without a box tree has the same template without
+        // rule-match classes; the compiled copy serves its group too.
+        foreach (array_keys($groups) as $plain) {
+            [$postType, $markup] = explode("\0", $plain, 2);
+            if (UncompiledRouteCopy::isCompiled($markup)) continue;
+            $compiled = array_values(array_filter(array_keys($groups), static fn(string $key): bool => str_starts_with($key, $postType . "\0") && null !== UncompiledRouteCopy::serving($markup, substr($key, strlen($postType) + 1))));
+            // Two compiled copies that differ leave no single one to take.
+            if (1 !== count($compiled)) continue;
+            $groups[$compiled[0]] = array_merge($groups[$compiled[0]], $groups[$plain]);
+            unset($groups[$plain]);
+        }
+        $titles = array(); $shared = array(); $layouts = array(); $sharedMarkup = array();
         foreach ($groups as $indexes) {
             if (count($indexes) < 2) continue;
             $page = $pages[$indexes[0]];
@@ -199,6 +210,7 @@ final class ThemeTemplates
             $prefix = 'page' === $page['post_type'] ? 'page-' : 'single-' . $page['post_type'] . '-';
             $slug = $prefix . 'shared-' . substr(hash('sha256', $page['post_type'] . "\0" . $bySlug[$key]['canonical_block_markup']), 0, 12);
             while (isset($bySlug[$slug]) || isset($titles[$slug])) $slug .= '-shared';
+            $sharedMarkup[$slug] = $bySlug[$key]['canonical_block_markup'];
             foreach ($indexes as $index) {
                 $renames[TemplateSlugs::forPage($pages[$index])] = $slug;
                 $pages[$index]['route_template'] = $slug;
@@ -213,6 +225,10 @@ final class ThemeTemplates
             $slug = $renames[$template['slug']] ?? null;
             if (null === $slug || isset($shared[$slug])) continue;
             $shared[$slug] = true;
+            if (isset($sharedMarkup[$slug]) && $sharedMarkup[$slug] !== $template['canonical_block_markup']) {
+                $template['canonical_block_markup'] = $sharedMarkup[$slug];
+                $template['content_hash'] = WordPressSitePlan::contentHash($sharedMarkup[$slug]);
+            }
             $template['slug'] = $slug;
             $template['target_path'] = 'templates/' . $slug . '.html';
             $template['reconciliation_identity'] = WordPressSitePlan::identity('template', 'wordpress-site-plan/' . $template['target_path'], $template['target_path']);
