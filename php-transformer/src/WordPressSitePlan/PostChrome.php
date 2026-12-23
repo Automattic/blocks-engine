@@ -665,11 +665,13 @@ final class PostChrome
             }
             unset($page);
         }
-        // An article routed out of its per-slug override leaves that override
-        // to no document; its derived template already took its shell
-        // placement, so retire the override instead of binding it unrouted.
+        // An article routed out of its override, its own or one it shares with
+        // other articles, can leave that override to no document; the derived
+        // template already took its shell placement, so retire the override
+        // instead of binding it unrouted. Hierarchy templates stay: WordPress
+        // renders new entries through them.
         $live = array_fill_keys(array_map(TemplateSlugs::forPage(...), array_filter($pages, static fn(array $page): bool => isset($page['route_template']) || !empty($page['entrypoint']) || isset($page['slug']))), true);
-        foreach (array_keys(array_diff_key($implicit, $live)) as $retired) {
+        foreach (preg_grep('/^(?:page|single-post)-/', array_keys(array_diff_key($users, $live))) as $retired) {
             unset($bySlug[$retired]);
             foreach ($parts as &$part) {
                 foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
