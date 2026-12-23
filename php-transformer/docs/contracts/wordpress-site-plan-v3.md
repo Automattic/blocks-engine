@@ -391,6 +391,12 @@ original box position, and `unwrap_frontend` tells the generated bootstrap to
 remove the transport element so child and sibling selectors still see the
 original frontend structure.
 
+Article templates (`single`, `single-post-article-*`, `page-article-*`) that
+still differ after post factoring store the chrome they repeat byte for byte in
+`article-chrome` parts of the same kind. These may hold header, footer and
+navigation landmarks and shell part references; the content slot and
+runtime-bound blocks stay in the template, whose bindings are re-anchored.
+
 Navigation entities use the producer-owned `explicit_refs/v1` contract declared in
 `reference_semantics.navigation_entities`. Every factored `core/navigation` host
 has a `ref` of `{{wordpress-site-plan:navigation:navigation-<16hex>}}`, and retains
