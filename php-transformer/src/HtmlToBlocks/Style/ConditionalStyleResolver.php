@@ -609,10 +609,43 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
     {
+        return $this->collectDeclaredPresentation($element, $property, array());
+    }
+
+    /**
+     * The values a carrier has to restate per condition for one property.
+     *
+     * Unlike `declaredPresentation()->conditional()`, a longhand also loses to
+     * a shorthand that resets it: `.b{padding:0}` ends an earlier media rule's
+     * `padding-left` just as `.b{padding-left:0}` does. Only shorthands among
+     * `$carried`, the properties the caller restates, count: dropping a
+     * longhand for one the caller leaves out would lose the value.
+     *
+     * @param list<string> $carried
+     * @return array<string, string>
+     */
+    public function restatableConditionalValues(DOMElement $element, string $property, array $carried): array
+    {
+        $shorthands = StyleResolver::BOX_SHORTHAND_LONGHANDS + array('gap' => array('row-gap', 'column-gap'));
+        $resets = array_keys(array_filter(
+            array_intersect_key($shorthands, array_flip($carried)),
+            static fn (array $longhands): bool => in_array($property, $longhands, true)
+        ));
+
+        return array_filter(
+            $this->collectDeclaredPresentation($element, $property, $resets)->conditional(),
+            static fn (string $value): bool => '' !== $value
+        );
+    }
+
+    /** @param list<string> $resets Shorthands that end `$property` where they follow it, entered with an empty value. */
+    private function collectDeclaredPresentation(DOMElement $element, string $property, array $resets): DeclaredPresentation
+    {
         $entries = array();
         foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
             $declared = trim((string) ( $rule['declarations'][ $property ] ?? ('vertical-align' === $property ? ($rule['sourceVerticalAlign'] ?? '') : '') ));
             $important = CssValueInspector::isImportant($declared);
+            $reset = null;
             // A `font` shorthand left whole at parse time (a fluid or var()
             // size) still declares every font longhand, and beats the rule's
             // own longhand unless that longhand follows it. Skipping it let a
@@ -629,7 +662,17 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                     $declared .= $important ? ' !important' : '';
                 }
             }
-            if ( '' === $declared ) {
+            foreach ( $rule['declarations'] as $name => $value ) {
+                if ( $name === $property ) {
+                    $reset = null;
+                } elseif ( in_array($name, $resets, true) ) {
+                    $reset = CssValueInspector::isImportant((string) $value);
+                }
+            }
+            if ( null !== $reset && ( $reset || ! $important ) ) {
+                $declared  = '';
+                $important = $reset;
+            } elseif ( '' === $declared ) {
                 continue;
             }
 
