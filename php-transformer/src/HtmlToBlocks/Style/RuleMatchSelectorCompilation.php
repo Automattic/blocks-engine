@@ -177,14 +177,14 @@ final class RuleMatchSelectorCompilation
         $all = iterator_to_array($document->getElementsByTagName('*'));
         foreach ($all as $element) {
             if ($element instanceof DOMElement && $element->hasAttribute(BoxTree::NODE_ATTRIBUTE)) {
-                $id = $element->getAttribute(BoxTree::NODE_ATTRIBUTE);
+                $id = BoxTree::pageNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE));
                 $counts[$id] = ($counts[$id] ?? 0) + 1;
             }
         }
         $body = $document->getElementsByTagName('body')->item(0);
         foreach ($all as $element) {
             if (! $element instanceof DOMElement) continue;
-            $id = $element->getAttribute(BoxTree::NODE_ATTRIBUTE);
+            $id = BoxTree::pageNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE));
             $identified = '' !== $id && 1 === ($counts[$id] ?? 0) && isset($this->observed[$id]);
             $inBody = $body instanceof DOMElement && $element !== $body && self::contains($body, $element);
             if ($identified) {
