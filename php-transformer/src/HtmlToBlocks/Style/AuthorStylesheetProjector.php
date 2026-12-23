@@ -26,6 +26,9 @@ use DOMElement;
 /** Projects authored selectors and declarations onto canonical block markup. */
 final class AuthorStylesheetProjector
 {
+    /** Leaves out links of a block with its own link colour, at no specificity. */
+    private const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
+
     public const INLINE_LAYOUT_CARRIER_CLASS = 'blocks-engine-inline-layout-carrier';
 
     /**
@@ -624,6 +627,7 @@ final class AuthorStylesheetProjector
         }
         $body = $this->withoutConsumedCoverBackgroundImages($prelude, $body, $context);
         $yielded = $this->containerOwnedLinkColorSplit($prelude, $body, $context, $inConditional || array() !== $outerConditions || array() !== $ancestors);
+        $yielded ??= $this->blockLinkColorSplit($prelude, $body, $context);
         if ( null !== $yielded ) {
             $css = '';
             foreach ( $yielded as [$yieldedPrelude, $yieldedBody] ) {
@@ -772,6 +776,74 @@ final class AuthorStylesheetProjector
         if ( count($painting) === count($selectors) ) {
             return null;
         }
+        list( $kept, $colors ) = self::withoutColor($body);
+        $rules = array();
+        if ( '' !== $kept ) {
+            $rules[] = array( $prelude, $kept );
+        }
+        if ( array() !== $painting ) {
+            $rules[] = array( implode(',', $painting), $colors );
+        }
+
+        return $rules;
+    }
+
+    /**
+     * A resting colour for text links gives way inside a block that has its own
+     * link colour (`has-link-color`), so the one an owner sets in the editor
+     * shows whatever the author selector's specificity. The spare adds none
+     * itself. Only a selector that would outrank core's link control needs it,
+     * and only one whose every subject is a text link: a button, menu or social
+     * link takes its colour from another control. Null when no selector needs it.
+     *
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private function blockLinkColorSplit(string $prelude, string $body, AuthorStylesheetProjectionContext $context): ?array
+    {
+        $color = str_contains($body, '{') ? '' : trim((string) ( SourceDeclarations::verbatim($body)['color'] ?? '' ));
+        if ( '' === $color || CssValueInspector::isImportant($color) ) {
+            return null;
+        }
+        $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
+        $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
+        if ( $arms === $selectors ) {
+            return null;
+        }
+        list( $kept, $colors ) = self::withoutColor($body);
+        $rules = '' === $kept ? array() : array( array( $prelude, $kept ) );
+        $rules[] = array( implode(',', $arms), $colors );
+
+        return $rules;
+    }
+
+    /** Whether a resting selector matches text links only, at core's link control's specificity or above. */
+    private function outranksLinkControl(string $selector, AuthorStylesheetProjectionContext $context): bool
+    {
+        // An attribute the block cannot save is matched through a class of its
+        // own, by projections that need the selector as authored.
+        if ( str_contains($selector, '[') || str_contains($selector, '::')
+            || preg_match('/:(?:before|after|first-line|first-letter)\b/i', $selector)
+            || preg_match(AuthorSelectorProjector::STATE_PSEUDO_CLASS_PATTERN, $selector) ) {
+            return false;
+        }
+        $parsed = $context->sourceStyles->parsedSelector($selector);
+        if ( ! ( $parsed['supported'] ?? false ) || array_values(CssSelectorMatcher::specificityCounts($parsed)) < ContainerLinkColorOwnership::LINK_CONTROL_SPECIFICITY ) {
+            return false;
+        }
+        $subjects = $this->selectors->matchingSourceElements($selector, $parsed, $context);
+        foreach ( $subjects as $element ) {
+            $path = $element->getNodePath() ?? '';
+            if ( 'a' !== strtolower($element->tagName) || str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
+                return false;
+            }
+        }
+
+        return array() !== $subjects;
+    }
+
+    /** @return array{0: string, 1: string} The body's other declarations, and its colour. */
+    private static function withoutColor(string $body): array
+    {
         $kept = array();
         $colors = array();
         foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
@@ -784,15 +856,8 @@ final class AuthorStylesheetProjector
                 $kept[] = $declaration;
             }
         }
-        $rules = array();
-        if ( array() !== $kept ) {
-            $rules[] = array( $prelude, implode(';', $kept) );
-        }
-        if ( array() !== $painting ) {
-            $rules[] = array( implode(',', $painting), implode(';', $colors) );
-        }
 
-        return $rules;
+        return array( implode(';', $kept), implode(';', $colors) );
     }
 
     /** Whether every element a resting selector matches is a link whose block owns its colour at `$value`. */
