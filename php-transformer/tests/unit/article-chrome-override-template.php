@@ -37,13 +37,16 @@ $template = static fn(string $slug, string $markup): array => array('slug' => $s
 $identity = static fn(string $markup): string => ChromeIdentity::markup($markup);
 // One chrome-carrying post has no peer to cut against, so it stays on its
 // override. Two of them are cut into one derived article template, which
-// takes over the overrides they no longer render through. So it does when
-// ThemeTemplates::shareOverrides already gave both one shared override (#9442).
-foreach (array('retained on its override' => array(array('rates'), null), 'cut from their overrides' => array(array('rates', 'prices'), null), 'cut from a shared override' => array(array('rates', 'prices'), 'single-post-shared-0123456789ab')) as $case => [$carriers, $sharedOverride]) {
+// takes over the overrides they no longer render through. Posts that
+// ThemeTemplates::shareOverrides gave one shared override can also be cut into
+// several derived templates, which leaves the shared one to no post (#9442).
+foreach (array('retained on its override' => array(array('rates'), null), 'cut from their overrides' => array(array('rates', 'prices'), null), 'split from a shared override' => array(array('rates', 'prices', 'plans', 'terms'), 'single-post-shared-0123456789ab')) as $case => [$carriers, $sharedOverride]) {
     $posts = array();
     foreach (array_merge(array('first', 'second', 'third'), $carriers) as $i => $slug) {
         $markup = $article(ucfirst($slug) . ' story', (string) ($i + 1));
         if (in_array($slug, $carriers, true)) $markup .= $ownFooter;
+        // A second layout among the posts on the shared override.
+        if (in_array($slug, array('plans', 'terms'), true)) $markup .= $paragraph('Prices exclude tax.');
         $posts[] = array(
             'post_type' => 'post',
             'slug' => $slug,
