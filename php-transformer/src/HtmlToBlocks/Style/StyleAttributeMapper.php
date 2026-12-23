@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
@@ -864,6 +865,12 @@ final class StyleAttributeMapper
             if ( ! str_ends_with($value, ')') || ! CssValueSplitter::hasBalancedParens($value) ) {
                 return '';
             }
+        }
+
+        // Substituting a whole colour into `rgba(var(--x), .75)` leaves a value
+        // the browser discards, so the text keeps the colour it inherits.
+        if ( CssColor::takesColorAsChannel($value) ) {
+            return '';
         }
 
         // `color-mix()` and `color()` belong here with the other functional
