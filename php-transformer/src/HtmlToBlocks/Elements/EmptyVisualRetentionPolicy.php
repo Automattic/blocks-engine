@@ -587,6 +587,12 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return false;
     }
 
+    /** Whether shared chrome still has to pair a device variant holding a page landmark by its layout shell. */
+    public function pairsLandmarkVariants(): bool
+    {
+        return ! $this->session->sharedChromeIsPaired();
+    }
+
     public function preservesScriptStateWrapper(DOMElement $element): bool
     {
         return $this->scriptStateDisposition($element)->isPreserve();
