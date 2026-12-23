@@ -375,6 +375,11 @@ final class DeclarationAddressedClasses
             }
             if (array() !== $replacements && str_contains($value, 'be-inline-geometry-')) {
                 $value = preg_replace_callback('/be-inline-geometry-[a-f0-9]{16}\b/', static fn (array $match): string => $replacements[$match[0]] ?? $match[0], $value) ?? $value;
+                // Two carriers of one element can publish one address, as when a
+                // link and its image state the same display.
+                do {
+                    $value = preg_replace('/(?<![\w-])(be-inline-geometry-[a-f0-9]{16})(?![\w-])((?:\s+[^\s"\'<>{}\\\\]+)*?)\s+\1(?![\w-])/', '$1$2', $value, -1, $repeated) ?? $value;
+                } while ($repeated > 0);
             }
             return str_contains($value, 'assets/css/') ? strtr($value, $paths) : $value;
         }

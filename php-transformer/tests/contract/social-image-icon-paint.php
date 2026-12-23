@@ -2,8 +2,10 @@
 declare(strict_types=1);
 
 // A one-colour image icon becomes core's own glyph. It keeps the image's colour,
-// which the link's text colour never touched, and the size of the
-// image file: its longer side, as core draws every glyph in a square.
+// which the link's text colour never touched, and the size of the image file:
+// its longer side, as core draws every glyph in a square. A row beside other
+// content keeps that size exactly until the owner chooses a preset; a list
+// takes the nearest preset.
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
@@ -20,8 +22,8 @@ $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 
     'instagram.svg' => '<?xml version="1.0"?><svg width="20px" height="20px" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fill="#DB6C10" d="M0 0h20v20H0z"/></svg>',
     'twitter.svg' => '<?xml version="1.0"?><svg width="12px" height="22px" viewBox="0 0 12 22" xmlns="http://www.w3.org/2000/svg"><path fill="#DB6C10" d="M0 0h12v22H0z"/></svg>',
 )))->toArray();
-if (2 !== substr_count($result['serialized_blocks'], '<!-- wp:social-links') || 2 !== substr_count($result['serialized_blocks'], '"size":"has-normal-icon-size"')) {
-    throw new RuntimeException('Both rows must be social icons at the size nearest 20 and 22px: ' . $result['serialized_blocks']);
+if (2 !== substr_count($result['serialized_blocks'], '<!-- wp:social-links') || 1 !== substr_count($result['serialized_blocks'], '"size":"has-normal-icon-size"')) {
+    throw new RuntimeException('Both rows must be social icons, the list at the preset nearest 20 and 22px: ' . $result['serialized_blocks']);
 }
 // Core renders each link on the server; build the same markup and reset here.
 $markup = (string) preg_replace_callback('/<!-- wp:social-link (\{.*?\}) \/-->/', static function (array $match): string {
@@ -29,13 +31,16 @@ $markup = (string) preg_replace_callback('/<!-- wp:social-link (\{.*?\}) \/-->/'
     $anchor = $attrs['metadata']['blocksEngineSocialAnchor']['class'] ?? '';
     return '<li style="color:#db6c10" class="wp-social-link wp-block-social-link ' . $attrs['className'] . '"><a href="#" class="wp-block-social-link-anchor ' . $anchor . '"><svg width="24" height="24"></svg></a></li>';
 }, $result['serialized_blocks']);
-$css = '.wp-block-social-links .wp-block-social-link.wp-social-link .wp-block-social-link-anchor{color:currentColor}'
+$markup .= str_replace('class="wp-block-social-links', 'class="wp-block-social-links has-large-icon-size', (string) preg_replace('/.*?(<ul class="wp-block-social-links[^>]*source-row.*?<\/ul>).*/s', '$1', $markup));
+$css = '.wp-block-social-links{font-size:24px}.wp-block-social-links.has-large-icon-size{font-size:36px}.wp-block-social-links .wp-social-link svg{width:1em;height:1em}'
+    . '.wp-block-social-links .wp-block-social-link.wp-social-link .wp-block-social-link-anchor{color:currentColor}'
     . implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
 $file = HeadlessChrome::tempDirectory() . '/icons.html';
 file_put_contents($file, '<!doctype html><style>' . $css . '</style>' . $markup
-    . '<script>document.body.innerHTML="<pre id=measurement>"+[...document.querySelectorAll("li>a>svg")].map(svg=>getComputedStyle(svg).color).join(";")+"</pre>"</script>');
+    . '<script>document.body.innerHTML="<pre id=measurement>"+[...document.querySelectorAll("li>a>svg")].map(svg=>getComputedStyle(svg).color+" "+getComputedStyle(svg).width).join(";")+"</pre>"</script>');
 $dom = HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
-if (!str_contains((string) $dom, '<pre id="measurement">' . implode(';', array_fill(0, 4, 'rgb(219, 108, 16)')) . '</pre>')) {
-    throw new RuntimeException('Every icon must keep the image colour: ' . strstr((string) $dom, '<pre'));
+$expected = implode(';', array_map(static fn (string $size): string => 'rgb(219, 108, 16) ' . $size, array('20px', '22px', '24px', '24px', '36px', '36px')));
+if (!str_contains((string) $dom, '<pre id="measurement">' . $expected . '</pre>')) {
+    throw new RuntimeException('Every icon must keep the image colour and size, and a chosen preset must apply: ' . strstr((string) $dom, '<pre'));
 }
 echo "Social image icon paint passed\n";

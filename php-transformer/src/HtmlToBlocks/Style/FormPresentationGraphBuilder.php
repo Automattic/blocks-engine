@@ -47,6 +47,9 @@ final class FormPresentationGraphBuilder
     /** Longer source selectors are recorded as a token-boundary prefix plus `selector_sha256` of the full selector. */
     private const MAX_PROVENANCE_SELECTOR_BYTES = 1024;
     private const MAX_DIAGNOSTICS = 32;
+    private const UNSUPPORTED_SELECTOR = 'unsupported_selector:';
+    /** An unsupported selector that sets more properties than this has no `unsupported_rules` row, so it never reports a partial list. */
+    private const MAX_UNSUPPORTED_RULE_PROPERTIES = 64;
     /**
      * The inherited text properties a label or button caption reads from its
      * text carrier when it declares none itself, including the caption's case.
@@ -123,9 +126,15 @@ final class FormPresentationGraphBuilder
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
     );
-    private const ROW_ITEM_PROPERTIES = array('flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width');
+    private const ROW_ITEM_PROPERTIES = array(
+        'flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width',
+        // The space around a stacked purchase control, summed over its wrappers.
+        'margin-top', 'margin-bottom',
+    );
+    /** How a row places a caption beside its control. */
+    private const LABEL_ROW_PROPERTIES = array('display', 'flex-direction', 'flex-wrap', 'gap', 'column-gap', 'grid-template-columns', 'align-items', 'justify-content');
     /** Elements whose default display opens a block box; a member of this kind breaks the shared line. */
-    private const BLOCK_FLOW_TAGS = array(
+    public const BLOCK_FLOW_TAGS = array(
         'address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure',
         'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul',
     );
@@ -236,8 +245,9 @@ final class FormPresentationGraphBuilder
      * @param list<DOMElement> $scopeElements
      * @param CssSelectorMatchCache|null $selectorMatchCache A cache the caller owns and shares across one compile's passes; by default this builder owns one.
      * @param (Closure(int, DOMElement, array<string, string>, float, float): void)|null $carryLabelStrut
+     * @param array{control: DOMElement, caption: DOMElement}|null $controlCaption Visible text the caller recognized as a non-native control's label.
      */
-    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null)
+    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null, private readonly ?array $controlCaption = null)
     {
         $this->matchCache = $selectorMatchCache ?? new CssSelectorMatchCache();
         $this->customProperties = new FormCustomPropertyResolver($this->matchCache);
@@ -655,7 +665,8 @@ final class FormPresentationGraphBuilder
         $isPurchaseForm = 'form' === strtolower($form->tagName) && ('commerce_add_to_cart' === FormRuntimeRequirementAnalyzer::formIntent($form) || FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form));
         $groupCaptions = $this->captionElements($form);
         $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements']);
-        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? array('float') : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        if ( null !== $this->controlCaption ) $controlsForCustomProperties[] = $this->controlCaption['caption'];
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -675,6 +686,7 @@ final class FormPresentationGraphBuilder
         $hasRequiredMarker = false;
         $hasCaptionLayer = false;
         $controlContainers = array();
+        $labelRows = array();
         $exclusiveAncestors = (new FormControlTopologyBuilder())->exclusiveWrapperAncestors($form, $this->controlElements);
         $formControls = $this->controls($form);
 
@@ -685,7 +697,11 @@ final class FormPresentationGraphBuilder
                 break;
             }
             $row = array( 'index' => $index );
-            $roles = array( 'control' => $control, 'label' => FormControlLabel::element($control) );
+            $caption = null !== $this->controlCaption && $control->isSameNode($this->controlCaption['control']) ? $this->controlCaption['caption'] : null;
+            $roles = array( 'control' => $control, 'label' => $caption ?? FormControlLabel::element($control) );
+            if ( null !== $caption && null !== ($labelRow = $this->labelRow($index, $caption, $control, $analysis['rules'], $customPropertyAnalysis['rules'], $variants)) ) {
+                $labelRows[] = $labelRow;
+            }
             $labelGapFact = null;
             if ( null !== $this->requiredMarker && ($marker = ($this->requiredMarker)($control)) instanceof DOMElement ) {
                 $roles['required_marker'] = $marker;
@@ -905,7 +921,7 @@ final class FormPresentationGraphBuilder
         // visible so a dropped provider presentation graph is actionable.
         $bounds = array_values(array_filter($diagnostics, static fn (string $diagnostic): bool => str_ends_with($diagnostic, '_limit') || str_contains($diagnostic, '_truncated:')));
         $graph = array(
-            'schema' => array() === $visualParts && ! $hasRequiredMarker && ! $hasCaptionLayer && array() === $controlContainers && array() === $captures && array() === array_filter($controls, static fn (array $row): bool => isset($row['control_proxy'])) ? 'generic/computed-form-presentation/v1' : 'generic/computed-form-presentation/v2',
+            'schema' => array() === $visualParts && ! $hasRequiredMarker && ! $hasCaptionLayer && array() === $controlContainers && array() === $captures && array() === $labelRows && array() === array_filter($controls, static fn (array $row): bool => isset($row['control_proxy'])) ? 'generic/computed-form-presentation/v1' : 'generic/computed-form-presentation/v2',
             'basis' => 'source_css_cascade',
             'truncated' => $this->truncated,
             'limits' => array( 'controls' => self::MAX_CONTROLS, 'rules_per_role' => self::MAX_RULES_PER_ROLE ),
@@ -924,8 +940,62 @@ final class FormPresentationGraphBuilder
             $graph += array('visual_parts' => $visualParts, 'visual_groups' => $visualGroups, 'control_containers' => $controlContainers, 'group_captions' => $captures);
             $graph['control_rows'] = $controlRows;
         }
+        if ($labelRows) $graph['label_rows'] = $labelRows;
+        $unsupportedRules = self::unsupportedRules($graph['diagnostics'], $stylesheets, $inlineCss);
+        if ( array() !== $unsupportedRules ) {
+            $graph['unsupported_rules'] = $unsupportedRules;
+        }
         self::assertValid($graph);
         return $graph;
+    }
+
+    /**
+     * The properties set under each selector the graph reports as unsupported,
+     * as authored and across every rule and condition with that selector. The
+     * cascade's own rules keep only the properties the graph reports, so this
+     * reads the rules again: `all` or a custom property can change a reported
+     * property too. A selector whose properties are not fully known has no row.
+     *
+     * @param list<string> $diagnostics
+     * @param list<array<string, mixed>> $stylesheets
+     * @return list<array{selector: string, properties: list<string>}>
+     */
+    private static function unsupportedRules(array $diagnostics, array $stylesheets, string $inlineCss): array
+    {
+        $names = array();
+        foreach ( $diagnostics as $diagnostic ) {
+            if ( str_starts_with($diagnostic, self::UNSUPPORTED_SELECTOR) ) $names[substr($diagnostic, strlen(self::UNSUPPORTED_SELECTOR))] = array();
+        }
+        if ( array() === $names ) return array();
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array('*'), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, static fn (array $parsed, string $selector): bool => isset($names[$selector]), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        if ( $analysis['truncated'] ) return array();
+        foreach ( $analysis['rules'] as $rule ) {
+            array_push($names[$rule['selector']], ...array_column($rule['declarations'], 'name'));
+        }
+        $rows = array();
+        foreach ( $names as $selector => $properties ) {
+            $properties = array_values(array_unique(array_filter($properties, static fn (string $name): bool => '' !== $name)));
+            if ( array() === $properties || count($properties) > self::MAX_UNSUPPORTED_RULE_PROPERTIES ) continue;
+            sort($properties, SORT_STRING);
+            $rows[] = array( 'selector' => (string) $selector, 'properties' => $properties );
+        }
+        return $rows;
+    }
+
+    /** @param list<string> $diagnostics */
+    private static function assertUnsupportedRules(mixed $rows, array $diagnostics): void
+    {
+        $seen = array();
+        foreach ( is_array($rows) && array_is_list($rows) && array() !== $rows ? $rows : array( null ) as $row ) {
+            $selector = is_array($row) ? ($row['selector'] ?? null) : null;
+            $properties = is_array($row) ? ($row['properties'] ?? null) : null;
+            if ( ! is_string($selector) || isset($seen[$selector]) || ! in_array(self::UNSUPPORTED_SELECTOR . $selector, $diagnostics, true) || array_diff(array_keys($row), array( 'selector', 'properties' ))
+                || ! is_array($properties) || ! array_is_list($properties) || array() === $properties || count($properties) > self::MAX_UNSUPPORTED_RULE_PROPERTIES
+                || array_filter($properties, static fn (mixed $property): bool => ! is_string($property) || '' === $property) || count(array_unique($properties)) !== count($properties) ) {
+                throw new InvalidArgumentException('Form presentation unsupported rule is invalid.');
+            }
+            $seen[$selector] = true;
+        }
     }
 
     /** @param array<string, mixed> $graph */
@@ -937,10 +1007,14 @@ final class FormPresentationGraphBuilder
         $v2 = $v3 || 'generic/computed-form-presentation/v2' === $version;
         $expectedKeys = $v2 ? array( 'schema', 'basis', 'truncated', 'limits', 'controls', 'visual_parts', 'visual_groups', 'control_containers', 'group_captions', 'variants', 'diagnostics' ) : array( 'schema', 'basis', 'truncated', 'limits', 'controls', 'variants', 'diagnostics' );
         if ($v3) $expectedKeys[] = 'control_rows';
+        if ($v2) $expectedKeys[] = 'label_rows';
+        $expectedKeys[] = 'unsupported_rules';
         if ( (! $v1 && ! $v2) || 'source_css_cascade' !== ($graph['basis'] ?? null) || ! is_bool($graph['truncated'] ?? null) || ! is_array($graph['limits'] ?? null) || array_diff(array_keys($graph['limits']), array( 'controls', 'rules_per_role' )) || self::MAX_CONTROLS !== ($graph['limits']['controls'] ?? null) || self::MAX_RULES_PER_ROLE !== ($graph['limits']['rules_per_role'] ?? null) || ! is_array($graph['controls'] ?? null) || ! array_is_list($graph['controls']) || count($graph['controls']) > self::MAX_CONTROLS || ($v2 && (! is_array($graph['visual_parts'] ?? null) || ! array_is_list($graph['visual_parts']) || count($graph['visual_parts']) > self::MAX_VISUAL_PARTS || ! is_array($graph['visual_groups'] ?? null) || ! array_is_list($graph['visual_groups']) || count($graph['visual_groups']) > self::MAX_VISUAL_PARTS || ! is_array($graph['control_containers'] ?? null) || ! array_is_list($graph['control_containers']) || count($graph['control_containers']) > self::MAX_CONTROLS || ! is_array($graph['group_captions'] ?? null) || ! array_is_list($graph['group_captions']) || count($graph['group_captions']) > self::MAX_CONTROLS)) || ! is_array($graph['variants'] ?? null) || ! array_is_list($graph['variants']) || count($graph['variants']) > self::MAX_VARIANTS || ! is_array($graph['diagnostics'] ?? null) || ! array_is_list($graph['diagnostics']) || count(array_unique($graph['diagnostics'], SORT_REGULAR)) !== count($graph['diagnostics']) || count($graph['diagnostics']) > self::MAX_DIAGNOSTICS || array_filter($graph['diagnostics'], static fn (mixed $diagnostic): bool => ! is_string($diagnostic) || '' === trim($diagnostic) || strlen($diagnostic) > 1100) || array_diff(array_keys($graph), $expectedKeys) ) {
             throw new InvalidArgumentException('Form presentation graph envelope is invalid.');
         }
+        if ( array_key_exists('unsupported_rules', $graph) ) self::assertUnsupportedRules($graph['unsupported_rules'], $graph['diagnostics']);
         $rowOwners = $v3 ? self::assertControlRows($graph['control_rows'] ?? null) : array();
+        $labelRowOwners = array_key_exists('label_rows', $graph) ? self::assertLabelRows($graph['label_rows']) : array();
         $containerIndexes = array();
         foreach ( $v2 ? $graph['control_containers'] : array() as $container ) {
             if ( ! is_array($container) || array_diff(array_keys($container), array( 'index', 'source_selector', 'styles', 'provenance' )) || ! is_int($container['index'] ?? null) || $container['index'] < 0 || $container['index'] >= self::MAX_CONTROLS || isset($containerIndexes[$container['index']]) || ! is_string($container['source_selector'] ?? null) || '' === trim($container['source_selector']) || strlen($container['source_selector']) > 2048 || ! is_array($container['styles'] ?? null) || array_diff(array_keys($container['styles']), array_map(self::key(...), self::CONTROL_CONTAINER_PROPERTIES)) || ! is_array($container['provenance'] ?? null) ) throw new InvalidArgumentException('Form presentation control container is invalid.');
@@ -993,8 +1067,17 @@ final class FormPresentationGraphBuilder
         foreach ($v3 ? $graph['control_rows'] : array() as $row) {
             if (in_array($row['flow'] ?? null, array('stacked', 'inline'), true) || in_array($row['styles']['display'] ?? '', array('flex', 'inline-flex', 'grid', 'inline-grid'), true)) $rowLayouts[$row['index']] = true;
         }
+        $labelRowLayouts = array();
+        foreach ($graph['label_rows'] ?? array() as $row) {
+            if (isset($row['flow']) || self::sharesLine($row['styles'])) $labelRowLayouts[$row['index']] = true;
+        }
         $containerVariants = array();
         foreach ( $graph['variants'] as $variant ) {
+            if (is_array($variant) && 'label_row' === ($variant['role'] ?? null)) {
+                self::assertRowVariant($variant, $labelRowOwners);
+                if (self::sharesLine(array_merge($labelRowOwners[$variant['index']], $variant['style_patch']))) $labelRowLayouts[$variant['index']] = true;
+                continue;
+            }
             if (is_array($variant) && in_array($variant['role'] ?? null, array('control_row', 'control_row_item'), true)) {
                 self::assertRowVariant($variant, $rowOwners);
                 if ('control_row' === $variant['role'] && in_array($variant['style_patch']['display'] ?? '', array('flex', 'inline-flex', 'grid', 'inline-grid'), true)) $rowLayouts[$variant['index']] = true;
@@ -1015,6 +1098,7 @@ final class FormPresentationGraphBuilder
             self::assertProvenance($variant['provenance'], $variant['style_patch'], $variant['condition'], $variantProperties);
         }
         if (array_diff_key($rowOwners, $rowLayouts)) throw new InvalidArgumentException('Form control row has no layout evidence.');
+        if (array_diff_key($labelRowOwners, $labelRowLayouts)) throw new InvalidArgumentException('Form label row has no layout evidence.');
         foreach ( $containerIndexes as $index => $hasBaseStyles ) if (! $hasBaseStyles && ! isset($containerVariants[$index])) throw new InvalidArgumentException('Form presentation conditional control container has no variants.');
     }
 
@@ -1720,11 +1804,94 @@ final class FormPresentationGraphBuilder
             if (null !== $flow) $row['flow'] = $flow;
             $row['members'] = array();
             foreach ($members as $index => $item) {
-                $row['members'][] = array('index' => $index) + $this->rowRole($item, self::ROW_ITEM_PROPERTIES, 'control_row_item', $rowIndex, $index, $rules, $customRules, $variants);
+                $row['members'][] = array('index' => $index) + $this->rowRole($item, array_diff(self::ROW_ITEM_PROPERTIES, array('margin-top', 'margin-bottom')), 'control_row_item', $rowIndex, $index, $rules, $customRules, $variants);
             }
+            // Only a purchase region's provider rebuilds the controls without their wrappers.
+            if ('stacked' === $flow && ($isPurchaseForm || 'form' !== strtolower($form->tagName))) $row['members'] = $this->withStackedSpacing($row['members'], $members, $controls, $rowIndex, $rules, $customRules, $variants);
             $rows[] = $row;
         }
         return $rows;
+    }
+
+    /**
+     * The row that sets a caption beside its control, or beside the box that
+     * holds it, at rest or under some condition. Null when they never share one.
+     */
+    private function labelRow(int $index, DOMElement $caption, DOMElement $control, array $rules, array $customRules, array &$variants): ?array
+    {
+        $row = $caption->parentNode;
+        for ($item = $control; $item instanceof DOMElement && !($item->parentNode?->isSameNode($row) ?? false);) $item = $item->parentNode;
+        if (!$row instanceof DOMElement || !$item instanceof DOMElement) return null;
+        foreach (array($caption, $item) as $member) {
+            // A visually hidden caption or an out-of-flow box takes no place in the row.
+            $own = $this->styles(array_intersect_key($this->matched($member, $rules, true)['base'], array('display' => true, 'position' => true)), $member, null, $customRules);
+            if ('none' === ($own['display'] ?? null) || in_array($own['position'] ?? null, array('absolute', 'fixed'), true)) return null;
+        }
+        $layout = array('display' => true, 'flex-direction' => true, 'grid-template-columns' => true);
+        $matched = $this->matched($row, $rules, true);
+        $base = $this->styles(array_intersect_key($matched['base'], $layout), $row, null, $customRules);
+        $shares = self::sharesLine($base);
+        foreach ($this->effectiveConditional($matched['conditional'], $matched['base']) as $encoded => $facts) {
+            $shares = $shares || self::sharesLine(array_merge($base, $this->styles(array_intersect_key($facts, $layout), $row, json_decode($encoded, true), $customRules)));
+        }
+        $isInline = 'inline' === $this->blockFlow($row, array($caption, $item), $rules, $customRules);
+        if (!$shares && !$isInline) return null;
+        if (strlen(SourceDom::elementSelector($row)) > 2048) { $this->truncated = true; $this->diagnostics[] = 'label_row_selector_limit'; return null; }
+        return array('index' => $index) + $this->rowRole($row, self::LABEL_ROW_PROPERTIES, 'label_row', $index, null, $rules, $customRules, $variants) + ($isInline ? array('flow' => 'inline') : array());
+    }
+
+    /** Whether resolved styles set neighbouring children side by side: a flex row or a grid with several columns. */
+    private static function sharesLine(array $styles): bool
+    {
+        $display = $styles['display'] ?? '';
+        if (in_array($display, array('flex', 'inline-flex'), true)) return !str_starts_with($styles['flex_direction'] ?? 'row', 'column');
+        if (!in_array($display, array('grid', 'inline-grid'), true)) return false;
+        $columns = CssValueSplitter::splitTopLevelWhitespace($styles['grid_template_columns'] ?? '');
+        return count($columns) > 1 || 1 === preg_match('/^repeat\(\s*(?!1\s*,)/i', $columns[0] ?? '');
+    }
+
+    /**
+     * Add the block margins the members' wrappers put around stacked controls.
+     *
+     * @param list<array<string, mixed>> $rowMembers
+     * @param array<int, DOMElement> $members
+     * @param array<int, DOMElement> $controls
+     * @return list<array<string, mixed>>
+     */
+    private function withStackedSpacing(array $rowMembers, array $members, array $controls, int $rowIndex, array $rules, array $customRules, array &$variants): array
+    {
+        $spacing = (new StackedControlSpacing(
+            fn (DOMElement $element): array => $this->matched($element, $rules, true, StackedControlSpacing::BOX_PROPERTIES),
+            function (string $value, DOMElement $element) use ($rules, $customRules): ?float {
+                if (str_contains($value, 'var(')) {
+                    // A length that changes with a condition has no single value here.
+                    if (array() !== $this->customProperties->conditionsChanging($value, $element, $customRules, true)) return null;
+                    $value = $this->customProperties->resolve($value, $element, null, $customRules, true);
+                }
+                return CssLength::toPx($value, 16.0, 1 === preg_match('/\dem\b/i', $value) ? $this->fontPixels($element, $rules, $customRules) : null);
+            },
+            fn (array $facts): array => $this->shorthandCascade($facts),
+        ))->measure($members, $controls);
+        // Each contributing source rule is evidence for the summed margin.
+        $evidence = function (array $sides, ?array $condition): array {
+            $provenance = array();
+            foreach ($sides as $property => $space) foreach ($space['facts'] as $fact) $provenance = array_merge($provenance, $this->provenance(array($property => $fact), $condition));
+            return array_slice(array_values(array_unique($provenance, SORT_REGULAR)), 0, self::MAX_PROVENANCE);
+        };
+        $styles = static fn (array $sides): array => array_combine(array_map(self::key(...), array_keys($sides)), array_map(static fn (array $space): string => CssLength::format($space['value']), $sides));
+        foreach ($rowMembers as $position => $member) {
+            $measured = $spacing[$member['index']];
+            $member['styles'] += $styles($measured['base']);
+            ksort($member['styles']);
+            $member['provenance'] = array_slice(array_merge($member['provenance'], $evidence($measured['base'], null)), 0, self::MAX_PROVENANCE);
+            $rowMembers[$position] = $member;
+            foreach ($measured['variants'] as $variant) {
+                if (count($variants) >= self::MAX_VARIANTS) { $this->truncated = true; $this->diagnostics[] = 'variant_limit'; break 2; }
+                $condition = json_decode($variant['condition'], true);
+                $variants[] = array('index' => $rowIndex, 'role' => 'control_row_item', 'condition' => $condition, 'style_patch' => $styles($variant['sides']), 'precedence' => array(), 'provenance' => $evidence($variant['sides'], $condition), 'member_index' => $member['index']);
+            }
+        }
+        return $rowMembers;
     }
 
     /**
@@ -1832,15 +1999,35 @@ final class FormPresentationGraphBuilder
         return $owners;
     }
 
+    /** @return array<int, array<string, string>> Base styles of each label row, by control index. */
+    private static function assertLabelRows(mixed $rows): array
+    {
+        if (!is_array($rows) || !array_is_list($rows) || !$rows || count($rows) > self::MAX_CONTROLS) throw new InvalidArgumentException('Form label rows are invalid.');
+        $owners = array();
+        foreach ($rows as $row) {
+            $hasFlow = is_array($row) && array_key_exists('flow', $row);
+            if ($hasFlow && 'inline' !== $row['flow']) throw new InvalidArgumentException('Form label row flow is invalid.');
+            self::assertRowFact($row, array_merge(array('index', 'source_selector', 'styles', 'provenance'), $hasFlow ? array('flow') : array()), self::LABEL_ROW_PROPERTIES);
+            if (isset($owners[$row['index']])) throw new InvalidArgumentException('Form label row is duplicated.');
+            $owners[$row['index']] = $row['styles'];
+        }
+        return $owners;
+    }
+
     private static function assertRowVariant(array $variant, array $owners): void
     {
         $item = 'control_row_item' === $variant['role'];
         $keys = array('index', 'role', 'condition', 'style_patch', 'precedence', 'provenance');
         if ($item) $keys[] = 'member_index';
         if (array_diff(array_keys($variant), $keys) || array_diff($keys, array_keys($variant)) || !is_int($variant['index']) || !isset($owners[$variant['index']]) || ($item && (!is_int($variant['member_index']) || !isset($owners[$variant['index']][$variant['member_index']]))) || !is_array($variant['condition']) || !self::validCondition($variant['condition']) || !is_array($variant['style_patch']) || !$variant['style_patch'] || !is_array($variant['precedence']) || !is_array($variant['provenance'])) throw new InvalidArgumentException('Form control row variant is invalid.');
-        self::assertRowStyles($variant['style_patch'], $item ? self::ROW_ITEM_PROPERTIES : self::ROW_PROPERTIES);
+        $properties = match ($variant['role']) {
+            'control_row_item' => self::ROW_ITEM_PROPERTIES,
+            'label_row' => self::LABEL_ROW_PROPERTIES,
+            default => self::ROW_PROPERTIES,
+        };
+        self::assertRowStyles($variant['style_patch'], $properties);
         foreach ($variant['precedence'] as $property => $rank) {
-            if (!in_array($property, $item ? self::ROW_ITEM_PROPERTIES : self::ROW_PROPERTIES, true) || !isset($variant['style_patch'][self::key($property)]) || !is_array($rank) || array_diff(array_keys($rank), array('source_order', 'specificity', 'important')) || !is_int($rank['source_order'] ?? null) || !is_int($rank['specificity'] ?? null) || !is_bool($rank['important'] ?? null)) throw new InvalidArgumentException('Form control row precedence is invalid.');
+            if (!in_array($property, $properties, true) || !isset($variant['style_patch'][self::key($property)]) || !is_array($rank) || array_diff(array_keys($rank), array('source_order', 'specificity', 'important')) || !is_int($rank['source_order'] ?? null) || !is_int($rank['specificity'] ?? null) || !is_bool($rank['important'] ?? null)) throw new InvalidArgumentException('Form control row precedence is invalid.');
         }
         self::assertProvenance($variant['provenance'], $variant['style_patch'], $variant['condition'], array_merge(self::PROPERTIES, self::ROW_ONLY_PROPERTIES));
     }
@@ -2659,7 +2846,7 @@ final class FormPresentationGraphBuilder
         $base = array(); $conditional = array(); $matched = 0;
         foreach ( $rules as $rule ) {
             $match = ! empty($rule['inline']) ? array( 'supported' => true, 'matches' => true ) : $this->matchCache->matches($element, $rule['selector'], $rule['parsed_selector']);
-            if ( ! $match['supported'] ) { $this->stylesheetDiagnostics['unsupported_selector:' . $rule['selector']] = true; continue; }
+            if ( ! $match['supported'] ) { $this->stylesheetDiagnostics[self::UNSUPPORTED_SELECTOR . $rule['selector']] = true; continue; }
             if ( ! $match['matches'] ) continue;
             if ( $matched++ >= self::MAX_RULES_PER_ROLE ) { $this->truncated = true; $this->diagnostics[] = 'rules_per_role_limit'; break; }
             foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {

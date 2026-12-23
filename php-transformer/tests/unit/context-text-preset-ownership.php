@@ -14,6 +14,8 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 #content :where(.swap-copy){color:var(--copy-ink);font:var(--swap-font)}
 #content > .literal-copy{color:#694f23;font:var(--copy-font)}
 #content > .color-only-copy{color:var(--copy-ink)}
+#content > .plain-copy,#content > .plain-hover-copy,#content > .plain-narrow-copy{color:#694f23}#content > .plain-hover-copy:hover{color:red}
+@media(max-width:600px){#content > .plain-narrow-copy{color:red}}
 #content .state-copy:hover{--copy-ink:red}
 @media(max-width:600px){#content{--copy-font:14px Georgia,serif;--swap-font:14px Verdana,sans-serif}#content .dynamic-copy{--copy-ink:red}}
 </style></head><body><main><div class="banner"><p>Context paint</p><h2>Heading paint</h2></div>
@@ -30,6 +32,9 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 <div class="literal-copy"><p>Literal copy</p><p>More literal copy</p></div>
 <div class="swap-copy"><p>Swapped copy</p><p>More swapped copy</p></div>
 <div class="color-only-copy"><p>Color only</p><p>More copy</p></div>
+<div class="plain-copy"><p>Plain copy</p><p>More plain copy</p></div>
+<div class="plain-hover-copy"><p>Hover copy</p><p>More hover copy</p></div>
+<div class="plain-narrow-copy"><p>Narrow copy</p><p>More narrow copy</p></div>
 <div class="mixed-copy"><p>Card copy</p><div><p>Nested layout copy</p><p>More layout copy</p></div></div></section></main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
@@ -61,10 +66,10 @@ foreach ($plan['writes'] as $write) {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $families = array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug');
 }
-foreach (array('rich-copy' => true, 'list-copy' => true, 'title-copy' => true, 'quote-copy' => true, 'nested-quote-copy' => false, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => false, 'color-only-copy' => false, 'mixed-copy' => false) as $class => $ownsColor) {
+foreach (array('rich-copy' => true, 'list-copy' => true, 'title-copy' => true, 'quote-copy' => true, 'nested-quote-copy' => false, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => true, 'color-only-copy' => true, 'plain-copy' => true, 'plain-hover-copy' => false, 'plain-narrow-copy' => false, 'mixed-copy' => false) as $class => $ownsColor) {
     if (!preg_match('/<!-- wp:group (\{[^<]*\}) --><div\b(?=[^>]*\b' . $class . '\b)([^>]*)>/', $markup, $match)) throw new RuntimeException('Copy group stays native.');
     $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
-    if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only paragraph wrappers with a static contextual typography color own that color: ' . $class);
+    if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only paragraph wrappers with a static contextual color own that color: ' . $class);
     if ($ownsColor !== str_contains($match[2], 'has-text-color')) throw new RuntimeException('The saved group must expose its native color ownership.');
     if ($ownsColor) {
         $value = $palette[$attrs['textColor'] ?? ''] ?? $attrs['style']['color']['text'] ?? '';

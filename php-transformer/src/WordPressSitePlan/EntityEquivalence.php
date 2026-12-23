@@ -140,9 +140,9 @@ final class EntityEquivalence
      * Source locations, cascade order and conversion diagnostics are provenance.
      * A structural selector (`div:nth-of-type(2) > form:nth-of-type(1)`) is a
      * document location too: the same chrome sits behind a different count of
-     * sibling elements on different pages. A form's source contract losses
-     * report what its page's whole stylesheet set could not express; they
-     * describe that capture, not the form.
+     * sibling elements on different pages. A form's source contract losses and
+     * unsupported rules report what its page's whole stylesheet set could not
+     * express; they describe that capture, not the form.
      * A capture's device-document gate names which captured documents a rule
      * was written for, not what it selects: the entity is already bound to
      * an element in one document. A route whose page-only overrides keep its
@@ -155,7 +155,7 @@ final class EntityEquivalence
      */
     private static function withoutSourcePaths(array $value): array
     {
-        unset($value['source_path'], $value['provenance'], $value['source_order'], $value['diagnostics'], $value['source_contract_losses']);
+        unset($value['source_path'], $value['provenance'], $value['source_order'], $value['diagnostics'], $value['unsupported_rules'], $value['source_contract_losses']);
         $value = RequestToken::withoutControlValue($value);
         foreach (array('selector', 'source_selector') as $key) {
             if (!is_string($value[$key] ?? null)) continue;

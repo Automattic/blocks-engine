@@ -102,6 +102,10 @@ final class RestatedWrapperIdentity
         // geometry proof showed the child shares; the state attributes it sets
         // go with it, so what reads them reads the child that now takes them.
         if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) return array(self::MOVE, $name);
+        // The original id a hash link names, when the element's own id was
+        // renamed per device document: the box that takes the wrapper's place
+        // is where the link lands.
+        if (CaptureEvidence::RESPONSIVE_FRAGMENT === $name) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
         // An ordinary inline style goes where the wrapper's classes go; the
@@ -397,6 +401,22 @@ final class RestatedWrapperIdentity
         $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
         if ('' !== $script && str_contains($script, $id)) return 'script';
         return null;
+    }
+
+    /**
+     * What navigates to the fragment `$fragment` in `$element`'s document: an
+     * attribute holding a `#fragment` reference, or page script text naming
+     * it. Null when nothing does. Selectors do not count: they read the id.
+     */
+    public function fragmentReference(DOMElement $element, string $fragment): ?string
+    {
+        $document = $element->ownerDocument;
+        if ($document instanceof DOMDocument) {
+            $urls = $this->documentReferences($document)['urls'];
+            if (isset($urls[$fragment])) return $urls[$fragment];
+        }
+        $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
+        return '' !== $script && '' !== $fragment && str_contains($script, $fragment) ? 'script' : null;
     }
 
     /** @return list<string> What reads a `data-*` attribute carrying `$value`, of `css`, `runtime_selector` and `script`; empty when nothing does. */

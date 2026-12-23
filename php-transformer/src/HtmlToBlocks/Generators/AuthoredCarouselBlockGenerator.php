@@ -267,15 +267,19 @@ const syncDots = ( root, context ) => {
     } );
 };
 
+// Captured widths are steps: the widest capture not wider than the
+// viewport applies, and the narrowest capture covers smaller viewports.
+const capturedView = ( root ) => {
+    const views = JSON.parse( root.dataset.carouselViews || '[]' );
+    const ordered = views.filter( ( item ) => Number( item.width ) > 0 ).sort( ( a, b ) => Number( b.width ) - Number( a.width ) );
+    return ordered.find( ( item ) => Number( item.width ) <= window.innerWidth ) ?? ordered[ ordered.length - 1 ];
+};
+
 const syncSlideshow = ( root, context, reveal = false ) => {
     if ( 'slideshow' !== context.presentation ) {
         return;
     }
-    const views = JSON.parse( root.dataset.carouselViews || '[]' );
-    // Captured widths are steps: the widest capture not wider than the
-    // viewport applies, and the narrowest capture covers smaller viewports.
-    const ordered = views.filter( ( item ) => Number( item.width ) > 0 ).sort( ( a, b ) => Number( b.width ) - Number( a.width ) );
-    const view = ordered.find( ( item ) => Number( item.width ) <= window.innerWidth ) ?? ordered[ ordered.length - 1 ];
+    const view = capturedView( root );
     const visible = Math.max( 1, Number( view?.framesPerView ) || 1 );
     root.classList.toggle( 'blocks-engine-authored-carousel--multiple', visible > 1 );
     root.style.setProperty( '--blocks-engine-carousel-visible', String( visible ) );
@@ -353,6 +357,22 @@ const show = ( requested, reveal = true ) => {
     }
 };
 
+// The slide a captured track opens on at this width.
+const restingIndex = ( root, context ) => 'track' === context.presentation
+    ? Math.min( Number( capturedView( root )?.start ) || 0, maximumIndex( context ) )
+    : 0;
+
+const restTrack = ( root, context ) => {
+    context.index = restingIndex( root, context );
+    const viewport = root.querySelector( '.blocks-engine-authored-carousel__viewport' );
+    const slides = slidesOf( root );
+    const slide = slides[ context.index ];
+    if ( ! viewport || ! slide ) return;
+    // The static page shifts its slides to the opening one; scrolling replaces that.
+    slides.forEach( ( item ) => item.style.setProperty( 'translate', 'none', 'important' ) );
+    scrollerOf( viewport ).scrollTo( { left: slide.offsetLeft, behavior: 'instant' } );
+};
+
 store( 'blocks-engine/carousel', {
     state: {
         get atStart() {
@@ -385,9 +405,12 @@ store( 'blocks-engine/carousel', {
             context.count = slidesOf( ref ).length;
             context.visible = 'slideshow' === context.presentation || 'src-swap' === context.presentation ? 1 : visibleCount( ref );
             context.index = Math.min( context.index, maximumIndex( context ) );
+            const root = rootOf( ref ) ?? ref;
+            const captured = 'track' === context.presentation && undefined !== capturedView( root );
+            if ( captured ) restTrack( root, context );
+            let resting = context.index;
             syncSlideshow( ref, context );
             syncDots( ref, context );
-            const root = rootOf( ref ) ?? ref;
             if ( 'src-swap' === context.presentation ) syncSrcSwap( root, context );
             let start = null;
             const touchStart = ( event ) => { start = event.touches[ 0 ] ? [ event.touches[ 0 ].clientX, event.touches[ 0 ].clientY ] : null; };
@@ -408,6 +431,11 @@ store( 'blocks-engine/carousel', {
             } );
             const resize = withScope( () => {
                 if ( 'track' === context.presentation ) context.visible = visibleCount( root );
+                // A track nobody has moved keeps to the slide its width opens on.
+                if ( captured && context.index === resting ) {
+                    restTrack( root, context );
+                    resting = context.index;
+                }
                 context.index = Math.min( context.index, maximumIndex( context ) );
                 syncSlideshow( root, context );
                 syncDots( root, context );
@@ -1070,6 +1098,12 @@ JS;
             $initialSlide = 0;
         }
 
+        $capturedViews = 'track' === $presentation ? $this->capturedTrackViews($list, count($slides)) : array();
+        if ( array() !== $capturedViews ) {
+            $visibleSlides = $capturedViews[0]['framesPerView'];
+            $initialSlide = $capturedViews[0]['start'];
+        }
+
         $bullets = $this->bulletControls($element, $list, count($slides));
         $showDots = $paginationCount >= 2 || $this->hasSlideIndexControl($element) || count($this->paginationControls($element)) >= 2 || array() !== $bullets;
 
@@ -1143,6 +1177,7 @@ JS;
                 SourceDom::boundedClassTokens((string) $sourceScope['stageClassName']),
                 $positionedStage ? array('blocks-engine-authored-carousel--positioned-stage') : array(),
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
+                array() !== $capturedViews ? array($this->recordCapturedTrackViews($capturedViews, $element, $session)) : array(),
                 'track' === $presentation && $this->hasFloatedSlides($items, $styleResolver) ? array(self::FLOATED_SLIDES_CLASS) : array(),
                 $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
@@ -1190,6 +1225,7 @@ JS;
             'playControlPosition' => $playbackPlacement['position'],
             'playControlInset' => $playbackPlacement['inset'],
         );
+        if ( array() !== $capturedViews ) $attributes['capturedViews'] = $capturedViews;
         if ($status instanceof DOMElement && preg_match('~^\s*[0-9]+(\s*/\s*)[0-9]+\s*$~', $status->textContent ?? '', $statusMatch)) {
             $attributes['statusFormat'] = '{index}' . $statusMatch[1] . '{count}';
         }
@@ -1550,6 +1586,61 @@ JS;
             $initialSlide = min(count($items) - 1, max(0, (int) $list->getAttribute(CaptureEvidence::GALLERY_INITIAL)));
         }
         return array($presentation, $initialSlide, 'track' === $presentation ? $visibleCount : 0);
+    }
+
+    /**
+     * The slides per view a capture measured at each width, widest first.
+     * Evidence that is not a complete list of possible views is ignored.
+     *
+     * @return list<array{width: int, framesPerView: int, start: int}>
+     */
+    private function capturedTrackViews(DOMElement $list, int $slideCount): array
+    {
+        $captured = json_decode($list->getAttribute(CaptureEvidence::CAROUSEL_VIEWS), true);
+        if ( ! is_array($captured) ) {
+            return array();
+        }
+        $views = array();
+        foreach ( $captured as $view ) {
+            $width = is_array($view) ? ($view['width'] ?? null) : null;
+            $visible = is_array($view) ? ($view['framesPerView'] ?? null) : null;
+            $start = is_array($view) ? ($view['start'] ?? 0) : null;
+            if ( ! is_int($width) || $width < 1 || ! is_int($visible) || $visible < 1 || $visible > min(6, $slideCount) || ! is_int($start) || $start < 0 || $start >= $slideCount ) {
+                return array();
+            }
+            $views[$width] = array('width' => $width, 'framesPerView' => $visible, 'start' => $start);
+        }
+        krsort($views);
+        return array_values($views);
+    }
+
+    /**
+     * Size the track's slides for each captured width through the generated
+     * stylesheet, which both canvases load, so the count is right before any
+     * script runs.
+     *
+     * @param non-empty-list<array{width: int, framesPerView: int, start: int}> $views
+     * @return string The root class the rules are scoped to.
+     */
+    private function recordCapturedTrackViews(array $views, DOMElement $element, HtmlTransformerSession $session): string
+    {
+        $class = 'blocks-engine-authored-carousel--views';
+        foreach ( $views as $view ) {
+            $class .= '-' . $view['width'] . 'x' . $view['framesPerView'];
+        }
+        foreach ( $views as $index => $view ) {
+            $conditions = array();
+            if ( $index < count($views) - 1 ) $conditions[] = '(min-width:' . $view['width'] . 'px)';
+            if ( 0 < $index ) $conditions[] = '(max-width:' . ($views[$index - 1]['width'] - 1) . 'px)';
+            $gaps = $view['framesPerView'] - 1;
+            $session->sourceTargetProjectionState()->record(
+                SourceDom::elementSelector($element),
+                '.blocks-engine-authored-carousel.' . $class . ' .blocks-engine-authored-carousel__track',
+                'grid-auto-columns:' . (0 === $gaps ? '100%' : 'calc((100% - ' . $gaps . '*var(--blocks-engine-carousel-gap))/' . $view['framesPerView'] . ')'),
+                array() === $conditions ? array() : array('@media ' . implode(' and ', $conditions))
+            );
+        }
+        return $class;
     }
 
     /**

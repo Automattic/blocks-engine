@@ -49,6 +49,16 @@ try {
     if ('block,true,flex' !== $revealed) {
         throw new RuntimeException('Only the author-hidden image carrier is given a box in the editor: ' . $revealed);
     }
+
+    // A phone copy hidden on wide screens is a device view, not a runtime
+    // state: a visitor does not see it there, so the wide canvas does not
+    // show a second icon beside the desktop one.
+    [$markup, $css] = $transform('<style>.icon{width:16px;height:16px}.icon svg{display:block;width:16px;height:16px}.badge{display:none}@media(min-width:992px){.phone{display:none!important}}</style>'
+        . '<main><p class="badge">Sale</p><a href="/account"><span>Account</span><div class="icon phone"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M0 8h16"/></svg></div></a></main>');
+    $device = $probe($markup, $css, 'const i=document.querySelector(".phone");document.body.dataset.probe=getComputedStyle(i).display+","+(null!==i.querySelector("figure"))');
+    if ('none,true' !== $device) {
+        throw new RuntimeException('An image carrier hidden only at this width stays hidden in the editor: ' . $device);
+    }
 } finally {
     shell_exec('rm -rf ' . escapeshellarg($dir));
 }

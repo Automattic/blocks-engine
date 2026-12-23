@@ -34,6 +34,13 @@ final class UnreferencedEngineClasses
 
     private const HTML_CLASS = '/(\sclass=")([^"]*)(")/';
 
+    /**
+     * The per-document marker a rich-text carrier's style holds, for rules
+     * that select it through `[style*="…"]`. Emitted rules also select the
+     * property alone, so an idle marker loses its value and keeps the property.
+     */
+    private const RICHTEXT_VALUE = '/(blocks-engine-richtext-marker:\s*)(blocks-engine-richtext-[a-f0-9]+-\d+)(?![A-Za-z0-9_-])/';
+
     private const HTML_ID = '/\sid="([^"]+)"/';
 
     /** Block comment attributes; WordPress escapes `--` and quotes in their JSON. */
@@ -107,6 +114,9 @@ final class UnreferencedEngineClasses
         $candidates = array();
         foreach ($lists as $list) foreach (self::tokens($list['value']) as $token) {
             if (EngineMarker::isSelectorHook($token) && !in_array(EngineMarker::markerKind($token), self::IDENTITY_KINDS, true) && 1 === preg_match(self::ENGINE_CLASS, $token) && !self::isReferenced($token, $referenced)) $candidates[$token] = true;
+        }
+        foreach ($markups as $markup) {
+            if (preg_match_all(self::RICHTEXT_VALUE, $markup, $matches)) foreach ($matches[2] as $marker) if (!self::isReferenced($marker, $referenced)) $candidates[$marker] = true;
         }
         $predicates = self::predicates($references);
         do {
@@ -264,7 +274,8 @@ final class UnreferencedEngineClasses
     }
 
     /**
-     * `$markup` without the `$drop` classes in its class lists. A prefix that
+     * `$markup` without the `$drop` classes in its class lists, and without
+     * the `$drop` markers in its rich-text carriers' styles. A prefix that
      * ends between tags maps to the prefix of the result.
      *
      * @param array<string,true> $drop
@@ -272,6 +283,7 @@ final class UnreferencedEngineClasses
     public static function without(string $markup, array $drop): string
     {
         if (array() === $drop) return $markup;
+        $markup = preg_replace_callback(self::RICHTEXT_VALUE, static fn (array $match): string => isset($drop[$match[2]]) ? $match[1] . '1' : $match[0], $markup) ?? $markup;
         $filter = static function (string $value) use ($drop): string {
             $tokens = self::tokens($value);
             $kept = array_values(array_filter($tokens, static fn (string $token): bool => !isset($drop[$token])));

@@ -225,9 +225,12 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             return null;
         }
         $iconColor = $iconOnly ? $this->uniformIconColor($linkAnchors, $context, $artworkPaint) : '';
+        // Icons drawn at their files' sizes keep them until a preset is chosen.
+        $imageSizes = $iconOnly && ($sourceRow || $split) ? $this->imageFileSizes($linkAnchors, $element, $context) : array();
         $links = array();
         foreach ( $social as $index => [$sourceElement, $socialAttrs] ) {
             $linkAttrs = $context->presentationAttributes($sourceElement);
+            if (isset($imageSizes[$index])) $linkAttrs[SocialSourceStyleProjector::IMAGE_SIZE] = $imageSizes[$index];
             if ($sourceRow || $split) $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' blocks-engine-social-source-item');
             if (isset($artworkPaint[$index])) {
                 $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' ' . SocialSourceStyleProjector::ARTWORK_CLASS);
@@ -267,7 +270,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         if ( $iconOnly ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' is-style-logos-only');
             // Painted artwork carries its exact source size until a preset is chosen.
-            if ( ! $nativeArtwork ) {
+            if ( ! $nativeArtwork && array() === $imageSizes ) {
                 $attrs['size'] = $this->iconSize($anchors, $element, $context) ?? 'small';
             }
             if ( '' !== $iconColor ) {
@@ -288,7 +291,8 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             // as an editable Group; the inserted native list/items contribute
             // no extra boxes or browser list defaults to its authored layout.
             $nativeAttrs = array_intersect_key($attrs, array_flip(array('layout', 'inlineGeometryStyle', 'showLabels', 'size', 'iconColor', 'iconColorValue', 'customIconColor', 'iconBackgroundColor', 'iconBackgroundColorValue', 'customIconBackgroundColor')));
-            $nativeAttrs['className'] = 'blocks-engine-social-source-row' . ($iconOnly ? ' is-style-logos-only' : '') . ($inlineItems ? ' ' . self::INLINE_ITEMS_CLASS : '');
+            $nativeAttrs['className'] = 'blocks-engine-social-source-row' . ($iconOnly ? ' is-style-logos-only' : '') . ($inlineItems ? ' ' . self::INLINE_ITEMS_CLASS : '')
+                . (array() !== $imageSizes ? ' ' . SocialSourceStyleProjector::IMAGE_SIZE_CLASS : '');
             if ($split) {
                 $this->restoreCapturedPaint(array_diff_key($capturedPaint, $social));
                 return $this->splitRow($element, $anchors, $links, $nativeAttrs, $converter, $context);
@@ -814,11 +818,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
                 $width = HtmlDimensionAttribute::pixels(SourceDom::attr($icon, 'width')) ?? 0.0;
                 $height = HtmlDimensionAttribute::pixels(SourceDom::attr($icon, 'height')) ?? 0.0;
                 if ( 0.0 === $width && 0.0 === $height && 'img' === $tagName ) {
-                    // Nothing sizes the image, so it renders at its file's size.
-                    $file = $context->assetMetadata(trim(SourceDom::attr($icon, 'src')))['image_dimensions'] ?? array();
-                    // A narrow mark (a letter) fills its file; core draws every
-                    // glyph in a square, so the longer side sizes it.
-                    $width = $height = (float) max($file['width'] ?? 0, $file['height'] ?? 0);
+                    $width = $height = $this->imageFileSize($icon, $context);
                 }
                 if ( 0 < $width && 0 < $height ) {
                     $dimensions[] = min($width, $height);
@@ -840,6 +840,40 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             }
         }
         return $closest;
+    }
+
+    /**
+     * The longer side of an image's file, its size when nothing else sizes it.
+     * A narrow mark (a letter) fills its file; core draws every glyph in a square.
+     */
+    private function imageFileSize(DOMElement $image, PatternContext $context): float
+    {
+        $file = $context->assetMetadata(trim(SourceDom::attr($image, 'src')))['image_dimensions'] ?? array();
+        return (float) max($file['width'] ?? 0, $file['height'] ?? 0);
+    }
+
+    /**
+     * Each link's icon size when every icon is an image at its file's size.
+     *
+     * @param array<int,DOMElement> $anchors
+     * @return array<int,float> By anchor index; empty when anything else sizes one.
+     */
+    private function imageFileSizes(array $anchors, DOMElement $cluster, PatternContext $context): array
+    {
+        $sizes = array();
+        foreach ($anchors as $index => $anchor) {
+            $image = $anchor->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement || '' !== SourceDom::attr($image, 'width') . SourceDom::attr($image, 'height')) return array();
+            foreach (array($this->structuralItem($anchor, $cluster), $anchor) as $item) {
+                if (null !== $this->cssBoxSize($item, $context)) return array();
+            }
+            $style = $context->socialPresentationDeclarations($image);
+            if (array() !== array_diff(array_intersect_key($style, array('width' => true, 'height' => true)), array('auto'))) return array();
+            $size = $this->imageFileSize($image, $context);
+            if ($size <= 0) return array();
+            $sizes[$index] = $size;
+        }
+        return $sizes;
     }
 
     private function cssBoxSize(DOMElement $element, PatternContext $context): ?float

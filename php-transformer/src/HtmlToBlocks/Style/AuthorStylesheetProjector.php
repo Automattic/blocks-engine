@@ -171,7 +171,11 @@ final class AuthorStylesheetProjector
         }
         // Engine class tokens must not satisfy an authored class substring.
         $projected = $context->authorStyles->classAttributeSelectors()->stylesheet($projected);
-        $projected = BlockOwnedImportantGuard::stylesheet($projected, $emittedDocument);
+        $projected = BlockOwnedImportantGuard::stylesheet(
+            $projected,
+            $emittedDocument,
+            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context)
+        );
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
         $projected = EngineMarker::compactDeviceScope($projected);
         if ( array() !== $ids ) {
@@ -2353,6 +2357,47 @@ final class AuthorStylesheetProjector
         $parsed['compounds'][0]['type'] = 'button';
         $parsed['compounds'][0]['universal'] = false;
         return $parsed;
+    }
+
+    /**
+     * Whether an emitted button link's inline value for `$property` is what
+     * every important author rule gives its source control, at any width and
+     * in any interaction state. The link then renders that value whichever of
+     * those rules applies, so none of them has to override it.
+     */
+    private function restatesImportantSource(DOMElement $link, string $property, AuthorStylesheetProjectionContext $context): bool
+    {
+        $carrier = $link->parentNode;
+        $value = SourceDeclarations::inline($link)[$property] ?? '';
+        if ( '' === $value || ! $carrier instanceof DOMElement || ! SourceDom::hasClass($link, 'wp-block-button__link') ) {
+            return false;
+        }
+        $sources = $context->selectorProjections->controlSourceElements(SourceDom::tokens(SourceDom::attr($carrier, 'class')));
+        foreach ( $sources as $source ) {
+            $comparable = fn (string $declared): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($declared), $source));
+            $rules = $context->sourceStyles->matchingRules($source, 'static-conditional');
+            foreach ( $context->sourceStyles->navigationStateRules() as $rule ) {
+                if ( $context->sourceStyles->matches($source, (string) ( $rule['base_selector'] ?? '' )) ) $rules[] = $rule;
+            }
+            foreach ( $rules as $rule ) {
+                foreach ( $rule['declarations'] as $name => $declared ) {
+                    if ( ! CssValueInspector::isImportant((string) $declared) ) {
+                        continue;
+                    }
+                    $given = SourceDeclarations::parse($name . ':' . $declared);
+                    if ( isset($given['padding']) && CssValueInspector::hasPositionalSides($given['padding']) ) {
+                        $values = CssValueInspector::expandBoxShorthand(CssValueInspector::withoutImportant($given['padding']));
+                        $given = array_combine(array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ), $values);
+                    }
+                    // A shorthand that does not split (`padding:var(--p)`) gives no comparable side.
+                    if ( array() !== array_intersect_key($given, array_flip(array( 'all', 'padding', 'padding-block', 'padding-inline' )))
+                        || ( isset($given[$property]) && $comparable($given[$property]) !== $comparable($value) ) ) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return array() !== $sources;
     }
 
     /**
