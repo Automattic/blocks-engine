@@ -61,6 +61,8 @@ final class HtmlTransformerSession
     private readonly WrapperRefusalLedger $wrapperRefusalLedger;
     private readonly FallbackEmitter $fallbackEmitter;
 
+    private bool $compilesSharedShell = false;
+
     public function __construct(Runtime $runtime, SourceElementDescription $sourceElementDescription)
     {
         $this->reusableComponentState = new ReusableComponentState();
@@ -356,8 +358,18 @@ final class HtmlTransformerSession
         ));
     }
 
+    /**
+     * Whether the document is a landmark compiled apart from its pages. Its
+     * styles join every page, whose other elements it cannot see.
+     */
+    public function compilesSharedShell(): bool
+    {
+        return $this->compilesSharedShell;
+    }
+
     public function installTransformOptions(array $options): void
     {
+        $this->compilesSharedShell = 'artifact-shared-shell' === ($options['source_scope'] ?? '');
         $this->transformationProvenanceState()->installFallback(TransformationOptions::provenance($options));
         $this->installGeneratedBlockRegistry(new GeneratedBlockRegistry(TransformOptions::generatedBlockNamespaceFromOptions($options)));
         $this->installAssetMaterializationState(new AssetMaterializationState(
