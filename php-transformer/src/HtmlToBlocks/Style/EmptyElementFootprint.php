@@ -478,6 +478,73 @@ final class EmptyElementFootprint
         return false;
     }
 
+    /**
+     * Whether any box of a textless subtree is drawn by the author's styles at
+     * some viewport: an element's own box, or its `::before`/`::after` box,
+     * empty content included. A generated box that only clears floats or adds
+     * space draws nothing.
+     */
+    public function subtreeIsDrawnByStyles(DOMElement $element): bool
+    {
+        if ( $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element) ) {
+            return false;
+        }
+        if ( $this->styleResolver->paintsGeneratedContent($element)
+            || $this->declaresDrawnBox($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null), $element) ) {
+            return true;
+        }
+        if ( $this->styleResolver->mayGeneratePseudoElementBox($element) ) {
+            $generated = array();
+            foreach ( $this->sourceStyles->pseudoElementRules() as $rule ) {
+                $pseudo = (string) ($rule['pseudo'] ?? '');
+                if ( ! in_array($pseudo, array( 'before', 'after' ), true) || ! $this->sourceStyles->matches($element, (string) $rule['selector']) ) {
+                    continue;
+                }
+                foreach ( $rule['declarations'] as $property => $value ) {
+                    $generated[$pseudo][$property][] = (string) $value;
+                }
+            }
+            foreach ( $generated as $declared ) {
+                if ( $this->declaresDrawnBox($declared, $element) ) {
+                    return true;
+                }
+            }
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && $this->subtreeIsDrawnByStyles($child) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether declared values include visible paint and, for a background, an
+     * extent for it to fill; borders and shadows draw around an empty box.
+     *
+     * @param array<string, list<string>> $declared
+     */
+    private function declaresDrawnBox(array $declared, DOMElement $element): bool
+    {
+        // Opposing offsets, zero included, stretch a positioned box.
+        $extent = isset($declared['inset']) || isset($declared['top'], $declared['bottom']);
+        foreach ( array_merge(self::VERTICAL_SPACE, array( 'aspect-ratio' )) as $property ) {
+            foreach ( $declared[$property] ?? array() as $value ) {
+                $value = $this->styleResolver->customProperties->resolve($value, $element);
+                $extent = $extent || ( 'auto' !== CssValueInspector::comparable($value) && $this->cssValueIsNonZero($value) );
+            }
+        }
+        foreach ( $declared as $property => $values ) {
+            if ( str_starts_with($property, 'background') && ! $extent ) continue;
+            foreach ( $values as $value ) {
+                if ( $this->hasVisibleEmptyVisualPaint(array( $property => $value ), $element) ) return true;
+            }
+        }
+
+        return false;
+    }
+
     public function declaresEmptyInlineLayoutBox(DOMElement $element): bool
     {
         foreach ( array_merge(array( $element ), SourceDom::descendantElements($element)) as $node ) {

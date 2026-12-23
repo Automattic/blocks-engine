@@ -767,7 +767,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->runtimeAuthoredButton(...),
             $this->convertButtonWrapperGroup(...),
             $this->imageDimensions->minimumPixelSize(...),
-            $this->styleResolver
+            $this->styleResolver,
+            $this->emptyElementFootprint
         ));
         $detailsConverter = new DetailsElementConverter(new DetailsElementContext(
             $capturedDisclosureDialogs->fromDetails(...),

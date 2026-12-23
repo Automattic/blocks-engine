@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -142,6 +143,8 @@ final class PresetBinding
     private readonly PresetBlockBinding $blocks;
     private readonly PresetStylesheetBinding $stylesheets;
     private readonly PresetBindingTally $tally;
+    /** @var array<string,array<string,true>> Every captured device by document. */
+    private readonly array $devices;
 
     /**
      * @param array<int,array<string,mixed>> $assets
@@ -150,8 +153,9 @@ final class PresetBinding
      *                                   known: tells which phrasing elements with their own font
      *                                   (`code`, `kbd`, ...) the site renders.
      * @param list<string> $bodyClasses Classes the documents put on `<body>`.
+     * @param array{devices?:array<string,array<string,true>>,sheets?:array<int,array<string,array<string,true>>>} $deviceSheets PageStylesheets::deviceSheets() for `$assets`.
      */
-    public function __construct(private readonly DesignSystem $system, array $assets, array $usageBySource = array(), ?array $markups = null, array $bodyClasses = array())
+    public function __construct(private readonly DesignSystem $system, array $assets, array $usageBySource = array(), ?array $markups = null, array $bodyClasses = array(), array $deviceSheets = array())
     {
         $this->tally = new PresetBindingTally();
         $this->values = new PresetValues($system, $usageBySource);
@@ -159,11 +163,13 @@ final class PresetBinding
         $this->theme = new PresetThemeStyles($this->values, $this->cascade, $usageBySource, $markups, is_array($system->root['raised'] ?? null) ? $system->root['raised'] : array(), $bodyClasses);
         $buttons = new PresetButtonStyles($system, $this->values, $this->cascade);
         $visitor = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
+        $this->devices = $deviceSheets['devices'] ?? array();
+        foreach ($assets as $index => $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            $devices = $deviceSheets['sheets'][$index] ?? null;
             $conditional = !in_array(strtolower(trim((string) ($asset['media'] ?? ''))), array('', 'all'), true);
             $printOnly = $conditional && !MediaCondition::targetsScreen((string) $asset['media']);
-            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors = array()) use ($conditional, $printOnly, $asset, $buttons): void {
+            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors = array()) use ($conditional, $printOnly, $asset, $buttons, $devices): void {
                 // A rule that never renders on screen (print or speech
                 // media) cannot override a screen preset, so it does not
                 // block binding.
@@ -171,13 +177,14 @@ final class PresetBinding
                     $this->cascade->indexRule($prelude, $body);
                     $buttons->indexButtonLink($prelude, $body);
                 }
-                $this->values->indexVariables($prelude, $body, $conditional ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')));
+                $this->values->indexVariables($prelude, $body, $conditional && null === $devices ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')), $devices);
                 $this->theme->indexFonts($prelude, $body, $ancestors);
                 $this->theme->indexHeadingColors($prelude, $body);
                 $this->cascade->indexClassColors($prelude, $body, $ancestors);
+                if (null !== $devices) $this->cascade->indexDeviceClassColors($prelude, $body, $ancestors, $devices);
             });
         }
-        $this->values->finishVariables();
+        $this->values->finishVariables($this->devices);
         $this->blocks = new PresetBlockBinding($system, $this->values, $this->cascade, $this->theme, $buttons, $this->tally);
         $this->stylesheets = new PresetStylesheetBinding($system, $this->values, $this->cascade, $buttons, $this->tally);
     }
@@ -606,7 +613,11 @@ final class PresetBinding
             $changed = false;
             foreach ($declarations as &$declaration) {
                 [$property, $value] = $declaration;
-                if (!in_array($property, array('color', 'font-family'), true) || str_contains($value, 'var(')) continue;
+                if (!in_array($property, array('color', 'font-family'), true)) continue;
+                // A colour may read the author's custom property; a value that
+                // already reads a preset is bound.
+                if (str_contains($value, 'color' === $property ? 'var(--wp--' : 'var(')) continue;
+                if ('color' === $property && $this->cascade->colorVariesByDevice($tokens, $this->devices)) continue;
                 $slug = $this->values->matchBindingPresetSlug($property, $value, null);
                 $derived = null === $slug && 'color' === $property ? $this->system->derivedColorSlug($this->values->resolve($value)) : null;
                 if ((null === $slug && null === $derived) || !$this->cascade->safe($property, $tokens, array(), true, false, $reason, true)) continue;
@@ -686,10 +697,14 @@ final class PresetBinding
         $carrier = in_array($name, array('mark', 'span'), true)
             && array() === array_diff(array_keys($values), array('class', 'style', 'role'))
             && 'none' === ($values['role'] ?? 'none')
-            && !PresetValues::paints(PresetValues::declared($declarations, 'background'));
+            && !CssBackgroundShorthand::paints(PresetValues::declared($declarations, 'background') ?? '');
         if (!$carrier || null === $color || ('span' === $name && (null === self::closingTag($html, 'span', $after) || $this->cascade->selectsMarks()))) return null;
         $slug = $this->values->matchBindingPresetSlug('color', $color, null, $reason);
         $tokens = $this->cascade->tagTokens('<mark>', implode(' ', $classes)) + $this->cascade->tagTokens('<' . $name . '>', '');
+        if (null !== $slug && $this->cascade->colorVariesByDevice($tokens, $this->devices)) {
+            $reason = 'breakpoint_variant';
+            return null;
+        }
         $added = null === $slug ? array() : array('has-inline-color', 'has-' . $slug . '-color');
         if (null === $slug || !$this->cascade->safe('color', $tokens, $added, false, false, $reason)) return null;
         $kept = array_values(array_filter($declarations, static fn(array $declaration): bool => !in_array($declaration[0], array('color', 'background-color'), true)));
@@ -736,7 +751,7 @@ final class PresetBinding
         $own = array_flip(array_column($declarations, 0));
         $moved = array();
         foreach (PresetValues::declarationPairs($outerValues['style']) as [$property, $value]) {
-            if ('color' === $property || (in_array($property, array('background', 'background-color'), true) && !PresetValues::paints($value))) continue;
+            if ('color' === $property || (in_array($property, array('background', 'background-color'), true) && !CssBackgroundShorthand::paints($value))) continue;
             if (isset($own[$property]) || (!str_starts_with($property, '--') && !in_array($property, self::INHERITED_TEXT_PROPERTIES, true))) return null;
             $moved[] = array($property, $value);
         }
@@ -749,7 +764,7 @@ final class PresetBinding
     private static function paintedBackground(array $declarations): ?string
     {
         $background = PresetValues::declared($declarations, 'background-color') ?? PresetValues::declared($declarations, 'background');
-        return PresetValues::paints($background) ? $background : null;
+        return null !== $background && CssBackgroundShorthand::paints($background) ? $background : null;
     }
 
     /**

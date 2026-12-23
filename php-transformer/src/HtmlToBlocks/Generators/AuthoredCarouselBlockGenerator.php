@@ -46,6 +46,7 @@ final class AuthoredCarouselBlockGenerator
     private const SOURCE_PLACED_CONTROL_CLASS = 'blocks-engine-authored-carousel__control--source-placed';
     /** Marks a track carousel whose source slides float, so the engine owns the track row. */
     private const FLOATED_SLIDES_CLASS = 'blocks-engine-authored-carousel--floated-slides';
+    private const CONTENT_HEIGHT_SLIDES_CLASS = 'blocks-engine-authored-carousel--content-height-slides';
     /**
      * Below a recorded breakpoint the rail is hidden and the stage spans the
      * carousel. The root attribute scopes each rule to opted-in instances.
@@ -200,7 +201,8 @@ const visibleCount = ( ref ) => {
     if ( ! viewport || 0 === slides.length ) {
         return 1;
     }
-    const width = slides[ 0 ].getBoundingClientRect().width;
+    // The laid out width: a slide its source styles scale still takes its place.
+    const width = slides[ 0 ].offsetWidth;
     return width > 0 ? Math.max( 1, Math.min( slides.length, Math.round( viewport.clientWidth / width ) ) ) : 1;
 };
 
@@ -327,6 +329,27 @@ const scrollerOf = ( viewport ) => {
     return track && track.scrollWidth > track.clientWidth && 'visible' !== window.getComputedStyle( track ).overflowX ? track : viewport;
 };
 
+// A source slider marks slides by their place in its window (the current one,
+// the centred one) with classes its styles build on. They were saved for the
+// resting window and move along with it.
+const slideStates = new WeakMap();
+const STATE_CLASS = /(?:^|[-_])(?:active|current|selected|center|centered)$/;
+
+const readSlideStates = ( root, context ) => {
+    const slides = slidesOf( root );
+    const names = new Set( slides.flatMap( ( slide ) => [ ...slide.classList ].filter( ( name ) => STATE_CLASS.test( name ) ) ) );
+    const states = [ ...names ].map( ( name ) => [ name, slides.map( ( slide ) => slide.classList.contains( name ) ) ] );
+    slideStates.set( root, { initial: context.index, states: states.filter( ( [ , marks ] ) => marks.includes( false ) ) } );
+};
+
+const syncSlideStates = ( root, context ) => {
+    const { initial, states } = slideStates.get( root ) ?? { states: [] };
+    const moved = context.index - ( capturedView( root ) ? restingIndex( root, context ) : initial );
+    slidesOf( root ).forEach( ( slide, index, { length } ) => {
+        states.forEach( ( [ name, marks ] ) => slide.classList.toggle( name, marks[ ( index - moved + length ) % length ] ) );
+    } );
+};
+
 const show = ( requested, reveal = true ) => {
     const context = getContext();
     const { ref } = getElement();
@@ -349,6 +372,7 @@ const show = ( requested, reveal = true ) => {
     if ( 'slideshow' === context.presentation ) {
         return;
     }
+    syncSlideStates( root, context );
     const viewport = root.querySelector( '.blocks-engine-authored-carousel__viewport' );
     const slide = slidesOf( root )[ context.index ];
     if ( viewport && slide ) {
@@ -411,6 +435,7 @@ store( 'blocks-engine/carousel', {
             const captured = 'track' === context.presentation && undefined !== capturedView( root );
             if ( captured ) restTrack( root, context );
             let resting = context.index;
+            if ( 'track' === context.presentation ) readSlideStates( root, context );
             syncSlideshow( ref, context );
             syncDots( ref, context );
             if ( 'src-swap' === context.presentation ) syncSrcSwap( root, context );
@@ -439,6 +464,7 @@ store( 'blocks-engine/carousel', {
                     resting = context.index;
                 }
                 context.index = Math.min( context.index, maximumIndex( context ) );
+                if ( 'track' === context.presentation ) syncSlideStates( root, context );
                 syncSlideshow( root, context );
                 syncDots( root, context );
             } );
@@ -549,6 +575,12 @@ JS;
         $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}'
             . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::before,.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::after{content:none}'
             . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track:not(#blocks-engine-authored-carousel-track),.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track>:not(#blocks-engine-authored-carousel-slide){width:auto!important}';
+        // Floated slides are each as tall as their content. A grid would stretch
+        // them to the tallest one, directly or through a percentage height that
+        // has no basis in the source, which moves whatever is centred in or
+        // scaled about a shorter slide.
+        $style .= '.' . self::CONTENT_HEIGHT_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{align-items:start}'
+            . '.' . self::CONTENT_HEIGHT_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track>:not(#blocks-engine-authored-carousel-slide){height:auto!important}';
         $style .= '.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track{display:flex!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>*{display:none!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{display:block!important;position:relative!important;flex:0 0 calc(100% / var(--blocks-engine-carousel-visible));width:calc(100% / var(--blocks-engine-carousel-visible))}';
         $style .= '[data-carousel-arrows="false"]>.blocks-engine-authored-carousel__controls{display:none!important}';
         $style .= '.blocks-engine-authored-carousel--show-status>.blocks-engine-authored-carousel__status{position:static;width:auto;height:auto;margin:0;clip:auto;overflow:visible;white-space:normal}';
@@ -1183,6 +1215,7 @@ JS;
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
                 array() !== $capturedViews ? array($this->recordCapturedTrackViews($capturedViews, $element, $session)) : array(),
                 'track' === $presentation && $this->hasFloatedSlides($items, $styleResolver) ? array(self::FLOATED_SLIDES_CLASS) : array(),
+                'track' === $presentation && $this->hasContentHeightSlides($list, $items, $styleResolver) ? array(self::CONTENT_HEIGHT_SLIDES_CLASS) : array(),
                 $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
             'sourceControlClasses' => $sourceScope['controlClassName'],
@@ -3422,6 +3455,33 @@ JS;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether floated slides take their height from their own content: nothing
+     * lays them out as flex or grid items, and no height is declared that the
+     * slides could resolve against.
+     *
+     * @param array<int, DOMElement> $items
+     */
+    private function hasContentHeightSlides(DOMElement $list, array $items, StyleResolver $styleResolver): bool
+    {
+        if ( ! $this->hasFloatedSlides($items, $styleResolver) ) {
+            return false;
+        }
+        $declared = static fn (DOMElement $element, string $property): array => array_map(
+            static fn (string $value): string => strtolower(trim(CssValueInspector::withoutImportant($value))),
+            $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array($property))[$property] ?? array()
+        );
+        if ( array() !== preg_grep('/(?:flex|grid)$/', $declared($list, 'display')) || array() !== array_diff($declared($list, 'height'), array('auto')) ) {
+            return false;
+        }
+        foreach ( $items as $item ) {
+            if ( array() !== preg_grep('/^(?:auto|[0-9.]+%)$/', $declared($item, 'height'), PREG_GREP_INVERT) ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Preserve authored responsive image holders below the runtime slide. */

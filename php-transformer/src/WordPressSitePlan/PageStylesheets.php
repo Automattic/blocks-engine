@@ -494,6 +494,45 @@ final class PageStylesheets
         return self::deviceAttributes($occurrence) + array(CaptureEvidence::SOURCE_MEDIA => (string) ($occurrence['source_media'] ?? $occurrence['media'] ?? ''));
     }
 
+    /**
+     * The captured devices each stylesheet renders on, by document. A device
+     * capture keeps these sheets inert (`media="not all"`) and activates the
+     * chosen device's at their source media, so their declared media says
+     * nothing about when they apply. Sheets with a source media condition of
+     * their own are listed without devices.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $documents
+     * @return array{devices:array<string,array<string,true>>,sheets:array<int,array<string,array<string,true>>>} Every device by document, and each asset index's devices by document.
+     */
+    public static function deviceSheets(array $assets, array $documents): array
+    {
+        $devices = array();
+        $sheets = array();
+        $record = static function (int $index, string $source, array $attributes) use (&$devices, &$sheets): void {
+            if (!isset($attributes[CaptureEvidence::DEVICE_STYLE])) return;
+            $named = array_fill_keys(preg_split('/\s+/', (string) $attributes[CaptureEvidence::DEVICE_STYLE], -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+            $devices[$source] = ($devices[$source] ?? array()) + $named;
+            $always = in_array(strtolower(trim((string) ($attributes[CaptureEvidence::SOURCE_MEDIA] ?? 'not all'))), array('', 'all'), true);
+            $sheets[$index][$source] = ($sheets[$index][$source] ?? array()) + ($always ? $named : array());
+        };
+        $links = array();
+        foreach ($documents as $document) {
+            foreach ($document['document_metadata']['links'] ?? array() as $link) {
+                if (is_array($link) && isset($link[CaptureEvidence::DEVICE_STYLE])) $links[(string) ($document['source_path'] ?? '')][(string) ($link['url'] ?? '')][] = self::deviceAttributes($link);
+            }
+        }
+        foreach ($assets as $index => $asset) {
+            if ('css' !== ($asset['kind'] ?? null)) continue;
+            foreach ($asset['references'] ?? array() as $reference) {
+                $source = (string) ($reference['source_path'] ?? '');
+                foreach ($links[$source][(string) ($reference['value'] ?? '')] ?? array() as $attributes) $record($index, $source, $attributes);
+            }
+            foreach ($asset['inline_references'] ?? array() as $reference) $record($index, (string) ($reference['source_path'] ?? ''), self::inlineDeviceAttributes($reference));
+        }
+        return array('devices' => $devices, 'sheets' => $sheets);
+    }
+
     /** @return array<string,mixed> */
     public static function deviceAttributes(array $occurrence): array
     {

@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 /**
- * Reads the geometry a `background` shorthand sets.
+ * Reads the geometry a `background` shorthand sets, and whether it paints.
  *
  * Each layer is `<bg-image> || <bg-position> [ / <bg-size> ]? || …`, and a
  * layer that omits the position or size resets it to its initial value. So
@@ -63,6 +63,33 @@ final class CssBackgroundShorthand
             'background-position' => implode(', ', $positions),
             'background-size' => implode(', ', $sizes),
         );
+    }
+
+    /**
+     * Whether a `background`/`background-color` value paints: an image in any
+     * layer, or a final-layer color that is not transparent. Position, size,
+     * repeat, attachment, box and `none` tokens alone (`background:0 0`, the
+     * minified `background:none`) leave the box unpainted. An unrecognized
+     * token such as `var(--fill)` or `currentcolor` is assumed to paint.
+     */
+    public static function paints(string $value): bool
+    {
+        $value = strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value)));
+        $layers = CssValueSplitter::splitTopLevel($value, array( ',' ));
+        $lastLayer = count($layers) - 1;
+        foreach ( $layers as $index => $layer ) {
+            foreach ( CssValueSplitter::splitTopLevelWhitespace(str_replace('/', ' ', $layer)) as $token ) {
+                if ( '' === $token || 1 === preg_match('/^(?:none|transparent|inherit|initial|unset|revert(?:-layer)?|auto|cover|contain|left|right|top|bottom|center|(?:no-)?repeat(?:-[xy])?|space|round|scroll|fixed|local|(?:border|padding|content)-box|text|[+-]?(?:\d+|\d*\.\d+)(?:[a-z]+|%)?)$/', $token) ) {
+                    continue;
+                }
+                $color = $index === $lastLayer ? CssColor::parse($token) : null;
+                if ( null !== $color && 0.0 === $color[3] ) {
+                    continue;
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

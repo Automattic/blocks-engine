@@ -44,4 +44,55 @@ $runtime = new Runtime();
 $assert($markup === $runtime->serializeBlocks($runtime->parseBlocks($markup)), 'Rich-text attributes round-trip without changing stored markup.');
 $assert('pass' === $runtime->validateBlockSerialization($markup)['status'], 'Stored markup equals the blocks save output.');
 
+// A tag reset gives every generated mark `background:0 0`, which paints
+// nothing and must not keep the author's colour out of the palette. The colour
+// may come through a custom property, as long as it has one value.
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="site.css"></head><body><main>'
+        . '<p>Body copy establishes the presets.</p><p>More body copy establishes the presets.</p>'
+        . '<h2 class="title"><span style="font-size:39px"><span class="ink"><span style="font-weight:bold">Resting</span></span></span></h2>'
+        . '<h2 class="title"><span class="live">Stateful</span> rest</h2>'
+        . '<h2 class="title"><span class="narrow">Responsive</span> rest</h2>'
+        . '<h2 class="title"><span class="themed">Themed</span> rest</h2>'
+        . '<h2 class="title"><span class="ink boxed">Painted</span> rest</h2>'
+        . '<p class="dark">Dark copy</p>'
+        . '</main></body></html>',
+    'site.css' => 'h2,span{background:0 0;border:0;margin:0;padding:0}:root{--ink:64,54,47;--theme:64,54,47}.dark{--theme:255,255,255}'
+        . 'body{color:#40362f;background:#fff;font-family:Arial,sans-serif;font-size:16px}.title{color:#f6f0e5}'
+        . '.ink,.live,.narrow{color:rgb(var(--ink))}.live:hover{color:#c00}@media (max-width:600px){.narrow{color:#c00}}'
+        . '.themed{color:rgb(var(--theme))}.boxed{background:#eee}',
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$markup = $plan['pages'][0]['canonical_block_markup'];
+$mark = static function (string $text) use ($markup): string {
+    if (1 !== preg_match('/(<mark\b[^>]*>)(?:<mark\b[^>]*>)*' . $text . '</', $markup, $match)) throw new RuntimeException("Inline text $text is missing: $markup");
+    return $match[1];
+};
+$assert(str_contains($mark('Resting'), 'has-inline-color has-contrast-color ink') && !str_contains($mark('Resting'), 'var(--ink)'), 'A reset mark takes its palette colour as the text-colour format: ' . $mark('Resting'));
+$assert(str_contains($mark('Stateful'), ';color:var(--wp--preset--color--contrast)') && !str_contains($mark('Stateful'), 'has-contrast-color'), 'A colour with a state rule binds in its inline slot, never as an !important class: ' . $mark('Stateful'));
+$assert(!str_contains($mark('Responsive'), '--wp--preset--color--') && !str_contains($mark('Responsive'), 'has-contrast-color'), 'A colour another width changes stays with its rules: ' . $mark('Responsive'));
+$assert(str_contains($mark('Themed'), 'color:rgb(var(--theme))'), 'A custom property with a second value stays as authored: ' . $mark('Themed'));
+$assert(str_contains($mark('Painted'), 'background-color:#eee') || str_contains($mark('Painted'), 'background:#eee'), 'A background that paints is kept: ' . $mark('Painted'));
+$assert('pass' === $runtime->validateBlockSerialization($markup)['status'], 'Reset marks still equal the blocks save output.');
+
+// A device capture has one stylesheet set per device and activates one of them.
+// A root custom property they all set to one value is as good as unconditional;
+// a class or property the devices colour differently keeps the author's value.
+$devices = static function (string $desktop, string $mobile): string {
+    $link = static fn (string $file, string $devices): string => '<link rel="stylesheet" href="' . $file . '" media="not all" data-blocks-engine-capture-device-style="' . $devices . '" data-blocks-engine-capture-source-media="all">';
+    $shared = 'h2,span{background:0 0;border:0;margin:0;padding:0}body{color:#40362f;background:#fff;font-family:Arial,sans-serif;font-size:16px}.title{color:#f6f0e5}';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+        'index.html' => '<!doctype html><html><head><script data-blocks-engine-capture-device-selection>1</script>' . $link('mobile.css', 'mobile') . $link('desktop.css', 'desktop tablet')
+            . '</head><body><main><p>Body copy establishes the presets.</p><p>More body copy establishes the presets.</p><h2 class="title"><span class="ink">Resting</span> rest</h2></main></body></html>',
+        'desktop.css' => $shared . $desktop,
+        'mobile.css' => $shared . $mobile,
+    )))->toArray()['source_reports']['wordpress_site_plan'];
+    if (1 !== preg_match('/<mark\b[^>]*>(?=Resting<)/', $plan['pages'][0]['canonical_block_markup'], $match)) throw new RuntimeException('The device document lost its inline text.');
+    return $match[0];
+};
+$rules = ':root{--ink:64,54,47}.ink{color:rgb(var(--ink))}';
+$assert(str_contains($devices($rules, $rules), 'has-contrast-color'), 'A property every device sets alike resolves to its palette colour.');
+foreach (array('another value' => ':root{--ink:200,0,0}.ink{color:rgb(var(--ink))}', 'no value' => '.ink{color:rgb(var(--ink))}', 'another rule' => ':root{--ink:64,54,47}.ink{color:#c00}') as $case => $mobile) {
+    $assert(str_contains($devices($rules, $mobile), 'color:rgb(var(--ink))'), "A device with $case keeps the colour as authored.");
+}
+
 echo "Rich-text inline preset variables contract passed.\n";
