@@ -515,6 +515,23 @@ final class StyleAttributeMapper
             }
         }
 
+        // An axis shorthand still spelled as one (`padding-block:var(--x)`) has
+        // a value only the browser knows. The sides it sets after an earlier
+        // declaration are the author CSS's to paint, not that earlier value's.
+        $positions = array_flip(array_keys($declarations));
+        foreach ( array( 'block' => array( 'top', 'bottom' ), 'inline' => array( 'left', 'right' ) ) as $axis => $axisSides ) {
+            $pending = $property . '-' . $axis;
+            if ( ! isset($positions[ $pending ]) ) continue;
+            foreach ( $axisSides as $side ) {
+                $owner = isset($positions[ $property . '-' . $side ]) ? $property . '-' . $side : $property;
+                if ( isset($positions[ $owner ]) && $positions[ $owner ] < $positions[ $pending ]
+                    && ( ! CssValueInspector::isImportant($declarations[ $owner ]) || CssValueInspector::isImportant($declarations[ $pending ]) )
+                ) {
+                    $sides[ $side ] = '';
+                }
+            }
+        }
+
         return array_filter($sides, static fn (string $value): bool => '' !== trim($value));
     }
 
