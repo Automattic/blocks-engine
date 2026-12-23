@@ -48,6 +48,10 @@ $cases = array(
     'a box that reserves the fixed header its height' => array(null, array('position:fixed;top:0;width:100%', array('Home' => 150, 'About' => 150, 'Team' => 150), $fixed, $desktop, '<div class="space" data-blocks-engine-node-id="space">%s</div>', array('space' => array('box' => array(0, 0, 1440, 96))))),
     'a full-height side rail' => array(null, array('position:fixed;top:0;width:240px;height:100vh', array('Home' => 150, 'About' => 150, 'Team' => 150), array('box' => array(0, 0, 240, 900), 'styles' => array('position' => 'fixed')), $desktop)),
 );
+// Pages can place the header after their content, whose own pager is a
+// navigation landmark too.
+$late = array('position:fixed;top:0;width:100%', array('Home' => 150, 'About' => 150, 'Team' => 150), $fixed, $desktop, '<div class="list"><p>Entries</p><div role="navigation" data-blocks-engine-node-id="pager"><a href="/about/">Next page</a></div></div>%s', array('pager' => array('box' => array(280, 700, 880, 40))));
+$cases['a header after a pager in the content'] = array('150px', $late);
 $failures = array();
 foreach ($cases as $name => [$expected, $arguments]) {
     ['templates' => $templates, 'pages' => $pages] = $compile(...$arguments);
