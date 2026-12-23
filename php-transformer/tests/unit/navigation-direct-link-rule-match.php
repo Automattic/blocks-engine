@@ -48,3 +48,24 @@ if ( ! str_contains($item, $padding) || 2 !== substr_count($item, BoxTree::RULE_
     || isset($links[2]['attrs']['metadata']['blocksEngineNavigationAnchor']) ) {
     throw new RuntimeException('Keep both padding rules with the auto margin on the last flex item.');
 }
+
+// A link that centers its text in a tall box through its own utility classes:
+// the height may not move to the link without the flex layout that uses it.
+$centered = static function (string $rule) use ($html, $tree): array {
+    $source = str_replace(
+        array('.menu a{padding:7px 12px;background:#eee}', '<a href="/first/"', '</style>'),
+        array($rule, '<a class="inline-flex items-center" href="/first/"', '.inline-flex{display:inline-flex}.items-center{align-items:center}</style>'),
+        $html
+    );
+    return (new HtmlTransformer())->transform($source, array('box_tree' => $tree))->toArray()['blocks'][0]['innerBlocks'][0]['attrs'] ?? array();
+};
+$tall = $centered('.menu a{padding:7px 12px;min-height:48px}');
+if ( isset($tall['metadata']['blocksEngineNavigationAnchor']['className'])
+    || ! str_contains($tall['className'] ?? '', BoxTree::RULE_MATCH_CLASS_PREFIX)
+    || ! str_contains($tall['className'] ?? '', 'items-center') ) {
+    throw new RuntimeException('Keep a link height on the item that centers the text.');
+}
+$whole = $centered('.menu a{padding:7px 12px;min-height:48px;display:inline-flex;align-items:center}');
+if ( ! str_starts_with($whole['metadata']['blocksEngineNavigationAnchor']['className'] ?? '', BoxTree::RULE_MATCH_CLASS_PREFIX) ) {
+    throw new RuntimeException('A rule that owns both the height and the centering still moves to the link.');
+}
