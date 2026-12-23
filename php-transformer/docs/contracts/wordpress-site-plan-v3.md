@@ -56,8 +56,16 @@ to the post it summarizes: `asset_token` names the plan asset, `alt` is the
 source alt text, and `target_path` is that asset's declared theme write.
 Consumers attach that file and set it as the post thumbnail. The card's image
 slot is then a native `core/post-featured-image` carrying the source width,
-height, scale and class, so each post renders its own image. A card image that
-is not a plan-owned asset is not handed off.
+height, scale and class, so each post renders its own image.
+
+A single image whose source is an absolute `http(s)` URL, such as media a
+capture deferred, is handed off in a second form:
+`{ "source_url": "<exact URL>", "alt": "..." }`, without `asset_token` or
+`target_path`. The plan writes no file for it, and the image is no longer in the
+post's content: the consumer must import that URL as the post thumbnail or
+render the image itself. A post's lead image ahead of its article body uses the
+same two forms, so posts with captured and remote lead images share a template.
+Relative and `data:` URLs, and slots with more than one image, are not handed off.
 
 An article that opens with its own photo as a Group background hands that image
 off the same way, when the article is factored in place and some peer article

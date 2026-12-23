@@ -1090,7 +1090,7 @@ final class PostChrome
         $date = false;
         $itemEnd = 0;
         $featured = null;
-        $ownImage = $post['metadata']['featured_image']['asset_token'] ?? null;
+        $ownImage = PostBlocks::imageIdentity($post['metadata']['featured_image'] ?? null);
         $labelSlots = $this->labelRows->slots($local, $post);
         foreach ($local->ranges() as $range) {
             $offset = $range['offset'];
@@ -1448,7 +1448,7 @@ final class PostChrome
             $scopes[array() === $rendered ? '' : json_encode($rendered)][] = $indexes[$postIndex];
         }
         if (count($scopes) > 1 && !$this->uniformTemplate) return array('pages' => $pages, 'single' => null, 'split' => $scopes);
-        $promoteLead = count($leadImages) === count($posts) && count(array_unique(array_column($leadImages, 'asset_token'))) > 1;
+        $promoteLead = count($leadImages) === count($posts) && count(array_unique(array_map(PostBlocks::imageIdentity(...), $leadImages))) > 1;
         $single = null;
         $postTemplates = array();
         $singleHasTitle = false;

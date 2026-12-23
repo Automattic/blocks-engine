@@ -1454,7 +1454,7 @@ final class ListingQueryLoops
             }
             $icon = PostBlocks::leadImage($match[2]);
             if (null === $icon || '' !== $icon['alt']) return $match[0];
-            return $match[1] . $icon['asset_token'] . $match[3];
+            return $match[1] . PostBlocks::imageIdentity($icon) . $match[3];
         }, $markup) ?? $markup;
         return ChromeIdentity::markup($markup);
     }
@@ -1567,13 +1567,12 @@ final class ListingQueryLoops
     /** @param array<string,mixed> $post */
     private static function postHasLeadImage(array $post, string $image): bool
     {
-        $featured = $post['metadata']['featured_image']['asset_token'] ?? null;
-        if (is_string($featured) && WordPressSitePlan::TOKEN_PREFIX . $featured . '}}' === $image) return true;
+        $names = static fn(?array $lead): bool => null !== $lead && $image === (isset($lead['asset_token']) ? WordPressSitePlan::TOKEN_PREFIX . $lead['asset_token'] . '}}' : $lead['source_url']);
+        if ($names($post['metadata']['featured_image'] ?? null)) return true;
         foreach ((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($post['canonical_block_markup'] ?? '')))->ranges() as $range) {
             $slice = substr($post['canonical_block_markup'], $range['offset'], $range['length']);
             if ('image' !== PostBlocks::sourceBlockName($slice)) continue;
-            $lead = PostBlocks::leadImage($slice);
-            return null !== $lead && WordPressSitePlan::TOKEN_PREFIX . $lead['asset_token'] . '}}' === $image;
+            return $names(PostBlocks::leadImage($slice));
         }
         return false;
     }

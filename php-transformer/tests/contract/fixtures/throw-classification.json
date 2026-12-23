@@ -1882,7 +1882,7 @@
         "class": "integrity",
         "count": 1
       },
-      "InvalidArgumentException('A featured image handoff names a plan asset token, its alt text and, once resolved, its theme target path.')": {
+      "InvalidArgumentException('A featured image handoff names its alt text and either a plan asset token, with its theme target path once resolved, or only an absolute http(s) source URL.')": {
         "class": "integrity",
         "count": 1
       },
