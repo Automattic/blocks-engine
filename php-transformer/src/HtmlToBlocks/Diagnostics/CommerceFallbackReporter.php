@@ -233,8 +233,9 @@ final class CommerceFallbackReporter
             $element = $candidate['element'];
             $products = $candidate['products'];
             $listing = $this->bindListingControls($candidate['listing'], $products);
+            $captions = $products[0]['_card_captions'] ?? array();
             foreach ( $products as &$product ) {
-                unset($product['_catalog_image_only']);
+                unset($product['_catalog_image_only'], $product['_card_captions']);
             }
             unset($product);
             if ( array() === $products ) {
@@ -259,6 +260,8 @@ final class CommerceFallbackReporter
                 'context'           => $this->sourceElementDescription->sourceContext($element, includeStructureSignals: false, retainLinkTabindex: true),
                 'products'          => $products,
                 'product_count'     => count($products),
+                // Texts every card shows, for the site's one-product grids.
+                'card_captions'     => $captions,
                 // The whole grid as one provider-replaceable region. Its
                 // runtime selectors are the hooks a source script uses to
                 // redraw the cards, so a provider that renders its own product
@@ -2019,8 +2022,11 @@ final class CommerceFallbackReporter
                 }
             }
         }
+        ['cards' => $cards, 'captions' => $captions] = $this->recognizer->withoutSharedCaptions($cards);
         foreach ( $cards as [$child, $product] ) {
             if ( null !== $product ) {
+                // Stripped by the caller like the marker below.
+                $product['_card_captions'] = $captions;
                 // Internal marker consumed and stripped by the caller
                 // (`appendProductGridFallbacks()`) before this reaches a
                 // published finding; never part of the diagnostic contract.

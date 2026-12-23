@@ -1840,6 +1840,19 @@ final class CommerceStructureRecognizer
      */
     private function productDescriptionText(DOMElement $card, string $name): ?string
     {
+        $text = $this->descriptionParagraphs($card, $name)[0] ?? null;
+
+        return null !== $text && mb_strlen($text) > 280 ? mb_substr($text, 0, 277) . '...' : $text;
+    }
+
+    /**
+     * The card's paragraphs that may describe the product, in document order.
+     *
+     * @return list<string>
+     */
+    private function descriptionParagraphs(DOMElement $card, string $name): array
+    {
+        $paragraphs = array();
         foreach ( $card->getElementsByTagName('p') as $paragraph ) {
             if ( ! $paragraph instanceof DOMElement ) {
                 continue;
@@ -1858,10 +1871,37 @@ final class CommerceStructureRecognizer
                 }
             }
 
-            return mb_strlen($text) > 280 ? mb_substr($text, 0, 277) . '...' : $text;
+            $paragraphs[] = $text;
         }
 
-        return null;
+        return $paragraphs;
+    }
+
+    /**
+     * Take the texts every card of a grid shows ("Excl. tax") out of its
+     * products' descriptions: they are the card's own captions. No later text
+     * takes their place, as a stock count would. A lone product, or copies of
+     * one, cannot tell a caption from a description.
+     *
+     * @param list<array{0: DOMElement, 1: array<string, mixed>|null}> $cards
+     * @return array{cards: list<array{0: DOMElement, 1: array<string, mixed>|null}>, captions: list<string>}
+     */
+    public function withoutSharedCaptions(array $cards): array
+    {
+        $paragraphs = array();
+        $names = array();
+        foreach ( $cards as $index => [$card, $product] ) {
+            if ( null !== $product ) {
+                $paragraphs[$index] = $this->descriptionParagraphs($card, $product['name']);
+                $names[$product['name']] = true;
+            }
+        }
+        $captions = 1 < count($names) ? array_values(array_unique(array_intersect(...array_values($paragraphs)))) : array();
+        foreach ( $paragraphs as $index => $texts ) {
+            if ( in_array($texts[0] ?? null, $captions, true) ) $cards[$index][1]['description'] = null;
+        }
+
+        return array('cards' => $cards, 'captions' => $captions);
     }
 
     /**
