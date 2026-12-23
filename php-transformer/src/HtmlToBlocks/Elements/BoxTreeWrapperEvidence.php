@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScr
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMDocument;
 use DOMElement;
+use DOMNode;
 use DOMText;
 
 /**
@@ -192,7 +193,11 @@ final class BoxTreeWrapperEvidence
             if (null === $observation || null === $childObservation) return self::answer(self::LOAD_BEARING, 'missing_viewport:' . $viewport);
             $styles = $observation['used_styles'];
             $box = $observation['border_box'];
-            if ('none' === self::style($styles, 'display') || $box['width'] <= 0.0) return self::answer(self::LOAD_BEARING, 'hidden:' . $viewport);
+            if ('none' === self::style($styles, 'display') || $box['width'] <= 0.0) {
+                // The panel not shown at capture is read from the one that was.
+                if ($restate && null !== $this->shownPeer($wrapper, $child, $viewport)) continue;
+                return self::answer(self::LOAD_BEARING, 'hidden:' . $viewport);
+            }
             $paintStyles = $styles;
             if ($restate && '1' === self::style($childObservation['used_styles'], 'opacity')) $paintStyles['opacity'] = '1';
             $paint = self::paintReason($paintStyles);
@@ -225,6 +230,60 @@ final class BoxTreeWrapperEvidence
             }
         }
         return self::answer(self::NEUTRAL, 'neutral');
+    }
+
+    /**
+     * The sibling that shows, at the viewport, what a wrapper hidden there
+     * looks like once shown, or null: the panels of a set, one of them open.
+     * The sibling is rendered and itself a neutral wrapper of its only child.
+     * It has the hidden wrapper's tag and classes, its state class aside, and
+     * so has its child; the wrapper differs from it in being hidden, and
+     * wrapper and child otherwise compute the same styles. A hidden box has
+     * no used size, so what only a layout resolves is not compared.
+     */
+    public function shownPeer(DOMElement $wrapper, DOMElement $child, string $viewport): ?DOMElement
+    {
+        $hidden = self::observation($this->node($wrapper) ?? array(), $viewport);
+        $hiddenChild = self::observation($this->node($child) ?? array(), $viewport);
+        if (null === $hidden || null === $hiddenChild || 'none' !== self::style($hidden['used_styles'], 'display')
+            || 'none' === self::style($hiddenChild['used_styles'], 'display')
+            || isset($this->node($wrapper)['viewports'][$viewport]['pseudo']) || isset($this->node($child)['viewports'][$viewport]['pseudo'])) return null;
+        foreach ($wrapper->parentNode?->childNodes ?? array() as $peer) {
+            if (! $peer instanceof DOMElement || $peer->isSameNode($wrapper) || $peer->tagName !== $wrapper->tagName
+                || array() !== array_diff(SourceDom::classNames($wrapper), SourceDom::classNames($peer))
+                || SourceDom::attr($peer, 'style') !== SourceDom::attr($wrapper, 'style')) continue;
+            $elements = array_values(array_filter(iterator_to_array($peer->childNodes), static fn (DOMNode $node): bool => $node instanceof DOMElement));
+            $peerChild = 1 === count($elements) ? $elements[0] : null;
+            if (! $peerChild instanceof DOMElement || $peerChild->tagName !== $child->tagName
+                || SourceDom::classNames($peerChild) !== SourceDom::classNames($child) || SourceDom::attr($peerChild, 'style') !== SourceDom::attr($child, 'style')) continue;
+            $shown = self::observation($this->node($peer) ?? array(), $viewport);
+            $shownChild = self::observation($this->node($peerChild) ?? array(), $viewport);
+            if (null === $shown || null === $shownChild || 'none' === self::style($shown['used_styles'], 'display') || $shown['border_box']['width'] <= 0.0
+                || ! self::computesAlike($hidden['used_styles'], $shown['used_styles'], array('display')) || ! self::computesAlike($hiddenChild['used_styles'], $shownChild['used_styles'])
+                || self::NEUTRAL !== $this->classify($peer, true)['state']) continue;
+            return $peer;
+        }
+        return null;
+    }
+
+    /**
+     * Whether a hidden element computes the styles a shown one uses, besides
+     * `$except` and the properties whose used value takes a layout: a size
+     * or offset must then be `auto` on the hidden one.
+     *
+     * @param array<string, mixed> $hidden
+     * @param array<string, mixed> $shown
+     * @param list<string> $except
+     */
+    private static function computesAlike(array $hidden, array $shown, array $except = array()): bool
+    {
+        foreach (array_keys($hidden + $shown) as $property) {
+            if (in_array($property, $except, true) || in_array($property, array('transform-origin', 'perspective-origin'), true)) continue;
+            $value = self::style($hidden, $property);
+            if ($value === self::style($shown, $property)) continue;
+            if ('auto' !== $value || ! in_array($property, array('width', 'height', 'top', 'right', 'bottom', 'left'), true)) return false;
+        }
+        return true;
     }
 
     /**
@@ -436,7 +495,7 @@ final class BoxTreeWrapperEvidence
             if (null === $parent || null === $leaf) return false;
             $styles = $leaf['used_styles'];
             if (null !== self::paintReason($styles) || ! in_array(self::style($styles, 'display'), $padded ? self::BLOCK_LEVEL_DISPLAYS : array('block'), true)
-                || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')) return false;
+                || ! $this->keepsItsPlaceWhenInset($child, $styles, $viewport) || 'none' !== self::style($styles, 'float')) return false;
             $expanded = $leaf['border_box'];
             $padding = array();
             foreach (array('top', 'right', 'bottom', 'left') as $side) {
@@ -455,6 +514,24 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
+    /**
+     * Whether growing the child's box by the wrapper's padding moves nothing
+     * placed against it. A relative child is the containing block of the
+     * absolute boxes below it, and its padding box is what grows: it must
+     * have none, and no offset or stacking order of its own.
+     */
+    private function keepsItsPlaceWhenInset(DOMElement $child, array $styles, string $viewport): bool
+    {
+        $position = self::style($styles, 'position');
+        if ('static' === $position) return true;
+        if ('relative' !== $position || 'auto' !== self::style($styles, 'z-index') || $this->containsOutOfFlowFor($child, $viewport)) return false;
+        foreach (array('top', 'right', 'bottom', 'left') as $side) {
+            $offset = self::style($styles, $side);
+            if ('auto' !== $offset && ! self::zeroLength($offset)) return false;
+        }
+        return true;
+    }
+
     /** Explain the first unproven inset without changing the all-viewport proof. */
     private function insetRefusal(DOMElement $wrapper, DOMElement $child): string
     {
@@ -469,7 +546,7 @@ final class BoxTreeWrapperEvidence
                 if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return 'child_margin:' . $side . ':' . $viewport;
                 if (! self::zeroLength(self::style($styles, 'padding-' . $side))) return 'child_padding:' . $side . ':' . $viewport;
             }
-            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')) return 'child_formatting_context:' . $viewport;
+            if (! in_array(self::style($styles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true) || ! $this->keepsItsPlaceWhenInset($child, $styles, $viewport) || 'none' !== self::style($styles, 'float')) return 'child_formatting_context:' . $viewport;
         }
         return 'expanded_box_mismatch';
     }
@@ -499,7 +576,7 @@ final class BoxTreeWrapperEvidence
     }
 
     /** Whether an observed positioned element strictly between `$element` and `$boundary` encloses the element at the viewport. */
-    private function enclosedByPositioned(DOMElement $element, DOMElement $boundary, string $viewport): bool
+    public function enclosedByPositioned(DOMElement $element, DOMElement $boundary, string $viewport): bool
     {
         for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement && $ancestor !== $boundary; $ancestor = $ancestor->parentNode) {
             $observation = self::observation($this->node($ancestor) ?? array(), $viewport);

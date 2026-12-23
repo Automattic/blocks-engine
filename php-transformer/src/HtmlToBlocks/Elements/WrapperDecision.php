@@ -1143,10 +1143,16 @@ final class WrapperDecision
             }, 'no_box_tree_evidence'),
             // A flex, grid or flow-root wrapper is a formatting context its
             // child is laid out in, even when their boxes coincide.
-            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', static function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
+            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
                 if ($inlineShell()) return false;
-                foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $display) {
+                foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
                     if ('block' === $display) continue;
+                    // Hidden, it is laid out as the peer that is shown.
+                    if ('none' === $display) {
+                        $child = $this->signals->soleElementChildOf($wrapper);
+                        $peer = $child instanceof DOMElement ? $evidence->shownPeer($wrapper, $child, (string) $viewport) : null;
+                        if (null !== $peer && 'block' === ($evidence->usedValues($peer, 'display')[$viewport] ?? '')) continue;
+                    }
                     $detail = '' === $display ? 'unobserved' : $display;
                     return true;
                 }
