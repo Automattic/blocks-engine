@@ -35,6 +35,9 @@ final class ListingQueryLoops
     /** @var array<string,list<array{href:string,text:string}>> Listing anchors by markup hash. */
     private array $anchorsByMarkup = array();
 
+    /** Date forms proven by the cards of the template being built. */
+    private ?PostBylineDates $cardDates = null;
+
     /**
      * @param string $sourceOrigin The source site's origin, so absolute links to it count as routes.
      * @param \Closure(string):string $chromeIdentity The site plan's shared chrome identity of a block.
@@ -647,11 +650,31 @@ final class ListingQueryLoops
     }
 
     /**
+     * The date forms every card proves together: one card's date may not tell.
+     *
+     * @param array<int,array{offset:int,length:int}> $cards
+     */
+    public static function cardDates(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $cards): PostBylineDates
+    {
+        $dates = new PostBylineDates();
+        foreach ($index->ranges() as $range) {
+            if (array() !== $index->children($range)) continue;
+            foreach ($cards as $card) {
+                if ($range['offset'] < $card['offset'] || $range['offset'] + $range['length'] > $card['offset'] + $card['length']) continue;
+                $dates->observe(substr($index->markup, $range['offset'], $range['length']));
+                break;
+            }
+        }
+        return $dates;
+    }
+
+    /**
      * @param array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}> $cards
      */
     public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null): ?string
     {
         $markup = $documentIndex->markup;
+        $this->cardDates = self::cardDates($documentIndex, $cards);
         // A hidden empty binding may have been dropped during lowering. Use
         // the fullest card as the template so its optional slot still exists.
         $blocks = static fn(array $card): int => count(array_filter($documentIndex->ranges(), static fn(array $range): bool => $range['offset'] >= $card['offset'] && $range['offset'] + $range['length'] <= $card['offset'] + $card['length']));
@@ -1299,7 +1322,7 @@ final class ListingQueryLoops
                 return array('markup' => PostBlocks::title($slice), 'title' => true, 'content' => false);
             }
             if ('date' === $kind) {
-                return array('markup' => PostBlocks::date($slice, listingCard: true, linkToPost: array() !== $this->anchors($slice) && $this->linksOnlyToRoute($slice, $route)), 'title' => false, 'content' => false);
+                return array('markup' => PostBlocks::date($slice, listingCard: true, linkToPost: array() !== $this->anchors($slice) && $this->linksOnlyToRoute($slice, $route), format: $this->cardDates?->format($slice)), 'title' => false, 'content' => false);
             }
             if ('featured-image' === $kind) {
                 return array('markup' => PostBlocks::featuredImage($slice), 'title' => false, 'content' => false);

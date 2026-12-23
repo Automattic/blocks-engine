@@ -50,6 +50,12 @@ final class PublicationDate
         return self::visible($value)[1] ?? null;
     }
 
+    /** Whether a visible date names May by the word that is both its full and its abbreviated name. */
+    public static function monthFormIsAmbiguous(string $value): bool
+    {
+        return 1 === preg_match('/\b(?:may|mai|mei)\b(?!\.)/iu', $value);
+    }
+
     /**
      * Recognizing a visible date and naming the form it is written in are one
      * decision: every form read here also reprints as read.
