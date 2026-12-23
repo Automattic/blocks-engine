@@ -328,6 +328,7 @@ final class NavigationStyleProjector
         foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
             $rules[] = $repairRule;
         }
+        array_push($rules, ...( new OffCanvasDrawers($this->session, $this->styleResolver->authorViewport) )->editorRestRules());
 
         $this->context->materializeStylesheetAsset($rules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor');
         $this->context->materializeStylesheetAsset($engineRules, 'editor-static-state', 'after-author', 'editor-static-state', 'editor', EngineMarker::ENGINE_OWNED_STYLESHEET_ROLE);
