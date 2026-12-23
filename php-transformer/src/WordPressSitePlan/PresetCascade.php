@@ -592,6 +592,10 @@ final class PresetCascade
         $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($selector) : null;
         $tokens = $subject['tokens'] ?? array();
         $tags = array_values(array_filter($tokens, static fn(string $token): bool => str_starts_with($token, 'tag:')));
+        // `:where(p,h1)` names the only types an untyped subject can have.
+        if (null !== $subject && array() === $tags && 1 === preg_match('/:(?:where|is)\(\s*([a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*)\s*\)/i', $compound, $types)) {
+            $tags = array_map(static fn(string $type): string => 'tag:' . strtolower(trim($type)), explode(',', $types[1]));
+        }
         $fallback = array() === $tags ? array_values(array_unique($tokens)) : $tags;
         $parsed = null === $subject ? null : self::parseStyleReader($compound);
         $required = null === $parsed ? null : self::requiredSubjectTokens($parsed['compounds'][0], true);
