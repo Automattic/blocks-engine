@@ -1073,16 +1073,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * agree and one of them applies at every width (`@media (max-width:
      * 576px){.intro p{color:#345}}` beside its `min-width: 577px` twin), or
      * ''. No resting rule sets it, yet it varies no more than one that does.
+     * A rule that a stronger one overrides under the same conditions
+     * (`.list li` beside `.list li.active`) paints nothing and is not compared.
      */
     public function viewportInvariantConditionalValue(DOMElement $element, string $property): string
     {
-        $value = '';
+        $winners = array();
         foreach ( $this->declaringRules($element, $property) as $rule ) {
-            if ( array() === $rule['queries'] || $rule['important'] || str_contains($rule['value'], 'var(')
-                || ( '' !== $value && CssValueInspector::comparable($value) !== CssValueInspector::comparable($rule['value']) ) ) {
+            if ( array() === $rule['queries'] || $rule['important'] || str_contains($rule['value'], 'var(') ) {
                 return '';
             }
-            $value = $rule['value'];
+            $winners[ (string) json_encode($rule['queries']) ] = $rule['value'];
+        }
+        $value = (string) reset($winners);
+        foreach ( $winners as $winner ) {
+            if ( CssValueInspector::comparable($value) !== CssValueInspector::comparable($winner) ) {
+                return '';
+            }
         }
 
         return '' !== $value && $this->hasPropertyValueAtEveryViewport($element, $property, $value) ? $value : '';

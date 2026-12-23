@@ -54,7 +54,8 @@ final class ContextTextPaint
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
         $group = 'core/group' === $name;
         $paragraph = 'core/paragraph' === $name;
-        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group )
+        $listItem = 'core/list-item' === $name;
+        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group && ! $listItem )
             || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
             return $attrs;
         }
@@ -77,6 +78,10 @@ final class ContextTextPaint
         $everyWidthColor = isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
         if ( '' !== $everyWidthColor ) {
             $resting['color'] = $everyWidthColor;
+        }
+        // A list item already takes the colour a resting rule gives it.
+        if ( $listItem && '' === $everyWidthColor ) {
+            return $attrs;
         }
         // A `font` shorthand with a fluid size or a token (`clamp(…)/1.3
         // var(--serif)`) stays whole, so it has no family longhand.
