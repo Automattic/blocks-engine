@@ -59,6 +59,13 @@ slot is then a native `core/post-featured-image` carrying the source width,
 height, scale and class, so each post renders its own image. A card image that
 is not a plan-owned asset is not handed off.
 
+An article that opens with its own photo as a Group background hands that image
+off the same way, when the article is factored in place and some peer article
+does not carry the image. The template's Group keeps its native background
+settings, names no image, and is marked
+`metadata.blocksEngineFeaturedBackground`; the theme reads the viewed post's
+featured image into it on render. A post without a featured image shows none.
+
 `metadata.post_meta` is an optional map of nonempty string keys to string values.
 Consumers pass the map through native `meta_input` with the same WordPress
 slashing contract. Linked listing metadata uses these post-owned fields through
@@ -101,7 +108,10 @@ and dated `/{YYYY}/{MM}/` routes infer `post`; unresolved documents default to
 `page`. Publication timestamps are RFC3339 UTC strings in
 `publication_timestamp` and evidence rows. Evidence accepts only complete
 `YYYY-MM-DD` dates or ISO datetimes with an explicit `Z` or numeric offset, so
-projection never depends on the runtime clock or timezone.
+projection never depends on the runtime clock or timezone. A structured timestamp,
+declared `published` dates included, that two or more posts share to the second does
+not date a post whose own byline names a different day: that post's `html:visible-date`
+row comes first and supplies its `publication_timestamp`.
 
 Routes remain canonical source-document and link-reference paths. Page routes
 form page hierarchy and may receive synthetic parents. Post routes never create

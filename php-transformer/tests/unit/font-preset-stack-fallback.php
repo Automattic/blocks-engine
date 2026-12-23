@@ -18,7 +18,7 @@ $source = '<style>body{font-family:' . $stack . '}'
     . '.title{font-family:' . $stack . ';color:#3c47aa}'
     . '.lead{font-family:' . $stack . ';font-weight:700}'
     . '.alt{font-family:"Montserrat",Georgia}</style>'
-    . '<p class="title">Title</p><p class="lead">Lead copy</p><p class="alt">Alt copy</p>';
+    . '<p class="title">Title</p><p class="lead">Lead copy</p><p class="alt">Alt copy</p><form method="post"><textarea class="title" name="m"></textarea><button>Send</button></form>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))
     ->toArray()['source_reports']['wordpress_site_plan'];
 $css = implode("\n", array_column($plan['assets'], 'content'));

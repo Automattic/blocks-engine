@@ -267,6 +267,11 @@ the static page. Blocks Engine replaces them with native blocks only when it
 can prove it owns them, and a marker attribute alone never proves that. The
 body has to be the exact published script.
 
+Any other executable script on the page may drive a captured panel, so it stops
+that replacement. The capture's own device-selection, device-body,
+responsive-fragment and viewport-entrance scripts do not, unless their body names
+the dialog wiring.
+
 **Producer requirement.** Emit each helper as one inline `<script>` that
 carries its marker attribute, with the **exact** published body as its text
 content. Write the body byte for byte from the fixture file. Do not minify,

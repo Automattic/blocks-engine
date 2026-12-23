@@ -20,6 +20,7 @@ use InvalidArgumentException;
  * The decision reads the whole site, not one document: explicit declarations
  * win, then structured and visible publication evidence, then listing pages
  * that date the entries they link to, then the site's dominant permalink shape.
+ * A post's own byline outranks a timestamp several posts share to the second.
  * Native date archive captures bypass publication inference.
  */
 final class ContentDecisions
@@ -522,6 +523,7 @@ final class ContentDecisions
                 $documents[$index]['content_decision']['evidence'][] = array('source' => 'site:dated-post-routes');
             }
         }
+        $documents = self::withBylineDates($documents, $routes);
         // Shared H1 text is chrome, even when its wrappers are plain divs.
         // Count routes rather than occurrences so duplicate captures cannot vote.
         $headlineRoutes = array();
@@ -548,6 +550,103 @@ final class ContentDecisions
         }
         unset($document);
         return $documents;
+    }
+
+    /**
+     * A structured timestamp that several posts share to the second is a
+     * template or bulk-import value. It does not date a post whose own byline
+     * names a different day: that post takes its byline's date, and the
+     * outranked evidence stays behind the byline's.
+     *
+     * @param array<int,array<string,mixed>> $documents
+     * @param array<int,string> $routes
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withBylineDates(array $documents, array $routes): array
+    {
+        $shared = array();
+        $localTimes = array();
+        foreach ($documents as $index => $document) {
+            if ('post' !== $document['content_decision']['post_type']) continue;
+            $timestamp = $document['publication_timestamp'] ?? null;
+            $localTime = $document['publication_local_time'] ?? null;
+            if (null === $timestamp) {
+                // A page node classifies its document without dating it, so
+                // its date is not in the evidence rows.
+                $timestamp = PublicationDate::normalize(self::jsonLdPageDate($document), $localTime);
+            } else {
+                $structured = static fn(array $row): bool => $timestamp === ($row['publication_timestamp'] ?? null) && (DeclaredContent::PROVENANCE === $row['source'] || 1 === preg_match('/^(?:meta|json-ld|microdata):/', $row['source']));
+                if (!array_filter($document['content_decision']['evidence'], $structured)) continue;
+            }
+            if (null === $timestamp) continue;
+            // Count routes, so duplicate captures of one post share nothing.
+            $shared[$timestamp][$routes[$index]][] = $index;
+            $localTimes[$index] = $localTime ?? $timestamp;
+        }
+        foreach ($shared as $indexesByRoute) {
+            if (count($indexesByRoute) < 2) continue;
+            foreach (array_merge(...array_values($indexesByRoute)) as $index) {
+                $byline = self::bylineDate($documents[$index], $routes[$index]);
+                if (null === $byline || substr($byline, 0, 10) === substr($localTimes[$index], 0, 10)) continue;
+                $row = array('source' => 'html:visible-date', 'publication_timestamp' => $byline);
+                $evidence = array_filter($documents[$index]['content_decision']['evidence'], static fn(array $other): bool => $row !== $other);
+                $documents[$index]['content_decision']['evidence'] = array_slice(array($row, ...$evidence), 0, 16);
+                $documents[$index]['publication_timestamp'] = $byline;
+                unset($documents[$index]['publication_local_time']);
+            }
+        }
+        return $documents;
+    }
+
+    /**
+     * The date printed closest to the post's title. A date under a heading of
+     * its own section (related entries, comments, widgets) or inside a link to
+     * another route describes something else.
+     *
+     * @param array<string,mixed> $document
+     */
+    private static function bylineDate(array $document, string $route): ?string
+    {
+        $html = ArrayField::string($document, 'html');
+        if ('' === trim($html)) $html = ArrayField::string($document, 'block_markup');
+        if ('' === trim($html)) return null;
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument($html));
+        $headings = 'self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6';
+        $title = self::comparableText(ArrayField::string($document, 'title'));
+        $titles = array();
+        foreach ($xpath->query("//*[{$headings}]") ?: array() as $heading) {
+            $text = self::comparableText($heading->textContent);
+            if ('' !== $text && ($text === $title || str_starts_with($title, $text . ' '))) $titles[] = $heading;
+        }
+        if (array() === $titles) $titles = iterator_to_array($xpath->query('//h1') ?: array(), false);
+        foreach ($titles as $heading) {
+            for ($scope = $heading->parentNode; $scope instanceof \DOMElement; $scope = $scope->parentNode) {
+                foreach ($xpath->query('.//*[@class or @id or @itemprop]', $scope) ?: array() as $node) {
+                    $attributes = array('class' => $node->getAttribute('class'), 'id' => $node->getAttribute('id'), 'itemprop' => $node->getAttribute('itemprop'));
+                    if (!PublicationDate::isVisibleElement($node->nodeName, $attributes) || null === ($date = PublicationDate::fromVisibleText($node->textContent))) continue;
+                    if ($scope === $xpath->query("ancestor::*[.//*[{$headings}]][1]", $node)->item(0) && !self::linksElsewhere($node, $xpath, $route)) return $date;
+                }
+                // Dates outside the article (a masthead's current day) are site chrome.
+                if (in_array($scope->nodeName, array('article', 'main'), true) || 'body' === $scope->parentNode?->nodeName) break;
+            }
+        }
+        return null;
+    }
+
+    /** @param array<string,mixed> $document The publication date a JSON-LD page node states, as written. */
+    private static function jsonLdPageDate(array $document): string
+    {
+        $find = static function (mixed $value) use (&$find): string {
+            if (!is_array($value)) return '';
+            $types = array_map(static fn(mixed $type): string => is_string($type) ? (string) preg_replace('~^https?://schema\.org/~', '', $type) : '', (array) ($value['@type'] ?? array()));
+            if (in_array('WebPage', $types, true) && is_string($value['datePublished'] ?? null)) return $value['datePublished'];
+            foreach ($value as $child) if ('' !== ($date = $find($child))) return $date;
+            return '';
+        };
+        foreach (HtmlTagScanner::scan(ArrayField::string($document, 'html'), 'script') as $script) {
+            if ('application/ld+json' === strtolower(trim(HtmlTagScanner::attribute($script['tag'], 'type'))) && '' !== ($date = $find(json_decode($script['content'], true)))) return $date;
+        }
+        return '';
     }
 
     private static function titleText(string $text): string

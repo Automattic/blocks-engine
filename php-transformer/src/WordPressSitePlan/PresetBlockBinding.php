@@ -458,7 +458,7 @@ final class PresetBlockBinding
                     }
                     continue;
                 }
-                $slug = is_string($literal) && !str_starts_with($literal, 'var:') ? ('fontSize' === $key ? $this->values->exactFontSizeSlug($this->values->resolve($literal)) : $this->values->matchBindingPresetSlug($property, $literal, null)) : null;
+                $slug = is_string($literal) && !str_starts_with($literal, 'var:') ? ('fontSize' === $key ? $this->values->exactFontSizeSlug($this->values->keywordFontSize($this->values->resolve($literal))) : $this->values->matchBindingPresetSlug($property, $literal, null)) : null;
                 if (null !== $slug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
@@ -478,12 +478,12 @@ final class PresetBlockBinding
             // ordinary breakpoint rule replace an inline family; an
             // `!important` one keeps winning over the inline preset.
             if ('fontFamily' === $key && is_string($literal) && in_array($observation, array('!', '!context', '!breakpoint'), true)) $observation = null;
-            $slug = $this->values->matchBindingPresetSlug($property, $literal, $observation);
+            $slug = $this->values->matchBindingPresetSlug($property, 'fontSize' === $key && is_string($literal) ? $this->values->keywordFontSize($this->values->resolve($literal)) : $literal, $observation);
             if (null === $slug) {
                 // Class observations may vary across media or elements. An
                 // existing inline size can still name an exact preset without
                 // adding an important class or changing that cascade.
-                $inlineSlug = 'fontSize' === $key && is_string($literal) ? $this->values->exactFontSizeSlug($this->values->resolve($literal)) : null;
+                $inlineSlug = 'fontSize' === $key && is_string($literal) ? $this->values->exactFontSizeSlug($this->values->keywordFontSize($this->values->resolve($literal))) : null;
                 if (null !== $inlineSlug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $inlineSlug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }

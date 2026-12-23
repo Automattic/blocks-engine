@@ -1028,8 +1028,9 @@ final class WrapperDecision
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
             // A span takes part when it is an inline box around one block: the group
-            // it would become is a box its source never had.
-            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
+            // it would become is a box its source never had. So does an element
+            // name HTML does not define: it means and renders nothing by itself.
+            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
             // Any child block whose saved root takes a class can carry the wrapper's.
             array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;

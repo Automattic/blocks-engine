@@ -67,4 +67,17 @@ try {
 } catch (InvalidArgumentException) {
     // Expected: flow is a closed vocabulary.
 }
+// A purchase form's provider puts quantity and button on one line, so the form's own block flow is a fact there.
+$purchase = '<form action="/cart/add" method="post"><div class="amount"><input type="text" name="quantity" value="1"></div><div class="buy"><button type="submit">Add to cart</button></div></form>';
+$owned = $flow($purchase, '.amount { display:flex }');
+$assert(array('stacked') === array_column($owned['control_rows'] ?? array(), 'flow') && array(0, 1) === array_column($owned['control_rows'][0]['members'], 'index'), 'a purchase form records its own stacked flow');
+FormPresentationGraphBuilder::assertValid($owned);
+foreach (array(
+    'a floated quantity shares the button line' => array($purchase, '.amount { float:left }'),
+    'a quantity floated at one breakpoint is not stacked' => array($purchase, '@media (min-width:768px) { .amount { float:left } }'),
+    'inline boxes share one line' => array($purchase, '.amount, .buy { display:inline-block }'),
+    'a contact form keeps its default stacking unreported' => array('<form action="/contact" method="post"><div><input type="email" name="email"></div><div><button type="submit">Send</button></div></form>', ''),
+) as $message => $case) {
+    $assert(!in_array('stacked', array_column($flow(...$case)['control_rows'] ?? array(), 'flow'), true), $message);
+}
 echo "form presentation control row passed\n";

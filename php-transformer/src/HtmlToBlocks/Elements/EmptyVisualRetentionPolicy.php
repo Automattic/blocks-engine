@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -174,6 +175,51 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return true;
     }
 
+    /**
+     * Themes stack empty boxes behind their content to paint borders, corners
+     * and column backgrounds. Where the author's styles paint none of them, the
+     * captured boxes prove the whole tree unseen and out of flow. Nothing may
+     * give it paint, room or a role elsewhere: no conditional or state rule
+     * reaches it, no script, fragment link or attribute addresses it, and no
+     * selector counts it among its siblings.
+     */
+    public function isUnseenDecorationTree(DOMElement $element): bool
+    {
+        $evidence = $this->session->boxTreeWrapperEvidence();
+        if ( $evidence->isOmitted($element) ) {
+            return true;
+        }
+        if ( '' !== trim($element->textContent ?? '') || ! $evidence->isUnseenOutOfFlowTree($element) ) {
+            return false;
+        }
+        $rules = $this->session->sourceStyleResolutionState();
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            $id = trim(SourceDom::attr($node, 'id'));
+            if ( ! in_array(strtolower($node->tagName), array( 'div', 'section', 'article', 'aside', 'span', 'i', 'b' ), true)
+                || $this->runtimeIslands->isRuntimeDomTarget($node)
+                || ( '' !== $id && SourceDom::documentReferencesFragmentId($node, $id) )
+                // A fill folded into its frame since the capture paints there inline.
+                || $this->emptyElementFootprint->hasVisibleEmptyVisualPaint(SourceDeclarations::inline($node), $node)
+                || array() !== $rules->matchingRules($node, 'conditional')
+                || array() !== $rules->matchingRules($node, 'state-families')
+                || $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($node, array( 'background', 'background-color', 'background-image', 'border', 'box-shadow', 'outline' ))
+            ) {
+                return false;
+            }
+            foreach ( BoxTree::authoredAttributes($node) as $attribute ) {
+                if ( ! in_array(strtolower($attribute->name), array( 'class', 'id', 'style', 'aria-hidden' ), true) ) {
+                    return false;
+                }
+            }
+        }
+
+        if ( ! $this->session->authorStyleAnalysis()->isUnreadByOtherElements($element) ) {
+            return false;
+        }
+        $evidence->omit($element);
+        return true;
+    }
+
     public function isInertHiddenEmptyElement(DOMElement $element): bool
     {
         if ( 0 !== SourceDom::childElementCount($element)
@@ -257,6 +303,9 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
             || $this->runtimeIslands->isRuntimeDomTarget($element)
         ) {
             return false;
+        }
+        if ( $this->isUnseenDecorationTree($element) ) {
+            return true;
         }
         foreach ( $element->childNodes as $child ) {
             if ( $child instanceof DOMElement && ! $this->isDroppedEmptyFlowElement($child) ) {

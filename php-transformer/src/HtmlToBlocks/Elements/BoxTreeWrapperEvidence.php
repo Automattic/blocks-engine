@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -82,6 +83,9 @@ final class BoxTreeWrapperEvidence
      */
     private \SplObjectStorage $boundIds;
 
+    /** @var \SplObjectStorage<DOMElement, true> Unseen trees the page is saved without. */
+    private \SplObjectStorage $omitted;
+
     /** The text of the bound document's inline scripts. */
     private string $sourceScriptText = '';
 
@@ -89,6 +93,7 @@ final class BoxTreeWrapperEvidence
     public function __construct(array $tree = array())
     {
         $this->boundIds = new \SplObjectStorage();
+        $this->omitted = new \SplObjectStorage();
         $tree = BoxTree::read($tree);
         if (null === $tree || ! is_array($tree['viewports'] ?? null) || ! is_array($tree['nodes'] ?? null)) return;
         $viewports = array();
@@ -128,6 +133,15 @@ final class BoxTreeWrapperEvidence
             if ('' === $id) continue;
             $counts[$id] = ($counts[$id] ?? 0) + 1;
             $ids[] = array($element, $id);
+        }
+        // The document was parsed from the content of the source `<body>`,
+        // whose own id is only on its tag there.
+        $body = $document->getElementsByTagName('body')->item(0);
+        $tag = $body instanceof DOMElement && ! $body->hasAttribute(BoxTree::NODE_ATTRIBUTE) ? (HtmlTagScanner::scan($sourceHtml, 'body')[0]['attributes'] ?? '') : '';
+        $id = '' === $tag ? '' : HtmlTagScanner::attribute($tag, BoxTree::NODE_ATTRIBUTE);
+        if ('' !== $id) {
+            $counts[$id] = ($counts[$id] ?? 0) + 1;
+            $ids[] = array($body, $id);
         }
         BoxTree::removeEvidenceAttributes($document);
         foreach ($ids as [$element, $id]) {
@@ -179,7 +193,7 @@ final class BoxTreeWrapperEvidence
         $child = null;
         foreach ($wrapper->childNodes as $childNode) {
             if ($childNode instanceof DOMText && '' !== trim($childNode->data)) return self::answer(self::LOAD_BEARING, 'text_content');
-            if (! $childNode instanceof DOMElement || $this->isEmptyZeroBox($childNode) || $this->isUnseenOverlay($childNode)) continue;
+            if (! $childNode instanceof DOMElement || isset($this->omitted[$childNode]) || $this->isEmptyZeroBox($childNode) || $this->isUnseenOverlay($childNode)) continue;
             if (null !== $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
             $child = $childNode;
         }
@@ -314,6 +328,61 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * Whether the element is placed out of flow at every captured viewport and
+     * nothing in its subtree shows there: no box or generated box paints,
+     * animates or scrolls, and each one stays inside the parent's border box,
+     * so none adds scrollable overflow. Taking it out moves and unpaints nothing.
+     */
+    public function isUnseenOutOfFlowTree(DOMElement $element): bool
+    {
+        $positions = $this->usedValues($element, 'position');
+        $parent = $element->parentNode;
+        $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
+        if (null === $parentNode || null === $positions || array() === $positions || array() !== array_diff($positions, array('absolute', 'fixed'))) return false;
+        foreach (array($element, ...SourceDom::descendantElements($element)) as $box) {
+            $node = $this->node($box);
+            if (null === $node || ! $this->generatedBoxesAreEmpty($box)) return false;
+            foreach ($this->viewports as $viewport) {
+                $observation = self::observation($node, $viewport);
+                $container = self::observation($parentNode, $viewport);
+                if (null === $observation || null === $container) return false;
+                $styles = $observation['used_styles'];
+                if ('none' === self::style($styles, 'display')) continue;
+                foreach (array('overflow-x', 'overflow-y') as $property) {
+                    if (! in_array(self::style($styles, $property), array('visible', 'hidden', 'clip'), true)) return false;
+                    $styles[$property] = 'visible';
+                }
+                $animation = $styles['animation-name'] ?? 'none';
+                if (null !== self::paintReason($styles) || ! is_string($animation) || ! in_array(self::comparable($animation), array('none', 'normal'), true)) return false;
+                $inner = $observation['border_box'];
+                $outer = $container['border_box'];
+                if ($inner['x'] < $outer['x'] - self::BOX_TOLERANCE || $inner['y'] < $outer['y'] - self::BOX_TOLERANCE
+                    || $inner['x'] + $inner['width'] > $outer['x'] + $outer['width'] + self::BOX_TOLERANCE
+                    || $inner['y'] + $inner['height'] > $outer['y'] + $outer['height'] + self::BOX_TOLERANCE) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Records an unseen out-of-flow tree the page is saved without: it is no
+     * child of its wrapper there and needs no containing block from it.
+     */
+    public function omit(DOMElement $element): void
+    {
+        $this->omitted[$element] = true;
+    }
+
+    /** Whether the element is, or is inside, a tree the page is saved without. */
+    public function isOmitted(DOMElement $element): bool
+    {
+        for ($node = 0 === count($this->omitted) ? null : $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            if (isset($this->omitted[$node])) return true;
+        }
+        return false;
+    }
+
+    /**
      * Whether an empty box laid over its siblings is neither seen nor hit: at
      * every viewport it is out of flow, paints nothing and lets every pointer
      * through, and its parent, which places it, clips on both axes, so it
@@ -404,7 +473,8 @@ final class BoxTreeWrapperEvidence
      * the same place in the same containing block, although its side margins
      * may give it another box than the wrapper's. At every captured viewport:
      *
-     * - the wrapper is static, unfloated, without margin, padding, border or
+     * - the wrapper is static, or relative with nothing to contain
+     *   ({@see self::positionContainsNothing()}), unfloated, without margin, padding, border or
      *   generated box. It is either inline, so its parent lays the block
      *   inside it out as a block of its own, or a block that spans the
      *   content box of a block container;
@@ -431,7 +501,7 @@ final class BoxTreeWrapperEvidence
             $styles = $outer['used_styles'];
             $childStyles = $inner['used_styles'];
             $display = self::style($styles, 'display');
-            if ('static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')
+            if (('static' !== self::style($styles, 'position') && ! $this->positionContainsNothing($wrapper, $child)) || 'none' !== self::style($styles, 'float')
                 || ! in_array(self::style($childStyles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
                 || ! in_array(self::style($childStyles, 'position'), array('static', 'relative'), true)
                 || 'none' !== self::style($childStyles, 'float')) return false;
@@ -605,6 +675,28 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
+    /**
+     * Whether a relative position moves onto a child of another box because no
+     * descendant takes its containing block from it: neither box is offset or
+     * raised, and the child only paints where the wrapper's content painted.
+     */
+    public function positionContainsNothing(DOMElement $wrapper, DOMElement $child): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            foreach (array($wrapper, $child) as $element) {
+                $observation = self::observation($this->node($element) ?? array(), $viewport);
+                if (null === $observation || ! in_array(self::style($observation['used_styles'], 'position'), array('static', 'relative'), true)
+                    || 'auto' !== self::style($observation['used_styles'], 'z-index')) return false;
+                foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                    $offset = self::style($observation['used_styles'], $side);
+                    if ('auto' !== $offset && ! self::zeroLength($offset)) return false;
+                }
+            }
+            if ($this->containsOutOfFlowFor($wrapper, $viewport)) return false;
+        }
+        return true;
+    }
+
     /** Whether an observed positioned element strictly between `$element` and `$boundary` encloses the element at the viewport. */
     public function enclosedByPositioned(DOMElement $element, DOMElement $boundary, string $viewport): bool
     {
@@ -660,8 +752,11 @@ final class BoxTreeWrapperEvidence
      * A grid parent qualifies too ({@see self::gridAreaTransfers()}): the
      * wrapper's containing block is then its grid area, which the child takes
      * over as the grid's sole item.
+     *
+     * With `$widthOnly` the parent is a block container and need only be as
+     * wide as the wrapper, not as tall: all a percentage width reads.
      */
-    public function containingBlockTransfers(DOMElement $wrapper, DOMElement $child): bool
+    public function containingBlockTransfers(DOMElement $wrapper, DOMElement $child, bool $widthOnly = false): bool
     {
         $wrapperNode = $this->node($wrapper);
         $childNode = $this->node($child);
@@ -676,9 +771,9 @@ final class BoxTreeWrapperEvidence
             $display = self::style($container['used_styles'], 'display');
             if (! in_array(self::style($outer['used_styles'], 'position'), array('static', 'relative'), true)
                 || ! self::sameBox($outer['border_box'], $inner['border_box'])
-                || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport)) return false;
+                || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport, $widthOnly)) return false;
             if (in_array($display, array('block', 'flow-root', 'list-item'), true)) continue;
-            if (! in_array($display, array('grid', 'inline-grid'), true) || ! $this->gridAreaTransfers($wrapper, $child, $viewport)) return false;
+            if ($widthOnly || ! in_array($display, array('grid', 'inline-grid'), true) || ! $this->gridAreaTransfers($wrapper, $child, $viewport)) return false;
         }
         return true;
     }
@@ -1217,11 +1312,12 @@ final class BoxTreeWrapperEvidence
 
     /**
      * Whether `$box` equals the content box of the element's parent at the
-     * viewport: the parent's border box less its borders and padding.
+     * viewport: the parent's border box less its borders and padding, or with
+     * `$widthOnly` spans it from side to side.
      *
      * @param array{x: float, y: float, width: float, height: float} $box
      */
-    private function fillsParentContentBox(DOMElement $element, array $box, string $viewport): bool
+    private function fillsParentContentBox(DOMElement $element, array $box, string $viewport, bool $widthOnly = false): bool
     {
         $parent = $element->parentNode;
         if (! $parent instanceof DOMElement) return false;
@@ -1229,7 +1325,9 @@ final class BoxTreeWrapperEvidence
         $observation = null === $node ? null : self::observation($node, $viewport);
         if (null === $observation) return false;
         $content = self::contentBox($observation);
-        return null !== $content && self::sameBox($box, $content);
+        if (null === $content) return false;
+        if ($widthOnly) $content = array('x' => $content['x'], 'width' => $content['width']) + $box;
+        return self::sameBox($box, $content);
     }
 
     /**
@@ -1286,7 +1384,7 @@ final class BoxTreeWrapperEvidence
             // The containing block is the nearest positioned ancestor: under
             // an observed positioned element below the wrapper, a descendant
             // cannot rely on the wrapper, observed or not.
-            if ($this->enclosedByPositioned($descendant, $wrapper, $viewport)) continue;
+            if ($this->isOmitted($descendant) || $this->enclosedByPositioned($descendant, $wrapper, $viewport)) continue;
             // An unseen overlay emits no block, so nothing of it is placed.
             if ($this->isUnseenOverlay($descendant)) continue;
             $node = $this->node($descendant);

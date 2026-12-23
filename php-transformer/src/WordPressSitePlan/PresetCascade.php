@@ -837,7 +837,12 @@ final class PresetCascade
             foreach (ArrayField::array($usage, 'class_styles') as $row) {
                 $key = self::authoredClassKey((string) ($row['classes'] ?? ''));
                 if ('' === $key) continue;
+                $undeclared = array() === ArrayField::array($row, 'properties');
                 foreach (self::CLASS_STYLE_PROPERTIES as $property) {
+                    // Text colour is bound per document where documents
+                    // disagree. A page that declares nothing for the class
+                    // list must not split chrome it shares with one that does.
+                    if ($undeclared && 'color' === $property) continue;
                     foreach ((array) ($row['properties'][$property] ?? array('')) as $observation) $observations[$key][$property][(string) $observation] = true;
                 }
             }

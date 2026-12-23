@@ -12,7 +12,7 @@ $assert = static function (bool $condition, string $message): void {
 };
 $desktop = '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope=""><main><p>Body text</p></main></div>';
 $mobile = '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope=""><main><p>Mobile body text</p></main></div>';
-$css = 'html{font-family:sans-serif}body>div{font-family:Optima,Arial,sans-serif}';
+$css = 'html{font-family:sans-serif}body>div{font-family:Optima,Arial,sans-serif;letter-spacing:1px}';
 foreach (array('reduction' => $desktop, 'paired' => $desktop . $mobile) as $name => $body) {
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
         'index.html' => '<html><head><link rel="stylesheet" href="/style.css"></head><body>' . $body . '</body></html>',
@@ -24,7 +24,9 @@ foreach (array('reduction' => $desktop, 'paired' => $desktop . $mobile) as $name
     preg_match_all('/blocks-engine-root-child-[a-zA-Z0-9_-]+/', $style, $matches);
     $carriers = array_unique($matches[0]);
     $assert(count($carriers) === ('paired' === $name ? 2 : 1), $name . ': projected root-child carriers exist.');
-    $assert(str_contains(FontPresetReads::resolve($style, $plan), 'Optima,Arial,sans-serif'), $name . ': source font stack remains projected.');
+    // The captured roots' font is the site's body font: Global Styles states it.
+    $theme = array_column($plan['writes'], 'payload', 'target_path')['theme.json']['data'] ?? '';
+    $assert(str_contains(FontPresetReads::resolve($style, $plan) . $theme, 'Optima,Arial,sans-serif'), $name . ': source font stack remains projected.');
     // The SSI runtime renders saved HTML, not the block comment attributes.
     $html = preg_replace('/<!--.*?-->/s', '', $markup);
     $document = new DOMDocument();
