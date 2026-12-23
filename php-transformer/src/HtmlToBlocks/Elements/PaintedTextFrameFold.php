@@ -81,7 +81,11 @@ final class PaintedTextFrameFold
         $text = $this->labelTextStyles($label);
         if ( null === $text || ! $this->boxTakesTextStyles($box, $text) || ! $this->pseudoRulesAllow($box, $label) ) return null;
 
+        // The block names the label's colour and family itself: its class list
+        // is the box's, whose rules paint others.
         $attrs = self::withoutTextStyles($this->styleResolver->presentationAttributes($box), $text);
+        if ( isset($text['color']) ) $attrs['style']['color']['text'] = $text['color'];
+        if ( isset($text['font-family']) ) $attrs['style']['typography']['fontFamily'] = $text['font-family'];
         $own = ArrayField::array($childBlock, 'attrs');
         $content = $own['content'] ?? BlockFactory::paragraphContent($childBlock);
         if ( ! is_string($content) || '' === trim($content) ) return null;
