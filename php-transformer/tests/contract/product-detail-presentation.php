@@ -54,4 +54,15 @@ $wholePlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'products/d
 $lamp = array_column($wholePlan['runtime_declarations'], 'payload', 'type')['products']['entities'][0] ?? array();
 $assert(array('decimals' => 0, 'prefix' => '', 'suffix' => '') === ($lamp['price_presentation'] ?? null), 'A whole detail price records that it shows no decimals: ' . json_encode($lamp['price_presentation'] ?? null));
 
+// A tax note in its own paragraph stays a block on the page: printing it after the amount too would show it twice.
+$noted = static function (string $price) use ($labelled): ?array {
+    $html = str_replace('<div class="price"><span>£40.00</span><span class="a11y">Price</span></div>', $price, $labelled);
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'products/desk-lamp.html', 'files' => array('products/desk-lamp.html' => $html, 'shop.css' => '.price{color:#222}')))->toArray()['source_reports']['wordpress_site_plan'];
+    return array('markup' => array_column($plan['pages'], null, 'source_path')['products/desk-lamp.html']['canonical_block_markup'], 'fact' => array_column($plan['runtime_declarations'], 'payload', 'type')['products']['entities'][0]['price_presentation'] ?? null);
+};
+$own = $noted("<div class=\"price-box\"><p class=\"price\"><span>£40.00</span></p>\n<p>Excl tax</p></div>");
+$assert(null === $own['fact'] && 1 === substr_count($own['markup'], 'Excl tax'), 'Text in its own paragraph is a block, not a price suffix: ' . json_encode($own['fact']));
+$inline = $noted("<div class=\"price-box\"><p class=\"price\">From\n <span>£40.00</span> <small>per item</small></p><p>Excl tax</p></div>");
+$assert(array('prefix' => 'From ', 'suffix' => ' per item') === $inline['fact'], 'Text beside the amount in its paragraph stays an affix: ' . json_encode($inline['fact']));
+
 echo "product-detail-presentation: ok\n";
