@@ -318,6 +318,7 @@ final class PresetBinding
     {
         $markup = $this->bindNavigations($markup);
         $markup = $this->bindSiteTitles($markup);
+        $markup = $this->bindSocialIconColors($markup);
         $pattern = '/<!-- wp:([\w-]+) (\{.*?\}) (\/)?-->/s';
         $result = '';
         $offset = 0;
@@ -420,6 +421,39 @@ final class PresetBinding
             if (!$changed) return $match[0];
             PresetMarkup::prune($attributes);
             return '<!-- wp:site-title ' . BlockAttributes::encode($attributes) . ' /-->';
+        }, $markup);
+    }
+
+    /**
+     * Core paints social icons with an inline copy of the chosen colour, and
+     * only the preset class beside it follows the palette. A literal palette
+     * colour therefore names its preset, as the editor's colour picker saves
+     * it, where the `!important` class would not change the cascade of any of
+     * the row's links (safe()). Only exact palette values bind.
+     */
+    private function bindSocialIconColors(string $markup): string
+    {
+        if (!str_contains($markup, 'customIcon')) return $markup;
+        return (string) preg_replace_callback('/<!-- wp:social-links (\{(?:(?!-->).)*\}) -->(.*?)<!-- \/wp:social-links -->/s', function (array $match): string {
+            $attributes = json_decode($match[1], false);
+            if (!$attributes instanceof \stdClass || BlockAttributes::encode($attributes) !== $match[1]) return $match[0];
+            preg_match_all('/<!-- wp:social-link (\{(?:(?!-->).)*\}) \/-->/s', $match[2], $links);
+            $changed = false;
+            foreach (array('customIconColor' => array('iconColor', 'iconColorValue', 'color', 'has-%s-color'), 'customIconBackgroundColor' => array('iconBackgroundColor', 'iconBackgroundColorValue', 'background-color', 'has-%s-background-color')) as $custom => [$preset, $value, $property, $class]) {
+                if (isset($attributes->$preset) || !is_string($attributes->$custom ?? null) || $attributes->$custom !== ($attributes->$value ?? null)) continue;
+                $slug = $this->system->colorSlug($attributes->$custom);
+                if (null === $slug) continue;
+                foreach ($links[1] as $json) {
+                    $link = json_decode($json, true);
+                    $classes = 'wp-social-link wp-social-link-' . ($link['service'] ?? '') . ' wp-block-social-link ' . ($link['className'] ?? '');
+                    if (!$this->cascade->safe($property, $this->cascade->tagTokens('<li>', $classes), array(sprintf($class, $slug)))) continue 2;
+                }
+                unset($attributes->$custom);
+                $attributes->$preset = $slug;
+                ++$this->tally->bound;
+                $changed = true;
+            }
+            return $changed ? '<!-- wp:social-links ' . BlockAttributes::encode($attributes) . substr($match[0], strlen('<!-- wp:social-links ' . $match[1])) : $match[0];
         }, $markup);
     }
 
