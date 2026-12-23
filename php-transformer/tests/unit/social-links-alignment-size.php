@@ -32,4 +32,27 @@ while ('core/social-links' !== ($block['blockName'] ?? '') && !empty($block['inn
     $block = $block['innerBlocks'][0];
 }
 $assert('center' === ($block['attrs']['layout']['justifyContent'] ?? ''), 'Inherited inline alignment uses native layout justification');
+// Image icons drawn larger than the largest preset keep that size until the
+// owner chooses a preset. One a preset can size, or that a media query
+// resizes, takes the nearest preset.
+$images = '<li><a href="https://facebook.com/example"><img src="f.png" alt="Facebook" width="64" height="64" data-blocks-engine-capture-glyph-color="#ffffff"></a></li>'
+    . '<li><a href="https://instagram.com/example"><img src="i.png" alt="Instagram" width="64" height="64" data-blocks-engine-capture-glyph-color="#ffffff"></a></li>';
+$fill = '.social li{width:var(--icon);height:var(--icon)}.social img{width:100%;height:100%}';
+foreach (array(
+    'attributes' => array('', '64px'),
+    'filled item' => array('.social{--icon:51px}' . $fill, '51px'),
+    'link box' => array('.social a{display:block;width:60px;height:60px}.social img{width:24px;height:24px}', null),
+    'capped' => array('.social a{display:block;width:40px;height:40px}.social img{max-width:100%}', null),
+    'preset' => array('.social img{width:48px;height:48px}', null),
+    'media query' => array('.social img{width:64px;height:64px}@media(max-width:600px){.social img{width:32px;height:32px}}', null),
+    'media query property' => array('.social{--icon:64px}@media(max-width:600px){.social{--icon:32px}}' . $fill, null),
+) as $case => [$css, $exact]) {
+    $result = (new HtmlTransformer())->transform('<style>' . $css . '</style><ul class="social">' . $images . '</ul>')->toArray();
+    $markup = $result['serialized_blocks'] ?? '';
+    $styles = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+    $assert(2 === substr_count($markup, '<!-- wp:social-link '), $case . ': image icons are native social links: ' . $markup);
+    $assert((null === $exact) === str_contains($markup, '"size":"has-'), $case . ': only an icon a preset can size takes one: ' . $markup);
+    preg_match_all('/:not\(\.has-small-icon-size,[^{}]*>svg\{width:([\d.]+px);height:\1\}/', $styles, $match);
+    $assert((null === $exact ? array() : array($exact, $exact)) === $match[1], $case . ': icons keep the size they were drawn at: ' . json_encode($match[1]) . $styles);
+}
 echo "social-links-alignment-size: ok\n";

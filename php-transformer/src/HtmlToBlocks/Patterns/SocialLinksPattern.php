@@ -22,6 +22,9 @@ use DOMElement;
 /** Lowers explicit social-profile clusters to the core social-links family. */
 final class SocialLinksPattern implements PatternRecognizerInterface
 {
+    /** Core's icon size presets in pixels. */
+    private const ICON_SIZE_PRESETS = array( 'small' => 16.0, 'normal' => 24.0, 'large' => 36.0, 'huge' => 48.0 );
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock
     ) {
@@ -227,7 +230,11 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         }
         $iconColor = $iconOnly ? $this->uniformIconColor($linkAnchors, $context, $artworkPaint) : '';
         // Icons drawn at their files' sizes keep them until a preset is chosen.
-        $imageSizes = $iconOnly && ($sourceRow || $split) ? $this->imageFileSizes($linkAnchors, $element, $context) : array();
+        $imageSizes = match (true) {
+            ! $iconOnly => array(),
+            $sourceRow || $split => $this->imageFileSizes($linkAnchors, $element, $context),
+            default => $this->oversizedImageSizes($linkAnchors, $element, $context),
+        };
         $links = array();
         foreach ( $social as $index => [$sourceElement, $socialAttrs] ) {
             $linkAttrs = $context->presentationAttributes($sourceElement);
@@ -837,10 +844,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
 
         sort($dimensions, SORT_NUMERIC);
         $sourceSize = $dimensions[(int) floor((count($dimensions) - 1) / 2)];
-        $presets = array( 'small' => 16.0, 'normal' => 24.0, 'large' => 36.0, 'huge' => 48.0 );
         $closest = 'normal';
-        foreach ( $presets as $preset => $pixels ) {
-            if ( abs($sourceSize - $pixels) < abs($sourceSize - $presets[ $closest ]) ) {
+        foreach ( self::ICON_SIZE_PRESETS as $preset => $pixels ) {
+            if ( abs($sourceSize - $pixels) < abs($sourceSize - self::ICON_SIZE_PRESETS[ $closest ]) ) {
                 $closest = $preset;
             }
         }
@@ -894,6 +900,55 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $sizes[$index] = $size;
         }
         return $sizes;
+    }
+
+    /**
+     * Each link's icon size when every icon is an image drawn larger than the
+     * largest preset, which would shrink it.
+     *
+     * @param array<int,DOMElement> $anchors
+     * @return array<int,float> By anchor index; empty when a preset can size one, or its size changes with the viewport.
+     */
+    private function oversizedImageSizes(array $anchors, DOMElement $cluster, PatternContext $context): array
+    {
+        $sizes = array();
+        foreach ($anchors as $index => $anchor) {
+            $image = $anchor->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement) return array();
+            $item = $this->structuralItem($anchor, $cluster);
+            foreach (array($image, $anchor, $item) as $box) {
+                if ($context->hasConditionalSize($box)) return array();
+            }
+            $size = $this->drawnImageSize($image, $this->cssBoxSize($anchor, $context) ?? $this->cssBoxSize($item, $context), $context);
+            if ($size <= max(self::ICON_SIZE_PRESETS)) return array();
+            $sizes[$index] = $size;
+        }
+        return $sizes;
+    }
+
+    /** The size an icon's image is drawn at in its link's box, if that box has one. Zero when unknown. */
+    private function drawnImageSize(DOMElement $image, ?float $box, PatternContext $context): float
+    {
+        $style = $context->socialPresentationDeclarations($image);
+        $authored = array_diff(array_intersect_key($style, array('width' => true, 'height' => true)), array('auto'));
+        if (array() === $authored) {
+            $size = min(
+                HtmlDimensionAttribute::pixels(SourceDom::attr($image, 'width')) ?? 0.0,
+                HtmlDimensionAttribute::pixels(SourceDom::attr($image, 'height')) ?? 0.0
+            );
+        } elseif (2 === count($authored) && array('100%') === array_values(array_unique($authored))) {
+            $size = $box ?? 0.0;
+        } else {
+            $size = $this->cssBoxSize($image, $context) ?? 0.0;
+        }
+        foreach (array('max-width', 'max-height') as $property) {
+            $limit = $style[$property] ?? 'none';
+            if ('none' === $limit) continue;
+            if ('100%' === $limit) $size = min($size, $box ?? $size);
+            elseif (1 === preg_match('/^(\d+(?:\.\d+)?)px$/', $limit, $match)) $size = min($size, (float) $match[1]);
+            else return 0.0;
+        }
+        return (float) $size;
     }
 
     private function cssBoxSize(DOMElement $element, PatternContext $context): ?float
