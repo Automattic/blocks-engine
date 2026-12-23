@@ -12,6 +12,8 @@ function get_queried_object_id(): int { return 1; }
 function get_post_type(int $id): string { return $GLOBALS['requested_post_type'] ?? 'post'; }
 function get_page_uri(int $id): string { return 'new-page'; }
 function get_post_meta(int $id, string $key, bool $single): string { return $GLOBALS['captured_identity']; }
+function get_page_template_slug(int $id): string { return ''; }
+function get_option(string $name): int { return 0; }
 function is_front_page(): bool { return false; }
 function is_category(): bool { return false; }
 function is_tag(): bool { return false; }
