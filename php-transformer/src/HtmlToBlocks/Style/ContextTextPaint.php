@@ -30,8 +30,10 @@ final class ContextTextPaint
      * text block, carried into the block's colour and typography support.
      * Class-list observations cannot identify such an element, so without
      * the handoff its paint stays in the projected rule, where Global Styles
-     * cannot reach it. Only the static winner moves: a property a state,
-     * media condition (unless its rules agree at every width), `!important` or conditional custom property varies
+     * cannot reach it. Only the static winner moves: a property a state
+     * (unless its rule is `!important`, which still outranks the block's
+     * colour), media condition (unless its rules agree at every width),
+     * `!important` or conditional custom property varies
      * stays with the stylesheet, as does an element-local class recipe,
      * which site-plan preset binding already owns. The exception is a class
      * list whose elements differ in colour (`.label` beside `.hero .label`):
@@ -97,7 +99,7 @@ final class ContextTextPaint
             || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
             || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
         if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
+            && ! $this->styleResolver->hasStateValueBlockSettingOverrides($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
         if ( $setsFont && '!context' === ( $origins[null !== $fontShorthand ? 'font' : 'font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
