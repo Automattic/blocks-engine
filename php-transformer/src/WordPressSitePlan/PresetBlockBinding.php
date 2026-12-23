@@ -337,20 +337,22 @@ final class PresetBlockBinding
     }
 
     /**
-     * A link colour control equal to a palette preset names that preset.
+     * A link colour control, at rest or on hover, equal to a palette preset names that preset.
      * Core prints the control as its own elements rule, never in the saved
      * markup, so the reference paints the same value from the same rule.
      */
     private function bindLinkColor(PresetBlockDraft $d): void
     {
-        $color = $d->style->elements->link->color ?? null;
-        $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
-        if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
-        $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
-        $derived = null === $slug ? $this->system->derivedColorSlug($this->values->resolve($literal)) : null;
-        if (null === $slug && null === $derived) return;
-        $color->text = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var:preset|color|' . $slug;
-        ++$d->bound;
+        $link = $d->style->elements->link ?? null;
+        foreach (array($link->color ?? null, $link->{':hover'}->color ?? null) as $color) {
+            $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
+            if (!is_string($literal) || str_starts_with($literal, 'var:')) continue;
+            $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
+            $derived = null === $slug ? $this->system->derivedColorSlug($this->values->resolve($literal)) : null;
+            if (null === $slug && null === $derived) continue;
+            $color->text = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var:preset|color|' . $slug;
+            ++$d->bound;
+        }
     }
 
     /**

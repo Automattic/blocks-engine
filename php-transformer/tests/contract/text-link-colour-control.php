@@ -1,0 +1,44 @@
+<?php
+declare(strict_types=1);
+
+// A title or paragraph whose links have their own colour owns that colour as its
+// link colour control, so a new link colour in the editor reaches the link. The
+// page rests and hovers as the source does until then.
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
+
+require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+$css = 'a{color:#007bff}a:hover{color:#0056b3}.card .title a{color:#393c3e}.lead a{color:#9f5920}.lead a:hover{color:#112233}.badge{color:#5a0f5a}.body a{color:#00aa00}';
+$body = '<div class="card"><h2 class="title"><a href="/a">Card title</a></h2></div>'
+    . '<p class="lead">Read <a href="/b">more</a> here.</p><p>Get <a class="badge" href="/e">the badge</a> today.</p>'
+    . '<div class="body"><p>See <a href="/c">this</a> page.</p><h3>Plain</h3></div><p>A <a href="/d">plain link</a> stays.</p>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>' . $css . '</style></head><body><main>' . $body . '</main></body></html>',
+)))->toArray();
+$blocks = $result['serialized_blocks'];
+$fail = static function (string $message) use ($blocks): never { throw new RuntimeException($message . "\n" . $blocks); };
+$control = static function (string $text) use ($blocks): array {
+    preg_match('/<!-- wp:(?:heading|paragraph)(?: (\{(?:(?!-->).)*\}))? -->(?:(?!<!--).)*' . preg_quote($text, '/') . '/s', $blocks, $match);
+    return json_decode($match[1] ?? '{}', true)['style']['elements']['link'] ?? array();
+};
+$title = $control('Card title');
+if (array('color' => array('text' => '#393c3e'), ':hover' => array('color' => array('text' => '#393c3e'))) != $title) $fail('The title must own its link colour, on hover too: ' . json_encode($title));
+if (array('color' => array('text' => '#9f5920')) != $control('Read ')) $fail('The paragraph must own its link colour.');
+if (array() !== $control('See ')) $fail('A colour set through the container is not the paragraph\'s.');
+if (array() !== $control('Get ')) $fail('A colour set on the link\'s own class stays the link\'s.');
+if (array() !== $control('A ')) $fail('The colour of all links belongs to the theme.');
+
+// What core's elements support prints for the title, ahead of the theme's own CSS.
+$sheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+$page = static fn (string $link): string => '<!doctype html><style>.probe a:where(:not(.wp-element-button)){color:' . $link . '}</style><style>' . $sheet . '</style>'
+    . preg_replace(array('/<!--.*?-->/s', '/(<h2 class=")/'), array('', '$1probe '), $blocks)
+    . '<script>document.body.innerHTML="<pre id=measurement>"+getComputedStyle(document.querySelector("h2 a")).color+"</pre>"</script>';
+foreach (array('#393c3e' => 'rgb(57, 60, 62)', '#0b1c10' => 'rgb(11, 28, 16)') as $link => $expected) {
+    $file = HeadlessChrome::tempDirectory() . '/links.html';
+    file_put_contents($file, $page($link));
+    $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+    if (!str_contains($dom, '>' . $expected . '</pre>')) $fail("The title link must show the control's colour $link: " . strstr($dom, '<pre'));
+}
+echo "Text link colour control passed\n";
