@@ -140,6 +140,12 @@ final class AuthorStylesheetProjector
             fn (\DOMElement $element): array => $context->sourceStyles->matchingRules($element, 'static-conditional')
         );
         $projected = $this->buttonLinkWidthRules($projected, $context);
+        if ( NativeImageLeafPresentation::replaysPicture($context->emittedMarkup) ) {
+            $projected = (new CssStylesheetTransformer())->transformStyleRules($projected, static function (string $prelude, string $body): string {
+                $arms = str_contains($prelude, '.wp-block-image') ? CssStylesheetTransformer::splitSelectorList($prelude) : null;
+                return (null === $arms ? $prelude : implode(',', NativeImageLeafPresentation::withReplayedPictureLeaves($arms))) . '{' . $body . '}';
+            });
+        }
         if ( str_contains($context->emittedMarkup, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // A materialized background is paint, not another author subject.
             // Exclude both its synthetic wrapper and leaf without changing the
