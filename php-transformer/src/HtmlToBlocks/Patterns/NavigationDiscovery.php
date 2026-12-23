@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PublicationDate;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
@@ -2146,6 +2147,33 @@ final class NavigationDiscovery
         }
 
         return false;
+    }
+
+    /**
+     * Whether every link prints a date and a separate title, as a list of
+     * posts does. The date must be a text of its own: a menu label that only
+     * mentions a date, or is one (a date archive), stays a menu item.
+     */
+    public function listsDatedEntries(DOMElement $element): bool
+    {
+        $links = $element->getElementsByTagName('a');
+        if ( 0 === $links->length ) {
+            return false;
+        }
+        foreach ( $links as $link ) {
+            $dates = 0;
+            $texts = 0;
+            foreach ( $link->getElementsByTagName('*') as $part ) {
+                if ( 0 !== $part->childElementCount || '' === trim($part->textContent) ) {
+                    continue;
+                }
+                null === PublicationDate::fromVisibleText($part->textContent) ? ++$texts : ++$dates;
+            }
+            if ( 1 !== $dates || 0 === $texts ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
