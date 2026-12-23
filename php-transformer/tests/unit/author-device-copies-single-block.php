@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 
 // One document ships a heading twice, a desktop copy and a mobile copy, and
 // media queries show exactly one per width. The page must hold one editable
@@ -87,5 +88,16 @@ $html = '<!doctype html><html><head><title>Home</title><style>'
 $plan = json_encode((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'], JSON_UNESCAPED_SLASHES);
 preg_match_all('/<h1\b[^>]*(be-device-copy-[0-9a-f]+)[^>]*>Sky High <br>Safety First</', $plan, $matches);
 $assert(1 === count(array_unique($matches[1])) && 0 === preg_match('/>Sky High Safety First<\/h1/', $plan), 'Copies that differ by a line break lower to one broken heading');
-$assert(str_contains($plan, '@media (max-width:1023.98px){.' . $matches[1][0] . ' br{display:none!important}}'), 'The break is hidden where the unbroken copy showed');
+$assert(str_contains($plan, '@media (max-width:1023.98px){.' . $matches[1][0] . ':not(#' . $matches[1][0] . ') br{display:none!important}}'), 'The break is hidden where the unbroken copy showed');
+
+// An author hides the kept copy with `!important` from a heavier selector, in
+// a stylesheet that loads after the carrier. The carrier must still win.
+$html = '<!doctype html><html><head><title>Home</title><style>'
+    . '.mobile{display:none}@media (max-width:767px){.hero h2.desktop{display:none!important}.mobile{display:block}}'
+    . '</style></head><body><main><section class="hero"><h2 class="desktop">Sky High Safety First</h2><h2 class="mobile">Sky High Safety First</h2></section>'
+    . '<p>Licensed drone photography.</p></main></body></html>';
+$plan = json_encode((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'], JSON_UNESCAPED_SLASHES);
+$assert(1 === preg_match('/(\.be-device-copy-[0-9a-f]+[^{} ]*)\{display:(?!none)[a-z]+!important/', $plan, $matches), 'The carrier shows the kept copy where only the dropped copy showed');
+$weight = static fn (string $selector): array => array_values(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($selector)));
+$assert($weight($matches[1]) > $weight('.hero h2.desktop'), 'The carrier outranks the important rule that hides the kept copy: ' . $matches[1]);
 echo "Author device copies single block passed\n";

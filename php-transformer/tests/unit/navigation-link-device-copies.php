@@ -48,6 +48,7 @@ $folded = array(
     'different wrappers, desktop copy first' => array('<div class="d"><div><a href="/">Acme</a></div></div><div class="m"><div><div></div><div><a href="/">Acme</a></div><div></div></div></div>', ''),
     'heading and measuring copies' => array('<div class="m"><div><div></div><div><a href="/">' . $heading . '</a></div><div></div></div></div><div class="d"><div><a href="/">' . $heading . '</a></div></div>', '.name{margin:0;font-size:inherit}.gauge{display:none;position:absolute}'),
     'heading styled per copy' => array('<div class="m"><a href="/"><h3>Acme</h3></a></div><div class="d"><a href="/"><h3>Acme</h3></a></div>', 'h3{margin:0}.m h3{font-size:14px}.d h3{font-size:30px}'),
+    'copies hidden with important rules' => array('<a class="m only-m" href="/">Acme</a><a class="d only-d" href="/">Acme</a>', '@media (min-width:1024px){.only-m{display:none!important}}@media (max-width:1023px){.only-d{display:none!important}}'),
     'link styled per copy' => array($mobile . $desktop, '.m,.d{font-size:20px}.m a{font-size:14px}.d a{font-size:30px}'),
 );
 $documents = array();
@@ -58,7 +59,7 @@ foreach ($folded as $case => [$nav, $css]) {
     // The restated rules reach the delivered CSS, not only the class list.
     preg_match_all('/be-device-copy-[a-f0-9]{16}/', $compiled['markup'], $carriers);
     $assert(array() !== $carriers[0], $case . ': the kept link restates the dropped copy');
-    foreach ($carriers[0] as $carrier) $assert(str_contains($compiled['css'], '.' . $carrier . '{'), $case . ': ' . $carrier . ' has a rule');
+    foreach ($carriers[0] as $carrier) $assert(str_contains($compiled['css'], '.' . $carrier . ':not(#' . $carrier . '){'), $case . ': ' . $carrier . ' has a rule');
     $documents[$case] = $compiled;
 }
 
@@ -108,7 +109,7 @@ $fontPage = static function (string $nav, string $main) use ($fontCss, $assert):
     }
     $assert(null !== $heading, 'Global Styles sets the heading face');
     $css = implode("\n", array_column($plan['assets'], 'content'));
-    $assert(1 === preg_match('/\.be-device-copy-[a-f0-9]{16}\{[^}]*font-family:/', $css), 'The fold restates a font: ' . $css);
+    $assert(1 === preg_match('/\.(be-device-copy-[a-f0-9]{16}):not\(#\1\)\{[^}]*font-family:/', $css), 'The fold restates a font: ' . $css);
 
     return array($css, $result['serialized_blocks']);
 };
