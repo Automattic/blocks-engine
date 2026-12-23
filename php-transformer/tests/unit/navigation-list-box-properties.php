@@ -58,11 +58,16 @@ foreach (require dirname(__DIR__) . '/fixtures/navigation-list-box-properties.ph
     } elseif ('columns' === $name) {
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'column-count' === $f[0] && '3' === $f[1] && array() === $f[2]), 'multi-column rendering box receives column-count');
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'display' === $f[0] && 'block' === $f[1] && array() === $f[2]), 'multi-column list stays a block, the box columns apply to');
-    } elseif ('scrolling-landmark' === $name) {
+    } elseif (str_starts_with($name, 'scrolling-landmark')) {
+        $unclipped = 'scrolling-landmark' === $name;
         $landmark = array_values(array_filter($flatten($result['blocks']), static fn(array $b): bool => 'nav' === ($b['attrs']['tagName'] ?? '')));
-        $assert(array('strip blocks-engine-scrolling-navigation-landmark') === array_column(array_column($landmark, 'attrs'), 'className'), 'the scrolling landmark keeps its own box');
+        $assert(array('strip blocks-engine-scrolling-navigation-landmark' . ($unclipped ? ' blocks-engine-unclipped-navigation-submenu' : '')) === array_column(array_column($landmark, 'attrs'), 'className'), "$name: the landmark keeps its own box and records whether its submenus escape it");
         $css = implode("\n", array_column($result['assets'], 'content'));
         $assert(str_contains($css, ':where(.wp-block-group:not(.blocks-engine-scrolling-navigation-landmark):has('), 'a submenu does not release the scrolling landmark');
+        $item = '.blocks-engine-unclipped-navigation-submenu:not(:has(.is-menu-open)) .wp-block-navigation__container>.wp-block-navigation-item';
+        $assert($unclipped === str_contains($css, $item . '{position:static!important}'), "$name: top-level items are unpositioned only when the source leaves them so");
+        $assert($unclipped === str_contains($css, $item . '>.wp-block-navigation__submenu-container{inset:auto!important}'), "$name: an open submenu takes its place under the item");
+        $assert($unclipped === str_contains($css, '>.wp-block-navigation__submenu-container{left:0!important}'), "$name: a closed submenu cannot widen the page");
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'min-width' === $f[0] && 'fit-content' === $f[1]), 'the list width reaches the navigation that renders the list');
         $assert(!array_filter($facts, static fn(array $f): bool => 'overflow-x' === $f[0]), 'the box sized to the list is not the scroll container');
     } else {

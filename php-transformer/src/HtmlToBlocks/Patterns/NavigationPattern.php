@@ -44,6 +44,9 @@ final class NavigationPattern implements PatternRecognizerInterface
     /** A landmark that scrolls the menu inside it, so its overflow must stay clipped. */
     public const SCROLLING_LANDMARK_CLASS = 'blocks-engine-scrolling-navigation-landmark';
 
+    /** A scrolling landmark whose source submenus open outside its clip. */
+    public const UNCLIPPED_SUBMENU_CLASS = 'blocks-engine-unclipped-navigation-submenu';
+
     public function recognize(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
     {
         $navigationContext = $context->navigationContext();
@@ -419,7 +422,9 @@ final class NavigationPattern implements PatternRecognizerInterface
                                 array_merge($presentationAttributes($element), array( 'tagName' => strtolower($element->tagName) )),
                                 'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? self::SIDEBAR_NAVIGATION_CARRIER_CLASS : ''
                             ),
-                            $landmarkScrollsList ? self::SCROLLING_LANDMARK_CLASS : ''
+                            $landmarkScrollsList
+                                ? self::SCROLLING_LANDMARK_CLASS . ($navigationContext->submenusEscapeLandmark($element, $listSource) ? ' ' . self::UNCLIPPED_SUBMENU_CLASS : '')
+                                : ''
                         ),
                         array( $navigation ),
                         $element
