@@ -1,12 +1,20 @@
 <!doctype html>
 <html><head><style>
 body{margin:0;font:16px/1.8 sans-serif}
+img{max-width:100%}
 .article{width:600px}
 .article figure{margin:0;text-align:center}
 .article figure img{width:100%}
 .article .fit>div{display:inline-block}
+.article .end{text-align:right}
+.article .block img{display:block;vertical-align:middle}
+.article .top>div{vertical-align:top}
+@media(max-width:500px){.article{width:auto}.article .end{text-align:center}}
 </style></head><body><div class="article">
 <figure class="fit"><div><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3C/svg%3E" alt="Narrow"></div><figcaption>A photo narrower than the column.</figcaption></figure>
 <figure class="fit"><div><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='300'%3E%3C/svg%3E" alt="Wide"></div><figcaption>A photo wider than the column.</figcaption></figure>
+<figure class="fit end"><div><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3C/svg%3E" alt="End"></div><figcaption>A photo at the end of its line, centred on a phone.</figcaption></figure>
+<figure class="fit block"><div><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3C/svg%3E" alt="Block"></div><figcaption>A block photo in an inline frame.</figcaption></figure>
+<figure class="fit top"><div><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3C/svg%3E" alt="Top"></div><figcaption>A photo in a frame aligned to the top of its line.</figcaption></figure>
 <figure><div><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3C/svg%3E" alt="Filled"></div><figcaption>A photo that fills a block frame.</figcaption></figure>
 </div></body></html>

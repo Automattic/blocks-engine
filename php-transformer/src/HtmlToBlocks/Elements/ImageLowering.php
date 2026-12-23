@@ -943,6 +943,16 @@ final class ImageLowering
         }
         if ( '100%' === $width && $foldedFrameFigure instanceof DOMElement && $this->imageDimensions->fillsShrinkToFitFrame($image, $foldedFrameFigure) ) {
             $width = 'auto';
+            $lineAlign = $link instanceof DOMElement ? '' : $this->imageDimensions->inlineFrameVerticalAlign($image, $foldedFrameFigure);
+            if ( '' !== $lineAlign ) {
+                // The frame sat on the figure's line, where `text-align`
+                // placed it. Its image takes that place; the projected block
+                // display would pin it to the start of the figure.
+                $geometry = $this->session->layoutGeometryState();
+                $carrier = $geometry->allocateCarrier('image-inline-frame' . "\n" . $lineAlign);
+                $geometry->registerRule($carrier, ':root figure.' . $carrier . '>img{display:inline-block!important;vertical-align:' . $lineAlign . '!important}');
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
+            }
         }
         if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $foldedFrameFigure) ) {
             // The folded frame derives height from its ratio. The source's

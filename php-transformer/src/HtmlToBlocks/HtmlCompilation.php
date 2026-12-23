@@ -1711,7 +1711,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $fragment->reducedButtonSourceBoxes = $sourceBoxes;
 
                 return array(
-                    $fragment->transform($html, array( 'extract_global_shell' => false, 'fallback_reduction_mode' => true ))->toArray(),
+                    $fragment->transform($html, array( 'extract_global_shell' => false, 'fallback_reduction_mode' => true, 'destination_block_supports' => $this->session->destinationBlockSupports() ))->toArray(),
                     $fragment->session,
                 );
             }

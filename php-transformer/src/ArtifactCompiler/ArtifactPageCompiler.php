@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentityException;
@@ -53,6 +54,9 @@ final class ArtifactPageCompiler
 
     /** @var list<string> {@see RepeatedSubtrees} of the artifact being compiled. */
     public array $repeatedSubtrees = array();
+
+    /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} of the artifact being compiled. */
+    public array $destinationBlockSupports = array();
 
     public ?ChromeJournalStore $chromeJournals = null;
 
@@ -234,6 +238,7 @@ final class ArtifactPageCompiler
             'theme_preference_ownership' => $themePreferenceOwnership,
             'runtime_canvas_selectors'  => $this->runtimeSelectors->runtimeCanvasSelectors($html, $sourcePath, $files),
             'generated_block_namespace' => $generatedBlockNamespace,
+            'destination_block_supports' => $this->destinationBlockSupports,
             'generated_asset_root'       => $this->assets->generatedAssetRoot,
             'extract_global_shell'       => $extractGlobalShell,
             'global_shell_context_depth' => $globalShellContextDepth,
@@ -769,6 +774,7 @@ final class ArtifactPageCompiler
         $result = ( new HtmlTransformer() )->transform($html, array(
             'source'       => 'html-document',
             'source_scope' => 'artifact-document',
+            'destination_block_supports' => $this->destinationBlockSupports,
         ))->toArray();
 
         return isset($result['serialized_blocks']) && is_scalar($result['serialized_blocks']) ? trim((string) $result['serialized_blocks']) : '';
