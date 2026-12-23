@@ -245,7 +245,7 @@ final class EmptyElementFootprint
      * author analysis, which keeps every declaration, the element's inline
      * style included (#7649).
      */
-    private function hasFlowClear(DOMElement $element): bool
+    public function hasFlowClear(DOMElement $element): bool
     {
         $clear = $this->styleResolver->authorStructuralDeclarations($element)['clear'] ?? 'none';
         return 'none' !== CssValueInspector::comparable((string) $clear);

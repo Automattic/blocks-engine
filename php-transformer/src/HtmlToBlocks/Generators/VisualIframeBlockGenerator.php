@@ -421,6 +421,8 @@ final class VisualIframeBlockGenerator
             return null;
         }
 
+        $frameBorder = SourceDom::attr($iframe, 'frameborder');
+
         return array_filter(array(
             'src' => $url,
             'title' => $attributes['title'] ?? '',
@@ -433,6 +435,8 @@ final class VisualIframeBlockGenerator
             'loading' => $attributes['loading'] ?? '',
             'sandbox' => $attributes['sandbox'] ?? '',
             'referrerPolicy' => $attributes['referrerpolicy'] ?? '',
+            // Without it the browser paints its default inset frame border.
+            'frameBorder' => in_array($frameBorder, array( '0', '1' ), true) ? $frameBorder : '',
             'allowFullScreen' => array_key_exists('allowfullscreen', $attributes),
         ), static fn (mixed $value): bool => '' !== $value && false !== $value);
     }

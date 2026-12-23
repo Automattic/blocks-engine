@@ -686,11 +686,11 @@ final class WrapperCoalescer
         if (null !== $framed) return $framed;
         $preflight = $this->decision()->preflight($element, $childBlock);
         if ( null !== $preflight ) {
-            // The observation of classes a script had added is chrome
-            // comparison evidence, not script identity. It still keeps the
-            // wrapper from the paths that prove nothing about it, but not
+            // The observation of classes a script had added and the id a hash
+            // link names are not script identity. They still keep the
+            // wrapper from the paths that prove nothing about them, but not
             // from the fold that proves box, paint, selectors and scripts.
-            return $this->decision()->onlyRuntimeStateClassesKeep($preflight, $element, $childBlock)
+            return $this->decision()->onlyCaptureRecordsKeep($preflight, $element, $childBlock)
                 ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
                 : null;
         }
@@ -701,10 +701,15 @@ final class WrapperCoalescer
         // Unpainted wrappers that only set the text's measure (#4397).
         $measured = ($this->textMeasureFrames ??= new TextMeasureFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         if (null !== $measured) return $measured;
+        // A painted box around one bare label is the label's paragraph.
+        $painted = ($this->paintedTextFrames ??= new PaintedTextFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $painted) return $painted;
         $resolution = $this->decision()->resolve($element, $childBlock);
         if ( ! $resolution['disposition']->isCoalesce() ) {
             return $this->absorbedPaddingShell($element, $childBlock)
-                ?? $this->restatedWrapperFold($element, $childBlock);
+                ?? $this->restatedWrapperFold($element, $childBlock)
+                // The box around a child that states only padding takes the padding.
+                ?? ($this->paddingOnlyChildren ??= new PaddingOnlyChildFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         }
         $proof = $resolution['proof'];
         $attrs = $resolution['attrs'];
@@ -765,6 +770,10 @@ final class WrapperCoalescer
     private ?BackgroundFigureFrameFold $backgroundFigureFrames = null;
 
     private ?TextMeasureFrameFold $textMeasureFrames = null;
+
+    private ?PaintedTextFrameFold $paintedTextFrames = null;
+
+    private ?PaddingOnlyChildFold $paddingOnlyChildren = null;
 
     private ?RestatedWrapperFold $restatementProof = null;
 
@@ -859,7 +868,7 @@ final class WrapperCoalescer
         // A moved viewport entrance and its state attributes are restored on
         // every native block root, as they would have been on the wrapper's.
         $carried = array_intersect_key($decision['moved_attributes'], $this->runtimeIslands->runtimeAttributesCarriedBy($sourceChild, (string) $childBlock['blockName'])
-            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
+            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
         if (array() !== $carried) {
             $runtime = is_array($childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? null) ? $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] : array();
             $runtime = array_merge($carried, $runtime);

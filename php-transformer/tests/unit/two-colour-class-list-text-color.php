@@ -21,7 +21,7 @@ $pages = static function (string $css, array $bodies): array {
 /** The palette colour of the text block with this content; '' when it names none. */
 $color = static function (array $compiled, string $text) use (&$failures): string {
     [$markup, $palette] = $compiled;
-    if (1 !== preg_match('~<!-- wp:(?:paragraph|heading) (\{[^>]*\}) --><(?:p|h2)[^>]*>' . $text . '</~', $markup, $match)) {
+    if (1 !== preg_match('~<!-- wp:(?:paragraph|heading|list-item) (\{[^>]*\}) --><(?:p|h2|li)[^>]*>' . $text . '</~', $markup, $match)) {
         $failures[] = "No text block for $text: $markup";
         return '';
     }
@@ -33,6 +33,8 @@ $color = static function (array $compiled, string $text) use (&$failures): strin
 $css = '.label{color:#755421}.hero .label{color:#d2ad6d}';
 $hero = '<section class="hero"><p class="label">Gold</p></section>';
 $plain = '<section><p class="label">One</p><h2 class="label">Two</h2></section>';
+$list = '<ul class="list"><li class="on">Current</li><li>Other</li></ul>';
+$listAt = static fn (string $width, string $current): string => '@media(' . $width . '){.list li{color:#755421}.list li.on{color:' . $current . '}}';
 $cases = array(
     'one document' => array($css, array('index.html' => $hero . $plain), array('Gold' => '#d2ad6d', 'One' => '#755421', 'Two' => '#755421')),
     'two documents' => array($css, array('index.html' => $hero, 'about.html' => $plain), array('Gold' => '#d2ad6d', 'One' => '#755421', 'Two' => '#755421')),
@@ -44,6 +46,8 @@ $cases = array(
     'one colour from media rules that cover every width' => array('@media(max-width:576px){.hero .label{color:#d2ad6d}}@media(min-width:577px){.hero .label{color:#d2ad6d}}@media(min-width:900px){.hero .label{color:#d2ad6d}}', array('index.html' => $hero . $plain), array('Gold' => '#d2ad6d', 'One' => '')),
     'one colour from media rules that leave a gap' => array('@media(max-width:576px){.hero .label{color:#d2ad6d}}@media(min-width:900px){.hero .label{color:#d2ad6d}}', array('index.html' => $hero . $plain), array('Gold' => '')),
     'two colours from media rules that cover every width' => array('@media(max-width:576px){.hero .label{color:#0000ff}}@media(min-width:577px){.hero .label{color:#d2ad6d}}', array('index.html' => $hero . $plain), array('Gold' => '')),
+    'list items coloured by media rules that cover every width' => array($listAt('max-width:576px', '#d2ad6d') . $listAt('min-width:577px', '#d2ad6d'), array('index.html' => $list), array('Current' => '#d2ad6d', 'Other' => '#755421')),
+    'a list item whose colour changes with the width' => array($listAt('max-width:576px', '#0000ff') . $listAt('min-width:577px', '#d2ad6d'), array('index.html' => $list), array('Current' => '', 'Other' => '#755421')),
     'a responsive context colour' => array('.label{color:#755421}@media(max-width:600px){.hero .label{color:#0000ff}}', array('index.html' => $hero . $plain), array('Gold' => '', 'One' => '#755421')),
 );
 foreach ($cases as $name => [$styles, $bodies, $expected]) {

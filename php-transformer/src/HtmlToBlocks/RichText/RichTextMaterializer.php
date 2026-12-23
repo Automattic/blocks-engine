@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -249,6 +250,17 @@ final class RichTextMaterializer implements RichTextMaterialization
                 strtolower($sourceInline->tagName) === strtolower($targetInline->tagName)
             );
             $this->carryStrippedLegacyFontSize($sourceInline, $marker, $projected, $inline);
+            if ( '' === $marker ) {
+                // A tag rule (`span{background:0 0}`) cannot match the mark this
+                // becomes, and past this point its values look like the source's
+                // own inline style. A marker's projected rules restate them.
+                $ruleBox = array_filter(
+                    array_diff_key($inline, SourceDeclarations::inline($sourceInline)),
+                    static fn (string $property): bool => 1 === preg_match('/^(?:background|border|margin|padding)(?:-|$)/', $property),
+                    ARRAY_FILTER_USE_KEY
+                );
+                $this->carryDeclarationsIntoDeviceStyles($targetInline, $ruleBox);
+            }
             // The resolved `size` hint is final here, where the full source
             // cascade is visible; a later pass over the detached content must
             // not re-derive it.
@@ -278,6 +290,36 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return SourceDom::innerHtml($body);
+    }
+
+    /**
+     * The capture's device runtime replaces the whole style attribute with the
+     * recorded device style. That style describes the source element, so it
+     * must also state what the carrier added, or the swap drops the marker
+     * projected rules select by and exposes the user-agent mark paint. The
+     * carrier's declarations go first: a longhand the device states has to
+     * outlast a carried shorthand.
+     *
+     * @param array<string, string> $carrierDeclarations
+     */
+    public function carryDeclarationsIntoDeviceStyles(DOMElement $mark, array $carrierDeclarations): void
+    {
+        $deviceStyles = json_decode($mark->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if ( ! is_array($deviceStyles) || array() === $deviceStyles || array() === $carrierDeclarations ) {
+            return;
+        }
+        foreach ( $deviceStyles as $device => $style ) {
+            if ( ! is_string($style) ) {
+                continue;
+            }
+            $declared = SourceDeclarations::parse($style);
+            if ( isset($declared['background']) ) {
+                $declared['background-color'] = $declared['background'];
+            }
+            $added = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_diff_key($carrierDeclarations, $declared));
+            $deviceStyles[$device] = implode(';', array_filter(array( $added, rtrim(trim($style), '; ') ), static fn (string $part): bool => '' !== $part));
+        }
+        $mark->setAttribute(CaptureEvidence::DEVICE_INLINE, json_encode($deviceStyles, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**

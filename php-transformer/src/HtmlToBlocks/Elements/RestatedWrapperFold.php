@@ -622,7 +622,9 @@ final class RestatedWrapperFold
         $containingBlock = $frame || $transparent ? true : null;
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
-            if ($inset && in_array($property, self::SIZE_PROPERTIES, true) && ! ($insetContainer && self::isInitialSize($other['value']))) {
+            if ($inset && in_array($property, self::SIZE_PROPERTIES, true) && ! ($insetContainer && self::isInitialSize($other['value']))
+                // The child takes the wrapper's place in its parent, where a zero minimum lets a flex or grid item shrink.
+                && ! (self::isInitialSize($other['value'], $property) && ! self::isInitialSize($other['value']) && $this->parentLaysOutBlocks($wrapper, $evidence))) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset_sizing');
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
@@ -758,7 +760,7 @@ final class RestatedWrapperFold
     private function insetFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
         $wrapperDeclarations = self::boxDeclarations($wrapperRules, $wrapper);
-        $wrapperSized = array() !== array_filter($wrapperDeclarations, static fn (array $declaration): bool => in_array($declaration[0], self::SIZE_PROPERTIES, true) && ! self::isInitialSize($declaration[1]));
+        $wrapperSized = array() !== array_filter($wrapperDeclarations, static fn (array $declaration): bool => in_array($declaration[0], self::SIZE_PROPERTIES, true) && ! self::isInitialSize($declaration[1], $declaration[0]));
         $wrapperSizing = array_column(array_filter($wrapperDeclarations, static fn (array $declaration): bool => 'box-sizing' === $declaration[0]), 1);
         $childDeclarations = self::boxDeclarations($childRules, $child);
         $borderless = false;
@@ -778,7 +780,7 @@ final class RestatedWrapperFold
             }
             if ($this->isInherited($property) || in_array($property, self::CONTAINER_PROPERTIES, true) || in_array($property, self::ITEM_PROPERTIES, true)
                 || ('display' === $property && in_array($value, array('block', 'flow-root', 'grid', 'flex'), true))
-                || (in_array($property, self::SIZE_PROPERTIES, true) && self::isInitialSize($value))
+                || (in_array($property, self::SIZE_PROPERTIES, true) && self::isInitialSize($value, $property))
                 || (1 === preg_match('/^(?:margin|padding)(?:-|$)/', $property) && 1 === preg_match('/^(?:0(?:[a-z]+|%)?\s*){1,4}$/', $value))
                 || (1 === preg_match('/^border(?:-|$)/', $property) && (1 === preg_match('/^(?:0(?![.\d])|none\b)|^(?:0(?:[a-z]+)?\s*){1,4}$/', $value) || ('border-style' === $property && $borderless) || 1 === preg_match('/-(?:color|radius)$/', $property)))
                 || in_array($value, self::NEUTRAL_VALUES[$property] ?? array(), true)) continue;
@@ -844,12 +846,18 @@ final class RestatedWrapperFold
                 return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':inset_container');
             }
         }
-        $parent = $wrapper->parentNode;
-        if (! $parent instanceof DOMElement || ! self::observedEverywhere($evidence, $parent, 'display', array('block', 'flow-root'))
-            || array() !== array_diff(array_column($this->declared($parent, 'display'), 0), array('block', 'flow-root', 'none'))) {
+        if (! $this->parentLaysOutBlocks($wrapper, $evidence)) {
             return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'parent_layout:inset_container');
         }
         return $this->floatMayReach($wrapper) ? self::failure(self::CHILD_RELATIVE_TO_WRAPPER, 'float:inset_container') : null;
+    }
+
+    /** Whether the wrapper's parent is a block container at every width, so the wrapper is no flex or grid item. */
+    private function parentLaysOutBlocks(DOMElement $wrapper, BoxTreeWrapperEvidence $evidence): bool
+    {
+        $parent = $wrapper->parentNode;
+        return $parent instanceof DOMElement && self::observedEverywhere($evidence, $parent, 'display', array('block', 'flow-root'))
+            && array() === array_diff(array_column($this->declared($parent, 'display'), 0), array('block', 'flow-root', 'none'));
     }
 
     /**
@@ -865,7 +873,9 @@ final class RestatedWrapperFold
         foreach (SourceDeclarations::parse(SourceDom::attr($element, 'style')) as $property => $value) $declarations[] = array(strtolower((string) $property), self::plainValue((string) $value), -1);
         foreach ($rules as $entry) {
             if ('' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
-            foreach ($entry['declarations'] as $property => $value) $declarations[] = array(strtolower((string) $property), self::plainValue((string) $value), (int) ($entry['rule_order'] ?? -1));
+            foreach ($entry['declarations'] as $property => $value) {
+                if (! CssPropertyName::isIgnoredHack((string) $property)) $declarations[] = array(strtolower((string) $property), self::plainValue((string) $value), (int) ($entry['rule_order'] ?? -1));
+            }
         }
         return $declarations;
     }
@@ -922,10 +932,15 @@ final class RestatedWrapperFold
             && array() === array_diff(array_column($displays, 0), array('flex', 'grid', 'flow-root', 'inline-flex', 'inline-grid', 'inline-block', 'none'));
     }
 
-    /** Whether a size declaration states the initial value, which sizes nothing. */
-    private static function isInitialSize(string $value): bool
+    /**
+     * Whether a size declaration states the initial value, which sizes nothing.
+     * Nor does a minimum of zero, where `$property` is given: only a flex or
+     * grid item, whose initial minimum is its content, tells the two apart.
+     */
+    private static function isInitialSize(string $value, string $property = ''): bool
     {
-        return in_array(self::plainValue($value), array('auto', 'none'), true);
+        return in_array(self::plainValue($value), array('auto', 'none'), true)
+            || (str_starts_with($property, 'min-') && 1 === preg_match('/^0(?:px)?$/', self::plainValue($value)));
     }
 
     /**

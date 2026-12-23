@@ -22,9 +22,10 @@ final class DeclarativeProseColumns
      * (`candidates`), which tell which columns the page carries at all. A
      * column also names the content box of each named element around it,
      * outermost first (`wrappers`): a template framed by one of them already
-     * insets its content by that much.
+     * insets its content by that much. A candidate names them too, with the
+     * body's own content box (`page`).
      *
-     * @return array{columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float}>}
+     * @return array{columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
      */
     public static function collect(DOMElement $body, StyleResolver $resolver): array
     {
@@ -35,8 +36,8 @@ final class DeclarativeProseColumns
         $bare = $body->ownerDocument?->createElement('p') ?: null;
         $rem = $resolver->typography()->documentRootFontSize($body);
         foreach (array(390, 1440) as $viewport) {
-            $best = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false) use (&$visit, &$best, &$candidates, $resolver, $viewport, $bare, $rem): void {
+            $best = $page = null;
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false) use (&$visit, &$best, &$page, &$candidates, $body, $resolver, $viewport, $bare, $rem): void {
                 $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area', 'direction');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
                 // A length a custom property supplies (a site's max content
@@ -92,8 +93,9 @@ final class DeclarativeProseColumns
                 $pr = $length($s['padding-right'] ?? ($padding[1] ?? $padding[0])) ?? 0;
                 $left += $pl;
                 $width -= $pl + $pr;
+                if ($element->isSameNode($body)) $page = array('left' => $left, 'width' => $width);
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
-                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
+                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers);
                     if ($width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid) + (array() === $wrappers ? array() : array('wrappers' => $wrappers));
                 }
                 if (null !== ($wrapper = self::wrapper($element, $left, $width))) $wrappers[] = $wrapper;

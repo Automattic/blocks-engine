@@ -167,10 +167,7 @@ final class CapturedSelectableSetConverter implements ElementConverter
         // (absent means the first member).
         $active = max(0, (int) SourceDom::attr($element, CapturedSelectableSetProjector::ACTIVE_TAB_ATTRIBUTE));
         if ($row instanceof DOMElement) {
-            $triggerClass = $this->triggerPresentationClass($row, $tabList, $active < count($panels) ? $active : 0, count($panels));
-            if ('' !== $triggerClass) {
-                $tabListAttributes['className'] = trim((string) ($tabListAttributes['className'] ?? '') . ' ' . $triggerClass);
-            }
+            $tabListAttributes = $this->withTriggerPresentation($tabListAttributes, $row, $tabList, $active < count($panels) ? $active : 0, count($panels));
         }
         $ariaLabel = trim(SourceDom::attr($tabList, 'aria-label'));
         if ('' !== $ariaLabel) {
@@ -278,13 +275,16 @@ final class CapturedSelectableSetConverter implements ElementConverter
      * core/tab-list renders its own flex row of plain buttons. Carry the source
      * trigger list's orientation and the trigger's box styling onto the
      * rendered tab-list, so a vertical stack of bordered rows stays one.
+     *
+     * @param array<string, mixed> $attributes
+     * @return array<string, mixed>
      */
-    private function triggerPresentationClass(DOMElement $row, DOMElement $tabList, int $selectedIndex, int $memberCount): string
+    private function withTriggerPresentation(array $attributes, DOMElement $row, DOMElement $tabList, int $selectedIndex, int $memberCount): array
     {
         $identity = trim(SourceDom::attr($tabList, self::TABLIST_ROW_ATTRIBUTE));
         $document = $tabList->ownerDocument;
         if ('' === $identity || ! $document instanceof \DOMDocument) {
-            return '';
+            return $attributes;
         }
         $triggers = array();
         foreach ((new \DOMXPath($document))->query('//*[@' . CapturedSelectableSetProjector::TRIGGER_ATTRIBUTE . '="' . $identity . '"]') ?: array() as $node) {
@@ -293,7 +293,7 @@ final class CapturedSelectableSetConverter implements ElementConverter
             }
         }
         if (array() === $triggers) {
-            return '';
+            return $attributes;
         }
 
         $rowDeclarations = $this->presentation->presentationDeclarations($row);
@@ -336,7 +336,7 @@ final class CapturedSelectableSetConverter implements ElementConverter
             $listRule['flex-wrap'] = $wrap;
         }
 
-        return $this->triggers->className($triggers, count($triggers) === $memberCount ? $selectedIndex : null, $listRule, $conditionalWrap);
+        return $this->triggers->withLook($attributes, $triggers, count($triggers) === $memberCount ? $selectedIndex : null, $listRule, $conditionalWrap);
     }
 
     private function triggerRowSource(DOMElement $tabList): ?DOMElement

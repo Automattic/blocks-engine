@@ -136,6 +136,7 @@ See [Captured image galleries](../captured-galleries.md).
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-captured-slide` | attribute | integer | Index of an observed slideshow slide. |
+| `data-blocks-engine-capture-carousel-views` | attribute on the slide list | JSON list of `{width, framesPerView, start}` | What a track carousel shows at rest from `width` px up to the next wider entry: how many slides, and the index of the first. |
 | `data-blocks-engine-capture-gallery` | attribute (flag) | ignored | A captured gallery root. |
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |

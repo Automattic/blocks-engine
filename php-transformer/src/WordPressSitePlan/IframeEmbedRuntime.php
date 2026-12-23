@@ -37,7 +37,7 @@ $blocks_engine_safe_frame_url = static function ( $url ): bool {
 $blocks_engine_frame_html = static function ( string $url, $frame, string $class ): string {
     $frame = is_array( $frame ) ? $frame : array();
     $attributes = array( 'class' => $class, 'src' => $url );
-    foreach ( array( 'title' => 'title', 'width' => 'width', 'height' => 'height', 'allow' => 'allow', 'loading' => 'loading', 'sandbox' => 'sandbox', 'referrerPolicy' => 'referrerpolicy' ) as $key => $name ) $attributes[ $name ] = is_string( $frame[ $key ] ?? null ) ? $frame[ $key ] : '';
+    foreach ( array( 'title' => 'title', 'width' => 'width', 'height' => 'height', 'allow' => 'allow', 'loading' => 'loading', 'sandbox' => 'sandbox', 'referrerPolicy' => 'referrerpolicy', 'frameBorder' => 'frameborder' ) as $key => $name ) $attributes[ $name ] = is_string( $frame[ $key ] ?? null ) ? $frame[ $key ] : '';
     if ( is_string( $frame['sandbox'] ?? null ) && '' === trim( $frame['sandbox'] ) ) $attributes['sandbox'] = true;
     $attributes['allowfullscreen'] = true === ( $frame['allowFullScreen'] ?? false );
     $attributes['style'] = 'max-width:100%';

@@ -150,6 +150,7 @@ final class PostChrome
         $capturedComments = null;
         $microformats = array();
         $frozenFrames = self::needsFrozenArticleFrames($pages);
+        $entryPages = EntryContentTemplates::entryPages($pages);
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null)) continue;
             $source = $page['canonical_block_markup'];
@@ -166,7 +167,7 @@ final class PostChrome
         $ordered = $pages;
         uasort($ordered, static fn(array $a, array $b): int => (substr_count($a['canonical_block_markup'], 'wp-block-post-content') <=> substr_count($b['canonical_block_markup'], 'wp-block-post-content')) ?: (substr_count($b['canonical_block_markup'], '<!-- wp:post-navigation-link ') <=> substr_count($a['canonical_block_markup'], '<!-- wp:post-navigation-link ')));
         foreach ($ordered as $index => $post) {
-            if ('post' !== ($post['post_type'] ?? null)) continue;
+            if ('post' !== ($post['post_type'] ?? null) && !isset($entryPages[$index])) continue;
             $markup = $post['canonical_block_markup'];
             $markupIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
             $contents = array();
@@ -664,11 +665,13 @@ final class PostChrome
             }
             unset($page);
         }
-        // An article routed out of its per-slug override leaves that override
-        // to no document; its derived template already took its shell
-        // placement, so retire the override instead of binding it unrouted.
+        // An article routed out of its override, its own or one it shares with
+        // other articles, can leave that override to no document; the derived
+        // template already took its shell placement, so retire the override
+        // instead of binding it unrouted. Hierarchy templates stay: WordPress
+        // renders new entries through them.
         $live = array_fill_keys(array_map(TemplateSlugs::forPage(...), array_filter($pages, static fn(array $page): bool => isset($page['route_template']) || !empty($page['entrypoint']) || isset($page['slug']))), true);
-        foreach (array_keys(array_diff_key($implicit, $live)) as $retired) {
+        foreach (preg_grep('/^(?:page|single-post)-/', array_keys(array_diff_key($users, $live))) as $retired) {
             unset($bySlug[$retired]);
             foreach ($parts as &$part) {
                 foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
@@ -809,18 +812,18 @@ final class PostChrome
     }
 
     /**
-     * The same chrome in documents with different author CSS carries a
-     * different richtext marker in each. Compare it with the marker hashes
+     * The same chrome in documents with different author CSS carries different
+     * richtext and semantic markers in each. Compare it with the marker hashes
      * zeroed: the length is unchanged, so offsets still address the original.
      */
     private static function markerNeutral(string $template): string
     {
-        return preg_replace_callback('/(?<=blocks-engine-richtext-)[a-f0-9]+(?=-\d)/', static fn(array $match): string => str_repeat('0', strlen($match[0])), $template) ?? $template;
+        return preg_replace_callback('/blocks-engine-(?:richtext|semantic)-\K[a-f0-9]+(?=-\d)/', static fn(array $match): string => str_repeat('0', strlen($match[0])), $template) ?? $template;
     }
 
     /**
      * A template with the capture evidence each document measures or numbers
-     * for itself blanked: richtext marker hashes, generated dialog ids, and the
+     * for itself blanked: context marker hashes, generated dialog ids, and the
      * pixel lengths of an opened panel's snapshot (a menu overlay as tall as
      * its page). The same menu in two posts differs in nothing else. Block
      * comments keep their count and order, so a cut maps back by position.

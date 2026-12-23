@@ -80,4 +80,40 @@ $posts = array_filter($device['pages'], static fn(array $page): bool => 'post' =
 $assert(array('single') === array_values(array_unique(array_column($posts, 'route_template'))), 'Device document posts with the same chrome also share single.');
 $markup = array_column($device['templates'], 'canonical_block_markup', 'slug')['single'];
 $assert(6 === substr_count($markup, 'blocksEngineOmitCurrent'), 'Both device feeds carry the ordered union.');
+// A list capped at three: a listed post drops itself and shows the next post.
+// The cards are plain containers, and one links to a post that was not captured.
+$cards = static fn(array $items): string => '<div class="cards">' . implode('', array_map(static fn(string $item): string => '<div class="card"><p>Read</p><div class="label"><a href="/' . $item . '/">Item ' . $item . '</a></div></div>', $items)) . '</div>';
+$capped = static function (array $lists) use ($cards): array {
+    $files = array(array('path' => 'index.html', 'content' => '<html><title>Home</title><body><p>Welcome</p></body></html>'));
+    foreach ($lists as $post => $items) $files[] = array('path' => $post . '/index.html', 'metadata' => array('post_type' => 'post'), 'content' => '<html><head><title>Article ' . $post . '</title></head><body><div class="layout"><main><article><h1>Article ' . $post . '</h1><div class="entry-content"><p>Unique body for ' . $post . '.</p><p>More about ' . $post . '.</p></div></article></main><aside><h2>Latest</h2>' . $cards($items) . '</aside></div></body></html>');
+    return (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+};
+$lists = array('one' => array('two', 'gone', 'three'), 'two' => array('one', 'gone', 'three'), 'three' => array('one', 'two', 'gone'), 'four' => array('one', 'two', 'gone'), 'five' => array('one', 'two', 'gone'));
+$plan = $capped($lists);
+WordPressSitePlan::assertValid($plan);
+$posts = array_filter($plan['pages'], static fn(array $page): bool => 'post' === $page['post_type']);
+foreach ($posts as $post) {
+    $assert('single' === ($post['route_template'] ?? 'single'), 'Posts beside a capped list share one template.');
+    $assert(!str_contains($post['canonical_block_markup'], 'Latest'), 'The capped list is not stored in the post body.');
+}
+$markup = array_column($plan['templates'], 'canonical_block_markup', 'slug')['single'];
+$index = new BlockMarkupIndex($markup);
+$identities = array_column($posts, 'reconciliation_identity', 'source_path');
+foreach ($lists + array('six' => array('one', 'two', 'gone')) as $post => $expected) {
+    $GLOBALS['omitCurrentIdentity'] = $identities[$post . '/index.html'] ?? '';
+    $GLOBALS['omitCurrentPermalink'] = 'https://example.test/' . $post . '/';
+    $shown = array();
+    foreach ($index->ranges() as $range) {
+        $block = substr($markup, $range['offset'], $range['length']);
+        $attrs = PostBlocks::sourceAttributes($block);
+        if (!isset($attrs['metadata']['blocksEngineOmitCurrent'])) continue;
+        foreach ($GLOBALS['omitCurrentFilters']['render_block'] as $filter) $block = $filter($block, array('attrs' => $attrs));
+        if (preg_match('/Item (\w+)/', $block, $match)) $shown[] = $match[1];
+    }
+    $assert($expected === $shown, "{$post} shows its captured list: " . implode(',', $shown));
+}
+foreach (array('a different replacement' => array('two' => array('one', 'gone', 'four')), 'another order' => array('two' => array('gone', 'one', 'three'))) as $label => $override) {
+    $negative = $capped(array_replace($lists, $override));
+    $assert(!str_contains(implode('', array_column($negative['templates'], 'canonical_block_markup')), '"replaces":'), "No capped list is inferred from {$label}.");
+}
 echo "omit-current chrome contract passed\n";

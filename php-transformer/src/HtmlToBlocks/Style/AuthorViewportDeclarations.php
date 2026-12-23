@@ -121,53 +121,80 @@ final class AuthorViewportDeclarations
      */
     public function differsByCaptureDevice(DOMElement $element, string $property): bool
     {
+        return array() !== $this->propertiesDifferingByCaptureDevice($element, array( $property ));
+    }
+
+    /**
+     * The given properties {@see differsByCaptureDevice()} holds for, reading
+     * the element's rules once for all of them.
+     *
+     * @param list<string> $properties
+     * @return list<string>
+     */
+    public function propertiesDifferingByCaptureDevice(DOMElement $element, array $properties): array
+    {
         $authorStyles = $this->session->authorStyleAnalysis();
         $devices = $authorStyles->captureDevices();
         if ( array() === $devices ) {
-            return false;
+            return array();
         }
+        $requested = array_flip($properties);
+        $selectorCache = $authorStyles->selectorMatchCache();
         $rules = array();
-        $parsed = array();
+        // Only a matching rule limited to a device or a condition can make devices differ.
+        $candidates = array();
         foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
-            if ( ! isset($rule['declarations'][ $property ]) ) {
+            $declarations = array_intersect_key($rule['declarations'], $requested);
+            if ( array() === $declarations ) {
                 continue;
             }
             $selectors = array();
             foreach ( $rule['selectors'] as $record ) {
-                if ( StyleResolver::selectorCarriesPseudoState($record['selector']) ) {
-                    continue;
+                if ( ! StyleResolver::selectorCarriesPseudoState($record['selector'])
+                    && ( $selectorCache->matches($element, $record['selector'], $record['parsed'])['matches'] ?? false )
+                ) {
+                    $selectors[] = $record['selector'];
                 }
-                $selectors[] = $record['selector'];
-                $parsed[ $record['selector'] ] = $record['parsed'];
+            }
+            if ( array() === $selectors ) {
+                continue;
+            }
+            $ruleDevices = $rule['capture_devices'] ?? array();
+            $conditions = $rule['conditions'] ?? array();
+            if ( array() !== $ruleDevices || array() !== $conditions ) {
+                $candidates += $declarations;
             }
             $rules[] = array(
                 'selectors' => $selectors,
-                'declarations' => $rule['declarations'],
-                'conditions' => $rule['conditions'] ?? array(),
+                'declarations' => $declarations,
+                'conditions' => $conditions,
                 'layer' => $rule['layer'] ?? null,
-                'capture_devices' => $rule['capture_devices'] ?? array(),
+                'capture_devices' => $ruleDevices,
             );
         }
-        if ( array() === $rules ) {
-            return false;
+        $candidates = array_keys($candidates);
+        if ( array() === $candidates ) {
+            return array();
         }
-        $selectorCache = $authorStyles->selectorMatchCache();
-        $matches = static fn (string $selector): bool => $selectorCache->matches($element, $selector, $parsed[ $selector ])['matches'] ?? false;
-        $value = fn (string $device): string => CssValueInspector::comparable($this->cascade->declarationsAtViewport(
+        $values = fn (string $device): array => $this->cascade->declarationsAtViewport(
             $element,
-            array( $property ),
+            $candidates,
             array_filter($rules, static fn (array $rule): bool => array() === $rule['capture_devices'] || in_array($device, $rule['capture_devices'], true)),
-            $matches,
+            static fn (string $selector): bool => true,
             'mobile' === $device ? StyleResolver::MOBILE_REFERENCE_WIDTH : StyleResolver::DESKTOP_REFERENCE_WIDTH
-        )[ $property ] ?? '');
-        $desktop = $value('desktop');
+        );
+        $desktop = $values('desktop');
+        $differing = array();
         foreach ( $devices as $device ) {
-            if ( $desktop !== $value($device) ) {
-                return true;
+            $current = 'desktop' === $device ? $desktop : $values($device);
+            foreach ( $candidates as $property ) {
+                if ( CssValueInspector::comparable($desktop[ $property ] ?? '') !== CssValueInspector::comparable($current[ $property ] ?? '') ) {
+                    $differing[ $property ] = true;
+                }
             }
         }
 
-        return false;
+        return array_keys($differing);
     }
 
     /**

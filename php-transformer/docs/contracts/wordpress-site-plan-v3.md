@@ -403,7 +403,8 @@ original frontend structure.
 
 Article templates (`single`, `single-post-article-*`, `page-article-*`) that
 still differ after post factoring store the chrome they repeat byte for byte in
-`article-chrome` parts of the same kind. These may hold header, footer and
+`article-chrome` parts of the same kind. A template that repeats such a
+subtree references the part at each place. These may hold header, footer and
 navigation landmarks and shell part references; the content slot and
 runtime-bound blocks stay in the template, whose bindings are re-anchored.
 
@@ -526,6 +527,14 @@ less than the header's height at any viewport. Without a shared position it is
 the header's height. Captured pages keep the space in their own content. A
 header in normal flow, a sticky one, and one whose wrapper reserves its height
 add nothing (`WordPressSitePlan\HeaderClearance`).
+
+`phone_text` is the box a page's body paragraphs span together at the narrowest
+viewport below 600px they are measured at, with the content box of the body
+(`page`) and of each named element around them (`wrappers`). The same generated
+templates take the gutter more than half of the captured pages keep there as the
+side padding of their content group. It counts from the innermost box the
+template's own frame, or else the body, already gives, so a gutter is never
+added twice (`WordPressSitePlan\PageGutter`).
 
 Clustering is deterministic:
 

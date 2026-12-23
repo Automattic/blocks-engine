@@ -48,6 +48,28 @@ foreach (array('everyday reading', 'Browse all topics') as $text) {
     }
 }
 foreach ($templates as $slug => $markup) if (1 !== substr_count($markup, '<!-- wp:post-content')) $fail("{$slug} keeps its own content slot");
+// The first template also shows the menu box in its opened overlay. Every
+// place it repeats the box references the one part the templates share (#9441).
+$box = static fn(string $class, string $inner): string => '<!-- wp:group {"className":"' . $class . '"} --><div class="wp-block-group ' . $class . '">' . $inner . '</div><!-- /wp:group -->';
+$menu = $box('menu', implode('', array_map(static fn(string $item): string => '<!-- wp:paragraph --><p>' . $item . '</p><!-- /wp:paragraph -->', array('All of our stories, newest first', 'Walks and routes near the town', 'Recipes for every season of the year', 'About the journal and its editors', 'Write to us or visit the office', 'Subscribe to the weekly letter'))));
+$slot = '<!-- wp:post-content /-->';
+$repeating = array(
+    array('slug' => 'single', 'canonical_block_markup' => $box('top', $menu) . $box('overlay', $menu) . $slot),
+    array('slug' => 'single-post-article-0123456789ab', 'canonical_block_markup' => $box('top solid', $menu) . $slot),
+);
+$repeatedParts = array();
+$theme = array();
+ThemeTemplates::shareArticleChrome($repeating, $repeatedParts, array_fill_keys(array_column($repeating, 'slug'), true), $theme, array(), array(), array());
+if (1 !== count($repeatedParts) || $menu !== $repeatedParts[0]['canonical_block_markup']) $fail('a box one template repeats is stored in one part, found ' . count($repeatedParts));
+foreach (array(2, 1) as $index => $places) {
+    $markup = $repeating[$index]['canonical_block_markup'];
+    if ($places !== substr_count($markup, '"slug":"article-chrome"') || str_contains($markup, 'Recipes for every season')) $fail("{$repeating[$index]['slug']} must reference the menu part at all {$places} places");
+}
+try {
+    ThemeTemplates::assertPartBound($repeatedParts[0], array('templates' => $repeating, 'template_parts' => $repeatedParts, 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array()), array());
+} catch (InvalidArgumentException $exception) {
+    $fail('a part referenced at each repeated place stays validly bound: ' . $exception->getMessage());
+}
 // A form anchored after the shared chrome follows its shortened template.
 $anchored = 0;
 $walk = static function (mixed $value) use (&$walk, &$anchored, $plan, $fail): void {

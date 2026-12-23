@@ -24,4 +24,26 @@ $tag = static function (string $text) use ($markup): string {
 if (1 !== preg_match('/has-[a-z0-9-]+-font-size/', $tag('Plain 1'))) throw new RuntimeException('Control: a repeated size binds its font-size preset. ' . $tag('Plain 1'));
 $scoped = $tag('Scoped');
 if (1 === preg_match('/has-[a-z0-9-]+-font-size/', $scoped) || !str_contains($scoped, 'font-size:80px')) throw new RuntimeException('A device-overridden size stays an inline declaration: ' . $scoped);
+
+// A device style says nothing about a value the block's class supplies: it
+// binds in the inline slot the runtime replaces, never as an !important class.
+// A declaration of the source's own that the device drops stays literal.
+$evidence = ' data-blocks-engine-capture-device-inline="' . htmlspecialchars('{"mobile":"font-size:14px"}', ENT_QUOTES) . '"';
+$body = '';
+foreach (range(1, 4) as $index) $body .= '<p class="copy" style="font-size:16px">Plain ' . $index . '</p>';
+$body .= '<div id="box"><p class="copy" style="font-size:16px"' . $evidence . '>Classed</p><p class="copy" style="color:#123456;font-size:16px"' . $evidence . '>Declared</p></div>';
+$css = 'body{color:#000;font-family:Arial,sans-serif}.copy{color:#000;font-family:Arial,sans-serif}#box .copy{color:#123456;font-family:Georgia,serif}';
+$html = '<!doctype html><html><head><title>Copy</title><style>' . $css . '</style></head><body><main>' . $body . '</main></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
+$markup = implode('', array_column($plan['pages'], 'canonical_block_markup'));
+$tag = static function (string $text) use ($markup): string {
+    if (1 !== preg_match('/<p\b([^>]*)>' . $text . '<\/p>/', $markup, $match)) throw new RuntimeException("Paragraph $text is missing.");
+    return $match[1];
+};
+$classed = $tag('Classed');
+foreach (array('color:var(--wp--preset--color--', 'font-family:var(--wp--preset--font-family--', 'font-size:16px') as $expected) {
+    if (!str_contains($classed, $expected)) throw new RuntimeException("A class value the device style omits binds in place, and an overridden size stays literal: $expected missing in $classed");
+}
+if (1 === preg_match('/has-[a-z0-9-]+-(?:color|font-family|font-size)\b/', str_replace('has-text-color', '', $classed))) throw new RuntimeException('No preset class outlives the device style: ' . $classed);
+if (!str_contains($tag('Declared'), 'color:#123456')) throw new RuntimeException('A declared colour the device drops stays literal: ' . $tag('Declared'));
 echo "Device-inline preset binding passed.\n";

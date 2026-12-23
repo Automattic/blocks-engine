@@ -12,6 +12,26 @@ stylesheet diagnostics. Existing presentation graph diagnostic bounds still
 apply. Diagnostic deduplication does not change styles, provenance, variants
 or compiled blocks.
 
+The presentation graph also states what those selectors set, in an optional
+`unsupported_rules` list next to `diagnostics`:
+
+```json
+"diagnostics": ["unsupported_selector:.action:hover"],
+"unsupported_rules": [
+  { "selector": ".action:hover", "properties": ["background", "border-color"] }
+]
+```
+
+- `selector` is the text after `unsupported_selector:` in one diagnostic.
+- `properties` is the sorted union of the property names authored under that
+  selector, across all its rules and conditions. Shorthands are not expanded
+  and names the graph does not otherwise report are included. `all` can change
+  any property except custom properties, and a custom property can change any
+  value that reads it.
+- A diagnostic without a row means the properties are not known (for example,
+  more than 64 of them), not that none are set. The list is omitted when it
+  would be empty.
+
 ## Native button chrome
 
 For a native `<button>` or `<input type="button|submit|reset">` with no author
@@ -65,15 +85,29 @@ array{
     source_css: array{state: 'known', styles: array<string,string>, provenance: list<Provenance>}|array{state: 'unknown'}
   }>,
   variants: list<array{index: int, role: 'control'|'label'|'required_marker'|'visual_part', part_id?: string, condition: Condition, style_patch: array<string,string>, precedence: array<string,array>, provenance: list<Provenance>}>,
-  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>
+  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>,
+  unsupported_rules?: list<array{selector: string, properties: list<string>}>
 }
 ```
 
 `visual_parts` contains only drawable SVG descendants that pass `SourceDom::isSafeInlineSvgMarkup()`. `source_selector` identifies the source descendant and `index` links it to the source control order. `label_side` records whether the SVG precedes or follows the control's first non-whitespace text node in document order, defaulting to `'before'` when there is no text. `source_css.state: 'unknown'` means no unconditional source-CSS facts were matched. Responsive facts can still be present in `variants`; consumers evaluate those conditions rather than treating an unknown base as missing presentation. Consumers must not infer a role or layout from SVG shape or order.
 
+A purchase region's `control_rows` entry with `flow: stacked` also reports the vertical space around each member as `margin_top` and `margin_bottom` in pixels, with `control_row_item` variants where a media condition changes it. The space is the sum of the margins on the member and on the wrappers between it and its controls. Margins that collapse in the source are already collapsed, so a provider that prints its own markup adds one member's `margin_bottom` to the next member's `margin_top`. Wrapper padding is not included. A side whose margin cannot be resolved to pixels is left out.
+
 A radio or checkbox control role (and its `control` variants) may also report the paint-visibility facts of the input's own element: `opacity`, `visibility`, `clip`, and `clip_path`. A source that hides the native dot or box this way and lets its label paint the choice (a star rating, a styled consent box) is reported as such, next to the label role's carried typography and the group's `control_rows` entry. No other role or control type carries these facts, except `opacity` and `visibility` below.
 
 A label or required-marker role (and its variants) may also report `visibility`. A source can keep a field's label in the layout but hide it (`height:0; visibility:hidden`) when the control is named by its placeholder or `aria-label`; the marker inside that label inherits the hidden paint unless it declares its own `visibility`. A provider that carries the fact keeps the label and its marker unpainted and out of the accessibility tree, as in the source, without changing the label's box. It may report `opacity` the same way; for a label, the `opacity` of the text carrier inside it wins, as its typography does. A label that wraps its control mutes the control as well, so its own `opacity` belongs to the field box and is not reported here.
+
+A formless purchase region can show its quantity as text between two stepper buttons. The text directly before that stepper is the readout's caption, and its own styles are the readout's `label` role. When the caption shares a row with the stepper, a v2 or later graph also carries the optional `label_rows`:
+
+```php
+label_rows?: list<array{index: int, source_selector: string, styles: array<string,string>, provenance: list<Provenance>, flow?: 'inline'}>
+```
+
+- `index` is the readout's control index. `styles` holds the shared row's `display`, `flex_direction`, `flex_wrap`, `gap`, `column_gap`, `grid_template_columns`, `align_items` and `justify_content`.
+- `flow: 'inline'` marks a plain block container whose caption and stepper share a text line, so it has no gap.
+- A row can be shared under one condition only. Its `label_row` variants carry the changes, and consumers evaluate them with the base styles before placing the caption.
+- The key is absent when the caption is above the stepper, is out of flow (visually hidden), or does not exist.
 
 When such a choice input hides its own paint and its next element sibling is a text-free visual proxy with a size (`width`, `height`, `min-width` or `min-height`), the row also carries a `control_proxy` role. That role holds the resolved box the proxy draws in the input's place: size, border, radius, background, margin, `flex`, `box-sizing` and `color`, with provenance. A provider can draw its own native input as that box (for example with `appearance: none`) and needs no source CSS.
 

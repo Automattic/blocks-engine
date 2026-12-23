@@ -44,6 +44,84 @@ final class CssSelectorListCompactor
     }
 
     /**
+     * Final delivery spelling of the arms that reach a button's link through
+     * an engine carrier (`.m1.t>:where(.wp-block-button__link):not(…)`).
+     * Folding repeated declaration blocks puts one such arm per carrier in a
+     * rule. Those that differ in one compound of equal specificity share an
+     * `:is()` list, and alternatives that differ only in their leading class
+     * spell their common tail once, `:is(.m1.t,.m2.t)` as `:is(.m1,.m2).t`.
+     * Matched elements and specificity are unchanged, and every other arm
+     * stays as it is. Run it only after every pass that reads or prunes
+     * individual arms: expand() and factoredArms() do not split shared tails.
+     */
+    public static function factorButtonLinkCarriersInStylesheet(string $css): string
+    {
+        if ( ! str_contains($css, '.wp-block-button__link') || preg_match('/@namespace\b/i', $css) ) {
+            return $css;
+        }
+        return (new CssStylesheetTransformer())->transform($css, static function (string $prelude): string {
+            if ( ! str_contains($prelude, ',') || ! str_contains($prelude, '.wp-block-button__link') || str_contains($prelude, '/*') ) {
+                return $prelude;
+            }
+            $others = $links = array();
+            foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm ) {
+                if ( str_contains($arm, '.blocks-engine-') && str_contains($arm, '.wp-block-button__link') ) {
+                    $links[] = trim($arm);
+                } else {
+                    $others[] = trim($arm);
+                }
+            }
+            $arms = CssStylesheetTransformer::splitSelectorList(self::compact(implode(',', $links)));
+            if ( count($links) < 2 || null === $arms ) {
+                return $prelude;
+            }
+            $factored = implode(',', array_merge($others, array_map(self::withSharedTails(...), $arms)));
+            return strlen($factored) < strlen($prelude) ? $factored : $prelude;
+        });
+    }
+
+    /** One arm with the shared tails of its compound-leading `:is()` lists spelled once. */
+    private static function withSharedTails(string $arm): string
+    {
+        if ( ! str_contains($arm, ':is(') ) {
+            return $arm;
+        }
+        // An unsupported selector has no compounds.
+        $tokens = CssSelectorTokenizer::tokenize($arm);
+        // Rewrite from the end, so earlier spans keep their offsets.
+        foreach ( array_reverse($tokens['compound_spans'], true) as $position => $span ) {
+            $compound = $tokens['compounds'][ $position ];
+            $close = str_starts_with($compound, ':is(') ? CssSyntaxScanner::matchingClose($compound, 3) : null;
+            $alternatives = null === $close ? null : CssStylesheetTransformer::splitSelectorList(substr($compound, 4, $close - 4));
+            if ( null === $alternatives ) {
+                continue;
+            }
+            $heads = array();
+            foreach ( $alternatives as $index => $alternative ) {
+                $alternative = trim($alternative);
+                // Only the strict grammar leaves the forgiving list: any
+                // other tail could invalidate the whole rule outside it.
+                if ( preg_match('/^(\.[a-zA-Z0-9_-]+)([.#:].+)$/D', $alternative, $match) && null !== self::plainCompoundWeight($alternative) ) {
+                    $heads[ $match[2] ][] = $match[1];
+                } else {
+                    $heads[ "\0" . $index ] = array($alternative);
+                }
+            }
+            $output = array();
+            foreach ( $heads as $tail => $classes ) {
+                $tail = "\0" === $tail[0] ? '' : $tail;
+                $list = implode(',', array_map(static fn(string $class): string => $class . $tail, $classes));
+                $shared = ':is(' . implode(',', $classes) . ')' . $tail;
+                $output[] = count($classes) > 1 && strlen($shared) < strlen($list) ? $shared : $list;
+            }
+            // A list left with one shared tail needs no list around it.
+            $list = 1 === count($heads) && str_starts_with($output[0], ':is(') ? $output[0] : ':is(' . implode(',', $output) . ')';
+            $arm = substr_replace($arm, $list . substr($compound, $close + 1), $span['start'], $span['end'] - $span['start']);
+        }
+        return $arm;
+    }
+
+    /**
      * Merge arms identical but for the page-local marker inside one
      * top-level `:where(marker)`: `X:where(.m1)Y,X:where(.m2)Y` becomes
      * `X:where(.m1,.m2)Y`. A marker is a plain class, or a RichText carrier

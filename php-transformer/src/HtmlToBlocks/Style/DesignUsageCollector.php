@@ -118,6 +118,10 @@ final class DesignUsageCollector
     private array $proseColumns = array();
     /** @var list<array{viewport:int,left:float,width:float}> Every body paragraph's column, per viewport. */
     private array $proseColumnCandidates = array();
+    /** Core's own mobile breakpoint, in pixels. */
+    private const PHONE_BELOW = 600;
+    /** @var array<string,mixed>|null See phoneText(). */
+    private ?array $phoneText = null;
     /** @var array<string,array<string,array<string,true>>> Class list => property => observations. */
     private array $classStyles = array();
     /** @var list<array<string,mixed>> One observation per rendered heading, never inherited from a text descendant. */
@@ -214,6 +218,7 @@ final class DesignUsageCollector
         if (null === $this->proseWidth && array() === $this->proseColumns && null !== ($captured = $this->capturedProseColumns($body))) {
             ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = $captured;
         }
+        $this->phoneText = self::phoneText($this->proseColumnCandidates);
         $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
@@ -273,7 +278,32 @@ final class DesignUsageCollector
             + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
             + (array() === $this->otherFontFamilies ? array() : array('other_font_families' => $this->otherFontFamilies))
             + (array() === $headerOverlay ? array() : array('header_overlay' => array_map(static fn(array $row): array => array_map(self::number(...), $row), $headerOverlay)))
-            + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates));
+            + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates))
+            + (null === $this->phoneText ? array() : array('phone_text' => $this->phoneText));
+    }
+
+    /**
+     * The box all body paragraphs span together at the narrowest viewport
+     * they are measured at, a phone's, with the content boxes around it: the
+     * body's and each named element's. How far the text stays from the
+     * screen's edge often shows only there.
+     *
+     * @param list<array<string,mixed>> $candidates
+     * @return array{viewport:int,left:float|int,width:float|int,page:array{left:float,width:float}|null,wrappers:list<array<string,mixed>>}|null
+     */
+    private static function phoneText(array $candidates): ?array
+    {
+        $viewports = array_filter(array_column($candidates, 'viewport'), static fn(int $viewport): bool => $viewport < self::PHONE_BELOW);
+        if (array() === $viewports) return null;
+        $narrowest = min($viewports);
+        $boxes = array_values(array_filter($candidates, static fn(array $box): bool => $narrowest === $box['viewport']));
+        usort($boxes, static fn(array $a, array $b): int => $a['left'] <=> $b['left']);
+        $right = max(array_map(static fn(array $box): float => (float) $box['left'] + (float) $box['width'], $boxes));
+        $box = static fn(array $box): array => array('left' => self::number((float) $box['left']), 'width' => self::number((float) $box['width'])) + $box;
+        return array('viewport' => $narrowest) + $box(array('left' => $boxes[0]['left'], 'width' => $right - (float) $boxes[0]['left'])) + array(
+            'page' => isset($boxes[0]['page']) ? $box($boxes[0]['page']) : null,
+            'wrappers' => array_map($box, $boxes[0]['wrappers'] ?? array()),
+        );
     }
 
     /**
@@ -515,6 +545,7 @@ final class DesignUsageCollector
     {
         if (null === $this->capture || ! $this->capture->hasEvidence()) return null;
         $columns = $candidates = array();
+        $page = $this->capture->renderedContentBoxes($body) ?? array();
         foreach ($body->getElementsByTagName('*') as $element) {
             if (! $element instanceof DOMElement || ! self::isBodyText($element) || $this->sizedByItsText($element)) continue;
             $ancestors = array();
@@ -533,7 +564,7 @@ final class DesignUsageCollector
                 $viewport = (int) round($box['viewport']);
                 if ($box['left'] < 0 || $box['left'] + $box['width'] > $viewport + 1) continue;
                 $column = array('viewport' => $viewport, 'left' => $box['left'], 'width' => $box['width']);
-                $candidates[] = $column;
+                $candidates[] = $column + array('page' => $page[$viewport] ?? null, 'wrappers' => $wrappers[$viewport] ?? array());
                 if ($box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($wrappers[$viewport]) ? array('wrappers' => $wrappers[$viewport]) : array());
             }
         }

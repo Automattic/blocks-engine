@@ -20,6 +20,7 @@ final class TableElementContext
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $nestedLayoutTableColumnsBlock
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $singleColumnLayoutTableGroupBlock
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $mediaLayoutTableColumnsBlock
+     * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $tableEndingInTablesBlock
      * @param Closure(DOMElement): array<string, mixed>                                                       $tableAttributes
      * @param Closure(DOMElement): bool                                                                       $cellsRoundTripRichText
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $rowlessTableBlock
@@ -29,6 +30,7 @@ final class TableElementContext
         private readonly Closure $nestedLayoutTableColumnsBlock,
         private readonly Closure $singleColumnLayoutTableGroupBlock,
         private readonly Closure $mediaLayoutTableColumnsBlock,
+        private readonly Closure $tableEndingInTablesBlock,
         private readonly Closure $tableAttributes,
         private readonly Closure $cellsRoundTripRichText,
         private readonly Closure $rowlessTableBlock
@@ -65,6 +67,15 @@ final class TableElementContext
     public function mediaLayoutTableColumnsBlock(DOMElement $element, array &$fallbacks): ?array
     {
         return ($this->mediaLayoutTableColumnsBlock)($element, $fallbacks);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return array<string, mixed>|null
+     */
+    public function tableEndingInTablesBlock(DOMElement $element, array &$fallbacks): ?array
+    {
+        return ($this->tableEndingInTablesBlock)($element, $fallbacks);
     }
 
     /**
