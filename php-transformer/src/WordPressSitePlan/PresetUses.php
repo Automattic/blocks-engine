@@ -80,6 +80,8 @@ final class PresetUses
         $this->addColor($own($style['color']['background'] ?? null, 'background', 'background-color'));
         $this->addColor($attributes['customOverlayTextColor'] ?? null);
         $this->addColor($attributes['customOverlayBackgroundColor'] ?? null);
+        $this->addColor($attributes['customIconColor'] ?? null);
+        $this->addColor($attributes['customIconBackgroundColor'] ?? null);
         $this->addColor($style['elements']['link']['color']['text'] ?? null);
         $this->addColor($style['border']['color'] ?? null);
         foreach (array('top', 'right', 'bottom', 'left') as $side) $this->addColor($style['border'][$side]['color'] ?? null);
