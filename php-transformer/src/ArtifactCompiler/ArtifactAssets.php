@@ -46,6 +46,9 @@ final class ArtifactAssets
 
     private const IMAGE_DIMENSIONS_MAX_BYTES = 8 * 1024 * 1024;
 
+    /** An icon's drawing travels in the stylesheet; a larger file is an illustration. */
+    private const GLYPH_SVG_MAX_BYTES = 16384;
+
     public ?PayloadReader $glyphPayloadReader = null;
 
     public function __construct(
@@ -486,6 +489,9 @@ final class ArtifactAssets
                 $dimensions = $this->imageDimensions($file);
                 if ( null !== $dimensions ) {
                     $asset['image_dimensions'] = $dimensions;
+                }
+                if ( 'image/svg+xml' === $mimeType ) {
+                    $asset['glyph_svg'] = $this->embeddedFileBytes($file, self::GLYPH_SVG_MAX_BYTES);
                 }
             }
 
