@@ -47,6 +47,8 @@ final class GeneratedSupportStylesheetState
 
     /** @var array<string, string> */
     private array $accordionTitlePresentation = array();
+    /** @var array<string, string> */
+    private array $accordionHeadingBoxes = array();
     /** @var array<string, array<string, string>> */
     private array $accordionIconPresentation = array();
 
@@ -368,6 +370,11 @@ final class GeneratedSupportStylesheetState
         $this->accordionSummaries[$className] = array('hasMarker' => $hasMarker, 'hasIcon' => $hasIcon);
     }
 
+    public function registerAccordionHeadingBox(string $className, string $declarations): void
+    {
+        $this->accordionHeadingBoxes[$className] = $declarations;
+    }
+
     public function registerAccordionTitlePresentation(string $className, string $declarations): void
     {
         $this->accordionTitlePresentation[$className] = $declarations;
@@ -608,6 +615,11 @@ final class GeneratedSupportStylesheetState
             }
             foreach ($rules as $condition => $declarations) {
                 $parts[] = $condition . '{' . $selector . '{' . $declarations . '}' . str_repeat('}', substr_count($condition, '{') + 1);
+            }
+        }
+        foreach ($this->accordionHeadingBoxes as $className => $declarations) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = '.wp-block-accordion-heading.' . $className . '{' . $declarations . '}';
             }
         }
         foreach ($this->accordionTitlePresentation as $className => $declarations) {

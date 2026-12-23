@@ -344,12 +344,13 @@ final class DisclosureControlPresentation
             $titleCss = ( '' !== $titleCss ? $titleCss . ';' : '' ) . 'display:contents';
             $css = $this->accordionToggleGridTracksCss($control, $css);
         }
+        $headingBoxCss = $isAccordionToggle && $row instanceof DOMElement ? $this->accordionHeadingBoxCss($control, $row) : '';
         if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon ) {
             return array('className' => '', 'iconSvg' => '', 'iconElements' => array());
         }
 
         $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey), 0, 12);
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . $headingBoxCss), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
@@ -366,6 +367,9 @@ final class DisclosureControlPresentation
         if ( array() !== $conditionalPresentation ) {
             $this->support->registerDisclosureControlConditionalPresentation($marker, $conditionalPresentation);
         }
+        if ( '' !== $headingBoxCss ) {
+            $this->support->registerAccordionHeadingBox($marker, $headingBoxCss);
+        }
         if ( '' !== $titleCss ) {
             // Core inserts a title span around the source label. Its own line
             // box otherwise inherits the larger trigger font and makes rows
@@ -380,6 +384,118 @@ final class DisclosureControlPresentation
         }
 
         return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements);
+    }
+
+    /**
+     * The box core/accordion-heading must hold around a toggle with a padding
+     * of its own: the margins and paddings of the source header row, and of
+     * every element between that row and the control.
+     *
+     * The heading replaces those elements without their classes. Left alone it
+     * would drop their boxes and take the author's bare heading rules instead.
+     * Nothing is stated unless every side is a known length.
+     */
+    private function accordionHeadingBoxCss(DOMElement $control, DOMElement $row): string
+    {
+        $controlBox = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($control));
+        if ( $row->isSameNode($control) || array() === preg_grep('/^padding(?:-|$)/', array_keys($controlBox)) ) {
+            return '';
+        }
+        $boxes = array('margin' => array(array(), array(), array(), array()), 'padding' => array(array(), array(), array(), array()));
+        for ( $element = $control->parentNode; $element instanceof DOMElement; $element = $element->parentNode ) {
+            $isRow = $element->isSameNode($row);
+            foreach ( array('margin', 'padding') as $family ) {
+                // An undeclared heading margin is the browser's, not zero.
+                $ownMargin = 'margin' === $family && 1 === preg_match('/^h[1-6]$/i', $element->tagName);
+                foreach ( $this->unconditionalBoxSides($element, $family, $ownMargin ? '' : '0') as $side => $length ) {
+                    $isNegative = str_starts_with($length, '-');
+                    if ( 1 !== preg_match('/^(?:0|-?[\d.]+(?:px|rem))$/', $length) || ( $isNegative && ! ( $isRow && 'margin' === $family ) ) ) {
+                        return '';
+                    }
+                    if ( (float) $length !== 0.0 ) {
+                        $boxes[$isRow ? $family : 'padding'][$side][] = $length;
+                    }
+                }
+            }
+            if ( $isRow ) {
+                break;
+            }
+        }
+        $css = array();
+        foreach ( $boxes as $family => $sides ) {
+            $css[$family] = implode(' ', array_map(static fn (array $lengths): string => match ( count($lengths) ) {
+                0 => '0',
+                1 => $lengths[0],
+                default => 'calc(' . implode(' + ', $lengths) . ')',
+            }, $sides));
+        }
+        // An inline control sits on a line of the element around it, which can
+        // be taller than the control.
+        $line = $this->surroundingLineHeight($control);
+        if ( '' !== $line ) {
+            $css += array(
+                'box-sizing'    => 'border-box',
+                'display'       => 'grid',
+                'align-content' => 'center',
+                'min-height'    => 'calc(' . implode(' + ', array_merge($boxes['padding'][0], array($line), $boxes['padding'][2])) . ')',
+            );
+        }
+
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($css);
+    }
+
+    private function surroundingLineHeight(DOMElement $control): string
+    {
+        $parent = $control->parentNode;
+        $display = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
+        if ( ! $parent instanceof DOMElement
+            || ! in_array($display, 'button' === strtolower($control->tagName) ? array('', 'inline-block', 'inline-flex') : array('inline-block', 'inline-flex'), true)
+            || in_array(CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($parent), 'display'), array('flex', 'inline-flex', 'grid', 'inline-grid'), true)
+            || array() !== $this->styles->conditionalStyle()->declaredPresentation($parent, 'font-size')->conditional()
+            || array() !== $this->styles->conditionalStyle()->declaredPresentation($parent, 'line-height')->conditional()
+        ) {
+            return '';
+        }
+        $typography = $this->styles->typography();
+        $size = trim($typography->resolvedInheritedTypographyValue($parent, 'font-size'));
+        $line = trim($typography->resolvedInheritedTypographyValue($parent, 'line-height'));
+        $length = '/^\d*\.?\d+(?:px|rem)$/D';
+        if ( 1 === preg_match($length, $line) ) {
+            return $line;
+        }
+
+        return 1 === preg_match('/^\d*\.?\d+$/D', $line) && 1 === preg_match($length, $size) ? $line . ' * ' . $size : '';
+    }
+
+    /**
+     * The element's margin or padding as top, right, bottom and left; a side
+     * the source conditions per viewport or cannot place is an empty string.
+     *
+     * @return list<string>
+     */
+    private function unconditionalBoxSides(DOMElement $element, string $family, string $initial): array
+    {
+        $sides = array_fill(0, 4, $initial);
+        $names = array('top', 'right', 'bottom', 'left');
+        foreach ( $this->styles->resolvedPresentationDeclarations($element) as $property => $value ) {
+            $value = trim((string) preg_replace('/\s*!important\s*$/i', '', $this->styles->customProperties->resolve($value, $element)));
+            if ( $family === $property ) {
+                $sides = CssValueInspector::expandBoxShorthand($value);
+            } elseif ( str_starts_with($property, $family . '-') ) {
+                $side = array_search(substr($property, strlen($family) + 1), $names, true);
+                if ( false === $side ) {
+                    return array('', '', '', '');
+                }
+                $sides[$side] = $value;
+            }
+        }
+        foreach ( array_merge(array($family), array_map(static fn (string $name): string => $family . '-' . $name, $names)) as $property ) {
+            if ( array() !== $this->styles->conditionalStyle()->declaredPresentation($element, $property)->conditional() ) {
+                return array('', '', '', '');
+            }
+        }
+
+        return array_map(static fn (string $side): string => (string) preg_replace('/^(-?)\./', '${1}0.', $side), $sides);
     }
 
     /**
