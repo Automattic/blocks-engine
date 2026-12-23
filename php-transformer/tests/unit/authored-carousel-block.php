@@ -146,7 +146,7 @@ foreach (array(
             });
             $children = array();
             foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $children[] = $toNode($child);
-            return array('display' => $display, 'children' => $children);
+            return array('display' => $display, 'classList' => array(), 'children' => $children);
         };
         $runtimeView = (string) $actual['source_reports']['generated_blocks'][0]['view_js'];
         $runtimeView = preg_replace('/^import[^;]+;/', '', $runtimeView);
