@@ -28,6 +28,11 @@ final class IntrinsicVisualMediaHeight
             ) {
                 continue;
             }
+            // One pinned value would replace the height another device's own
+            // stylesheet gives; the author sheets already carry both.
+            if ( $this->styleResolver->authorViewport->differsByCaptureDevice($element, $property) ) {
+                continue;
+            }
             $value = trim(CssValueInspector::withoutImportant((string) ($presentation[ $property ] ?? '')));
             if ( preg_match('/^(?:\d+|\d*\.\d+)(?:px)?$/', $value) && 0.0 < (float) $value ) {
                 $geometry[ $property ] = str_ends_with($value, 'px') ? $value : $value . 'px';
