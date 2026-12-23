@@ -835,7 +835,7 @@ final class DesignUsageCollector
      * source stylesheets. A value that cannot be stated is null.
      *
      * @param array<string,mixed> $parent
-     * @return array<string,list<array{0:float,1:string|null,2:bool}>>
+     * @return array<string,list<array{0:int|float,1:string|null,2:bool}>>
      */
     private function headingPresentation(DOMElement $element, array $parent): array
     {
@@ -870,7 +870,8 @@ final class DesignUsageCollector
                     $followsTheme = false;
                 }
                 $value = $pendingFont && 'color' !== $property ? null : $this->headingValue($element, $property, $declared, $parent, $tag);
-                $step = array($width, $value, $followsTheme);
+                // A whole width is an integer, as a receipt read back from JSON has it.
+                $step = array(floor($width) === $width ? (int) $width : $width, $value, $followsTheme);
                 $last = array() === $steps ? null : $steps[array_key_last($steps)];
                 if (null === $last || array_slice($last, 1) !== array_slice($step, 1)) $steps[] = $step;
             }
