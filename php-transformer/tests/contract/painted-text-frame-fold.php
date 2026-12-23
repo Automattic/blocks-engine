@@ -34,7 +34,13 @@ $check('the label\'s text styles outrank the box\'s own', 1 === preg_match('/<p 
 [$markup] = $compile('.badge{background-color:#0d0d0db0;padding:12px 14px;color:#fff;font-size:1.2rem}', '<div class="badge"><div>1</div></div>');
 $check('an unstyled label folds without a carrier', $isParagraph($markup) && ! str_contains($markup, 'be-inline-geometry'));
 
+$variable = str_replace('solid #0152db', 'solid var(--brand)', $badge) . $count;
+[$markup] = $compile(':root{--brand:#0152db}' . $variable);
+$check('a border colour from a custom property folds', $isParagraph($markup));
+
 foreach (array(
+    'a border whose custom property is the text colour' => ':root{--brand:currentColor}' . $variable,
+    'a box sized by a font-relative custom property' => ':root{--size:3em}' . str_replace('width:56px', 'width:var(--size)', $badge) . $count,
     'a label with its own padding' => $badge . $count . '.count{padding:4px}',
     'a label painted itself' => $badge . $count . '.count{background:#000}',
     'a label restyled at one width' => $badge . $count . '@media(max-width:600px){.count{font-size:1rem}}',

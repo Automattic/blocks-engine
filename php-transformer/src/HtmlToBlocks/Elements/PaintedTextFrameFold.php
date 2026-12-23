@@ -50,6 +50,9 @@ final class PaintedTextFrameFold
     /** Boxes that lay a sole block out as they lay out its bare text. */
     private const BOX_DISPLAYS = array( 'block', 'flow-root', 'flex', 'inline-flex', 'grid', 'inline-grid', 'inline-block' );
 
+    /** @var array<string, list<string>>|null */
+    private ?array $variables = null;
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly HtmlTransformerSession $session,
@@ -130,7 +133,7 @@ final class PaintedTextFrameFold
         $text = array_filter($text, static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset', 'currentcolor' ), true));
         // A relative size would resolve against the box's parent instead.
         foreach ( array( 'font', 'font-size', 'font-weight' ) as $property ) {
-            if ( isset($text[ $property ]) && (self::isFontRelative($text[ $property ]) || preg_match('/%|\b(?:smaller|larger|bolder|lighter)\b/i', $text[ $property ])) ) return null;
+            if ( isset($text[ $property ]) && ($this->readsVariable($text[ $property ], $label, '/%|\b(?:smaller|larger|bolder|lighter)\b/i') || self::isFontRelative($text[ $property ]) || preg_match('/%|\b(?:smaller|larger|bolder|lighter)\b/i', $text[ $property ])) ) return null;
         }
 
         return $text;
@@ -163,9 +166,9 @@ final class PaintedTextFrameFold
                 // These act on the box's own lines, which the label held.
                 if ( preg_match('/^(?:text-(?:overflow|decoration.*)|-webkit-(?:line-clamp|box-orient)|line-clamp|columns?(?:-.+)?|writing-mode)$/', $property) ) return false;
                 if ( $isText && CssValueInspector::isImportant($value) ) return false;
-                if ( $setsFont && (self::isFontRelative($value) || str_contains($value, 'var(')) && ! preg_match('/^(?:color|background(?:-color|-image)?|border(?:-.+)?-color|font-family|font-weight)$/', $property) ) return false;
+                if ( $setsFont && (self::isFontRelative($value) || $this->readsVariable($value, $box)) && ! preg_match('/^(?:color|background(?:-color|-image)?|border(?:-.+)?-color|font-family|font-weight)$/', $property) ) return false;
                 if ( $setsFont && 'line-height' === $property && str_contains($value, '%') ) return false;
-                if ( isset($text['color']) && ! $isText && ! $this->statesItsColor($property, $comparable) ) return false;
+                if ( isset($text['color']) && ! $isText && (! $this->statesItsColor($property, $comparable) || $this->readsVariable($value, $box, '/currentcolor/i')) ) return false;
                 $paints = $paints || (in_array($property, array( 'background', 'background-color', 'background-image' ), true) && CssValueInspector::backgroundPaints($value));
             }
         }
@@ -262,6 +265,46 @@ final class PaintedTextFrameFold
         $state->registerRule($carrier, '.' . $carrier . str_repeat(':not(#' . $carrier . ')', 1 + $ids) . '{' . $body . '}');
 
         return $carrier;
+    }
+
+    /**
+     * Whether a value reads a custom property that some rule sets to a
+     * font-relative length or to something the pattern names, or whose value
+     * is not known from the author's rules.
+     *
+     * @param list<string> $seen
+     */
+    private function readsVariable(string $value, DOMElement $element, string $pattern = '/(?!)/', array $seen = array()): bool
+    {
+        if ( ! str_contains($value, 'var(') ) return false;
+        preg_match_all('/var\(\s*(--[\w-]+)/', $value, $names);
+        if ( substr_count($value, 'var(') !== count($names[1]) ) return true;
+        foreach ( array_diff(array_unique($names[1]), $seen) as $name ) {
+            for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+                if ( preg_match('/' . preg_quote($name, '/') . '\s*:/', SourceDom::attr($node, 'style')) ) return true;
+            }
+            $values = $this->variableValues()[ $name ] ?? array();
+            if ( array() === $values ) return true;
+            foreach ( $values as $variable ) {
+                if ( self::isFontRelative($variable) || preg_match($pattern, $variable) || $this->readsVariable($variable, $element, $pattern, array_merge($seen, array( $name ))) ) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<string, list<string>> Every value the author's rules give each custom property. */
+    private function variableValues(): array
+    {
+        if ( null !== $this->variables ) return $this->variables;
+        $variables = array();
+        foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
+            foreach ( ArrayField::array($rule, 'declarations') as $property => $value ) {
+                if ( str_starts_with((string) $property, '--') ) $variables[ $property ][] = (string) $value;
+            }
+        }
+
+        return $this->variables = $variables;
     }
 
     /** @return list<float> A width in every range the author's breakpoints divide. */
