@@ -205,6 +205,7 @@ final class ArtifactCompiler
         $projection = (new CaptureProjection())->project($normalized['files'], RouteLinks::sourceUrl(array($artifact['provenance'] ?? null)));
         $normalized['files'] = $projection['files'];
         $this->pages->repeatedSubtrees = RepeatedSubtrees::selectors($normalized['files']);
+        $this->pages->sharedPageFrame = ArtifactPageCompiler::sharedPageFrame($normalized['files']);
         $this->pages->chromeJournals = new MemoryChromeJournalStore();
         return $this->finalizeArtifact($artifact, array(
             'normalized' => $normalized,

@@ -283,6 +283,7 @@ trait StagedTransport
         $stageCompiler->assets->generatedAssetRoot = (string) ($sharedPlan['analysis']['generated_asset_root'] ?? '');
         $stageCompiler->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($sharedPlan['artifact']);
         $stageCompiler->pages->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
+        $stageCompiler->pages->sharedPageFrame = ArrayField::array($sharedPlan['analysis'], 'shared_page_frame');
 
         $selectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
         $stageCompiler->stylesheets->resetSiteSelectorPruner(null === $selectorEvidence ? null : static fn () => $analysis->selectorPruner($selectorEvidence, $pageArtifact['files']));
@@ -1284,6 +1285,7 @@ trait StagedTransport
             'block_namespace' => (new CompanionPluginPayload())->blockNamespace($artifact),
             'source_paths' => $partition['source_paths'],
             'repeated_subtrees' => RepeatedSubtrees::selectors(array_merge(...array_values($partition['pages']))),
+            'shared_page_frame' => ArtifactPageCompiler::sharedPageFrame(array_merge(...array_values($partition['pages']))),
             // Preserve whole-artifact semantics before synthetic stylesheet
             // occurrence records are introduced by page workers.
             'canonical_source_hash' => $partition['canonical_source_hash'],
