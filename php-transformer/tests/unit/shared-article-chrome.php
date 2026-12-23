@@ -28,7 +28,7 @@ $month = 0;
 foreach ($titles as $slug => $title) {
     ++$month;
     $files['journal/' . $slug . '/index.html'] = $page($title, $extras[$slug],
-        '<div class="hero"><article><h1>' . $title . '</h1><time datetime="2026-0' . $month . '-01">2026-0' . $month . '-01</time><div class="body"><p>Body of the ' . $slug . ' story.</p><p>More of the ' . $slug . ' story.</p></div></article><div class="topics"><p>Browse all topics</p><nav aria-label="Topics"><a href="/">Home</a><a href="/journal/first/">Latest</a></nav></div></div>',
+        '<div class="hero"><article><h1>' . $title . '</h1><time datetime="2026-0' . $month . '-01">2026-0' . $month . '-01</time><div class="body"><p>Body of the ' . $slug . ' story.</p><p>More of the ' . $slug . ' story.</p></div></article><div class="topics"><h2>Topics</h2><p>Browse all topics</p><p>Every story is filed under one topic, from local walks to seasonal recipes.</p><nav aria-label="Topics"><a href="/">Home</a><a href="/journal/first/">Latest</a></nav></div></div>',
         '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"' . $title . '","datePublished":"2026-0' . $month . '-01"}</script>');
 }
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
