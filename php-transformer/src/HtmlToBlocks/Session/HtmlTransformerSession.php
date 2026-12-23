@@ -391,7 +391,7 @@ final class HtmlTransformerSession
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_behavioral_selectors'),
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors')
         ));
-        $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'));
+        $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'), ArrayField::array($options, 'state_box_trees'));
         $this->wrapperRefusalLedger->reset();
         $this->installLayoutGeometryState(new LayoutGeometryState(
             is_array($options['layout_geometry_proof']['reductions'] ?? null) ? $options['layout_geometry_proof']['reductions'] : array()

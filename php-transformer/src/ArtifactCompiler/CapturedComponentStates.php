@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use DOMDocument;
 use DOMElement;
@@ -117,6 +118,12 @@ final class CapturedComponentStates
                 // Stable property sorting preserves the order of repeated declarations.
                 usort($declarations, static fn(array $a, array $b): int => strcmp($a['name'], $b['name']));
                 if ($declarations) $attributes['style'] = $declarations;
+                continue;
+            }
+            // A projected dialog's opened-state numbers do not change which component this is.
+            if (BoxTree::NODE_ATTRIBUTE === $attribute->name && '' !== BoxTree::stateNodeId($attribute->value)) {
+                $pageId = BoxTree::pageNodeId($attribute->value);
+                if ('' !== $pageId) $attributes[$attribute->name] = $pageId;
                 continue;
             }
             $attributes[$attribute->name] = $attribute->value;
