@@ -48,7 +48,7 @@ $custom = $settings['custom']['color'] ?? array();
 // The style each source wrapper or paragraph renders: its inline declaration,
 // or the value of the preset class it carries.
 $rendered = static function (string $text, string $property) use ($markup, $palette, $scale): string {
-    $element = 'font-size' === $property ? '<p[^>]*>' : '<div[^>]*>\s*(?:<div[^>]*>\s*)*(?:<!-- wp:paragraph[^\n]*-->\s*)?<p[^>]*>';
+    $element = 'font-size' === $property ? '<p[^>]*>' : '<div[^>]*>\s*(?:<div[^>]*>\s*)*(?:<!-- wp:paragraph(?:(?!-->).)*-->\s*)?<p[^>]*>';
     if (1 !== preg_match('/' . $element . preg_quote($text, '/') . '/', $markup, $match)) return 'missing: ' . $text;
     if (1 === preg_match('/(?<![\w-])' . $property . ':([^;"]+)/', $match[0], $style)) $value = $style[1];
     elseif (1 === preg_match('/has-([a-z0-9-]+)-' . $property . '/', $match[0], $class)) $value = 'var(--wp--preset--' . ('font-size' === $property ? $property : 'color') . '--' . $class[1] . ')';
@@ -71,7 +71,7 @@ foreach (array('Shade panel.' => 'rgb(from var(--wp--preset--color--base) calc(r
     $value = $rendered($text, 'background-color');
     $assert(1 === preg_match('/^var\(--wp--custom--color--([a-z0-9-]+)\)$/', $value, $token), $text . ' reads a custom property (' . $value . ').');
     $assert($derivation === ($custom[$token[1]] ?? null), $text . ' derives from base (' . json_encode($custom) . ').');
-    $assert(str_contains($markup, '"background":"' . $value . '"'), $text . ' keeps attribute and markup in step.');
+    $assert(str_contains(str_replace('\\u002d', '-', $markup), '"background":"' . $value . '"'), $text . ' keeps attribute and markup in step.');
 }
 $assert(1 !== preg_match('/has-base-(?:shade|alpha)-/', $markup), 'No block names a preset class the theme does not define.');
 
