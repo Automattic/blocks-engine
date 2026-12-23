@@ -954,6 +954,12 @@ final class DesignSystem
         return $base . '-shade-' . strtr(ltrim($hex, '#'), '0123456789abcdef', 'abcdefghijklmnop');
     }
 
+    /** The shade a near-shade slug (nearShadeSlug()) spells, or the slug itself: a name never shows a CSS formula. */
+    private static function nearShadeSlugHex(string $slug): string
+    {
+        return 1 === preg_match('/-shade-([a-p]{6})$/', $slug, $match) ? '#' . strtr($match[1], 'abcdefghijklmnop', '0123456789abcdef') : $slug;
+    }
+
     /**
      * The system without the link and heading text colours (`color`,
      * `hover_color` of `link`, `heading`, `h1`–`h6`) that do not read on
@@ -1421,7 +1427,7 @@ final class DesignSystem
                 $colors[$index]['name'] = 'Translucent ' . self::colorName($color['color']) . ' ' . round($parsed[3] * 100) . '%';
             }
         }
-        return self::withDistinctNames($colors, static fn(array $color): array => array(strtoupper((string) (CssColor::hex($color['color']) ?? $color['color'])), $color['slug']));
+        return self::withDistinctNames($colors, static fn(array $color): array => array(strtoupper(CssColor::hex($color['color']) ?? self::nearShadeSlugHex($color['slug'])), $color['slug']));
     }
 
     /** True for a name this class derives from a colour of $family. */
