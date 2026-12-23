@@ -387,6 +387,7 @@
     "tests/contract/navigation-subject-selector-deduplication.php": 3.57,
     "tests/contract/navigation-submenu-current-parent.php": 0.27,
     "tests/contract/navigation-submenu-hidden-indicator.php": 0.17,
+    "tests/contract/navigation-submenu-hidden-icon-editor.php": 0.17,
     "tests/contract/navigation-submenu-icon-geometry.php": 0.17,
     "tests/contract/navigation-submenu-row-toggle-item-box.php": 0.17,
     "tests/contract/navigation-submenu-sibling-label.php": 0.27,

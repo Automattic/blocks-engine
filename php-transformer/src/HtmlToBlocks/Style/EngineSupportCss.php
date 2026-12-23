@@ -979,6 +979,14 @@ final class EngineSupportCss
                 . "\n" . $item . '>.wp-block-navigation-submenu__toggle{padding-right:0}'
                 . "\n" . '@media (hover:hover){' . $item . ':not(.is-menu-open *):hover>.wp-block-navigation__submenu-container{visibility:visible;overflow:visible;opacity:1;width:auto;height:auto;min-width:200px}}';
         }
+        if (str_contains($serializedBlocks, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::NO_SUBMENU_ICON_CLASS)) {
+            // Gutenberg's submenu edit view treats every editing mode but the
+            // default as open-on-click, and then draws its icon whatever
+            // showSubmenuIcon says. Only that state is matched: in the default
+            // mode core honours the setting, so an owner's icon shows.
+            $parts[] = ':root .editor-styles-wrapper .wp-block-navigation.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::NO_SUBMENU_ICON_CLASS
+                . ' .wp-block-navigation-item.open-on-click>.wp-block-navigation__submenu-icon{display:none}';
+        }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-non-list')) {
             // Lowering a div/span to ul must not introduce UA list margins.
             // Zero specificity leaves every authored margin (including type
