@@ -25,7 +25,10 @@ native carousel keeps its own initial state. Complete inline-only evidence still
 produces native navigation; an unobserved lightbox remains unproven.
 
 Autoplay timing is not inferred from the capture's current index. The captured
-cycle's unmeasured timing produces a held native carousel (`autoplayInterval: 0`).
+cycle's unmeasured timing produces a held native carousel (`autoplayInterval: 0`)
+unless the source declares it: `data-autoplay="true"` with a `data-delay` in
+milliseconds, and no `data-autoplay-limit`, carries that delay into
+`autoplayInterval` for track and slideshow carousels alike.
 
 ## Native selection
 
