@@ -1204,6 +1204,7 @@ final class NavigationResponsiveProjection
         if ( ( $navigationContext->hasSubmenuToggleIndicatorWithin($source)
                 || $navigationContext->hasUnindicatedSubmenuParentWithin($source) ) ) {
             $attrs['showSubmenuIcon'] = false;
+            return $this->withClassName($attrs, NavigationPatternContext::NO_SUBMENU_ICON_CLASS);
         }
         return $attrs;
     }
@@ -1267,13 +1268,14 @@ final class NavigationResponsiveProjection
 
     /**
      * Every bounded class the block carries, engine markers included: the set
-     * WordPress copies onto core/navigation's inner container list.
+     * WordPress copies onto core/navigation's inner container list. The
+     * editor-only icon marker is left out: front-end selectors never need it.
      *
      * @return array<int, string>
      */
     private function carriedClassNames(string $className): array
     {
-        $classes = SourceDom::tokens($className);
+        $classes = array_diff(SourceDom::tokens($className), array( NavigationPatternContext::NO_SUBMENU_ICON_CLASS ));
 
         return array_values(array_filter($classes, SourceDom::isBoundedClassToken(...)));
     }

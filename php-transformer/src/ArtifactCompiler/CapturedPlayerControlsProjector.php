@@ -191,7 +191,7 @@ final class CapturedPlayerControlsProjector
      */
     private function frame(DOMElement $media): ?DOMElement
     {
-        if (isset($this->nodes[$media->getAttribute(BoxTree::NODE_ATTRIBUTE)])) {
+        if (isset($this->nodes[BoxTree::pageNodeId($media->getAttribute(BoxTree::NODE_ATTRIBUTE))])) {
             return $media;
         }
         $parent = $media->parentNode;
@@ -435,7 +435,7 @@ final class CapturedPlayerControlsProjector
     /** @return array{float, float, float, float}|null Left, top, right, bottom. */
     private function box(DOMElement $element, string $viewport): ?array
     {
-        $box = $this->nodes[$element->getAttribute(BoxTree::NODE_ATTRIBUTE)]['viewports'][$viewport]['border_box'] ?? null;
+        $box = $this->nodes[BoxTree::pageNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE))]['viewports'][$viewport]['border_box'] ?? null;
         if (! is_array($box) || ! is_numeric($box['x'] ?? null) || ! is_numeric($box['y'] ?? null) || ! is_numeric($box['width'] ?? null) || ! is_numeric($box['height'] ?? null)) {
             return null;
         }
@@ -445,7 +445,7 @@ final class CapturedPlayerControlsProjector
 
     private function style(DOMElement $element, string $viewport, string $property): string
     {
-        $value = $this->nodes[$element->getAttribute(BoxTree::NODE_ATTRIBUTE)]['viewports'][$viewport]['used_styles'][$property] ?? '';
+        $value = $this->nodes[BoxTree::pageNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE))]['viewports'][$viewport]['used_styles'][$property] ?? '';
 
         return is_string($value) ? strtolower(trim($value)) : '';
     }
