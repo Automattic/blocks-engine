@@ -56,6 +56,9 @@ final class PostChrome
      */
     private array $relatedTermScopes = array();
 
+    /** @var array<string,array<string,array<int,string>>> Author blocks by leaf offset, per post source and markup. */
+    private array $authorBylines = array();
+
     /** @var array<string,bool> Whether each related section leaves out the post it is shown on. */
     private array $omitsCurrentPost = array();
 
@@ -326,6 +329,7 @@ final class PostChrome
         $this->projectedFeaturedImages = array();
         $this->orderRetained = array();
         $this->taxonomyEntities = $taxonomyEntities;
+        $this->authorBylines = array();
         $this->labelRows = new PostLabelRows($taxonomyEntities);
         $this->collectBylineDates($pages);
         $this->relatedTermScopes = array();
@@ -1194,6 +1198,7 @@ final class PostChrome
         $featured = null;
         $ownImage = PostBlocks::imageIdentity($post['metadata']['featured_image'] ?? null);
         $labelSlots = $this->labelRows->slots($local, $post);
+        $authors = $this->authorBylines($local, $post);
         foreach ($local->ranges() as $range) {
             $offset = $range['offset'];
             if ($offset < $itemEnd || ($offset >= $start && $offset < $start + $length)) continue;
@@ -1218,14 +1223,15 @@ final class PostChrome
                 continue;
             }
             if (array() !== $local->children($range)) continue;
-            if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
+            if ($offset < $start && !$title && self::headingMatchesPostTitle($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::title($slice));
                 $title = true;
+            } elseif (isset($authors[$offset])) {
+                $edits[] = $range + array('markup' => $authors[$offset]);
+                $date = $date || str_contains($authors[$offset], '<!-- wp:post-date ');
             } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
                 $edits[] = $range + array('markup' => $this->bylineDate($slice, str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
                 $date = true;
-            } elseif ($this->bylineNamesAuthor($slice, $post)) {
-                $edits[] = $range + array('markup' => PostBlocks::author($slice));
             } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && !isset($common[self::anchoredLeafKey($slice)])
                 && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
                 && !ListingQueryLoops::isShareTrigger($slice, $local, $range)) {
@@ -1722,7 +1728,7 @@ final class PostChrome
             $identities = array();
             foreach ($indexes[$key]->ranges() as $range) {
                 $slice = substr($post['canonical_block_markup'], $range['offset'], $range['length']);
-                if ('heading' === PostBlocks::sourceBlockName($slice) && !$this->headingMatchesPostTitle($slice, $post)) $headings[($this->chromeIdentity)($slice)][$key] = true;
+                if ('heading' === PostBlocks::sourceBlockName($slice) && !self::headingMatchesPostTitle($slice, $post)) $headings[($this->chromeIdentity)($slice)][$key] = true;
                 if (!isset($texts[self::chromeTextKey($slice)])) continue;
                 $identity = ($this->chromeIdentity)($slice);
                 if ('' !== $identity) {
@@ -1781,7 +1787,7 @@ final class PostChrome
             // cards as body variation before their section is projected.
             // Listing self-links can also classify as titles; only the first
             // matching heading anchors a titled post's body.
-            if ((null === $titleEnd && $this->headingMatchesPostTitle($slice, $post)) || (0 === $titleEnd && 'date' === $kind && $this->hasDeclaredEmptyTitle($post))) $titleEnd = $range['offset'] + $range['length'];
+            if ((null === $titleEnd && self::headingMatchesPostTitle($slice, $post)) || (0 === $titleEnd && 'date' === $kind && $this->hasDeclaredEmptyTitle($post))) $titleEnd = $range['offset'] + $range['length'];
             if ($range['offset'] === $featuredOffset) continue;
             if (isset($shared[($this->chromeIdentity)($slice)]) || (!$this->hasVaryingUrlAttributes($slice, $shared) && in_array($kind, array('title', 'date', 'comments', 'chrome', 'share', 'skip'), true))) continue;
             $varying[] = $range;
@@ -1938,8 +1944,8 @@ final class PostChrome
                     }
                 }
             }
-            if ('author' === $this->classifyBlock($slice, $post, $route, $index)) {
-                $slots[$leaf['offset']] = PostBlocks::author($slice);
+            if (null !== ($author = $this->authorBylines($index, $post)[$leaf['offset']] ?? null)) {
+                $slots[$leaf['offset']] = $author;
                 continue;
             }
             // A date linked to its own post (Blogger's timestamp permalink)
@@ -2148,7 +2154,7 @@ final class PostChrome
             $hasTitle = false;
             foreach ($index->ranges() as $descendant) {
                 if ($descendant['offset'] < $candidate['offset'] || $descendant['offset'] + $descendant['length'] > $candidate['offset'] + $candidate['length']) continue;
-                if ($this->headingMatchesPostTitle(substr($markup, $descendant['offset'], $descendant['length']), $post)) { $hasTitle = true; break; }
+                if (self::headingMatchesPostTitle(substr($markup, $descendant['offset'], $descendant['length']), $post)) { $hasTitle = true; break; }
             }
             if ($hasTitle) continue;
             if (null !== $contentRange) { $contentRange = null; break; }
@@ -2216,6 +2222,11 @@ final class PostChrome
         $markup = $index->markup;
         $slice = substr($markup, $range['offset'], $range['length']);
         $empty = array('template' => $slice, 'body' => '', 'title' => false, 'date' => false, 'shared' => false, 'content' => false, 'retained' => array());
+        // A byline is shared by every post of one author, yet renders each
+        // post's own author.
+        if (null !== ($author = $this->authorBylines($index, $post)[$range['offset']] ?? null)) {
+            return array_replace($empty, array('template' => $author, 'date' => str_contains($author, '<!-- wp:post-date ')));
+        }
         if (isset($slots[$range['offset']])) {
             $empty['template'] = $slots[$range['offset']];
             return $empty;
@@ -2234,12 +2245,6 @@ final class PostChrome
         }
         if ($range['offset'] === $featuredOffset) {
             $empty['template'] = PostBlocks::featuredImage($slice);
-            return $empty;
-        }
-        // A byline is shared by every post of one author, yet renders each
-        // post's own author.
-        if (array() === $index->children($range) && $this->bylineNamesAuthor($slice, $post)) {
-            $empty['template'] = PostBlocks::author($slice);
             return $empty;
         }
         $attrs = PostBlocks::sourceAttributes($slice);
@@ -2372,43 +2377,71 @@ final class PostChrome
     /** @param array<string,mixed> $post */
     private function classifyBlock(string $slice, array $post, string $route, \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): string
     {
-        if ($this->headingMatchesPostTitle($slice, $post)) {
+        if (self::headingMatchesPostTitle($slice, $post)) {
             return 'title';
         }
         if (self::isCommentFormChrome($slice)) {
             return 'comments';
         }
-        if ($this->bylineNamesAuthor($slice, $post)) {
-            return 'author';
-        }
         $kind = $this->listings->classifyCardBlock($slice, $post, $route, $postIndex);
         return 'skip' === $kind ? 'share' : $kind;
     }
 
-    /** A leaf whose one `rel="author"` link names the post's proven author. */
     /** @param array{offset:int,length:int} $range */
     private function holdsAuthorByline(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $range, array $post): bool
     {
-        if (!preg_match('/\brel="[^"]*\bauthor\b/i', substr($index->markup, $range['offset'], $range['length']))) return false;
-        foreach ($index->ranges() as $leaf) {
-            if ($leaf['offset'] < $range['offset'] || $leaf['offset'] + $leaf['length'] > $range['offset'] + $range['length'] || array() !== $index->children($leaf)) continue;
-            if ($this->bylineNamesAuthor(substr($index->markup, $leaf['offset'], $leaf['length']), $post)) return true;
-        }
+        foreach (array_keys($this->authorBylines($index, $post)) as $offset) if ($offset >= $range['offset'] && $offset < $range['offset'] + $range['length']) return true;
         return false;
     }
 
-    private function bylineNamesAuthor(string $slice, array $post): bool
+    /**
+     * The document's leaves that name the post's proven author, as the blocks
+     * that render each post's own.
+     *
+     * @return array<int,string> Block markup by leaf offset.
+     */
+    private function authorBylines(BlockMarkupIndex $index, array $post): array
     {
-        if (!preg_match('/\brel="[^"]*\bauthor\b/i', $slice)) return false;
+        $source = (string) ($post['source_path'] ?? '');
+        if (isset($this->authorBylines[$source][$index->markup])) return $this->authorBylines[$source][$index->markup];
+        $bylines = array();
         foreach ($this->taxonomyEntities as $entity) {
-            if ('author' !== ($entity['kind'] ?? null) || !in_array($post['source_path'] ?? null, $entity['membership_source_paths'] ?? array(), true)) continue;
-            return PostBlocks::author($slice) !== $slice && str_contains(ListingExcerptProjection::text($slice), (string) $entity['name']);
+            if ('author' !== ($entity['kind'] ?? null) || !in_array($source, $entity['membership_source_paths'] ?? array(), true)) continue;
+            $name = (string) $entity['name'];
+            if (preg_match('/\brel="[^"]*\bauthor\b/i', $index->markup)) foreach ($index->ranges() as $range) {
+                $slice = substr($index->markup, $range['offset'], $range['length']);
+                if (array() !== $index->children($range) || !preg_match('/\brel="[^"]*\bauthor\b/i', $slice) || !str_contains(ListingExcerptProjection::text($slice), $name)) continue;
+                if ($slice !== ($author = PostBlocks::author($slice))) $bylines[$range['offset']] = $author;
+            }
+            $bylines += self::unlinkedBylines($index, $post, $name);
+            break;
         }
-        return false;
+        return $this->authorBylines[$source][$index->markup] = $bylines;
+    }
+
+    /**
+     * The post's own byline is the first to follow its title with no other
+     * heading between: a later one belongs to a card or another section.
+     *
+     * @param array<string,mixed> $post
+     * @return array<int,string> Block markup by leaf offset.
+     */
+    public static function unlinkedBylines(BlockMarkupIndex $index, array $post, string $name): array
+    {
+        $bylines = array();
+        $open = false;
+        foreach ($index->ranges() as $range) {
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if (in_array(PostBlocks::sourceBlockName($slice), array('heading', 'post-title'), true)) $open = self::headingMatchesPostTitle($slice, $post);
+            if (!$open || array() !== $index->children($range) || null === ($author = PostBlocks::unlinkedAuthor($slice, $name, $post))) continue;
+            $bylines[$range['offset']] = $author;
+            $open = false;
+        }
+        return $bylines;
     }
 
     /** @param array<string,mixed> $post */
-    private function headingMatchesPostTitle(string $slice, array $post): bool
+    private static function headingMatchesPostTitle(string $slice, array $post): bool
     {
         $title = trim((string) ($post['title'] ?? ''));
         if ('' === $title || !in_array(PostBlocks::sourceBlockName($slice), array('heading', 'post-title'), true)) {

@@ -80,7 +80,82 @@ final class PostBlocks
         $block = static fn(\DOMElement $link): string => '<!-- wp:post-author-name ' . BlockAttributes::encode(array_filter(array('isLink' => true, 'className' => trim($link->getAttribute('class')) ?: null), static fn($value): bool => null !== $value)) . ' /-->';
         if (1 !== count($links)) return $slice;
         if (ListingExcerptProjection::text($slice) === trim($links[0]->textContent)) return $block($links[0]);
-        return self::splitAround($slice, $document, $links[0], $block($links[0]));
+        return self::splitAround($slice, $document, array(array($links[0], $block($links[0]))));
+    }
+
+    /**
+     * A byline that prints the author's name without a link, and nothing else
+     * but a short label, separators and the post's own date. Null for any
+     * other text, which stays literal.
+     *
+     * @param array<string,mixed> $post
+     */
+    public static function unlinkedAuthor(string $slice, string $name, array $post): ?string
+    {
+        $words = '/(?<![\p{L}\p{M}\p{N}])' . implode('\s+', array_map(static fn(string $word): string => preg_quote($word, '/'), preg_split('/\s+/u', $name) ?: array())) . '(?![\p{L}\p{M}\p{N}])/u';
+        if ('' === $name || 'paragraph' !== self::sourceBlockName($slice) || 1 !== preg_match_all($words, ListingExcerptProjection::text($slice))) return null;
+        $document = self::document($slice);
+        $xpath = new \DOMXPath($document);
+        $date = null;
+        foreach ($xpath->query('//time|//span|//mark') ?: array() as $element) {
+            if (!$element instanceof \DOMElement || ('time' !== $element->tagName && !PublicationDate::isVisibleElement($element->tagName, array('class' => $element->getAttribute('class'), 'id' => $element->getAttribute('id'))))) continue;
+            if (null === ($format = PublicationDate::ownFormat($element->textContent, $post))) continue;
+            $date = self::dateTarget($slice, $document, $element, false, $format);
+            break;
+        }
+        $copy = array('', '');
+        $author = null;
+        foreach ($xpath->query('//text()') ?: array() as $text) {
+            if (!$text instanceof \DOMText) continue;
+            for ($owner = $text->parentNode; null !== $owner && $owner !== ($date[0] ?? null); $owner = $owner->parentNode);
+            if (null !== $owner) continue;
+            if (null !== $author || !preg_match($words, $text->data, $match, PREG_OFFSET_CAPTURE)) {
+                $copy[null === $author ? 0 : 1] .= $text->data;
+                continue;
+            }
+            $copy[0] .= substr($text->data, 0, $match[0][1]);
+            $copy[1] = substr($text->data, $match[0][1] + strlen($match[0][0]));
+            $author = $text->splitText(mb_strlen(substr($text->data, 0, $match[0][1]), 'UTF-8'));
+            $author->splitText(mb_strlen($match[0][0], 'UTF-8'));
+        }
+        // Prose that mentions the author is not a byline.
+        if (null === $author || preg_match('/[\p{N}.!?]/u', $copy[0]) || preg_match('/[\p{L}\p{N}]/u', $copy[1]) || preg_match_all('/[\p{L}\p{M}]+/u', $copy[0]) > 4) return null;
+        for ($link = $author->parentNode; null !== $link; $link = $link->parentNode) if ('a' === $link->nodeName) return null;
+        $alone = null === $date && '' === trim($copy[0] . $copy[1]) && 0 === $xpath->query('//img|//svg')->length;
+        $block = self::unlinkedAuthorBlock($author, $alone ? self::sourceAttributes($slice) : array());
+        if ($alone) return $block;
+        $target = $document->createElement('span');
+        $author->parentNode->replaceChild($target, $author);
+        return self::splitAround($slice, $document, array_values(array_filter(array(array($target, $block), $date))));
+    }
+
+    /**
+     * The author block wearing the text paint of the name's inline ancestors.
+     *
+     * @param array<string,mixed> $source Attributes of a paragraph the block replaces whole.
+     */
+    private static function unlinkedAuthorBlock(\DOMText $name, array $source): string
+    {
+        $attrs = array_intersect_key($source, array_flip(array('style', 'textColor', 'backgroundColor', 'gradient', 'fontSize', 'fontFamily')));
+        $classes = (string) ($source['className'] ?? '');
+        $inline = array();
+        for ($element = $name->parentNode; $element instanceof \DOMElement && 'p' !== $element->tagName; $element = $element->parentNode) array_unshift($inline, $element);
+        foreach ($inline as $element) {
+            $classes .= ' ' . $element->getAttribute('class');
+            foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('color', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'line-height', 'text-decoration', 'text-transform')) as ['name' => $property, 'value' => $value]) {
+                if ('inherit' === $value) continue;
+                if ('color' !== $property) $attrs['style']['typography'][lcfirst(str_replace('-', '', ucwords($property, '-')))] = $value;
+                elseif (null !== ($hex = CssColor::hex($value))) $attrs['style']['color']['text'] = $hex;
+            }
+        }
+        $kept = array();
+        foreach (preg_split('/\s+/', $classes, -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+            if (!str_starts_with($class, 'has-')) $kept[$class] = true;
+            elseif (preg_match('/^has-(?!inline-|text-)(.+)(?<!-background)-color$/', $class, $preset)) $attrs['textColor'] = $preset[1];
+            elseif (preg_match('/^has-(.+)-font-size$/', $class, $preset)) $attrs['fontSize'] = $preset[1];
+        }
+        if (array() !== $kept) $attrs['className'] = implode(' ', array_keys($kept));
+        return '<!-- wp:post-author-name ' . (array() === $attrs ? '' : BlockAttributes::encode($attrs) . ' ') . '/-->';
     }
 
     /**
@@ -96,6 +171,12 @@ final class PostBlocks
         $time = $times->item(0);
         if (!$time instanceof \DOMElement) return null;
         if (ListingExcerptProjection::text($slice) === ListingExcerptProjection::text($document->saveHTML($time) ?: '')) return null;
+        return self::splitAround($slice, $document, array(self::dateTarget($slice, $document, $time, $listingCard, $format)));
+    }
+
+    /** @return array{0:\DOMElement,1:string} The date element, or the link around only it, and its block. */
+    private static function dateTarget(string $slice, \DOMDocument $document, \DOMElement $time, bool $listingCard, ?string $format): array
+    {
         $target = $time;
         if ($time->parentNode instanceof \DOMElement && 'a' === $time->parentNode->tagName
             && trim($time->parentNode->textContent) === trim($time->textContent)) $target = $time->parentNode;
@@ -105,7 +186,7 @@ final class PostBlocks
         }
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
         $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard, format: $format);
-        return self::splitAround($slice, $document, $target, $date);
+        return array($target, $date);
     }
 
     private static function document(string $slice): \DOMDocument
@@ -127,49 +208,48 @@ final class PostBlocks
     }
 
     /**
-     * The leaf as a wrapping row: its copy before the target, the dynamic
-     * block, then its copy after, each side keeping its inline ancestors.
+     * The leaf as a wrapping row: the copy around each target, keeping its
+     * inline ancestors, with the target's dynamic block in its place.
+     *
+     * @param list<array{0:\DOMElement,1:string}> $targets
      */
-    private static function splitAround(string $slice, \DOMDocument $document, \DOMElement $target, string $dynamic): string
+    private static function splitAround(string $slice, \DOMDocument $document, array $targets): string
     {
-        $root = $target;
+        $root = $targets[0][0];
         while ($root->parentNode instanceof \DOMElement) $root = $root->parentNode;
         $serialize = self::serializer($slice, $document);
-        $seen = false;
-        $split = static function (\DOMNode $node) use (&$split, &$seen, $target, $serialize): array {
-            if ($node === $target) {
-                $seen = true;
-                return array('', '');
-            }
-            $ancestor = $target->parentNode;
-            while (null !== $ancestor && $ancestor !== $node) $ancestor = $ancestor->parentNode;
-            if (null === $ancestor) return $seen ? array('', $serialize($node)) : array($serialize($node), '');
-            $parts = array('', '');
-            foreach ($node->childNodes as $child) {
+        // Copy at even positions, dynamic blocks at odd ones.
+        $join = static function (\DOMNode $parent) use (&$split): array {
+            $parts = array('');
+            foreach ($parent->childNodes as $child) {
                 $childParts = $split($child);
-                foreach (array(0, 1) as $side) $parts[$side] .= $childParts[$side];
+                $parts[count($parts) - 1] .= array_shift($childParts);
+                array_push($parts, ...$childParts);
             }
-            foreach ($parts as &$part) {
-                if ('' === trim($part)) continue;
-                $clone = $node->cloneNode(false);
-                $shell = $serialize($clone);
-                $end = strpos($shell, '>');
-                $part = (false === $end ? '' : substr($shell, 0, $end + 1)) . $part . '</' . $node->nodeName . '>';
+            return $parts;
+        };
+        $split = static function (\DOMNode $node) use ($join, $targets, $serialize): array {
+            foreach ($targets as [$target, $dynamic]) if ($node === $target) return array('', $dynamic, '');
+            $parts = $join($node);
+            if (1 === count($parts)) return array($serialize($node));
+            $shell = $serialize($node->cloneNode(false));
+            $end = strpos($shell, '>');
+            foreach ($parts as $position => $part) {
+                if (0 === $position % 2 && '' !== trim($part)) $parts[$position] = (false === $end ? '' : substr($shell, 0, $end + 1)) . $part . '</' . $node->nodeName . '>';
             }
             return $parts;
         };
         // Split children, leaving the source outer box to the group.
-        $parts = array('', '');
-        foreach ($root->childNodes as $child) {
-            $childParts = $split($child);
-            foreach (array(0, 1) as $side) $parts[$side] .= $childParts[$side];
-        }
+        $parts = $join($root);
         $attrs = self::sourceAttributes($slice);
-        $classes = self::preservedClassName($slice, array('wp-block-paragraph'));
+        // Classes inside the leaf stay on the inline elements that carry them.
+        $classes = self::preservedClassName(substr($slice, 0, (int) strpos($slice, '-->') + 3) . $serialize($root->cloneNode(false)), array('wp-block-paragraph'));
         if (null !== $classes) $attrs['className'] = $classes;
         $attrs['layout'] = array('type' => 'flex', 'flexWrap' => 'wrap');
         $paragraph = static fn(string $html): string => '' === trim($html) ? '' : '<!-- wp:paragraph --><p>' . $html . '</p><!-- /wp:paragraph -->';
-        return '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' --><div class="wp-block-group' . (null === $classes ? '' : ' ' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8')) . '">' . $paragraph($parts[0]) . $dynamic . $paragraph($parts[1]) . '</div><!-- /wp:group -->';
+        $row = '';
+        foreach ($parts as $position => $part) $row .= 0 === $position % 2 ? $paragraph($part) : $part;
+        return '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' --><div class="wp-block-group' . (null === $classes ? '' : ' ' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8')) . '">' . $row . '</div><!-- /wp:group -->';
     }
 
     /**

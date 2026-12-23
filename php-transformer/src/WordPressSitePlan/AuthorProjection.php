@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
 /** Proves authors from reciprocal bylines or WordPress author archive body classes. */
 final class AuthorProjection
@@ -41,6 +43,14 @@ final class AuthorProjection
                     if ($link instanceof \DOMElement && in_array('author', preg_split('/\s+/', strtolower($link->getAttribute('rel'))) ?: array(), true)) $found[] = $link->textContent;
                 }
             }
+            // Page metadata may name whoever built or owns the site, so it
+            // proves only an author the post's own byline prints.
+            if (array() === $found && 'post' === $document['metadata']['post_type'] && is_string($document['block_markup'] ?? null)) {
+                $index = null;
+                foreach (self::metadataAuthors($document) as $name) {
+                    if (array() !== PostChrome::unlinkedBylines($index ??= new BlockMarkupIndex($document['block_markup']), $document, $name)) $found[] = $name;
+                }
+            }
             $names = array();
             foreach ($found as $name) {
                 // A stray space before punctuation ("Ada , Engineer") is the same name.
@@ -57,6 +67,35 @@ final class AuthorProjection
             $authors[$slug]['membership_source_paths'][] = $document['source_path'];
         }
         return array_filter($authors, static fn(array $author): bool => empty($author['conflict']) && count($author['membership_source_paths']) <= 10000);
+    }
+
+    /** @param array<string,mixed> $document @return list<string> Names from the article's JSON-LD and the author meta tag. */
+    private static function metadataAuthors(array $document): array
+    {
+        $names = $articles = $byId = array();
+        $collect = static function (mixed $node) use (&$collect, &$articles, &$byId): void {
+            if (!is_array($node)) return;
+            if (array_is_list($node)) {
+                array_map($collect, $node);
+                return;
+            }
+            if (is_string($node['@id'] ?? null) && is_string($node['name'] ?? null)) $byId[$node['@id']] = $node['name'];
+            foreach ((array) ($node['@type'] ?? array()) as $type) if (is_string($type) && preg_match('/(?:Article|BlogPosting)$/', $type)) $articles[] = $node;
+            $collect($node['@graph'] ?? null);
+            $collect($node['mainEntity'] ?? null);
+        };
+        $collect(JsonLd::records($document));
+        foreach ($articles as $article) {
+            $authors = $article['author'] ?? array();
+            foreach (is_array($authors) && array_is_list($authors) ? $authors : array($authors) as $author) {
+                $names[] = is_array($author) ? $author['name'] ?? $byId[is_string($author['@id'] ?? null) ? $author['@id'] : ''] ?? null : $author;
+            }
+        }
+        foreach (HtmlTagScanner::scan((string) ($document['html'] ?? ''), 'meta') as $meta) {
+            if ('author' === strtolower(HtmlTagScanner::attribute($meta['tag'], 'name'))) $names[] = HtmlTagScanner::attribute($meta['tag'], 'content');
+        }
+        $names = array_map(static fn(string $name): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($name, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''), array_filter($names, 'is_string'));
+        return array_values(array_unique(array_filter($names, static fn(string $name): bool => '' !== $name)));
     }
 
     /** @return array{entities:array,diagnostics:array,pagination_source_paths_by_archive:array} */

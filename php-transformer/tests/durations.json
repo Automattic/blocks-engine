@@ -2052,6 +2052,7 @@
     "tests/unit/universal-structural-data-ancestry.php": 0.07,
     "tests/unit/unknown-block-position-element.php": 0.1,
     "tests/unit/unlinked-author-stylesheet-provenance.php": 0.1,
+    "tests/unit/unlinked-byline-author.php": 2.0,
     "tests/unit/unmarked-home-shared-header.php": 1.7,
     "tests/unit/unmatched-media-button-paint.php": 0.17,
     "tests/unit/unproven-archive-presentation-keeps-entity.php": 0.23,
