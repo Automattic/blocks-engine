@@ -22,11 +22,14 @@ final class ShellCandidateDiscovery
     /** @var array<string,array<string,array<int,array<string,mixed>>>> Unattributed landmark rows of page markup, by area and markup. */
     private array $documentLandmarks = array();
     private static int $landmarkScans = 0;
+    /** What the captured pages say follows their footers. */
+    public readonly ClosedDialogTails $closedDialogTails;
 
     public function __construct(
         private readonly RouteLinks $links,
         private readonly ShellRuntimeBindings $bindings = new ShellRuntimeBindings()
     ) {
+        $this->closedDialogTails = new ClosedDialogTails();
     }
 
     /**
@@ -1280,11 +1283,13 @@ final class ShellCandidateDiscovery
                 if (!is_array($open) || empty($open['candidate'])) continue;
                 $length = $offset + strlen($token['token']) - $open['offset']; $candidateMarkup = substr($markup, $open['offset'], $length);
                 // A section/div named footer is the route's footer only when no
-                // block follows it in its top-level document block, or only its
-                // own responsive copy does (checked once every row is known).
+                // block follows it in its top-level document block, or only
+                // closed dialogs do, or only its own responsive copy does
+                // (checked once every row is known).
                 $tailStart = $offset + strlen($token['token']);
                 $followed = !empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $tailStart, $open['document_end'] - $tailStart));
-                $rows[] = ($followed ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'page_landmark' => !empty($open['page_landmark']), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'named_page_footer' => !empty($open['named_page_footer']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
+                $dialogsOnly = $this->closedDialogTails->holds(substr($markup, $tailStart, $open['document_end'] - $tailStart));
+                $rows[] = ($followed && !$dialogsOnly ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + ($dialogsOnly ? array('dialog_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'page_landmark' => !empty($open['page_landmark']), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'named_page_footer' => !empty($open['named_page_footer']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
                 continue;
             }
             $name = $token['name']; $attributes = $token['attributes']; $attrs = '' === $attributes ? array() : json_decode($attributes, true);
@@ -1297,13 +1302,14 @@ final class ShellCandidateDiscovery
                     $edgeLandmark = $edgeLandmark && count($stack) === count(array_filter($tokens, static fn(array $t): bool => $t['offset'] < $offset));
                 } else {
                     // After the landmark closes, only enclosing block closings
-                    // may remain: it ends the document, not merely a section.
-                    $depth = 0; $ended = false;
+                    // may remain, or closed dialogs: it ends the document, not
+                    // merely a section.
+                    $depth = 0; $ended = null;
                     foreach ($tokens as $following) {
                         if ($following['offset'] < $offset) continue;
-                        if ($ended && !$following['closing']) { $edgeLandmark = false; break; }
+                        if (null !== $ended && !$following['closing']) { $edgeLandmark = $this->closedDialogTails->holds(substr($markup, $ended)); break; }
                         if (!$following['self_closing']) $depth += $following['closing'] ? -1 : 1;
-                        if (0 === $depth) $ended = true;
+                        if (0 === $depth) $ended ??= $following['offset'] + strlen($following['token']);
                     }
                 }
             }
@@ -1398,7 +1404,7 @@ final class ShellCandidateDiscovery
             $outerEnd = $end;
         }
         $rows = $includeCaptureEdges ? $this->captureScopeEdges($index, $disjoint, $area) : $disjoint;
-        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope'], $row['followed_tail']); $row['variant'] = $variant; } unset($row);
+        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope'], $row['followed_tail'], $row['dialog_tail']); $row['variant'] = $variant; } unset($row);
         return $rows;
     }
 
@@ -1801,6 +1807,8 @@ final class ShellCandidateDiscovery
     private static function endsWithOwnCopies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $row, array $rows): bool
     {
         [$from, $to] = $row['followed_tail'];
+        // Closed dialogs after the last copy end the page with it.
+        foreach ($rows as $copy) if ($copy['offset'] >= $from && $to === ($copy['dialog_tail'][1] ?? null)) $to = $copy['dialog_tail'][0];
         $copies = array_filter($rows, static fn(array $copy): bool => $copy['document_scope'] === $row['document_scope'] && $copy['offset'] >= $from && $copy['offset'] < $to && $copy['identity_markup'] === $row['identity_markup']);
         if (array() === $copies) return false;
         $ends = array();
@@ -1818,7 +1826,7 @@ final class ShellCandidateDiscovery
     }
 
     /** An element named footer by one of its classes or by its id. */
-    private static function footerAreaFromName(string $className, string $anchor): ?string
+    public static function footerAreaFromName(string $className, string $anchor): ?string
     {
         // Non-primary document ids carry an engine suffix; it is not part
         // of the authored landmark name (block JSON has already been decoded).

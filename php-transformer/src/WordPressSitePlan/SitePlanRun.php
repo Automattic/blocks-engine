@@ -954,19 +954,25 @@ final class SitePlanRun
     private function presetBoundPages(array $pages, array $documents): array
     {
         $documentsBySource = array_column($documents, null, 'source_path');
-        foreach ($pages as &$page) {
+        $rebound = array();
+        foreach ($pages as $index => &$page) {
             $bound = $this->boundHeadings($page['canonical_block_markup'], $page['source_path']);
             if (null === $bound || $bound === $page['canonical_block_markup']) continue;
             $page['canonical_block_markup'] = $bound;
             $page['content_hash'] = WordPressSitePlan::contentHash($bound);
+            $rebound[$index] = true;
+        }
+        unset($page);
+        if (array() === $rebound) return $pages;
+        $this->shellExtraction->discovery->closedDialogTails->record(array_values(array_map(static fn(array $page): array => array('html' => (string) ($documentsBySource[$page['source_path']]['html'] ?? ''), 'markup' => $page['canonical_block_markup']), $pages)));
+        foreach (array_intersect_key($pages, $rebound) as $index => $page) {
             $document = $documentsBySource[$page['source_path']] ?? null;
             if (!is_array($document) || !isset($page['shell_candidates'])) continue;
             foreach ($document['shell_artifacts'] ?? array() as $key => $artifact) {
                 if (is_array($artifact) && is_string($artifact['block_markup'] ?? null)) $document['shell_artifacts'][$key]['block_markup'] = $this->boundHeadings($artifact['block_markup'], $page['source_path']);
             }
-            $page['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $this->references, $bound);
+            $pages[$index]['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $this->references, $page['canonical_block_markup']);
         }
-        unset($page);
         return $pages;
     }
     /**
@@ -1223,9 +1229,12 @@ final class SitePlanRun
             }
             // A proven empty source body keeps its empty content; the contract admits it only with this proof.
             if ( ! $part && '' === trim($canonical) && DocumentIdentity::hasEmptySourceBody($document) ) $row['empty_source_body'] = true;
-            if ( ! $part ) $row['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $references, $canonical);
             $rows[] = $row;
         }
+        if ( $part ) return $rows;
+        // What follows a footer is known once every page's document is read.
+        $this->shellExtraction->discovery->closedDialogTails->record(array_map(static fn(array $document, array $row): array => array('html' => (string) ($document['html'] ?? ''), 'markup' => $row['canonical_block_markup']), array_values($documents), $rows));
+        foreach ( array_values($documents) as $index => $document ) $rows[$index]['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $references, $rows[$index]['canonical_block_markup']);
         return $rows;
     }
     /** @param array<int,array<string,mixed>> $assets @return array<int,array<string,string>> */

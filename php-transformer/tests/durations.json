@@ -545,6 +545,7 @@
     "tests/contract/shared-chrome-placement-contract.php": 4.77,
     "tests/contract/shared-chrome-stylesheet-contract.php": 4.67,
     "tests/contract/shared-empty-data-carrier-geometry.php": 0.13,
+    "tests/contract/shared-footer-before-closed-dialog.php": 1.2,
     "tests/contract/shared-form-diagnostics-identity.php": 0.3,
     "tests/contract/shared-geometry-carriers.php": 0.1,
     "tests/contract/shared-header-control-routes.php": 0.83,
