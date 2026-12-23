@@ -46,7 +46,8 @@ $block = static function (string $type, string $text) use ($markup): array {
 };
 foreach (array(array('paragraph', 'Intro copy'), array('paragraph', 'Base copy'), array('paragraph', 'Card copy'), array('heading', 'Kicker copy')) as [$type, $text]) {
     [$attrs, $tag] = $block($type, $text);
-    $value = $palette[$attrs['textColor'] ?? ''] ?? $attrs['style']['color']['text'] ?? '';
+    $color = $attrs['style']['color']['text'] ?? '';
+    $value = $palette[$attrs['textColor'] ?? str_replace('var:preset|color|', '', $color)] ?? $color;
     if ('#534d42' !== strtolower((string) $value)) throw new RuntimeException('A classed ' . $type . ' painted by a context rule must own that colour natively: ' . $text);
     if (!str_contains($tag, 'has-text-color')) throw new RuntimeException('The saved ' . $type . ' must expose its native colour ownership: ' . $text);
 }
