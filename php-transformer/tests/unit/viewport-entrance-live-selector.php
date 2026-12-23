@@ -67,4 +67,22 @@ if (!str_contains($markup, 'blocksEngineRuntimeAttributes')
     || !str_contains($markup, '<div class="wp-block-group outer"><!-- wp:group {"anchor":"replay"')) {
     throw new RuntimeException('Wrapper normalization must retain replay-owned native Group metadata.');
 }
+// One rule can address a device copy that replays and one that never does.
+// The replaying copy keeps its live pose; the other keeps its captured pose.
+$copies = '<main><div id="line" data-entered="done" data-blocks-engine-capture-viewport-entrance="' . $state . '"><p>Wide</p></div><div id="line--copy"%s><p>Narrow</p></div></main>';
+foreach (array('at rest' => '', 'already entered' => ' data-entered="done"') as $label => $attributes) {
+    $mixed = (new HtmlTransformer())->transform(
+        sprintf($copies, $attributes),
+        array('static_css' => '@keyframes reveal{from{opacity:0}to{opacity:1}}:is(#line,#line--copy):not([data-entered="done"]){animation:reveal 1s backwards paused}')
+    )->toArray();
+    $live = false;
+    foreach ($mixed['assets'] ?? array() as $asset) {
+        if (str_contains($asset['path'] ?? '', 'editor-static-state')) continue;
+        if (1 === preg_match('/:where\(\[data-blocks-engine-capture-viewport-entrance\]\):not\(\[data-entered="done"\]\)[^{}]*\{animation:reveal/', $asset['content'] ?? '')) $live = true;
+        if (1 === preg_match('/(?<!viewport-entrance\]\)):not\(\[data-entered="done"\]\)[^{}]*\{animation:reveal/', $asset['content'] ?? '')) {
+            throw new RuntimeException("A copy {$label} without a replay must not take the live pose.");
+        }
+    }
+    if (!$live) throw new RuntimeException("A copy {$label} must not freeze the replaying copy's pose.");
+}
 echo "Viewport entrance live selector passed.\n";
