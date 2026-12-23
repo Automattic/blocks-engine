@@ -1056,6 +1056,26 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return true;
     }
 
+    /**
+     * The value media rules alone give the property on a screen when they all
+     * agree and one of them applies at every width (`@media (max-width:
+     * 576px){.intro p{color:#345}}` beside its `min-width: 577px` twin), or
+     * ''. No resting rule sets it, yet it varies no more than one that does.
+     */
+    public function viewportInvariantConditionalValue(DOMElement $element, string $property): string
+    {
+        $value = '';
+        foreach ( $this->declaringRules($element, $property) as $rule ) {
+            if ( array() === $rule['queries'] || $rule['important'] || str_contains($rule['value'], 'var(')
+                || ( '' !== $value && CssValueInspector::comparable($value) !== CssValueInspector::comparable($rule['value']) ) ) {
+                return '';
+            }
+            $value = $rule['value'];
+        }
+
+        return '' !== $value && $this->hasPropertyValueAtEveryViewport($element, $property, $value) ? $value : '';
+    }
+
     /** First displayed pixel after a responsive narrow-screen display:none. */
     public function displayHiddenBelow(DOMElement $element): ?int
     {
