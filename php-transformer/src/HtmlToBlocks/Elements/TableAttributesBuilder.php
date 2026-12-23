@@ -206,6 +206,13 @@ final class TableAttributesBuilder
         $tablePresentation = array();
         foreach ( array( 'border-collapse', 'border-spacing', 'width' ) as $property ) {
             $value = trim((string) ($tableDeclarations[$property] ?? ''));
+            if ( 'width' === $property && str_ends_with($value, '%') ) {
+                // The figure takes the source classes, and with them this
+                // width. The table inside fills it: a second share of the
+                // share would be too narrow.
+                $rules[] = '.' . $marker . '{width:' . $value . '}';
+                $value = '100%';
+            }
             if ( '' !== $value ) {
                 $tablePresentation[] = $property . ':' . $value;
             }
