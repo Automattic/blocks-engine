@@ -1274,7 +1274,13 @@ final class DesignUsageCollector
         };
     }
 
-    /** @return list<array{classes:string,properties:array<string,list<string>>}> */
+    /**
+     * A class list this document leaves undeclared keeps a row without
+     * properties: another document may declare a value for it, which these
+     * elements do not have.
+     *
+     * @return list<array{classes:string,properties:array<string,list<string>>}>
+     */
     private function classStyleRows(): array
     {
         ksort($this->classStyles, SORT_STRING);
@@ -1285,7 +1291,6 @@ final class DesignUsageCollector
                 sort($observations, SORT_STRING);
                 return array_map('strval', $observations);
             }, array_filter($properties, static fn(array $observations): bool => array('' => true) !== $observations));
-            if (array() === $properties) continue;
             ksort($properties, SORT_STRING);
             $rows[] = array('classes' => (string) $classes, 'properties' => $properties);
         }
