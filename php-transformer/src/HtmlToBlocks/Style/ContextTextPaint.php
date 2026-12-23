@@ -31,7 +31,7 @@ final class ContextTextPaint
      * Class-list observations cannot identify such an element, so without
      * the handoff its paint stays in the projected rule, where Global Styles
      * cannot reach it. Only the static winner moves: a property a state,
-     * media condition, `!important` or conditional custom property varies
+     * media condition (unless its rules agree at every width), `!important` or conditional custom property varies
      * stays with the stylesheet, as does an element-local class recipe,
      * which site-plan preset binding already owns. The exception is a class
      * list whose elements differ in colour (`.label` beside `.hero .label`):
@@ -70,6 +70,12 @@ final class ContextTextPaint
         }
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
+        // Media rules that together cover every width with one colour leave
+        // no resting rule behind, but the colour is as static as one.
+        $everyWidthColor = $group || isset($resting['color']) || ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'color') ? '' : $this->styleResolver->conditionalStyle()->viewportInvariantConditionalValue($sourceElement, 'color');
+        if ( '' !== $everyWidthColor ) {
+            $resting['color'] = $everyWidthColor;
+        }
         // A `font` shorthand with a fluid size or a token (`clamp(…)/1.3
         // var(--serif)`) stays whole, so it has no family longhand.
         $fontShorthand = $paragraph ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
@@ -87,7 +93,7 @@ final class ContextTextPaint
         // paints more than one colour (below).
         $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
         $wanted = array();
-        $contextColor = '!context' === ( $origins['color'] ?? null )
+        $contextColor = '' !== $everyWidthColor || '!context' === ( $origins['color'] ?? null )
             || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
             || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
         if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
@@ -122,6 +128,9 @@ final class ContextTextPaint
             return $attrs;
         }
         $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
+        if ( '' !== $everyWidthColor ) {
+            $declarations['color'] = $everyWidthColor;
+        }
         $relativeValues = array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' );
         foreach ( $wanted as $property => $spellings ) {
             $value = (string) ( $declarations[$property] ?? '' );
