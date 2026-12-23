@@ -81,4 +81,19 @@ $floats = static fn (int $width): array => array(
 uft_assert(! $kept($compile('.content{float:left;width:700px}.region{float:left}', $floats(0))), 'an empty float beside a taller one should emit no block');
 uft_assert($kept($compile('.content{float:left;width:700px}.region{float:left;width:90px}', $floats(90))), 'an empty float that has a width keeps its blocks');
 
+// A box without area reaches nothing, however far beside the page it lies:
+// one page's wider content must not decide what every page's frame keeps.
+$beyond = static fn (string $overflow): array => array(
+    'o' => array('box' => array(8, 100, 1424, 400), 'styles' => array('display' => 'flow-root', 'overflow-x' => $overflow, 'overflow-y' => $overflow)),
+    'r' => array('box' => array(1428, 300, 0, 0), 'styles' => array('position' => 'relative')),
+    'e' => array('box' => array(1428, 300, 20, 0)), 'i' => array('box' => array(1428, 300, 20, 0)),
+);
+$plain = '.region{overflow:visible}.edge{box-shadow:none}';
+uft_assert(! $kept($compile($plain, $beyond('visible'))), 'an empty box beside the page should emit no block');
+// A scroll container scrolls to its own child, even one without height.
+$within = array('r' => array('box' => array(1400, 300, 20, 0), 'styles' => array('position' => 'relative')), 'e' => array('box' => array(1400, 300, 20, 0)), 'i' => array('box' => array(1400, 300, 20, 0)));
+uft_assert(! $kept($compile($plain . '.outer{overflow:auto}', array_replace($beyond('auto'), $within))), 'an empty box inside a scroll container should emit no block');
+$scroller = array('r' => array('box' => array(1428, 300, 20, 0), 'styles' => array('position' => 'relative')));
+uft_assert($kept($compile($plain . '.outer{overflow:auto}', array_replace($beyond('auto'), $scroller))), 'an empty box a scroll container scrolls to keeps its blocks');
+
 echo "unseen-flat-tree: ok\n";
