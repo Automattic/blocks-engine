@@ -59,22 +59,62 @@ final class ReciprocalArchiveProof
      * every entry of one repeated listing, and every capture of one widget,
      * shares a slot.
      *
-     * @return array<int,array{href:string,label:string,slot:string}>
+     * A `rel="tag"` link also carries its placement around the page title.
+     *
+     * @return array<int,array{href:string,label:string,slot:string,tag?:array{article:bool,beside:list<list<string>>}|null}>
      */
     public static function slottedLinks(string $html, string $sourceOrigin): array
     {
         if ('' === $html || !class_exists(\DOMDocument::class)) return array();
         $document = HtmlSerialization::parseDocument($html);
         $links = array();
+        $title = self::headingElement($document);
         foreach ($document->getElementsByTagName('a') as $anchor) {
             $href = trim($anchor->getAttribute('href'));
             // A query names a filtered or paged view, not the archive itself.
             if (null !== parse_url($href, PHP_URL_QUERY)) continue;
             $path = self::localLinkPath($href, $sourceOrigin);
             $label = trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '');
-            if (null !== $path && '' !== $label) $links[] = array('href' => self::pathKey(rtrim($path, '/') ?: '/'), 'label' => $label, 'slot' => self::slot($anchor));
+            if (null === $path || '' === $label) continue;
+            $link = array('href' => self::pathKey(rtrim($path, '/') ?: '/'), 'label' => $label, 'slot' => self::slot($anchor));
+            if (in_array('tag', preg_split('/\s+/', strtolower($anchor->getAttribute('rel'))) ?: array(), true)) $link['tag'] = self::tagPlacement($anchor, $title, $sourceOrigin);
+            $links[] = $link;
         }
         return $links;
+    }
+
+    /**
+     * Where a tag link sits relative to the page's own article: the one that
+     * holds the title, else the only one. Null means outside it. `beside`
+     * lists, from the innermost element up to the title's, the links that
+     * stand alone in a block or share the tag link's, as a card's title does.
+     *
+     * @return array{article:bool,beside:list<list<string>>}|null
+     */
+    private static function tagPlacement(\DOMElement $anchor, ?\DOMElement $title, string $sourceOrigin): ?array
+    {
+        $holds = static function (\DOMNode $outer, ?\DOMNode $inner): bool {
+            while (null !== $inner && $inner !== $outer) $inner = $inner->parentNode;
+            return null !== $inner;
+        };
+        $articles = $anchor->ownerDocument->getElementsByTagName('article');
+        $own = $title;
+        while ($own instanceof \DOMElement && 'article' !== strtolower($own->tagName)) $own = $own->parentNode;
+        if (!$own instanceof \DOMElement) $own = 1 === $articles->length ? $articles->item(0) : null;
+        $title ??= $own;
+        if (null === $title || (null !== $own && !$holds($own, $anchor))) return null;
+        $beside = array();
+        for ($node = $anchor->parentNode; $node instanceof \DOMElement && !$holds($node, $title); $node = $node->parentNode) {
+            if ($node !== $own && in_array(strtolower($node->tagName), array('article', 'aside', 'nav'), true)) return null;
+            $hrefs = array();
+            foreach ($node->getElementsByTagName('a') as $link) {
+                if ('' === trim($link->textContent) || (trim($link->textContent) !== trim($link->parentNode->textContent) && !$holds($link->parentNode, $anchor))) continue;
+                $path = self::localLinkPath(trim($link->getAttribute('href')), $sourceOrigin);
+                if (null !== $path) $hrefs[] = self::pathKey(rtrim($path, '/') ?: '/');
+            }
+            $beside[] = $hrefs;
+        }
+        return array('article' => null !== $own, 'beside' => $beside);
     }
 
     private static function slot(\DOMElement $anchor): string
@@ -116,24 +156,25 @@ final class ReciprocalArchiveProof
     public static function heading(string $html): string
     {
         if ('' === $html || !class_exists(\DOMDocument::class)) return '';
-        $document = HtmlSerialization::parseDocument($html);
-        // The page banner (a header outside sectioning content) carries site
-        // identity, so the archive is named by the first heading outside it.
-        // A heading that is wholly a link titles the listed document it
-        // links to, as each entry of a listing does, not this page.
-        $heading = null;
-        foreach ($document->getElementsByTagName('h1') as $candidate) {
-            if (!self::inPageBanner($candidate) && !self::isLinkTitle($candidate)) {
-                $heading = $candidate;
-                break;
-            }
-        }
+        $heading = self::headingElement(HtmlSerialization::parseDocument($html));
         if (!$heading instanceof \DOMElement) return '';
         $text = static fn(\DOMNode $node): string => trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
         // A single named element beside prefix text owns the archive name.
         $named = array_values(array_filter(iterator_to_array($heading->childNodes), static fn(\DOMNode $node): bool => $node instanceof \DOMElement && '' !== $text($node)));
         $hasOwnText = '' !== trim(implode('', array_map(static fn(\DOMNode $node): string => $node instanceof \DOMText ? $node->textContent : '', iterator_to_array($heading->childNodes))));
         return 1 === count($named) && $hasOwnText ? $text($named[0]) : $text($heading);
+    }
+
+    private static function headingElement(\DOMDocument $document): ?\DOMElement
+    {
+        // The page banner (a header outside sectioning content) carries site
+        // identity, so the archive is named by the first heading outside it.
+        // A heading that is wholly a link titles the listed document it
+        // links to, as each entry of a listing does, not this page.
+        foreach ($document->getElementsByTagName('h1') as $candidate) {
+            if (!self::inPageBanner($candidate) && !self::isLinkTitle($candidate)) return $candidate;
+        }
+        return null;
     }
 
     private static function isLinkTitle(\DOMElement $heading): bool

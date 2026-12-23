@@ -10,6 +10,8 @@ use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 /** Recognizes captured category and tag collections from reciprocal links or WordPress body identity. */
 final class TaxonomyProjection
 {
+    /** Provenance of a term proven by a post's own `rel="tag"` link. */
+    public const LINK_PROVENANCE = 'link:rel-tag';
     private const TERM_ROUTE = '~(?:^|/)(category|categories|tag|tags)/([^/]+(?:/[^/]+)*)$~';
 
     /**
@@ -32,7 +34,6 @@ final class TaxonomyProjection
     public static function project(array $documents, array $routes, string $sourceOrigin = ''): array
     {
         $routeBySource = array_column($routes, 'target_path', 'source_path');
-        $declared = self::declaredTerms($documents, $routeBySource);
         $routeByLinkPath = ReciprocalArchiveProof::routeLinkAliases($routes);
         $documentsByRoute = array();
         foreach ($documents as $document) {
@@ -56,6 +57,7 @@ final class TaxonomyProjection
             if ('post' !== ($document['metadata']['post_type'] ?? null) || !is_string($document['source_path'] ?? null)) continue;
             foreach ($linksBySource[$document['source_path']] ?? array() as $link) if (null !== $postAt($link['href'])) $chromeSlots[$link['slot']] = true;
         }
+        $declared = self::declaredTerms($documents, $routeBySource, self::linkedTags($documents, $routeBySource, $linksBySource, $chromeSlots, $postAt));
 
         $siteName = self::sharedTitleSuffix($documents);
         $entities = $declared['entities'];
@@ -204,11 +206,12 @@ final class TaxonomyProjection
      * Tags declared by content records (`metadata.declared_content`): posts
      * name their terms, and a declared term archive names the term it lists.
      * The declaration is the proof, so no reciprocal links are required.
+     * Tags proven by links join them unless a declaration names the same term.
      *
-     * @param array<int,array<string,mixed>> $documents @param array<string,mixed> $routeBySource
+     * @param array<int,array<string,mixed>> $documents @param array<string,mixed> $routeBySource @param array<string,array<string,list<string>>> $linkedTags
      * @return array{entities:array<int,array<string,mixed>>,unarchived:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>,archive_sources:array<string,bool>,keys:array<string,bool>}
      */
-    private static function declaredTerms(array $documents, array $routeBySource): array
+    private static function declaredTerms(array $documents, array $routeBySource, array $linkedTags): array
     {
         $members = array();
         $archives = array();
@@ -241,6 +244,10 @@ final class TaxonomyProjection
             $slug = null !== $archive ? PageRoute::slug($archive['route']) : self::termSlug($name);
             $bySlug[$slug][] = array('name' => $name, 'slug' => $slug, 'archive' => $archive, 'members' => $termMembers);
         }
+        foreach ($linkedTags as $slug => $names) {
+            if (isset($bySlug[$slug]) || array_intersect_key($names, $members + $archives)) continue;
+            foreach ($names as $name => $sources) $bySlug[$slug][] = array('name' => (string) $name, 'slug' => $slug, 'archive' => null, 'members' => $sources, 'provenance' => self::LINK_PROVENANCE);
+        }
         foreach ($bySlug as $slug => $group) {
             if (1 < count($group)) {
                 $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_declared_term_ambiguous', 'severity' => 'info', 'message' => 'More than one declared term name resolves to the same term slug, so none of them is projected.', 'source_route' => (string) $slug);
@@ -251,7 +258,7 @@ final class TaxonomyProjection
             $entity = array('kind' => 'taxonomy_term', 'taxonomy' => 'post_tag', 'slug' => (string) $slug, 'name' => $term['name'], 'membership_source_paths' => $term['members']);
             if (null === $term['archive']) {
                 if (array() === $term['members']) continue;
-                $result['unarchived'][] = $entity + array('evidence' => array('membership' => true, 'name' => true), 'provenance' => DeclaredContent::PROVENANCE);
+                $result['unarchived'][] = $entity + array('evidence' => array('membership' => true, 'name' => true), 'provenance' => $term['provenance'] ?? DeclaredContent::PROVENANCE);
                 continue;
             }
             $entity['archive'] = array(
@@ -269,6 +276,60 @@ final class TaxonomyProjection
             $result['entities'][] = $entity + array('evidence' => array('membership' => true, 'name' => true, 'archive' => true), 'provenance' => DeclaredContent::PROVENANCE);
         }
         return $result;
+    }
+
+    /**
+     * Tags that posts' own `rel="tag"` links name, by slug then name, with
+     * their posts. A captured tag archive keeps its own proof.
+     *
+     * @param array<int,array<string,mixed>> $documents @param array<string,mixed> $routeBySource @param array<string,array<int,array<string,mixed>>> $linksBySource @param array<string,bool> $chromeSlots
+     * @return array<string,array<string,list<string>>>
+     */
+    private static function linkedTags(array $documents, array $routeBySource, array $linksBySource, array $chromeSlots, \Closure $postAt): array
+    {
+        $captured = array();
+        foreach ($routeBySource as $route) if (null !== ($segment = self::tagSegment((string) $route))) $captured[$segment] = true;
+        $posts = array();
+        $repeats = array();
+        foreach ($documents as $document) {
+            $source = $document['source_path'] ?? null;
+            if (!is_string($source) || 'post' !== ($document['metadata']['post_type'] ?? null)) continue;
+            $posts[$source] = array_filter($linksBySource[$source], static fn(array $link): bool => isset($link['tag']));
+            foreach ($posts[$source] as $link) $repeats[$link['slot']][$link['href']][$source] = true;
+        }
+        $tags = array();
+        foreach ($posts as $source => $links) foreach ($links as $link) {
+            $segment = self::tagSegment((string) preg_replace('~/index\.html$~', '', $link['href']));
+            if (null === $segment || mb_strlen($link['label'], 'UTF-8') > 200) continue;
+            // Outside an article element, a slot that lists posts or a link
+            // every post repeats is chrome.
+            $inArticle = $link['tag']['article'];
+            if (!$inArticle && (isset($chromeSlots[$link['slot']]) || (count($posts) > 1 && count($repeats[$link['slot']][$link['href']]) === count($posts)))) continue;
+            // The nearest linked posts: exactly one titles a related card.
+            foreach ($link['tag']['beside'] as $hrefs) {
+                $others = array();
+                foreach ($hrefs as $href) if (null !== ($other = $postAt($href)) && $source !== $other['source_path']) $others[$other['source_path']] = true;
+                if (array() === $others) continue;
+                if (!$inArticle || 1 === count($others)) continue 2;
+                break;
+            }
+            $slug = PageRoute::utf8LinkPath($segment);
+            if (!RouteSlug::isPublicTermSlug($slug)) $slug = RouteSlug::publicSegment($segment);
+            if (isset($captured[$slug]) || !RouteSlug::isPublicTermSlug($slug)) continue;
+            $tags[$slug][$link['label']][$source] = true;
+        }
+        foreach ($tags as &$names) foreach ($names as &$sources) {
+            $sources = array_map('strval', array_keys($sources));
+            sort($sources, SORT_STRING);
+        }
+        unset($names, $sources);
+        return $tags;
+    }
+
+    /** The term segment of a tag archive route, or null for any other route. */
+    private static function tagSegment(string $route): ?string
+    {
+        return self::isTermRoute($route) && preg_match(self::TERM_ROUTE, $route, $match) && in_array($match[1], array('tag', 'tags'), true) ? $match[2] : null;
     }
 
     /**
