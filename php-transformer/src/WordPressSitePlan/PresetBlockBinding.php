@@ -5,8 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Applies presets to a block's attributes and serialized style carrier. @internal */
 final class PresetBlockBinding
@@ -122,11 +124,11 @@ final class PresetBlockBinding
         $supports = self::CLASS_SUPPORTS[$name] ?? array();
         $isLink = in_array($name, self::LINK_BLOCKS, true);
         $style = $attributes->style ?? new \stdClass();
-        $deviceOverridden = $this->deviceOverriddenProperties($attributes, $declarations);
+        [$deviceOverridden, $deviceReleased] = $this->deviceInlineProperties($attributes, $declarations);
 
         $variation = $isLink && null !== $this->system->buttonVariationSlug() && $this->buttons->matchesButtonVariation($style);
         $buttonLook = $isLink && (isset($this->system->elements['button']) || $variation);
-        $d = new PresetBlockDraft($name, $html, $classes, $attributes, $style, $declarations, $tokens, $observed, $supports, $isLink, $deviceOverridden, $buttonLook);
+        $d = new PresetBlockDraft($name, $html, $classes, $attributes, $style, $declarations, $tokens, $observed, $supports, $isLink, $deviceOverridden, $deviceReleased, $buttonLook);
         if (!$colorsOnly) $this->buttons->bindButtonLook($d, $variation);
         $this->bindColorPresets($d);
         $this->bindGradientPreset($d);
@@ -231,12 +233,14 @@ final class PresetBlockBinding
                 }
                 continue;
             }
-            if (null !== $slug && $inlineOnly) {
+            if (null !== $slug && ($inlineOnly || (is_string($literal) && isset($d->deviceReleased[$property])))) {
                 // Resolving custom properties proves the colour, not that an
                 // !important preset class is equivalent to the authored inline
                 // declaration. Keep its cascade slot (and avoid adding core's
                 // background presentation) when binding that evidence. Backgrounds
                 // retain the existing class/element ownership checks below.
+                // A literal another device's inline style drops needs the
+                // same slot: a class would keep painting on that device.
                 if ($this->cascade->safe($property, $tokens, array(), true, false, $reason, true) && $this->values->inlinePreset($style->color, $key, 'color', $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 else $this->tally->refuse($reason ?? 'inconsistent_source');
                 continue;
@@ -498,7 +502,11 @@ final class PresetBlockBinding
             // An `!important` inline literal outranks every author rule; a
             // preset class does not, so it keeps its inline slot.
             $important = is_string($literal) && PresetValues::isImportant($literal);
-            if ($important || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
+            // Nor may a class outlive the inline style another device swaps
+            // out, unless the block needs none and inherits the family.
+            $released = is_string($literal) && isset($d->deviceReleased[$property])
+                && ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal)));
+            if ($important || $released || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
                 if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
@@ -737,28 +745,42 @@ final class PresetBlockBinding
     }
 
     /**
-     * Properties whose value another device document writes inline through
-     * capture device-inline evidence. They stay inline declarations, which
-     * the runtime's per-device style can replace.
+     * How the capture's device runtime, which replaces the block's whole
+     * inline style, treats each property on another device.
+     *
+     * Overridden properties stay literal: a device writes another value, or
+     * drops one the source's own inline style declared. Released properties
+     * are literals conversion resolved from the block's classes. A device
+     * style never states those, so it says nothing about their value there:
+     * they bind in their inline slot, which the runtime drops as it dropped
+     * the literal. A preset class would outlive the swap.
      *
      * @param list<array{0:string,1:string}> $declarations
-     * @return array<string, true>
+     * @return array{0:array<string,true>,1:array<string,true>} Overridden and released properties.
      */
-    private function deviceOverriddenProperties(\stdClass $attributes, array $declarations): array
+    private function deviceInlineProperties(\stdClass $attributes, array $declarations): array
     {
         $evidence = $attributes->metadata->blocksEngineRuntimeAttributes->{CaptureEvidence::DEVICE_INLINE} ?? null;
         $devices = is_string($evidence) ? json_decode($evidence, true) : null;
-        if (!is_array($devices)) return array();
+        if (!is_array($devices)) return array(array(), array());
         $base = array_column($declarations, 1, 0);
-        $overridden = array();
+        $dropped = $attributes->metadata->{RenderMetadataVocabulary::DEVICE_DROPPED_INLINE} ?? null;
+        $overridden = is_string($dropped) ? array_fill_keys(explode(' ', $dropped), true) : array();
+        $released = array();
         foreach ($devices as $deviceStyle) {
             if (!is_string($deviceStyle)) continue;
-            $device = array_column(PresetValues::declarationPairs($deviceStyle), 1, 0);
-            foreach (array_keys($base + $device) as $property) {
-                if (($base[$property] ?? null) !== ($device[$property] ?? null)) $overridden[$property] = true;
+            $device = array();
+            foreach (PresetValues::declarationPairs($deviceStyle) as [$property, $value]) {
+                // A shorthand that cannot be expanded still writes both.
+                if ('font' === $property) $device = array_merge($device, CssFontShorthand::expand($value) ?: array('font-size' => null, 'font-family' => null));
+                $device[$property] = $value;
             }
+            foreach ($device as $property => $value) {
+                if (null === $value || ($base[$property] ?? null) !== $value) $overridden[$property] = true;
+            }
+            $released += array_fill_keys(array_keys(array_diff_key($base, $device)), true);
         }
-        return $overridden;
+        return array($overridden, array_diff_key($released, $overridden));
     }
 
     /**
