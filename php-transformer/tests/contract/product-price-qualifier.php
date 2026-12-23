@@ -43,6 +43,13 @@ $assert(array('Alpha Lamp', 'Beta Chair', 'Delta Vase', 'Gamma Rug') === array_v
 $price = static fn (string $name): string => (string) json_encode(array_intersect_key($byName[$name] ?? array(), array('price' => 1, 'regular_price' => 1, 'sale_price' => 1)));
 $assert(str_contains($price('Beta Chair'), '40') && ! str_contains($price('Beta Chair'), 'from'), 'A "from" price yields its amount: ' . $price('Beta Chair'));
 $assert(array('prefix' => 'from ', 'suffix' => '') === ($byName['Beta Chair']['price_presentation'] ?? null) && !isset($byName['Alpha Lamp']['price_presentation']), 'Only qualified card prices carry presentation affixes.');
+// A store showing whole amounts without decimals says so; "$40.00" does not.
+$wholeShop = str_replace(array('$10.00', '$40.00', '$24.00'), array('$10', '$1,040', '$24'), $shop);
+$wholePlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'shop.html', 'files' => array('shop.html' => $wholeShop)))->toArray()['source_reports']['wordpress_site_plan'];
+$wholeByName = array_column(array_column($wholePlan['runtime_declarations'], 'payload', 'type')['products']['entities'] ?? array(), null, 'name');
+$assert(array('decimals' => 0, 'prefix' => '', 'suffix' => '') === ($wholeByName['Alpha Lamp']['price_presentation'] ?? null), 'A plain whole amount records that it shows no decimals: ' . json_encode($wholeByName['Alpha Lamp'] ?? null));
+$assert(array('decimals' => 0, 'prefix' => 'from ', 'suffix' => '') === ($wholeByName['Beta Chair']['price_presentation'] ?? null), 'A qualified whole amount keeps its affixes: ' . json_encode($wholeByName['Beta Chair'] ?? null));
+$assert(array('prefix' => 'from ', 'suffix' => '') === ($wholeByName['Delta Vase']['price_presentation'] ?? null), 'An amount shown with decimals does not claim otherwise.');
 $assert(str_contains($price('Delta Vase'), '15'), 'A "from" price split by a comment yields its amount: ' . $price('Delta Vase'));
 $assert('30.00' === ($byName['Gamma Rug']['regular_price'] ?? null) && '24.00' === ($byName['Gamma Rug']['sale_price'] ?? null), 'A wrapper around separate amounts yields distinct regular and sale prices: ' . $price('Gamma Rug'));
 
