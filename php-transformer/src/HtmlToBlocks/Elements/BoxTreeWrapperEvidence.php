@@ -440,8 +440,9 @@ final class BoxTreeWrapperEvidence
      *   so is every rendered box in it. Whether a `clear` of its own finds a
      *   float is the caller's to prove, with {@see self::holdsItsFloats()};
      * - no box shows: each has no area, no shadow, no outline and no generated
-     *   box, and lies where the page already reaches. Nothing below a box that
-     *   clips both axes counts, since that box has no area to show it in;
+     *   box. Nothing below a box that clips both axes counts, since that box
+     *   has no area to show it in;
+     * - it adds nothing to an area that scrolls;
      * - it separates no margins. Margins collapse through a plain block, but
      *   not through one that clips: the next box must then follow it directly
      *   and have no margin;
@@ -461,6 +462,7 @@ final class BoxTreeWrapperEvidence
                 || ! $this->showsNothingFlat($element, $viewport, true)) return false;
             // A box that is not displayed separates and places nothing.
             if ('none' === self::style($root['used_styles'], 'display')) continue;
+            if (! self::extendsNoScrollArea($root, $around)) return false;
             if (! ('none' === self::style($root['used_styles'], 'float') ? $this->separatesNoMargins($element, $root, $viewport) : $this->floatPlacesNothing($element, $root, $viewport))) return false;
         }
         foreach ($parent->childNodes as $sibling) {
@@ -483,7 +485,6 @@ final class BoxTreeWrapperEvidence
             || ! self::shadowIsUnseen(self::style($styles, 'box-shadow')) || 1 !== preg_match('/(?:^|\s)none(?:\s|$)/', self::style($styles, 'outline'))) return false;
         $clips = in_array(self::style($styles, 'overflow-x'), array('hidden', 'clip'), true) && in_array(self::style($styles, 'overflow-y'), array('hidden', 'clip'), true);
         if (! $clips && ('visible' !== self::style($styles, 'overflow-x') || 'visible' !== self::style($styles, 'overflow-y'))) return false;
-        if (! $this->liesWithinAnAncestor($element, $observation['border_box'], $viewport)) return false;
         foreach (array('margin-top', 'margin-bottom') as $side) {
             if (! self::zeroLength(self::style($styles, $side)) && 'none' === self::style($styles, 'float')) return false;
         }
@@ -493,18 +494,24 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
-    /** @param array{x: float, y: float, width: float, height: float} $box */
-    private function liesWithinAnAncestor(DOMElement $element, array $box, string $viewport): bool
+    /**
+     * Whether a flat box leaves the area its parent scrolls as it is without
+     * it. Browsers add no box without area to that area, however far out it
+     * lies, except a scroll container's own child, which extends the content
+     * the container's padding surrounds: that one must lie in the content box.
+     *
+     * @param array{border_box: array{x: float, y: float, width: float, height: float}, used_styles: array<string, mixed>} $root
+     * @param array{border_box: array{x: float, y: float, width: float, height: float}, used_styles: array<string, mixed>} $parent
+     */
+    private static function extendsNoScrollArea(array $root, array $parent): bool
     {
-        for ($node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
-            $outer = self::observation($this->node($node) ?? array(), $viewport);
-            if (null === $outer) return false;
-            $around = $outer['border_box'];
-            if ($box['x'] >= $around['x'] - self::BOX_TOLERANCE && $box['x'] + $box['width'] <= $around['x'] + $around['width'] + self::BOX_TOLERANCE
-                && $box['y'] >= $around['y'] - self::BOX_TOLERANCE && $box['y'] <= $around['y'] + $around['height'] + self::BOX_TOLERANCE) return true;
-            if ('visible' !== self::style($outer['used_styles'], 'overflow-x') || 'visible' !== self::style($outer['used_styles'], 'overflow-y')) return false;
-        }
-        return false;
+        $scrolls = array_diff(array(self::style($parent['used_styles'], 'overflow-x'), self::style($parent['used_styles'], 'overflow-y')), array('visible', 'clip'));
+        if (array() === $scrolls) return true;
+        $around = self::contentBox($parent);
+        $box = $root['border_box'];
+        return null !== $around
+            && $box['x'] >= $around['x'] - self::BOX_TOLERANCE && $box['x'] + $box['width'] <= $around['x'] + $around['width'] + self::BOX_TOLERANCE
+            && $box['y'] >= $around['y'] - self::BOX_TOLERANCE && $box['y'] <= $around['y'] + $around['height'] + self::BOX_TOLERANCE;
     }
 
     /**
