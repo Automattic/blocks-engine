@@ -169,7 +169,7 @@ final class RestyleCoverage
         $attributes = $block['attributes'];
         if (is_string($attributes['textColor'] ?? null)) return true;
         $literal = $attributes['style']['color']['text'] ?? null;
-        if (is_string($literal)) return str_starts_with($literal, 'var:preset|') || str_contains($literal, '--wp--preset--color--');
+        if (is_string($literal)) return self::followsPalette($literal);
         return $this->classSource($this->classes($attributes), 'color');
     }
 
@@ -179,7 +179,7 @@ final class RestyleCoverage
         $attributes = $block['attributes'] ?? array();
         $literal = $attributes['style']['color']['background'] ?? null;
         if (is_string($attributes['backgroundColor'] ?? null)) $background = true;
-        elseif (is_string($literal) && str_starts_with($literal, 'var:preset|')) $background = true;
+        elseif (is_string($literal) && self::followsPalette($literal)) $background = true;
         elseif (is_string($literal)) $background = CssColor::opaque($literal) ? false : null;
         else $background = $this->classSource($this->classes($attributes), 'background');
         if (null !== $background) {
@@ -192,7 +192,7 @@ final class RestyleCoverage
         if (is_string($attributes['borderColor'] ?? null)) $borderValues[] = true;
         foreach (array($borderStyles, $borderStyles['top'] ?? array(), $borderStyles['right'] ?? array(), $borderStyles['bottom'] ?? array(), $borderStyles['left'] ?? array()) as $side) {
             if (!is_string($side['color'] ?? null)) continue;
-            $borderValues[] = str_starts_with($side['color'], 'var:preset|') || str_contains($side['color'], '--wp--preset--color--');
+            $borderValues[] = self::followsPalette($side['color']);
         }
         if (array() !== $borderValues) $border = !in_array(false, $borderValues, true);
         if (null !== $border) {
@@ -218,6 +218,12 @@ final class RestyleCoverage
         if ($block['preset']) $counts['text_preset']++;
     }
 
+    /** Whether a block value reads a palette preset, directly or through a derived tint or shade (DesignSystem::derivedColorSlug()). */
+    private static function followsPalette(string $value): bool
+    {
+        return str_starts_with($value, 'var:preset|') || str_contains($value, '--wp--preset--color--') || str_contains($value, '--wp--custom--color--');
+    }
+
     /** Whether an inline element's own colour is a preset, or null when it inherits. */
     private function inlineSource(string $tagAttributes): ?bool
     {
@@ -225,7 +231,7 @@ final class RestyleCoverage
         $classes = preg_match('/\sclass="([^"]*)"/i', $tagAttributes, $match) ? (preg_split('/\s+/', trim($match[1])) ?: array()) : array();
         if (array() !== preg_grep('/^has-(?!text-color$|inline-color$|border-color$).+(?<!-background|-border)-color$/', $classes)) return true;
         $color = CssRuleAnalyzer::declarations($style, array('color'))[0] ?? null;
-        if (null !== $color) return str_contains($color['value'], '--wp--preset--color--');
+        if (null !== $color) return self::followsPalette($color['value']);
         return $this->classSource($classes, 'color');
     }
 
