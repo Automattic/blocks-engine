@@ -57,6 +57,8 @@ final class AuthorStyleAnalysis
     private ?string $subjectRuleCandidateCollection = null;
     /** @var array<string, true>|null */
     private ?array $captureOnlySelectors = null;
+    /** @var list<string>|null */
+    private ?array $captureDevices = null;
     /** @var list<array{parsed: array<string, mixed>, weight: list<int>}>|null */
     private ?array $typeSubjectSelectors = null;
     /** Selector text that reads an element's position among, or relation to, its siblings. */
@@ -225,6 +227,7 @@ final class AuthorStyleAnalysis
         $this->subjectRuleCandidateIndex = null;
         $this->subjectRuleCandidateCollection = null;
         $this->captureOnlySelectors = null;
+        $this->captureDevices = null;
         $this->typeSubjectSelectors = null;
         $this->positionalParents = null;
         $this->contextHashes = null;
@@ -237,6 +240,15 @@ final class AuthorStyleAnalysis
     public function styleRules(): array
     {
         return $this->styleRules;
+    }
+
+    /** @return list<string> Captured devices that some author sheet is limited to. */
+    public function captureDevices(): array
+    {
+        return $this->captureDevices ??= array_values(array_unique(array_merge(...array_map(
+            static fn (array $rule): array => $rule['capture_devices'] ?? array(),
+            $this->styleRules
+        ))));
     }
 
     /**
@@ -567,7 +579,7 @@ final class AuthorStyleAnalysis
             // Asset URL values are inputs, not a reason to decline. The
             // prepared stylesheet supplies rebased URLs; ChromeJournal's
             // page digest keys inline relative URLs by their resolved targets.
-            $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false);
+            $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false, $rule['capture_devices'] ?? array());
         }
         return hash('sha256', serialize(array($this->documentTypeIdentity($element), $this->journalAtRuleIdentity, $rules)));
     }
