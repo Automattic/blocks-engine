@@ -39,8 +39,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
  * `useBlockProps.save()`, and the block supports all emit each class exactly
  * once, so a doubled token (the historic `core/button` inner-anchor leak that
  * merged the structural `wp-element-button` class on top of a source className
- * that already carried it) makes the stored markup diverge from `save()` and the
- * editor flags the block invalid. The check scans every element of each block's
+ * that already carried it) makes the stored markup diverge from `save()`. The
+ * editor compares classes as a set, so it rewrites the markup on the next save
+ * rather than flagging the block invalid. The check scans every element of each block's
  * own `innerHTML`, so it catches duplicates on structural children the wrapper
  * shape assertions never inspect.
  */
@@ -261,9 +262,8 @@ final class CanonicalSaveShapeValidator
     /**
      * Flag any element in the block's own markup that carries the same class
      * token more than once. No canonical core save() path emits a class twice,
-     * so a duplicate token is always a divergence the editor rejects — whether
-     * it lands on the wrapper or on a structural child the shape assertions do
-     * not inspect.
+     * so a duplicate token is always a divergence — whether it lands on the
+     * wrapper or on a structural child the shape assertions do not inspect.
      *
      * @param array<string, mixed> $block
      * @param array<int, array<string, mixed>> $findings
@@ -300,7 +300,7 @@ final class CanonicalSaveShapeValidator
                 $findings,
                 $path,
                 $blockName,
-                'Element carries duplicate class token(s) "' . implode('", "', $duplicateTokens) . '"; core save() emits each class once, so the stored markup diverges from save() and the editor flags the block invalid.',
+                'Element carries duplicate class token(s) "' . implode('", "', $duplicateTokens) . '"; core save() emits each class once, so the stored markup changes when the editor saves the block.',
                 array( 'reason' => 'duplicate_class_token', 'class' => $classValue, 'duplicate_tokens' => $duplicateTokens ),
                 self::DUPLICATE_CLASS_TOKEN_CODE
             );
