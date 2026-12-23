@@ -123,9 +123,13 @@ final class FormPresentationGraphBuilder
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
     );
-    private const ROW_ITEM_PROPERTIES = array('flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width');
+    private const ROW_ITEM_PROPERTIES = array(
+        'flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width',
+        // The space around a stacked purchase control, summed over its wrappers.
+        'margin-top', 'margin-bottom',
+    );
     /** Elements whose default display opens a block box; a member of this kind breaks the shared line. */
-    private const BLOCK_FLOW_TAGS = array(
+    public const BLOCK_FLOW_TAGS = array(
         'address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure',
         'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul',
     );
@@ -655,7 +659,7 @@ final class FormPresentationGraphBuilder
         $isPurchaseForm = 'form' === strtolower($form->tagName) && ('commerce_add_to_cart' === FormRuntimeRequirementAnalyzer::formIntent($form) || FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form));
         $groupCaptions = $this->captionElements($form);
         $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements']);
-        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? array('float') : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -1720,11 +1724,57 @@ final class FormPresentationGraphBuilder
             if (null !== $flow) $row['flow'] = $flow;
             $row['members'] = array();
             foreach ($members as $index => $item) {
-                $row['members'][] = array('index' => $index) + $this->rowRole($item, self::ROW_ITEM_PROPERTIES, 'control_row_item', $rowIndex, $index, $rules, $customRules, $variants);
+                $row['members'][] = array('index' => $index) + $this->rowRole($item, array_diff(self::ROW_ITEM_PROPERTIES, array('margin-top', 'margin-bottom')), 'control_row_item', $rowIndex, $index, $rules, $customRules, $variants);
             }
+            // Only a purchase region's provider rebuilds the controls without their wrappers.
+            if ('stacked' === $flow && ($isPurchaseForm || 'form' !== strtolower($form->tagName))) $row['members'] = $this->withStackedSpacing($row['members'], $members, $controls, $rowIndex, $rules, $customRules, $variants);
             $rows[] = $row;
         }
         return $rows;
+    }
+
+    /**
+     * Add the block margins the members' wrappers put around stacked controls.
+     *
+     * @param list<array<string, mixed>> $rowMembers
+     * @param array<int, DOMElement> $members
+     * @param array<int, DOMElement> $controls
+     * @return list<array<string, mixed>>
+     */
+    private function withStackedSpacing(array $rowMembers, array $members, array $controls, int $rowIndex, array $rules, array $customRules, array &$variants): array
+    {
+        $spacing = (new StackedControlSpacing(
+            fn (DOMElement $element): array => $this->matched($element, $rules, true, StackedControlSpacing::BOX_PROPERTIES),
+            function (string $value, DOMElement $element) use ($rules, $customRules): ?float {
+                if (str_contains($value, 'var(')) {
+                    // A length that changes with a condition has no single value here.
+                    if (array() !== $this->customProperties->conditionsChanging($value, $element, $customRules, true)) return null;
+                    $value = $this->customProperties->resolve($value, $element, null, $customRules, true);
+                }
+                return CssLength::toPx($value, 16.0, 1 === preg_match('/\dem\b/i', $value) ? $this->fontPixels($element, $rules, $customRules) : null);
+            },
+            fn (array $facts): array => $this->shorthandCascade($facts),
+        ))->measure($members, $controls);
+        // Each contributing source rule is evidence for the summed margin.
+        $evidence = function (array $sides, ?array $condition): array {
+            $provenance = array();
+            foreach ($sides as $property => $space) foreach ($space['facts'] as $fact) $provenance = array_merge($provenance, $this->provenance(array($property => $fact), $condition));
+            return array_slice(array_values(array_unique($provenance, SORT_REGULAR)), 0, self::MAX_PROVENANCE);
+        };
+        $styles = static fn (array $sides): array => array_combine(array_map(self::key(...), array_keys($sides)), array_map(static fn (array $space): string => CssLength::format($space['value']), $sides));
+        foreach ($rowMembers as $position => $member) {
+            $measured = $spacing[$member['index']];
+            $member['styles'] += $styles($measured['base']);
+            ksort($member['styles']);
+            $member['provenance'] = array_slice(array_merge($member['provenance'], $evidence($measured['base'], null)), 0, self::MAX_PROVENANCE);
+            $rowMembers[$position] = $member;
+            foreach ($measured['variants'] as $variant) {
+                if (count($variants) >= self::MAX_VARIANTS) { $this->truncated = true; $this->diagnostics[] = 'variant_limit'; break 2; }
+                $condition = json_decode($variant['condition'], true);
+                $variants[] = array('index' => $rowIndex, 'role' => 'control_row_item', 'condition' => $condition, 'style_patch' => $styles($variant['sides']), 'precedence' => array(), 'provenance' => $evidence($variant['sides'], $condition), 'member_index' => $member['index']);
+            }
+        }
+        return $rowMembers;
     }
 
     /**
