@@ -124,7 +124,7 @@ final class SitePlanRun
         $markups = array_values(array_filter(array_column($documents, 'block_markup'), 'is_string'));
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
-        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups);
+        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups)->withinOwnerScale();
         $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))));
         $this->timer?->start('compose.site_plan.routes');
         $tokens = $this->tokens($assets);
@@ -417,6 +417,7 @@ final class SitePlanRun
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $bindingTemplates), $paginationOwners);
         $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations, $runtimeEntityRecords);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
+        $this->listings->useClassBackgrounds(ClassBackgroundImages::collect($assets, $this->references));
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
         // A post whose article frame becomes its own route template still
@@ -458,9 +459,12 @@ final class SitePlanRun
         $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
+        $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
         $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities']);
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
+        // Templates that now render an article's own captured chrome.
+        $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
         $parts = $articleChrome['parts'];
         $runtimeDeclarations = $articleChrome['runtime_declarations'];
         $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
@@ -571,6 +575,7 @@ final class SitePlanRun
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
         ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array(), $pages);
+        ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = ThemeTemplates::shareArticleChrome($templates, $parts, $articleTemplates, $themeProjection['theme'], $runtimeDeclarations, $runtimeEntityRecords, $pages);
         $templates = SharedTagTemplate::fold($templates, $taxonomyProjection['entities'], $pages, $runtimeDeclarations, $runtimeEntityRecords);
         $taxonomyProjection = TaxonomyProjection::withSharedTagPresentation($taxonomyProjection, $templates);
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);

@@ -350,7 +350,7 @@ PHP;
     public static function templateAssetTokens(array $tokens, array $documents, array $fallbacks = array()): array
     {
         $markup = array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? ''), $documents);
-        foreach ($fallbacks as $fallback) if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks']) $markup[] = (string) json_encode($fallback['readable_blocks'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        foreach ($fallbacks as $fallback) if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks']) $markup[] = (string) json_encode(array($fallback['readable_blocks'], array_column(ArrayField::array($fallback, 'controls'), 'image')), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         $referenced = array();
         foreach ($markup as $content) if (preg_match_all('/' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '([^}]+)\}\}/', $content, $matches)) $referenced += array_fill_keys($matches[1], true);
         $covered = array();
@@ -829,16 +829,17 @@ PHP, array(
             if ('navigation-submenu' === $navigationBlock) {
                 // A section parent is current while its submenu displays the
                 // served item; an item the submenu keeps hidden is shown elsewhere.
+                $lines[] = '    $section = false;';
                 $lines[] = '    if ( ! $current && ! empty( $block[\'attrs\'][\'metadata\'][\'blocksEngineCurrentSection\'] ) && false !== ( $menu = strpos( $content, \'<ul\' ) ) && preg_match_all( \'/<li\\b([^>]*)>(?:(?!<li\\b).)*?<a\\b[^>]*\\baria-current="page"/s\', substr( $content, $menu ), $items ) ) {';
-                $lines[] = '        foreach ( $items[1] as $item ) $current = $current || ! preg_match( \'/\\bstyle="[^"]*\\bdisplay\\s*:\\s*none\\b/i\', $item );';
+                $lines[] = '        foreach ( $items[1] as $item ) $current = $section = $current || ! preg_match( \'/\\bstyle="[^"]*\\bdisplay\\s*:\\s*none\\b/i\', $item );';
                 $lines[] = '    }';
             }
             $lines[] = "    if ( ! \$current ) return \$content;";
             if ('navigation-submenu' === $navigationBlock) {
                 // Only the outer item is current, never a descendant or ancestor.
                 $lines[] = "    \$content = preg_replace_callback( '/^<li\\b[^>]*\\bclass=\"([^\"]*)\"/', static function ( array \$match ): string { return in_array( 'current-menu-item', preg_split( '/\\s+/', \$match[1] ), true ) ? \$match[0] : substr( \$match[0], 0, -1 ) . ' current-menu-item\"'; }, \$content, 1 ) ?? \$content;";
-                // A URL-less toggle is the current section, not a link to the page.
-                $lines[] = "    if ( 'a' !== \$anchor[1] || '' === \$url || '#' === \$url[0] ) return \$content;";
+                // A section parent is current, but its link does not name the page.
+                $lines[] = "    if ( \$section || 'a' !== \$anchor[1] || '' === \$url || '#' === \$url[0] ) return \$content;";
             }
             $lines[] = "    return preg_replace( '/(<a\\b[^>]*\\bclass=\"[^\"]*\\bwp-block-navigation-item__content\\b[^\"]*\")/', '\$1 aria-current=\"page\"', \$content, 1 ) ?? \$content;";
             $lines[] = "}, 10, 2 );";

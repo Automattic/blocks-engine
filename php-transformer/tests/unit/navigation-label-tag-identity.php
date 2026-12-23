@@ -28,7 +28,7 @@ if (str_contains($composite['serialized_blocks'], 'blocks-engine-label-typograph
 
 // Core's label is inline RichText, so a block element becomes a span. It keeps
 // the block box its margins and line height need, below any author display.
-$card = '<a href="/%1$s"><div><div class="thumb" role="img"></div></div><p class="title">Title %1$s</p><p class="meta">9 Feb 2025</p></a>';
+$card = '<a href="/%1$s"><div><div class="thumb" role="img"></div></div><p class="title">Title %1$s</p><p class="meta">5 min read</p></a>';
 $cards = '<nav aria-label="Recent posts"><h4>Recent posts</h4><li>' . sprintf($card, 'one') . '</li><li>' . sprintf($card, 'two') . '</li></nav>';
 $cardCss = '.thumb{float:left;width:110px;height:110px;margin:0 16px 8px 0}.title{margin:0;font-size:16px;line-height:24px}.meta{margin:16px 0 0;font-size:14px;line-height:21px}';
 $menu = static fn (string $label): string => '<nav><ul><li><a href="/one">' . $label . '</a></li><li><a href="/two">' . $label . '</a></li></ul></nav>';

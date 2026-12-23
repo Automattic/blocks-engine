@@ -14,7 +14,7 @@ $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 
 )))->toArray();
 $content = preg_replace('/<!--[^>]*-->/', '', (string) $result['serialized_blocks']);
 $expected = 'Wir haben uns <strike>gequält</strike> gearbeitet, <tt>mono</tt> und <acronym title="Abc">ABC</acronym>.</p>';
-$blankLine = '<p class="has-text-align-center separator blocks-engine-synthetic-paragraph blocks-engine-source-box-paragraph">&nbsp;</p>';
+$blankLine = '<p class="has-text-align-center separator blocks-engine-synthetic-paragraph blocks-engine-source-box-paragraph">' . "\u{200B}" . '</p>';
 $unsupported = array_values(array_filter($result['fallbacks'], static fn(array $fallback): bool => 'html_unsupported_element' === ($fallback['diagnostic_code'] ?? null)));
 if (!str_contains($content, $expected) || !str_contains($content, $blankLine) || str_contains($content, 'deleted.jpg') || !str_contains($content, 'id="ende"') || array() !== $unsupported) {
     fwrite(STDERR, "FAIL: legacy inline elements and line-break-only links convert in place\n{$content}\n" . json_encode($unsupported) . "\n");

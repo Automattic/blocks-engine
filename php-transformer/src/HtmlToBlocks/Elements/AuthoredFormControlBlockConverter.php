@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
@@ -25,10 +26,14 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
 use Closure;
 use DOMElement;
+use DOMText;
 
 /** Converts native input, select, textarea, and button controls into editable block representations. */
 final class AuthoredFormControlBlockConverter
 {
+    /** The elements an icon-drawn control composes its glyphs and label from. */
+    private const ICON_BOX_TAGS = array('div', 'span', 'i', 'b', 'em', 'strong', 'small');
+
     /** @var Closure(DOMElement): string */
     private readonly Closure $richTextLabelContent;
     /** @var Closure(DOMElement): string */
@@ -632,7 +637,11 @@ final class AuthoredFormControlBlockConverter
         // The authored control saves its descendants as source markup, not
         // semantic/RichText carriers. Keep author selectors addressing those
         // actual nodes (including empty CSS-painted icons). A lone close icon is
-        // itself saved inside its inline host.
+        // itself saved inside its inline host. An icon-drawn opener's parts are
+        // core blocks, which take the projected markers of any other block.
+        if ( $this->isIconDrawnDialogOpener($element) ) {
+            return $this->iconControlBox($element);
+        }
         if ( AuthoredButtonBlockGenerator::isCapturedDialogCloseIcon($element) ) {
             $this->session->authorSelectorProjectionState()->markRetainedSourcePath($element->getNodePath() ?? '');
         }
@@ -758,6 +767,79 @@ final class AuthoredFormControlBlockConverter
             if ($child instanceof DOMElement && (!in_array(strtolower($child->tagName), array('div', 'span', 'i', 'b', 'em', 'strong', 'small', 'svg'), true) || !$this->isCssDrawnControl($child))) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether a captured dialog's opener is drawn only by icon elements (an
+     * icon font's glyph hosts, CSS-painted bars), with at most a text label
+     * beside them. Its open and closed icons are siblings an ancestor's state
+     * class swaps, so each must stay an element of its own: core/button's
+     * RichText label drops an element that holds no text. A source <button>
+     * is not taken: its saved markup must stay a native button.
+     */
+    private function isIconDrawnDialogOpener(DOMElement $element): bool
+    {
+        if (!in_array(strtolower($element->tagName), array('div', 'span'), true)
+            || '' === trim(SourceDom::attr($element, 'aria-label'))
+            || !SourceDom::isBoundCapturedDialogTrigger($element)) return false;
+        $icons = 0;
+        foreach (SourceDom::subtreeElements($element) as $node) {
+            if (array() !== SourceDom::eventMetadata($node)) return false;
+            if ($node === $element) continue;
+            if (!in_array(strtolower($node->tagName), self::ICON_BOX_TAGS, true)) return false;
+            if (0 === SourceDom::childElementCount($node) && '' === trim($node->textContent)) ++$icons;
+        }
+
+        return 0 < $icons;
+    }
+
+    /**
+     * An icon-drawn control as core containers that publish as the source
+     * elements: {@see \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RuntimeAttributesRuntime}
+     * restores each box's tag and attributes, so the dialog's view script, the
+     * authored icon swap and assistive technology meet the source control.
+     *
+     * @return array<string, mixed>
+     */
+    private function iconControlBox(DOMElement $element): array
+    {
+        $tagName = strtolower($element->tagName);
+        $children = array();
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement) {
+                // The editor draws the box as a div, where a rule for the
+                // source tag (`.toggle i`) needs the block's own marker.
+                $this->session->authorSelectorProjectionState()->adoptAsSemanticBlock($child->getNodePath() ?? '');
+                $children[] = $this->iconControlBox($child);
+            } elseif ($child instanceof DOMText && '' !== trim($child->textContent)) {
+                // Published as the bare label text, editable in the editor.
+                $children[] = $this->createBlock->createBlock('core/paragraph', array(
+                    'content' => $this->runtime->escapeHtml((string) preg_replace('/\s+/', ' ', $child->textContent)),
+                    'metadata' => array('blocksEngineControlLabel' => true),
+                ));
+            }
+        }
+        $attributes = array();
+        foreach ($element->attributes as $attribute) {
+            $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
+        }
+        // The part is a block now, addressed by its semantic marker.
+        unset($attributes['data-blocks-engine-richtext-marker']);
+        $className = SourceDom::attr($element, 'class');
+        if (array() === $children) {
+            // The box paints a glyph and has nothing to insert into: the
+            // editor withholds core's empty-group layout picker over it.
+            $className = SourceDom::mergeClassNames($className, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS);
+            $this->session->runtimeBehaviorState()->markEmptyVisualGroupGenerated();
+        }
+        $metadata = array('blocksEngineControlBox' => $attributes);
+        if ('div' !== $tagName) $metadata['blocksEngineControlTagName'] = $tagName;
+
+        return $this->createBlock->createBlock('core/group', array(
+            'tagName' => 'div',
+            'className' => $className,
+            'metadata' => $metadata,
+        ), $children, $element);
     }
 
     /** Each source box is independently selectable in the core container tree. */

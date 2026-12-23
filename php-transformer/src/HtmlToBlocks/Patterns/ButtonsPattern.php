@@ -558,10 +558,16 @@ final class ButtonsPattern
         // Source images collapse to their text alternative. An image that is
         // this engine's own materialized inline SVG is already the label's
         // native form, exactly as the transform that produced it emitted it.
+        // A decorative image beside a visible label (a provider's logo) has no
+        // alternative to stand for it, so it stays an inline label image too.
+        $hasLabel = '' !== trim($this->plainText($html));
         $html = preg_replace_callback(
             '/<img\b[^>]*>/is',
-            static function (array $match): string {
+            static function (array $match) use ($hasLabel): string {
                 if ( preg_match('/\bsrc\s*=\s*(["\'])(.*?)\1/is', $match[0], $src) && AssetMaterializationState::isInlineSvgAssetReference(html_entity_decode($src[2], ENT_QUOTES | ENT_HTML5, 'UTF-8')) ) {
+                    return $match[0];
+                }
+                if ( $hasLabel && isset($src[2]) && '' !== trim($src[2]) && preg_match('/\balt\s*=\s*(["\'])\s*\1/i', $match[0]) ) {
                     return $match[0];
                 }
                 return preg_match('/\balt\s*=\s*(["\'])(.*?)\1/is', $match[0], $alt) ? $alt[2] : '';

@@ -3110,13 +3110,16 @@ final class ShellExtraction
             }
         }
         usort($matches, static fn(array $left, array $right): int => $right['offset'] <=> $left['offset']);
-        foreach ($matches as $row) $markup = substr($markup, 0, $row['offset']) . $replacement . substr($markup, $row['offset'] + $row['length']);
+        foreach ($matches as $row) $markup = substr($markup, 0, $row['offset']) . (empty($row['landmark_end']) ? $replacement : '') . substr($markup, $row['offset'] + $row['length']);
         return $markup;
     }
 
     /**
+     * One range per shell copy. Leading chrome is one copy in two ranges; the
+     * second only closes its landmark, so a reference replaces the first alone.
+     *
      * @param array<string,mixed> $candidate
-     * @return array<int,array{offset:int,length:int}>
+     * @return array<int,array{offset:int,length:int,landmark_end?:true}>
      */
     private function nestedShellRanges(string $markup, array $candidate, string $area): array
     {
@@ -3129,7 +3132,7 @@ final class ShellExtraction
                 // Unwrap the landmark as its chrome leaves, retaining native route blocks.
                 return array(
                     array('offset' => $box['offset'], 'length' => $leading['end'] - $candidate['offset']),
-                    array('offset' => $leading['closing'] + $shift, 'length' => $candidate['offset'] + $candidate['length'] - $leading['closing']),
+                    array('offset' => $leading['closing'] + $shift, 'length' => $candidate['offset'] + $candidate['length'] - $leading['closing'], 'landmark_end' => true),
                 );
             }
             $ranges = array();

@@ -92,6 +92,12 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $this->discovery->isInContentFragmentIndex($element) ) {
             return null;
         }
+        // Links that each print an entry's title and date list posts, not menu
+        // destinations. Converted as cards they can become a query of posts; a
+        // menu would freeze them, one saved copy per page that lists others.
+        if ( $this->discovery->listsDatedEntries($element) ) {
+            return null;
+        }
         $presentationAttributes = $context->presentationAttributes(...);
         $innerHtml = SourceDom::innerHtml(...);
         $createBlock = $this->createBlock->createBlock(...);
