@@ -51,6 +51,10 @@ final class AuthorStylesheetProjector
     private readonly ButtonDeclarationRouting $buttonDeclarationRouting;
 
     private ?string $layoutMarkup = null;
+
+    /** The parsed `$layoutMarkup`. */
+    private ?\DOMDocument $layoutDocument = null;
+
     /** @var array{index: CssElementCandidateIndex, classes: array<int, array<string, int>>, names: list<string>}|null */
     private ?array $layoutSubjects = null;
 
@@ -109,6 +113,7 @@ final class AuthorStylesheetProjector
     {
         $bridges = array();
         $layoutSubjects = $this->implicitLayoutSubjects($context->emittedMarkup);
+        $emittedDocument = $this->layoutDocument;
         $navigationHosts = array();
         $navigationRoots = $this->navigationContainerScope->navigationRootClassLists($context->emittedMarkup);
         $clips = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips::replacements($context->authorStyles->sourceBody(), $this->styleResolver);
@@ -160,7 +165,7 @@ final class AuthorStylesheetProjector
         }
         // Engine class tokens must not satisfy an authored class substring.
         $projected = $context->authorStyles->classAttributeSelectors()->stylesheet($projected);
-        $projected = BlockOwnedImportantGuard::stylesheet($projected, $context->emittedMarkup);
+        $projected = BlockOwnedImportantGuard::stylesheet($projected, $emittedDocument);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
         $projected = EngineMarker::compactDeviceScope($projected);
         if ( array() !== $ids ) {
@@ -387,6 +392,7 @@ final class AuthorStylesheetProjector
             }
         }
         $this->layoutMarkup = $markup;
+        $this->layoutDocument = $document;
         return $this->layoutSubjects = array() === $subjects ? null : array(
             'index' => new CssElementCandidateIndex($subjects),
             'classes' => $classesByElement,

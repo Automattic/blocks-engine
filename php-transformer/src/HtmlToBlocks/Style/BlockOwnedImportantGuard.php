@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use DOMDocument;
 use DOMElement;
 use DOMXPath;
 
@@ -49,7 +49,7 @@ final class BlockOwnedImportantGuard
         'padding-left' => ':not([style*="padding-left"])',
     );
 
-    /** Property => the emitted elements that already set it. */
+    /** Property => the emitted elements that already set it; the text tags => every emitted text block. */
     private const OWNERS = array(
         'color' => '//*[contains(concat(" ", normalize-space(@class), " "), " has-text-color ")]',
         'background-color' => '//*[contains(concat(" ", normalize-space(@class), " "), " has-background ")]',
@@ -58,6 +58,7 @@ final class BlockOwnedImportantGuard
         'padding-right' => '//*[contains(@style, "padding-right")]',
         'padding-bottom' => '//*[contains(@style, "padding-bottom")]',
         'padding-left' => '//*[contains(@style, "padding-left")]',
+        self::TEXT_TAGS => '//p|//h1|//h2|//h3|//h4|//h5|//h6',
     );
 
     /** The text blocks whose padding is guarded. */
@@ -66,17 +67,17 @@ final class BlockOwnedImportantGuard
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
 
-    private function __construct(private readonly string $markup)
+    private function __construct(private readonly DOMDocument $document)
     {
     }
 
-    /** `$css` with its important block-controlled declarations guarded, checked against `$markup`. */
-    public static function stylesheet(string $css, string $markup): string
+    /** `$css` with its important block-controlled declarations guarded, checked against the emitted markup's `$document`. */
+    public static function stylesheet(string $css, DOMDocument $document): string
     {
         if ( ! str_contains($css, 'important') ) {
             return $css;
         }
-        $guard = new self($markup);
+        $guard = new self($document);
         return ( new CssStylesheetTransformer() )->transformStyleRules($css, static fn (string $prelude, string $body): string => $guard->rule($prelude, $body));
     }
 
@@ -138,7 +139,7 @@ final class BlockOwnedImportantGuard
                 $kept[] = $name . ':' . $value;
             }
         }
-        $paddingRules = $this->paddingRules($prelude, $padding);
+        $paddingRules = array() === $padding ? null : $this->paddingRules($prelude, $padding);
         if ( null === $paddingRules ) {
             foreach ( $padding as [ $name, $value ] ) $kept[] = $name . ':' . $value;
         }
@@ -181,13 +182,17 @@ final class BlockOwnedImportantGuard
                 $other[] = $arm;
             } elseif ( null !== $tag ) {
                 $text[] = $arm;
+            } elseif ( ! $this->reachesOwner($arm, self::TEXT_TAGS) ) {
+                // A rule no text block meets stays whole: splitting it guards
+                // nothing and grows the stylesheet every later pass reads.
+                $other[] = $arm;
             } else {
                 $scope = static fn (string $condition): string => substr($arm, 0, $span['end']) . $condition . substr($arm, $span['end']);
                 $text[] = $scope(':where(' . self::TEXT_TAGS . ')');
                 $other[] = $scope(':where(:not(' . self::TEXT_TAGS . '))');
             }
         }
-        if ( array() === $text || array() === $sides ) {
+        if ( array() === $text ) {
             return null;
         }
         $css = array() === $other ? '' : implode(',', $other) . '{' . implode(';', array_map(static fn (array $declaration): string => implode(':', $declaration), $declarations)) . '}';
@@ -212,7 +217,7 @@ final class BlockOwnedImportantGuard
     private function owners(string $property): array
     {
         if ( null === $this->owners ) {
-            $xpath = new DOMXPath(HtmlSerialization::parseFragment($this->markup));
+            $xpath = new DOMXPath($this->document);
             $this->owners = array();
             foreach ( self::OWNERS as $name => $query ) {
                 $nodes = $xpath->query($query);
