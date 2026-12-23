@@ -32,7 +32,7 @@ final class SocialSourceStyleProjector
     /** Transient attribute: the pixel size of an icon drawn at its image file's size. Never serialized. */
     public const IMAGE_SIZE = 'imageSize';
 
-    /** Transient attribute: that file's SVG markup, when the glyph's mask can paint its drawing. Never serialized. */
+    /** Transient attribute: that file's SVG markup or raster data URI, when the glyph's mask can paint its drawing. Never serialized. */
     public const IMAGE_ARTWORK = 'imageArtwork';
 
     /** Marks a native social list whose icons keep their image files' sizes until a preset is chosen. */
@@ -56,7 +56,7 @@ final class SocialSourceStyleProjector
     {
         $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
         $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
-        $imageArtwork = SvgDocument::parse((string) ($attrs[self::IMAGE_ARTWORK] ?? ''))?->documentElement;
+        $imageArtwork = (string) ($attrs[self::IMAGE_ARTWORK] ?? '');
         unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK]);
         $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
         $attrs = $this->projectPadding($attrs, $anchor, $marker, $author, $targets);
@@ -125,8 +125,10 @@ final class SocialSourceStyleProjector
             && array() !== $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, array('color'));
         if ($imageIcon) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . '>a', 'color:inherit!important');
         if (0.0 < $imageSize) $this->projectSize(SourceDom::elementSelector($anchor), $marker, $imageSize, $imageSize, $targets);
-        if (null !== $imageArtwork) $this->projectArtwork($imageArtwork, SourceDom::elementSelector($anchor), $marker, $targets, false, 'currentColor');
-        if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize ? $attrs : $originalAttrs;
+        $svgArtwork = str_starts_with($imageArtwork, 'data:') ? null : SvgDocument::parse($imageArtwork)?->documentElement;
+        if (null !== $svgArtwork) $this->projectArtwork($svgArtwork, SourceDom::elementSelector($anchor), $marker, $targets, false, 'currentColor');
+        elseif ('' !== $imageArtwork) $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $marker, $targets, 'currentColor');
+        if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize || '' !== $imageArtwork ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {
                 $attrs['className'] .= ' blocks-engine-social-source-glyph';
@@ -277,11 +279,7 @@ final class SocialSourceStyleProjector
 
     private function projectArtwork(DOMElement $svg, string $source, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor, string $paint): void
     {
-        // The class sits on the li on the frontend and on the button in the editor.
-        $glyph = ':root :is(.' . $marker . '>a,button.' . $marker . ')>svg';
-        $mask = 'url("data:image/svg+xml,' . rawurlencode($this->artworkMarkup($svg, true)) . '") center/100% 100% no-repeat';
-        $targets->record($source, $glyph, 'background-color:' . $paint . ';-webkit-mask:' . $mask . ';mask:' . $mask);
-        $targets->record($source, $glyph . '>*', 'display:none');
+        $this->projectMask('data:image/svg+xml,' . rawurlencode($this->artworkMarkup($svg, true)), '100% 100%', $source, $marker, $targets, $paint);
         // The source glyph's own colour hid any link colour and its hover, so
         // neither may now show through in place of the block's icon colour.
         if ($glyphOwnsColor) $targets->record($source, ':root .' . $marker . '>a', 'color:inherit!important');
@@ -290,6 +288,16 @@ final class SocialSourceStyleProjector
         $height = HtmlDimensionAttribute::pixels($svg->getAttribute('height'));
         if (null === $width || null === $height || $width <= 0 || $height <= 0) return;
         $this->projectSize($source, $marker, $width, $height, $targets);
+    }
+
+    /** Paint the native glyph's box through the source drawing, in place of core's. */
+    private function projectMask(string $dataUri, string $fit, string $source, string $marker, SourceTargetProjectionState $targets, string $paint): void
+    {
+        // The class sits on the li on the frontend and on the button in the editor.
+        $glyph = ':root :is(.' . $marker . '>a,button.' . $marker . ')>svg';
+        $mask = 'url("' . $dataUri . '") center/' . $fit . ' no-repeat';
+        $targets->record($source, $glyph, 'background-color:' . $paint . ';-webkit-mask:' . $mask . ';mask:' . $mask);
+        $targets->record($source, $glyph . '>*', 'display:none');
     }
 
     /** Size the native glyph as the source drew it, until the owner chooses a preset. */

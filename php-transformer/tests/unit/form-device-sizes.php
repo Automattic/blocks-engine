@@ -1,0 +1,53 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * A device-selected capture limits a stylesheet to one device by attribute, not
+ * by media. A label or field size such a sheet changes through a custom property
+ * stays a live reference, so the imported form follows the device that is served.
+ */
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
+
+$failures = 0;
+$assert = static function (bool $ok, string $message, mixed $detail = null) use (&$failures): void {
+    if ( ! $ok ) {
+        ++$failures;
+        fwrite(STDERR, 'FAIL: ' . $message . ' - ' . json_encode($detail) . PHP_EOL);
+    }
+};
+
+$sheet = static fn (string $devices, string $css): string => '<style data-blocks-engine-capture-device-style="' . $devices . '" data-blocks-engine-capture-source-media="all" media="not all">' . $css . '</style>';
+$field = static fn (string $id): string => '<div id="' . $id . '-field"><label class="caption" for="' . $id . '">' . $id . '</label><div class="slot"><input id="' . $id . '" name="' . $id . '" type="text" class="box"></div></div>';
+$html = '<!doctype html><html><head>'
+    . $sheet('desktop mobile', '.caption{font:var(--caption-font,1em serif);line-height:1;letter-spacing:var(--tracking)}.box{font:var(--box-font);min-height:var(--box-height);padding:var(--box-inset);padding-inline-start:var(--box-start);color:var(--box-ink)}textarea,.slot{height:var(--box-height)}')
+    . $sheet('mobile', '#name-field{--caption-font:16px/1.4 serif;--tracking:1px;--box-font:15px serif;--box-height:45px;--box-inset:3px;--box-start:12px;--box-ink:#111}#city-field{--caption-font:13px serif}#note-field{--box-height:75px}')
+    . $sheet('desktop', '#name-field{--caption-font:14px/1.4 serif;--tracking:1px;--box-font:14px serif;--box-height:37px;--box-inset:3px;--box-start:10px;--box-ink:#222}#city-field{--caption-font:13px serif}#note-field{--box-height:86px}')
+    . '</head><body><main><form action="/contact" method="post">' . $field('name') . $field('city') . '<div id="note-field"><textarea name="note"></textarea></div><button type="submit">Send</button></form></main></body></html>';
+$form = (new HtmlTransformer())->transform($html, array( 'source' => 'fixture' ))->toArray()['fallbacks'][0] ?? array();
+$graph = $form['presentation_graph'] ?? array();
+$slots = array_values(array_filter($form['layout_graph']['nodes'] ?? array(), static fn (array $node): bool => in_array('slot', $node['source']['classes'] ?? array(), true)));
+$rows = array_column($graph['controls'] ?? array(), null, 'index');
+$labels = array_map(static fn (array $row): array => $row['label']['styles'] ?? array(), $rows);
+$box = $rows[0]['control']['styles'] ?? array();
+
+$assert('var(--caption-font,14px/1.4 serif)' === ($labels[0]['font'] ?? null), 'a label font the phone sheet changes follows the device, with the desktop value as fallback', $labels[0] ?? null);
+$assert('1' === ($labels[0]['line_height'] ?? null) && '1px' === ($labels[0]['letter_spacing'] ?? null), 'values every device shares stay resolved', $labels[0] ?? null);
+$assert('13px serif' === ($labels[1]['font'] ?? null), 'a label font every device shares stays resolved', $labels[1] ?? null);
+$assert('var(--box-height,37px)' === ($box['min_height'] ?? null) && 'var(--box-start,10px)' === ($box['padding_inline_start'] ?? null) && 'var(--box-font,14px serif)' === ($box['font'] ?? null), 'a field box and font the phone sheet changes follow the device', $box);
+$assert('3px' === ($box['padding'] ?? null) && '#222' === ($box['color'] ?? null), 'a shared field padding and the field colour stay resolved', $box);
+$assert('var(--box-height,86px)' === ($rows[2]['control']['styles']['height'] ?? null), 'a textarea height the phone sheet changes follows the device', $rows[2]['control'] ?? null);
+$assert('var(--box-height,37px)' === ($slots[0]['layout']['height'] ?? null) && 'var(--box-height,37px)' === ($slots[0]['presentation']['styles']['height'] ?? null), 'the box around a field follows the device with it', $slots[0] ?? null);
+try {
+    FormPresentationGraphBuilder::assertValid($graph);
+} catch (InvalidArgumentException $error) {
+    $assert(false, 'the graph is valid', $error->getMessage());
+}
+
+if ( 0 < $failures ) {
+    exit(1);
+}
+fwrite(STDOUT, "Form device sizes passed.\n");

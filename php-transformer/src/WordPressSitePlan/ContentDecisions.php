@@ -527,27 +527,44 @@ final class ContentDecisions
         // Count routes rather than occurrences so duplicate captures cannot vote.
         $headlineRoutes = array();
         $postHeadlines = array();
+        $places = array();
+        $classRoutes = array();
+        $suffixRoutes = array();
         foreach ($documents as $index => $document) {
             $html = (string) ($document['html'] ?? '');
             foreach (self::visibleH1s($html, false) as $heading) {
-                $headlineRoutes[mb_strtolower($heading, 'UTF-8')][$routes[$index]] = true;
+                $headlineRoutes[mb_strtolower(self::titleText($heading->textContent), 'UTF-8')][$routes[$index]] = true;
             }
+            foreach (self::titleSuffixes(self::documentTitleKey($document)) as $suffix) $suffixRoutes[$suffix][$routes[$index]] = true;
             if ('post' === ($document['metadata']['post_type'] ?? null)) {
                 $headings = self::visibleH1s($html, true);
-                if (1 === count($headings)) $postHeadlines[$index] = $headings[0];
+                if (1 !== count($headings)) continue;
+                $postHeadlines[$index] = self::titleText($headings[0]->textContent);
+                $places[$index] = self::headingPlace($headings[0]);
+                foreach ($places[$index] as [, $classes]) foreach ($classes as $class) $classRoutes[$class][$routes[$index]] = true;
             }
         }
-        foreach ($documents as $index => &$document) {
-            $headline = $postHeadlines[$index] ?? '';
+        $conflicts = array();
+        $titlePlaces = array();
+        foreach ($postHeadlines as $index => $headline) {
             if ('' === $headline || count($headlineRoutes[mb_strtolower($headline, 'UTF-8')] ?? array()) > 1) continue;
             if (isset($declaredByIndex[$index]['title'])) continue;
+            $conflicts[$index] = self::conflictingArticleHeadline($documents[$index], $routes[$index], ArrayField::array($documents[$index], 'document_metadata'), mb_strtolower($headline, 'UTF-8'));
+            if (null === $conflicts[$index]) $titlePlaces[self::placeKey($places[$index], $classRoutes)] = true;
+        }
+        foreach ($conflicts as $index => $conflict) {
             // The page's own article headline is authored title evidence; a
             // body H1 that contradicts it is content, not the post's name.
-            $headline = self::conflictingArticleHeadline($document, $routes[$index], ArrayField::array($document, 'document_metadata'), mb_strtolower($headline, 'UTF-8')) ?? $headline;
-            // Preserve equivalent existing labels (including their casing).
-            if ($headline !== (string) ($document['title'] ?? '')) $document['title'] = $headline;
+            // A headline that only repeats the document title is no evidence
+            // against an H1 placed where other posts show their titles.
+            if (null !== $conflict && isset($titlePlaces[self::placeKey($places[$index], $classRoutes)])) {
+                $title = self::documentTitleKey($documents[$index]);
+                $key = mb_strtolower(self::comparableText($conflict), 'UTF-8');
+                $suffix = str_starts_with($title, $key) ? substr($title, strlen($key)) : null;
+                if ('' === $suffix || count($suffixRoutes[$suffix ?? ''] ?? array()) > 1) $conflict = null;
+            }
+            $documents[$index]['title'] = $conflict ?? $postHeadlines[$index];
         }
-        unset($document);
         return $documents;
     }
 
@@ -731,7 +748,55 @@ final class ContentDecisions
         return null;
     }
 
-    /** @return list<string> Visible H1 text, optionally scoped to post content. */
+    /** @param array<string,mixed> $document */
+    private static function documentTitleKey(array $document): string
+    {
+        return mb_strtolower(self::comparableText((string) ($document['document_metadata']['title'] ?? '')), 'UTF-8');
+    }
+
+    /** @return list<string> Every ending of a title that starts at a separator; a site name's is on several routes. */
+    private static function titleSuffixes(string $title): array
+    {
+        preg_match_all('/\s[|–—·•:-]\s/u', $title, $separators, PREG_OFFSET_CAPTURE);
+        return array_map(static fn(array $separator): string => substr($title, $separator[1]), $separators[0]);
+    }
+
+    /** @return list<array{string,list<string>}> Tag and classes from the heading up to the body. */
+    private static function headingPlace(\DOMElement $heading): array
+    {
+        $place = array();
+        for ($node = $heading; $node instanceof \DOMElement && 'body' !== $node->nodeName; $node = $node->parentNode) {
+            $place[] = array($node->nodeName, preg_split('/\s+/', $node->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array());
+        }
+        // A heading below text of its own container is not that container's title.
+        for ($node = $heading->previousSibling; null !== $node; $node = $node->previousSibling) {
+            if ('p' === $node->nodeName) return array(array('p', array()), ...$place);
+        }
+        return $place;
+    }
+
+    /**
+     * An element with a numbered class only one post has (`post-123`) is that
+     * post's wrapper: its other classes (terms, format) vary by post too, so
+     * only the class's stem identifies it.
+     *
+     * @param list<array{string,list<string>}> $place
+     * @param array<string,array<string,true>> $classRoutes
+     */
+    private static function placeKey(array $place, array $classRoutes): string
+    {
+        foreach ($place as &$level) {
+            foreach (preg_grep('/\d/', $level[1]) ?: array() as $class) {
+                if (count($classRoutes[$class]) > 1) continue;
+                $level[1] = array(preg_replace('/[^-_]*\d.*$/', '', $class));
+                break;
+            }
+            sort($level[1]);
+        }
+        return serialize($place);
+    }
+
+    /** @return list<\DOMElement> Visible H1s, optionally scoped to post content. */
     private static function visibleH1s(string $html, bool $contentOnly): array
     {
         if ('' === trim($html)) return array();
@@ -746,11 +811,7 @@ final class ContentDecisions
             $articles = $xpath->query('.//article', $scope);
             if (false !== $articles && 1 === $articles->length) $scope = $articles->item(0);
         }
-        $headings = array();
-        foreach ($xpath->query('.//h1', $scope) ?: array() as $heading) {
-            $headings[] = self::titleText($heading->textContent);
-        }
-        return $headings;
+        return iterator_to_array($xpath->query('.//h1', $scope) ?: array(), false);
     }
 
     /** @return array<string,mixed>|null */

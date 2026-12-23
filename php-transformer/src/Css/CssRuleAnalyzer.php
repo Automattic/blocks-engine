@@ -50,7 +50,7 @@ final class CssRuleAnalyzer
             // cascade_content is the sheet with its @imports expanded where they occur.
             $css = (string) ( $sheet['cascade_content'] ?? $sheet['content'] ?? '' );
             $stream = $this->stylesheetStream($css, (string) ( $sheet['source_path'] ?? $sheet['path'] ?? '' ), (string) ( $sheet['source_hash'] ?? '' ), $this->linkCondition($sheet), $maxCssBytes, $maxConditionDepth);
-            if ( ! $this->replay($stream, $properties, $maxRules, $maxSelectors, $retainSelector, $result, $counters) ) {
+            if ( ! $this->replay($stream, $properties, $maxRules, $maxSelectors, $retainSelector, $result, $counters, $sheet['capture_devices'] ?? array()) ) {
                 break;
             }
         }
@@ -150,9 +150,10 @@ final class CssRuleAnalyzer
      * @param list<string> $properties
      * @param array{rules: list<array<string, mixed>>, diagnostics: list<string>, truncated: bool} $result
      * @param array{order: int, retained: int, scanned: int, max_scanned: int} $counters
+     * @param list<string> $captureDevices Captured devices the sheet is limited to, empty when it applies to all.
      * @return bool False once the selector scan limit stops the analysis.
      */
-    private function replay(array $stream, array $properties, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters): bool
+    private function replay(array $stream, array $properties, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters, array $captureDevices = array()): bool
     {
         for ( $index = 0, $count = count($stream); $index < $count; ) {
             $entry = $stream[ $index ];
@@ -195,7 +196,7 @@ final class CssRuleAnalyzer
                 'hash' => $entry['hash'],
                 'order' => $counters['order']++,
                 'specificity' => $entry['specificity'],
-            );
+            ) + ( array() === $captureDevices ? array() : array( 'capture_devices' => $captureDevices ) );
             ++$index;
         }
         return true;

@@ -353,6 +353,13 @@ final class FormLayoutGraphBuilder
         foreach ( $entries as $entry ) {
             if ( isset($nodes[$entry['id']]) && 'container' === $entry['kind'] ) {
                 $nodes[$entry['id']]['in_flow_children'] = $this->inFlowChildren($entry['element'], $analysis['rules'], $customPropertyAnalysis['rules'], $nonRendered);
+                // Last, so every pass above measured the resolved height.
+                $height = 'form' === $entry['id'] || ! isset($nodes[$entry['id']]['layout']['height']) ? null
+                    : $this->deviceHeight($resolved[$entry['id']][0]['base'], $entry['element'], $customPropertyAnalysis['rules']);
+                if ( null !== $height ) {
+                    $nodes[$entry['id']]['layout']['height'] = $height;
+                    if ( isset($nodes[$entry['id']]['presentation']['styles']['height']) ) $nodes[$entry['id']]['presentation']['styles']['height'] = $height;
+                }
             }
         }
 
@@ -371,6 +378,21 @@ final class FormLayoutGraphBuilder
         $graph['nodes'] = array_map(static fn (array $entry): array => $nodes[$entry['id']], $graph['nodes']);
         self::assertValid($graph);
         return $graph;
+    }
+
+    /**
+     * A field box's height that another captured device's own stylesheets
+     * change, kept live so the box follows the field inside it.
+     *
+     * @param array<string, array<string, mixed>> $base
+     * @param list<array<string, mixed>> $customPropertyRules
+     */
+    private function deviceHeight(array $base, DOMElement $element, array $customPropertyRules): ?string
+    {
+        $value = $base['height']['value'] ?? null;
+        // A media condition that changes the value is already a variant of it.
+        return null === $value || array() !== $this->customProperties->conditionsChanging($value, $element, $customPropertyRules) ? null
+            : $this->customProperties->deviceReference($value, $element, $customPropertyRules);
     }
 
     /** Count direct element boxes and non-whitespace anonymous text items using the base cascade. */
