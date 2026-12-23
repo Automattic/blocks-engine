@@ -1165,7 +1165,13 @@ final class PresetThemeStyles
         return $covered;
     }
 
-    public function inheritsFont(string $html, string $value): bool
+    /**
+     * Whether a block renders this font from Global Styles alone, so it needs
+     * no preset of its own.
+     *
+     * @param array<string,true> $tokens The element's tokens (PresetCascade::tagTokens()).
+     */
+    public function inheritsFont(string $html, string $value, array $tokens): bool
     {
         if (!preg_match('/^<(h[1-6]|p|div|ul|ol|li|blockquote)\b/i', $html, $match)) return false;
         $tag = strtolower($match[1]);
@@ -1176,7 +1182,34 @@ final class PresetThemeStyles
         // quotes): their font participates in the cascade of descendant blocks,
         // not just this text. Heading defaults have their own projection.
         if ('p' === $tag && array() !== $this->fontRules) return false;
-        return null !== $default && $this->values->sameFont($value, $default);
+        return null !== $default && $this->values->sameFont($value, $default) && !$this->classKeepsFont($tag, $tokens);
+    }
+
+    /**
+     * Whether a rule on one of the element's classes still states its default
+     * font in the published stylesheet, because yieldDefaults() cannot prove
+     * that dropping it renders the same. It would hide a Global Styles edit
+     * from the element, so the block has to state the font to own it.
+     *
+     * @param array<string,true> $tokens
+     */
+    private function classKeepsFont(string $tag, array $tokens): bool
+    {
+        $target = isset($this->fontDefaults[$tag]) ? $tag : 'body';
+        foreach ($this->fontRules as $rule) {
+            if (null === $rule['value'] || $rule['inherits'] || !$this->rendersDefaultFont($target, $rule['value'])) continue;
+            $matches = false;
+            foreach (self::subjectArms(PresetCascade::subjectCompound($rule['selector'])) as $arm) {
+                $classes = self::requiredSubjectClasses($arm);
+                $matches = $matches || (array() !== $classes && array() === array_filter($classes, static fn(string $class): bool => !isset($tokens['class:' . $class])));
+            }
+            if (!$matches) continue;
+            if ($this->mayYieldRootFont($rule['selector'], $rule['value']) && (!$this->hasInheritedFontCompetitor() || ($rule['unconditional'] && $this->selectsRootFontWrapper($rule['selector'])))) continue;
+            $class = $this->soleClassArm(trim($rule['selector']));
+            if ('body' !== $target && $rule['unconditional'] && null !== $class && !$this->hasCompetingFont($tag, $class)) continue;
+            return true;
+        }
+        return false;
     }
 
     /**
