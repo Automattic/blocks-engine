@@ -160,6 +160,7 @@
     "tests/contract/device-scoped-inline-run.php": 0.1,
     "tests/contract/device-split-footer-form.php": 0.63,
     "tests/contract/device-stylesheet-concatenation.php": 0.1,
+    "tests/contract/device-tagged-landmark-single-box.php": 6.0,
     "tests/contract/device-variant-shell-in-page.php": 1.6,
     "tests/contract/dialog-document-scope.php": 1.23,
     "tests/contract/dialog-snapshot-route-links.php": 0.1,
