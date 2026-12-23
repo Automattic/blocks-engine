@@ -311,6 +311,29 @@ final class ButtonPatternContext
             && in_array($this->authoredDisplay($element->parentNode), array( 'grid', 'inline-grid' ), true);
     }
 
+    public function needsGridWidthPreset(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement || ! $this->isGridItem($element) ) {
+            return false;
+        }
+
+        // The responsive stretch rules only apply to controls without an
+        // authored width, even when the width appears in a media query.
+        if ( isset(SourceDeclarations::inline($element)['width'])
+            || array() !== $this->styleResolver?->authorDeclaredPropertyValues($element, array( 'width' )) ) {
+            return true;
+        }
+
+        foreach ( $this->styleResolver?->conditionalStyle()->conditionalDisplayRules($parent) ?? array() as $display ) {
+            if ( in_array(CssValueInspector::comparable($display), array( 'flex', 'inline-flex' ), true) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
         return $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false;

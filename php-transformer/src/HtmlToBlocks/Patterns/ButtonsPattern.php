@@ -161,7 +161,7 @@ final class ButtonsPattern
         $createBlock = $this->createBlock->createBlock(...);
         $resolvedButtonStyle = trim($buttons->resolvedStyle($button));
         $attrs = $this->buttonPresentationAttributes($button, $context, $buttons);
-        if ( $buttons->isGridItem($button) ) {
+        if ( $buttons->needsGridWidthPreset($button) ) {
             $attrs['width'] = 100;
         }
         if ( 100 === (int) ($attrs['width'] ?? 0) && $resolvedButtonStyle !== trim($button->getAttribute('style')) ) {
