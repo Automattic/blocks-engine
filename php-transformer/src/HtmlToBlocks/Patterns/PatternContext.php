@@ -238,6 +238,15 @@ final class PatternContext
         return $this->styles?->resolvedPresentationDeclarations($element) ?? array();
     }
 
+    /** Whether a media query changes the element's width or height, itself or through a custom property. */
+    public function hasConditionalSize(DOMElement $element): bool
+    {
+        $properties = array('width', 'height', 'max-width', 'max-height');
+        $conditional = $this->styles?->conditionalStyle();
+        return null !== $conditional && (array() !== $conditional->conditionalAuthorDeclaredPropertyValues($element, $properties)
+            || $conditional->readsConditionalCustomProperty($element, $properties));
+    }
+
     public function spacerHeightDeclaration(DOMElement $element): string
     {
         return $this->presentation->structuralPresentationDeclarations($element)['height']
