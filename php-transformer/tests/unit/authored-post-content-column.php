@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AuthoredPostColumn;
 
 // Captured post bodies bring their own centred column beside a full-width
 // section, so the shared single template leaves its slot unconstrained. A post
@@ -61,4 +62,15 @@ $mixed = $compile(array(
     'blog/second/index.html' => $post('Second note', 'Hand planes leave a surface no sander reaches.', 640),
 ));
 if (str_contains($single($mixed), 'blocksEngineAuthoredLayout')) $fail('posts without a common column record none');
+// One post measured in the browser, whose box the others also carry, does not
+// outweigh the width they state. Their desktop inset is not the phone gutter.
+$stated = array('prose_width_px' => 880, 'prose_padding_px' => array(60, 60), 'prose_column_candidates' => array(array('viewport' => 390, 'left' => 20, 'width' => 350), array('viewport' => 1440, 'left' => 280, 'width' => 880)));
+$measured = array('prose_width_px' => null, 'prose_padding_px' => null, 'prose_columns' => array(array('viewport' => 1440, 'left' => 280, 'width' => 880)), 'prose_column_candidates' => array(array('viewport' => 1440, 'left' => 280, 'width' => 880)));
+$documents = $pages = array();
+foreach (array($stated, $stated, $measured) as $i => $usage) {
+    $documents[] = array('source_path' => "blog/$i/index.html", 'design_usage' => $usage);
+    $pages[] = array('source_path' => "blog/$i/index.html", 'post_type' => 'post');
+}
+$shared = AuthoredPostColumn::shared($pages, $documents);
+if (array('width' => 880.0, 'gutters' => array(20, 20)) != $shared) $fail('two of three posts set the column: ' . json_encode($shared));
 echo "authored-post-content-column: passed\n";
