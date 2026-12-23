@@ -1361,7 +1361,7 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-cover.' . CoverPattern::CONSUMED_BACKGROUND_CLASS . '{background-image:none!important}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::SOURCE_SIZED_CLASS) ) {
-            // The authored aspect-ratio/height sizes the hero, not core's 430px floor.
+            // The source content or stylesheet sizes the hero, not core's 430px floor.
             $parts[] = ':root .wp-block-cover.' . CoverPattern::SOURCE_SIZED_CLASS . '{min-height:0}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::UNDER_GENERATED_CONTENT_CLASS) ) {
