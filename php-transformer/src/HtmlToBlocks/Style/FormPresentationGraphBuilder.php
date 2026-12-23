@@ -47,6 +47,9 @@ final class FormPresentationGraphBuilder
     /** Longer source selectors are recorded as a token-boundary prefix plus `selector_sha256` of the full selector. */
     private const MAX_PROVENANCE_SELECTOR_BYTES = 1024;
     private const MAX_DIAGNOSTICS = 32;
+    private const UNSUPPORTED_SELECTOR = 'unsupported_selector:';
+    /** An unsupported selector that sets more properties than this has no `unsupported_rules` row, so it never reports a partial list. */
+    private const MAX_UNSUPPORTED_RULE_PROPERTIES = 64;
     /**
      * The inherited text properties a label or button caption reads from its
      * text carrier when it declares none itself, including the caption's case.
@@ -928,8 +931,61 @@ final class FormPresentationGraphBuilder
             $graph += array('visual_parts' => $visualParts, 'visual_groups' => $visualGroups, 'control_containers' => $controlContainers, 'group_captions' => $captures);
             $graph['control_rows'] = $controlRows;
         }
+        $unsupportedRules = self::unsupportedRules($graph['diagnostics'], $stylesheets, $inlineCss);
+        if ( array() !== $unsupportedRules ) {
+            $graph['unsupported_rules'] = $unsupportedRules;
+        }
         self::assertValid($graph);
         return $graph;
+    }
+
+    /**
+     * The properties set under each selector the graph reports as unsupported,
+     * as authored and across every rule and condition with that selector. The
+     * cascade's own rules keep only the properties the graph reports, so this
+     * reads the rules again: `all` or a custom property can change a reported
+     * property too. A selector whose properties are not fully known has no row.
+     *
+     * @param list<string> $diagnostics
+     * @param list<array<string, mixed>> $stylesheets
+     * @return list<array{selector: string, properties: list<string>}>
+     */
+    private static function unsupportedRules(array $diagnostics, array $stylesheets, string $inlineCss): array
+    {
+        $names = array();
+        foreach ( $diagnostics as $diagnostic ) {
+            if ( str_starts_with($diagnostic, self::UNSUPPORTED_SELECTOR) ) $names[substr($diagnostic, strlen(self::UNSUPPORTED_SELECTOR))] = array();
+        }
+        if ( array() === $names ) return array();
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array('*'), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, static fn (array $parsed, string $selector): bool => isset($names[$selector]), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        if ( $analysis['truncated'] ) return array();
+        foreach ( $analysis['rules'] as $rule ) {
+            array_push($names[$rule['selector']], ...array_column($rule['declarations'], 'name'));
+        }
+        $rows = array();
+        foreach ( $names as $selector => $properties ) {
+            $properties = array_values(array_unique(array_filter($properties, static fn (string $name): bool => '' !== $name)));
+            if ( array() === $properties || count($properties) > self::MAX_UNSUPPORTED_RULE_PROPERTIES ) continue;
+            sort($properties, SORT_STRING);
+            $rows[] = array( 'selector' => (string) $selector, 'properties' => $properties );
+        }
+        return $rows;
+    }
+
+    /** @param list<string> $diagnostics */
+    private static function assertUnsupportedRules(mixed $rows, array $diagnostics): void
+    {
+        $seen = array();
+        foreach ( is_array($rows) && array_is_list($rows) && array() !== $rows ? $rows : array( null ) as $row ) {
+            $selector = is_array($row) ? ($row['selector'] ?? null) : null;
+            $properties = is_array($row) ? ($row['properties'] ?? null) : null;
+            if ( ! is_string($selector) || isset($seen[$selector]) || ! in_array(self::UNSUPPORTED_SELECTOR . $selector, $diagnostics, true) || array_diff(array_keys($row), array( 'selector', 'properties' ))
+                || ! is_array($properties) || ! array_is_list($properties) || array() === $properties || count($properties) > self::MAX_UNSUPPORTED_RULE_PROPERTIES
+                || array_filter($properties, static fn (mixed $property): bool => ! is_string($property) || '' === $property) || count(array_unique($properties)) !== count($properties) ) {
+                throw new InvalidArgumentException('Form presentation unsupported rule is invalid.');
+            }
+            $seen[$selector] = true;
+        }
     }
 
     /** @param array<string, mixed> $graph */
@@ -941,9 +997,11 @@ final class FormPresentationGraphBuilder
         $v2 = $v3 || 'generic/computed-form-presentation/v2' === $version;
         $expectedKeys = $v2 ? array( 'schema', 'basis', 'truncated', 'limits', 'controls', 'visual_parts', 'visual_groups', 'control_containers', 'group_captions', 'variants', 'diagnostics' ) : array( 'schema', 'basis', 'truncated', 'limits', 'controls', 'variants', 'diagnostics' );
         if ($v3) $expectedKeys[] = 'control_rows';
+        $expectedKeys[] = 'unsupported_rules';
         if ( (! $v1 && ! $v2) || 'source_css_cascade' !== ($graph['basis'] ?? null) || ! is_bool($graph['truncated'] ?? null) || ! is_array($graph['limits'] ?? null) || array_diff(array_keys($graph['limits']), array( 'controls', 'rules_per_role' )) || self::MAX_CONTROLS !== ($graph['limits']['controls'] ?? null) || self::MAX_RULES_PER_ROLE !== ($graph['limits']['rules_per_role'] ?? null) || ! is_array($graph['controls'] ?? null) || ! array_is_list($graph['controls']) || count($graph['controls']) > self::MAX_CONTROLS || ($v2 && (! is_array($graph['visual_parts'] ?? null) || ! array_is_list($graph['visual_parts']) || count($graph['visual_parts']) > self::MAX_VISUAL_PARTS || ! is_array($graph['visual_groups'] ?? null) || ! array_is_list($graph['visual_groups']) || count($graph['visual_groups']) > self::MAX_VISUAL_PARTS || ! is_array($graph['control_containers'] ?? null) || ! array_is_list($graph['control_containers']) || count($graph['control_containers']) > self::MAX_CONTROLS || ! is_array($graph['group_captions'] ?? null) || ! array_is_list($graph['group_captions']) || count($graph['group_captions']) > self::MAX_CONTROLS)) || ! is_array($graph['variants'] ?? null) || ! array_is_list($graph['variants']) || count($graph['variants']) > self::MAX_VARIANTS || ! is_array($graph['diagnostics'] ?? null) || ! array_is_list($graph['diagnostics']) || count(array_unique($graph['diagnostics'], SORT_REGULAR)) !== count($graph['diagnostics']) || count($graph['diagnostics']) > self::MAX_DIAGNOSTICS || array_filter($graph['diagnostics'], static fn (mixed $diagnostic): bool => ! is_string($diagnostic) || '' === trim($diagnostic) || strlen($diagnostic) > 1100) || array_diff(array_keys($graph), $expectedKeys) ) {
             throw new InvalidArgumentException('Form presentation graph envelope is invalid.');
         }
+        if ( array_key_exists('unsupported_rules', $graph) ) self::assertUnsupportedRules($graph['unsupported_rules'], $graph['diagnostics']);
         $rowOwners = $v3 ? self::assertControlRows($graph['control_rows'] ?? null) : array();
         $containerIndexes = array();
         foreach ( $v2 ? $graph['control_containers'] : array() as $container ) {
@@ -2709,7 +2767,7 @@ final class FormPresentationGraphBuilder
         $base = array(); $conditional = array(); $matched = 0;
         foreach ( $rules as $rule ) {
             $match = ! empty($rule['inline']) ? array( 'supported' => true, 'matches' => true ) : $this->matchCache->matches($element, $rule['selector'], $rule['parsed_selector']);
-            if ( ! $match['supported'] ) { $this->stylesheetDiagnostics['unsupported_selector:' . $rule['selector']] = true; continue; }
+            if ( ! $match['supported'] ) { $this->stylesheetDiagnostics[self::UNSUPPORTED_SELECTOR . $rule['selector']] = true; continue; }
             if ( ! $match['matches'] ) continue;
             if ( $matched++ >= self::MAX_RULES_PER_ROLE ) { $this->truncated = true; $this->diagnostics[] = 'rules_per_role_limit'; break; }
             foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {
