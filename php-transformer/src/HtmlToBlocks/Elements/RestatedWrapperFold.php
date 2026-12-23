@@ -712,7 +712,7 @@ final class RestatedWrapperFold
                 if (in_array($clip, array('hidden', 'clip'), true) && (array() === $overlapping || self::declaresSameValue($property, $value, $overlapping))
                     && ! $this->session->authorStyleAnalysis()->neighboursMayBeRead($child)
                     && $evidence->clipRepeatsBelow($wrapper, $child, $clip)) continue;
-                if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && ('position' === $property || in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
+                if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (('position' === $property && $evidence->bordersAndPaddingAreZero($wrapper)) || in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::zeroSpacingChangesNothing($property, $value, $precedence, $overlapping, $child)
                     && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
                 $comparable = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
@@ -1428,7 +1428,8 @@ final class RestatedWrapperFold
      * `$property` itself at the same value: whichever wins, the child takes
      * this value. A size sizes the box the geometry proof showed wrapper and
      * child share, and a position is proven on the child whether contested or
-     * not ({@see self::restatesOnChild()}); any other property must also have
+     * not ({@see self::restatesOnChild()}) while the wrapper insets nothing,
+     * since its padding would widen the box the child places things in; any other property must also have
      * agreeing captured used values. Then the declaration restates as if
      * uncontested.
      *
