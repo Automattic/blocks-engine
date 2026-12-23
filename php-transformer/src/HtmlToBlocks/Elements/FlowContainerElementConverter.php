@@ -178,6 +178,9 @@ final class FlowContainerElementConverter implements ElementConverter
         if ( $this->emptyFeatureShells->disposition($element)->isDrop() ) {
             return ConversionOutcome::handled(null);
         }
+        if ( $this->emptyVisualRetention->isUnseenDecorationTree($element) ) {
+            return ConversionOutcome::handled(null);
+        }
         // A ratio frame its lone image fills is that image's figure, not a
         // Group around it.
         $framedImage = $this->imageFrames?->block($element);
