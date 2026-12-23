@@ -15,11 +15,11 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WholePageWrappers;
 
-$compile = static function (string $extraCss, string $beside = ''): array {
+$compile = static function (string $extraCss, string $beside = '', string $control = 'to-top docked'): array {
     $css = '<style>.site{position:relative;min-height:95vh}.to-top{position:fixed;right:20px;bottom:0;height:48px}.to-top.docked{position:absolute}.site-foot{position:relative;background:#123;color:#fff;padding:24px}.chat{position:fixed;right:0;bottom:80px}'
         . '@media (max-width:600px){.data-blocks-engine-capture-desktop-document{display:none!important}}@media (min-width:600.02px){.data-blocks-engine-capture-mobile-document{display:none!important}}' . $extraCss . '</style>';
     $site = static fn(string $title, string $device): string => '<div class="data-blocks-engine-capture-' . $device . '-document" data-blocks-engine-capture-document-scope=""><div class="site"><header class="site-head ' . $device . '-head"><a href="/">Acme</a><nav><a href="/about/">About</a><a href="/news/">News</a></nav></header>'
-        . '<div class="to-top docked"><p>Back to top</p></div><main><h1>' . $title . '</h1><p>Body of ' . $title . ' on ' . $device . '.</p></main>'
+        . '<div class="' . ('News' === $title ? 'to-top docked' : $control) . '"><p>Back to top</p></div><main><h1>' . $title . '</h1><p>Body of ' . $title . ' on ' . $device . '.</p></main>'
         . '<footer class="site-foot ' . $device . '-foot"><p>Acme Co, 1 Main St</p><a href="/about/">About us</a></footer></div>' . $beside . '</div>';
     $page = static fn(string $title): string => '<!doctype html><html><head><title>' . $title . '</title>' . $css . '</head><body>' . $site($title, 'desktop') . $site($title, 'mobile') . '</body></html>';
     return (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
@@ -29,7 +29,8 @@ $compile = static function (string $extraCss, string $beside = ''): array {
     )))->toArray()['source_reports']['wordpress_site_plan'];
 };
 
-// name => [extra CSS, markup beside the wrapper, wrapper hands its role over]
+// One page is captured with the control docked.
+// name => [extra CSS, markup beside the wrapper, wrapper hands its role over, classes of the control]
 $cases = array(
     'relative wrapper' => array('', '', true),
     'fixed widget beside the wrapper' => array('', '<div class="chat"><p>Chat</p></div>', true),
@@ -37,6 +38,8 @@ $cases = array(
     'device document without a box' => array('@media (max-width:600px){.data-blocks-engine-capture-mobile-document{display:contents}}', '', true),
     'boxless wrapper' => array('@media (max-width:600px){.site{display:contents}}', '', false),
     'form control states' => array('.btn:not(:disabled):not(.disabled){cursor:pointer}.btn:disabled{opacity:.65}:where(.tile > img:hover){transform:scale(1.1)}.field:-moz-focusring{opacity:1}', '', true),
+    'control a script docks at the end' => array('', '', true, 'to-top'),
+    'fixed control that never docks' => array('.other.docked{position:absolute}.to-top.docked{position:fixed}', '', false, 'to-top still'),
     'nothing placed by the wrapper' => array('.to-top.docked{position:static}', '', false),
     'nearer positioned ancestor' => array('.to-top{position:static}.to-top.docked{position:static}.to-top p{position:absolute;bottom:0}.to-top.docked{position:relative}', '', false),
     'wrapper positioned at some widths' => array('@media (min-width:600px){.site{position:static}}', '', false),
@@ -46,8 +49,9 @@ $cases = array(
     'content beside the wrapper' => array('', '<div class="note"><p>After the page</p></div>', false),
     'absolute element beside the wrapper' => array('.badge{position:absolute;bottom:0}', '<div class="badge"><p>Badge</p></div>', false),
 );
-foreach ($cases as $name => [$extraCss, $beside, $expected]) {
-    $plan = $compile($extraCss, $beside);
+foreach ($cases as $name => $case) {
+    [$extraCss, $beside, $expected] = $case;
+    $plan = $compile($extraCss, $beside, $case[3] ?? 'to-top docked');
     $functions = (string) (array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'] ?? '');
     foreach ($plan['pages'] as $page) {
         $markup = $page['canonical_block_markup'];

@@ -42,6 +42,9 @@ final class WholePageWrappers
     /** @var array<string,mixed>|null */
     private ?array $styles = null;
 
+    /** @var list<array<string,mixed>> The rules that position an element absolutely. */
+    private array $absolute = array();
+
     /** @param array<int,array<string,mixed>> $assets */
     public function __construct(private readonly array $assets)
     {
@@ -158,14 +161,37 @@ final class WholePageWrappers
 
     /**
      * Whether an element that stays in the content is placed by the wrapper's
-     * top or bottom edge under some condition.
+     * top or bottom edge under some condition, or once a script adds a class:
+     * a fixed "back to top" control can dock to the end of the page.
      *
      * @param array<string,mixed> $styles
      */
     private function placesByEdges(DOMElement $wrapper, array $styles): bool
     {
         foreach ($wrapper->childNodes as $child) {
-            if ($child instanceof DOMElement && !in_array($child->tagName, array('header', 'footer'), true) && $this->reachesPage($child, $styles, true)) return true;
+            if (!$child instanceof DOMElement || in_array($child->tagName, array('header', 'footer'), true)) continue;
+            if ($this->reachesPage($child, $styles, true) || $this->docksByClass($child, $styles)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether the element is positioned absolutely once it has every class
+     * such a rule names; it must carry one already.
+     *
+     * @param array<string,mixed> $styles
+     */
+    private function docksByClass(DOMElement $element, array $styles): bool
+    {
+        $class = $element->getAttribute('class');
+        $classes = preg_split('/\s+/', trim($class)) ?: array();
+        foreach ($this->absolute as $rule) {
+            preg_match_all('/\.([A-Za-z_][\w-]*)/', (string) $rule['selector'], $named);
+            if (array() === array_intersect($named[1], $classes) || array() === array_diff($named[1], $classes)) continue;
+            $element->setAttribute('class', $class . ' ' . implode(' ', $named[1]));
+            $docks = MarkedRender::matches($element, $rule) && in_array('absolute', self::positions($this->declarations($element, $styles)), true);
+            $element->setAttribute('class', $class);
+            if ($docks) return true;
         }
         return false;
     }
@@ -280,10 +306,13 @@ final class WholePageWrappers
     private function styles(): array
     {
         if (null === $this->styles) {
-            $positions = false;
             $rules = MarkedRender::rules($this->assets, self::PLACING) ?? array();
-            foreach ($rules as $rule) foreach ($rule['declarations'] as $declaration) $positions = $positions || ('position' === strtolower($declaration['name']) && str_starts_with(strtolower(trim($declaration['value'])), 'absolute'));
-            $this->styles = $positions ? CssSubjectIndex::build($rules) : array();
+            $this->absolute = array_values(array_filter($rules, static function (array $rule): bool {
+                if (!$rule['element']) return false;
+                foreach ($rule['declarations'] as $declaration) if ('position' === strtolower($declaration['name']) && str_starts_with(strtolower(trim($declaration['value'])), 'absolute')) return true;
+                return false;
+            }));
+            $this->styles = array() !== $this->absolute ? CssSubjectIndex::build($rules) : array();
         }
         return $this->styles;
     }
