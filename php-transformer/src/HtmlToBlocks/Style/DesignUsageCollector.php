@@ -126,6 +126,18 @@ final class DesignUsageCollector
     private \SplObjectStorage $buttonElements;
     private float $rootPx = 16.0;
     private int $elements = 0;
+
+    /** The body's typeface when it applies at every width, else ''. */
+    private string $rootFontKey = '';
+
+    /** @var array<string,int> Class => rendered elements that state the root font where they would inherit it. */
+    private array $rootFontRestatements = array();
+
+    /** @var array<string,list<list<string>>> Class => per rendered element that states the root font inside another font, the classes of the ancestor setting that other font. */
+    private array $rootFontReturns = array();
+
+    /** @var array<string,array{set:int,seen:int}> Class => rendered elements, and those that set another font than the root's. */
+    private array $otherFontClasses = array();
     /** @var array<string,true> Authored `light-dark()` colour values, by value. */
     private array $schemeColors = array();
 
@@ -185,6 +197,8 @@ final class DesignUsageCollector
         $htmlContext = null !== $html ? $this->inherit($rootContext, $html, $htmlDeclarations) : $rootContext;
         $bodyContext = $this->inherit($htmlContext, $body, $bodyDeclarations);
         $bodyContext['background'] = $canvas;
+        $this->rootFontKey = self::unconditionalFamilyKey($bodyContext);
+        $this->rootFontRestatements = $this->rootFontReturns = $this->otherFontClasses = array();
         $mass = $this->walkChildren($body, $bodyContext);
         // Neither a max-width nor a resolvable layout described the column:
         // the boxes the capture observed for body text still prove it.
@@ -195,6 +209,8 @@ final class DesignUsageCollector
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
         [$wrapperFamily, $wrapperClasses] = $this->pageWrapperFont($body, $bodyContext);
+        $wrapperContexts = array();
+        if (null === $wrapperFamily) [$wrapperClasses, $wrapperContexts] = $this->rootFontRestatingClasses($body);
 
         $root = array(
             'background' => $canvas,
@@ -244,6 +260,7 @@ final class DesignUsageCollector
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
         ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
+            + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
             + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates));
     }
 
@@ -284,6 +301,86 @@ final class DesignUsageCollector
         $classes = array_keys($classes);
         sort($classes, SORT_STRING);
         return array($family, $classes);
+    }
+
+    /**
+     * Classes whose every element in the document states the root font, and
+     * at least one where it would inherit that font anyway (`<div
+     * class="font-sans">` under a body in the same font). Others may state it
+     * inside another font (a badge in a display heading): they need the
+     * class there, so each comes with the classes that always set that other
+     * font. An element the walk did not render was not observed, so its
+     * classes do not qualify.
+     *
+     * @return array{0:list<string>,1:array<string,list<list<string>>>} The
+     *     classes, and per class that states the root font inside other
+     *     fonts, the setting classes of each such place.
+     */
+    private function rootFontRestatingClasses(DOMElement $body): array
+    {
+        $stated = $this->rootFontRestatements + $this->rootFontReturns;
+        if (array() === $stated) return array(array(), array());
+        $counts = array();
+        foreach ($body->getElementsByTagName('*') as $element) {
+            foreach (array_unique(SourceDom::tokens($element->getAttribute('class'))) as $class) $counts[$class] = ($counts[$class] ?? 0) + 1;
+        }
+        $classes = $contexts = array();
+        foreach (array_keys($stated) as $class) {
+            $returns = $this->rootFontReturns[$class] ?? array();
+            if (($this->rootFontRestatements[$class] ?? 0) + count($returns) !== ($counts[$class] ?? 0)) continue;
+            $places = array();
+            foreach ($returns as $tokens) {
+                $setters = array_values(array_filter($tokens, fn(string $token): bool => ($this->otherFontClasses[$token]['set'] ?? 0) === ($this->otherFontClasses[$token]['seen'] ?? -1)));
+                if (array() === $setters) continue 2;
+                sort($setters, SORT_STRING);
+                $places[implode(' ', $setters)] = $setters;
+            }
+            ksort($places, SORT_STRING);
+            if (array() !== $places) $contexts[(string) $class] = array_values($places);
+            if (isset($this->rootFontRestatements[$class])) $classes[] = (string) $class;
+        }
+        sort($classes, SORT_STRING);
+        ksort($contexts, SORT_STRING);
+        return array($classes, $contexts);
+    }
+
+    /**
+     * Records how an element's own font relates to the root font, and which
+     * element the context's font comes from (`font_source`).
+     *
+     * @param array<string,mixed> $parent
+     * @param array<string,mixed> $context
+     * @param array<string,string> $declarations
+     * @return array<string,mixed> The context.
+     */
+    private function observeRootFont(DOMElement $element, array $parent, array $context, array $declarations): array
+    {
+        if ('' === $this->rootFontKey) return $context;
+        $classes = array_values(array_unique(SourceDom::tokens($element->getAttribute('class'))));
+        [$own, $inherited] = array(self::unconditionalFamilyKey($context), self::unconditionalFamilyKey($parent));
+        if ($own !== $inherited || $context['family'] !== $parent['family']) $context['font_source'] = $classes;
+        $states = !in_array($this->keyword($declarations['font-family'] ?? null), array(null, 'inherit', 'unset'), true);
+        foreach ($classes as $class) {
+            $this->otherFontClasses[$class] ??= array('set' => 0, 'seen' => 0);
+            $this->otherFontClasses[$class]['seen']++;
+            if ($own !== $this->rootFontKey && ($states || $own !== $inherited)) $this->otherFontClasses[$class]['set']++;
+            if (!$states || $own !== $this->rootFontKey) continue;
+            if ($inherited === $this->rootFontKey) $this->rootFontRestatements[$class] = ($this->rootFontRestatements[$class] ?? 0) + 1;
+            else $this->rootFontReturns[$class][] = $parent['font_source'] ?? array();
+        }
+        return $context;
+    }
+
+    /**
+     * The font stack a context renders at every width, spelled without case,
+     * quotes or spaces, or '' when it is unknown or conditional.
+     *
+     * @param array<string,mixed> $context
+     */
+    private static function unconditionalFamilyKey(array $context): string
+    {
+        if (!is_string($context['family']) || in_array('font-family', $context['conditional'], true)) return '';
+        return strtolower(str_replace(array(' ', '"', "'"), '', $context['family']));
     }
 
     /** The only rendered element child of `$element` beside blank text, or null. */
@@ -470,6 +567,7 @@ final class DesignUsageCollector
     {
         ++$this->elements;
         $context = $this->inherit($parent, $element, $declarations);
+        $context = $this->observeRootFont($element, $parent, $context, $declarations);
         // Track a prose column independently of the most frequent site container
         // (which may be a wide grid or navigation wrapper).
         $context['prose_excluded'] = !empty($parent['prose_excluded']) || in_array($tag, array('header', 'footer', 'aside', 'form'), true);
