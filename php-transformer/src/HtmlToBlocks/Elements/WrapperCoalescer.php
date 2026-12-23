@@ -686,11 +686,13 @@ final class WrapperCoalescer
         if (null !== $framed) return $framed;
         $preflight = $this->decision()->preflight($element, $childBlock);
         if ( null !== $preflight ) {
-            // The observation of classes a script had added and the id a hash
-            // link names are not script identity. They still keep the
-            // wrapper from the paths that prove nothing about them, but not
-            // from the fold that proves box, paint, selectors and scripts.
-            return $this->decision()->onlyCaptureRecordsKeep($preflight, $element, $childBlock)
+            // The observation of classes a script had added, the id a hash
+            // link names and an attribute only author CSS reads are not script
+            // identity. They still keep the wrapper from the paths that prove
+            // nothing about them, but not from the fold that proves box,
+            // paint, selectors and scripts.
+            $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
+            return $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $element, $childBlock, $this->restatedIdentity)
                 ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
                 : null;
         }

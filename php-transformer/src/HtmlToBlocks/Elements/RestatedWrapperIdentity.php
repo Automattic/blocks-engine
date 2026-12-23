@@ -422,6 +422,17 @@ final class RestatedWrapperIdentity
         return '' !== $script && '' !== $fragment && str_contains($script, $fragment) ? 'script' : null;
     }
 
+    /**
+     * Whether `$name` is an authored `data-*` attribute that author CSS
+     * selectors read and nothing else known to this compile does: no script
+     * selector, and no script text it was given.
+     */
+    public function isReadByAuthorCssOnly(string $name, string $value): bool
+    {
+        return str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') && ! str_starts_with($name, 'data-wp-')
+            && array('css') === $this->dataAttributeReaders($name, $value);
+    }
+
     /** @return list<string> What reads a `data-*` attribute carrying `$value`, of `css`, `runtime_selector` and `script`; empty when nothing does. */
     private function dataAttributeReaders(string $name, string $value): array
     {

@@ -11,10 +11,12 @@ declare(strict_types=1);
  *   runtime attribute is that record.
  * - The record stays on the survivor, without a class the wrapper authored:
  *   chrome comparison would otherwise strip an authored class.
+ * - Nor is an authored `data-*` attribute only author CSS reads: the child
+ *   keeps it, and the fold proves the selectors that name it.
  * - Every other guard still decides: an unlike box, wrapper paint, an
- *   attribute restored on the child, and missing box-tree evidence each keep
- *   the wrapper. A child a script addresses fares as it does without the
- *   record.
+ *   attribute a script selects, a selector relating it to its place in the
+ *   wrapper, and missing box-tree evidence each keep the wrapper. A child a
+ *   script addresses fares as it does without the record.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -86,7 +88,20 @@ $script = '<script>document.querySelector(".inner").addEventListener("click", fu
 $plain = $compile($page('class="inner ready"', 'col', $script), $neutral);
 $markup = $compile($page($observed, 'col', $script), $neutral);
 rwfr_assert($folded($plain) === $folded($markup) && 1 === preg_match('/<div[^>]*class="[^"]*\binner\b/', $markup), 'a script-addressed child must fare as it does without the record: ' . $markup);
-rwfr_assert($wrapperKept($compile($page($observed . ' data-mode="a"'), $neutral, '.col{margin:0}.inner[data-mode="a"]:hover{color:blue}')), 'an attribute restored on the child must keep the wrapper');
+// An attribute only author CSS reads stays on the child, so its rules still
+// match; one a script selects, or a selector relating the child to its place in
+// the wrapper, keeps the wrapper.
+$slot = 'class="inner" data-slot="content"';
+$slotCss = '.col{margin:0}[data-slot="content"]{color:blue}[data-slot="content"]>p{line-height:2}';
+$markup = $compile($page($slot), $neutral, $slotCss);
+rwfr_assert($folded($markup) && str_contains($markup, '"data-slot":"content"'), 'an attribute only author CSS reads should not keep the wrapper, and should stay on the child: ' . $markup);
+foreach (array(
+    'a script selects the attribute' => array($slotCss, '<script>document.querySelectorAll("[data-slot]").forEach(function (n) { n.hidden = true; });</script>'),
+    'a structural selector finds the child by its place in the wrapper' => array($slotCss . '[data-slot="content"]:nth-child(1){color:red}', ''),
+    'a sibling selector would gain the child' => array($slotCss . 'p+[data-slot="content"]{color:red}', ''),
+) as $case => [$css, $script]) {
+    rwfr_assert($wrapperKept($compile($page($slot, 'col', $script), $neutral, $css)), "the wrapper must stay when {$case}");
+}
 rwfr_assert($wrapperKept($compile($page($observed), array())), 'without box-tree evidence the wrapper must stay');
 
 echo "restated-wrapper-fold-runtime-state-classes: ok\n";
