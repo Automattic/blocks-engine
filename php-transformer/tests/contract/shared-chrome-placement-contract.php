@@ -134,6 +134,11 @@ $formVariants = array(
         $form + array('source_contract_losses' => array('unsupported_selector:.b:focus')),
         true,
     ),
+    'unsupported rule properties do not split form entities' => array(
+        $form + array('presentation_graph' => array('unsupported_rules' => array(array('selector' => '.a:hover', 'properties' => array('color'))))),
+        $form + array('presentation_graph' => array('unsupported_rules' => array(array('selector' => '.a:hover', 'properties' => array('background'))))),
+        true,
+    ),
     'different controls split form entities' => array(
         $form,
         array('controls' => array(array('type' => 'text', 'label' => 'Name'))) + $form,

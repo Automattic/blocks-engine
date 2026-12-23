@@ -12,6 +12,26 @@ stylesheet diagnostics. Existing presentation graph diagnostic bounds still
 apply. Diagnostic deduplication does not change styles, provenance, variants
 or compiled blocks.
 
+The presentation graph also states what those selectors set, in an optional
+`unsupported_rules` list next to `diagnostics`:
+
+```json
+"diagnostics": ["unsupported_selector:.action:hover"],
+"unsupported_rules": [
+  { "selector": ".action:hover", "properties": ["background", "border-color"] }
+]
+```
+
+- `selector` is the text after `unsupported_selector:` in one diagnostic.
+- `properties` is the sorted union of the property names authored under that
+  selector, across all its rules and conditions. Shorthands are not expanded
+  and names the graph does not otherwise report are included. `all` can change
+  any property except custom properties, and a custom property can change any
+  value that reads it.
+- A diagnostic without a row means the properties are not known (for example,
+  more than 64 of them), not that none are set. The list is omitted when it
+  would be empty.
+
 ## Native button chrome
 
 For a native `<button>` or `<input type="button|submit|reset">` with no author
@@ -65,7 +85,8 @@ array{
     source_css: array{state: 'known', styles: array<string,string>, provenance: list<Provenance>}|array{state: 'unknown'}
   }>,
   variants: list<array{index: int, role: 'control'|'label'|'required_marker'|'visual_part', part_id?: string, condition: Condition, style_patch: array<string,string>, precedence: array<string,array>, provenance: list<Provenance>}>,
-  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>
+  truncated: bool, limits: array{controls: 128, rules_per_role: 32}, diagnostics: list<string>,
+  unsupported_rules?: list<array{selector: string, properties: list<string>}>
 }
 ```
 
@@ -87,8 +108,6 @@ label_rows?: list<array{index: int, source_selector: string, styles: array<strin
 - `flow: 'inline'` marks a plain block container whose caption and stepper share a text line, so it has no gap.
 - A row can be shared under one condition only. Its `label_row` variants carry the changes, and consumers evaluate them with the base styles before placing the caption.
 - The key is absent when the caption is above the stepper, is out of flow (visually hidden), or does not exist.
-
-In a purchase region or purchase form, the members of a `control_rows` entry with `flow: 'stacked'` also report their block margins (`margin`, `margin_top`, `margin_bottom` and the `margin_block` forms), in `styles` and in `control_row_item` variants. Block flow has no gap, so these margins are the space between stacked controls. Adjacent margins collapse as in CSS. Other forms' members do not report margins.
 
 When such a choice input hides its own paint and its next element sibling is a text-free visual proxy with a size (`width`, `height`, `min-width` or `min-height`), the row also carries a `control_proxy` role. That role holds the resolved box the proxy draws in the input's place: size, border, radius, background, margin, `flex`, `box-sizing` and `color`, with provenance. A provider can draw its own native input as that box (for example with `appearance: none`) and needs no source CSS.
 
