@@ -18,7 +18,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
  * would style exactly the headings the source never had: the title of a new
  * page, the 404, a heading added in the editor. So each level states the
  * family, size, weight, line height and colour that most pages render for it
- * (every page has equal say, a strict majority decides), per theme viewport.
+ * (every page has equal say, a strict majority decides). WordPress prints no
+ * `@mobile` or `@tablet` state of a heading element, so the phone size is part
+ * of the value: a `clamp()` between it and the resting size.
  *
  * A captured heading that did follow the bare rule keeps its look: its own
  * values move onto its block, where the editor shows them. When one of them
@@ -99,15 +101,14 @@ final class HeadingElementStyles
                 if (!isset($stated['']) || '' === $stated['']) continue;
                 // Core headings are bold already.
                 if ('font_weight' === $field && null === $before && array('' => '700') === $stated) continue;
-                $references = array_map(static fn(string $value): string => self::reference($field, $value, $system), $stated);
-                if (array('' => $before) === $references) continue;
-                $kept = self::kept($sources, $field, $stated, $viewports, $markups, $level);
+                $fluid = 'font_size' === $field ? self::fluid($stated, $viewports) : null;
+                $value = $fluid ?? self::reference($field, $stated[''], $system);
+                if ($before === $value) continue;
+                // A heading that follows a fluid size would drift between its bounds.
+                $kept = self::kept($sources, $field, null === $fluid ? $stated[''] : null, $viewports, $markups, $level);
                 if (null === $kept) continue;
                 $pins = array_replace_recursive($pins, $kept);
-                foreach ($references as $state => $value) {
-                    if ('' === $state) $theme['styles']['elements'][$element][$group][$name] = $value;
-                    else $theme['styles']['elements'][$element][$state][$group][$name] = $value;
-                }
+                $theme['styles']['elements'][$element][$group][$name] = $value;
             }
         }
         return new self($theme, $pins, $unreadable);
@@ -228,17 +229,36 @@ final class HeadingElementStyles
     }
 
     /**
+     * A size that holds the phone value up to the phone bound and reaches the
+     * resting value at the next one; null when phones render no smaller size.
+     *
+     * @param array<string,string> $stated
+     * @param array<string,array{0:float,1:float,2:float}> $viewports
+     */
+    private static function fluid(array $stated, array $viewports): ?string
+    {
+        $phone = CssLength::toPx($stated['@mobile'] ?? '');
+        $resting = CssLength::toPx($stated['']);
+        if (null === $phone || null === $resting || $phone >= $resting) return null;
+        $from = $viewports['@mobile'][1];
+        $to = isset($viewports['@tablet']) ? $viewports['@tablet'][1] : $viewports[''][2];
+        if ($to <= $from) return null;
+        $slope = ($resting - $phone) / ($to - $from);
+        return 'clamp(' . $stated['@mobile'] . ', calc(' . round($phone - $slope * $from, 4) . 'px + ' . round(100 * $slope, 4) . 'vw), ' . $stated[''] . ')';
+    }
+
+    /**
      * The values headings that follow the theme must keep, or null when one
      * cannot: it varies inside a viewport range, or its tag is not a heading
      * block's.
      *
      * @param array<string,list<array{key:string,presentation:array<string,list<array{0:float,1:string|null,2:bool}>>}>> $sources
-     * @param array<string,string> $stated
+     * @param string|null $stated The one value the element paints at every width, if it does.
      * @param array<string,array{0:float,1:float,2:float}> $viewports
      * @param array<string,string> $markups
      * @return array<string,array<string,array<string,array<string,string>>>>|null
      */
-    private static function kept(array $sources, string $field, array $stated, array $viewports, array $markups, int $level): ?array
+    private static function kept(array $sources, string $field, ?string $stated, array $viewports, array $markups, int $level): ?array
     {
         $pins = array();
         foreach ($sources as $source => $rows) {
@@ -251,7 +271,7 @@ final class HeadingElementStyles
                     $range = array_merge(array(self::at($row['presentation'][$field], $from + 0.1)), array_values(array_filter($row['presentation'][$field], static fn(array $step): bool => $step[0] > $from && $step[0] <= $to)));
                     foreach ($range as $step) {
                         $values[$state][$step[1] ?? ''] = true;
-                        $follows = $follows || ($step[2] && $step[1] !== ($stated[$state] ?? $stated['']));
+                        $follows = $follows || ($step[2] && $step[1] !== $stated);
                     }
                 }
                 $looks[$row['key']][json_encode($values)] = $values;
