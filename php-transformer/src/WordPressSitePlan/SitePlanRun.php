@@ -459,9 +459,12 @@ final class SitePlanRun
         $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
+        $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
         $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities']);
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
+        // Templates that now render an article's own captured chrome.
+        $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
         $parts = $articleChrome['parts'];
         $runtimeDeclarations = $articleChrome['runtime_declarations'];
         $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
@@ -572,6 +575,7 @@ final class SitePlanRun
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
         ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array(), $pages);
+        ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = ThemeTemplates::shareArticleChrome($templates, $parts, $articleTemplates, $themeProjection['theme'], $runtimeDeclarations, $runtimeEntityRecords, $pages);
         $templates = SharedTagTemplate::fold($templates, $taxonomyProjection['entities'], $pages, $runtimeDeclarations, $runtimeEntityRecords);
         $taxonomyProjection = TaxonomyProjection::withSharedTagPresentation($taxonomyProjection, $templates);
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);

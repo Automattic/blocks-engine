@@ -106,9 +106,11 @@ final class ThemeTemplates
     private static function unwrappedParts(array $plan): array
     {
         $inlined = array();
+        // Publishing renames the reference's own class with every other.
+        $transport = $plan[ClassPublisher::MAP_KEY]['blocks-engine-shell-transport'] ?? 'blocks-engine-shell-transport';
         foreach (ArrayField::array($plan, 'template_parts') as $part) {
             if (!is_array($part) || empty($part['placement']['unwrap_frontend']) || !is_string($part['slug'] ?? null) || !is_string($part['canonical_block_markup'] ?? null)) continue;
-            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->'] = $part['canonical_block_markup'];
+            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"' . $transport . '"} /-->'] = $part['canonical_block_markup'];
         }
         return $inlined;
     }
@@ -634,6 +636,110 @@ final class ThemeTemplates
         }
     }
 
+    /**
+     * Store chrome that article templates repeat byte for byte once. Posts
+     * whose captured chrome differs somewhere (a header control only some of
+     * them have) keep their own templates, yet most of that chrome is the
+     * same: a footer, a menu dialog, a logo. Each repeated subtree moves to a
+     * template part that every owner references in place, largest first.
+     *
+     * Unlike a generic frame, an article template is wholly captured chrome,
+     * so its landmarks and navigation are shared too, with any shell part
+     * they reference. The content slot and a runtime-bound block stay in the
+     * template; bindings are re-anchored on the shortened markup.
+     *
+     * @param list<array<string,mixed>> $templates
+     * @param list<array<string,mixed>> $parts
+     * @param array<string,true> $articleTemplates Slugs of the templates holding article chrome.
+     * @param array<string,mixed> $theme
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
+     * @param list<array<string,mixed>> $pages
+     * @return array{declarations:array<int,array<string,mixed>>,records:array<int,array<string,mixed>>}
+     */
+    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records, array $pages): array
+    {
+        $content = implode("\n", array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $pages));
+        $bindings = array('declarations' => $declarations, 'records' => $records);
+        $shells = array();
+        foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
+        $occurrences = array();
+        foreach ($templates as $index => $template) {
+            if (!isset($articleTemplates[$template['slug']])) continue;
+            $markup = $template['canonical_block_markup'];
+            $bound = isset($template['source_path']) ? PostChrome::postBoundBlockRanges($declarations, $records, $template) : array();
+            $nodes = ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup));
+            foreach ($nodes as $node) {
+                // Only a layout container accepts a template part: a button
+                // row, list or menu takes its own item blocks.
+                if (null !== $node['parent'] && 1 !== preg_match('~^(?:core/)?(?:group|column|cover)$|/layout-shell$~D', $nodes[$node['parent']]['name'])) continue;
+                $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                if (str_starts_with($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box) || preg_match('~<!-- wp:(?:core/)?post-content[\s/]~', $box)) continue;
+                preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);
+                if (array() !== array_diff($references[1], array_keys($shells)) || substr_count($box, 'wp:template-part') !== count($references[1])) continue;
+                foreach ($bound as $range) if ($range['offset'] < $node['end'] && $node['offset'] < $range['offset'] + $range['length']) continue 2;
+                $occurrences[$box][$index][] = array($node['offset'], $node['end']);
+            }
+        }
+        uksort($occurrences, static fn(string $a, string $b): int => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
+        $used = array_fill_keys(array_column($parts, 'slug'), true);
+        $claimed = array();
+        $edits = array();
+        $shared = array();
+        foreach ($occurrences as $markup => $owners) {
+            $owners = array_filter($owners, static function (array $ranges, int $index) use ($claimed): bool {
+                if (1 !== count($ranges)) return false;
+                foreach ($claimed[$index] ?? array() as [$start, $end]) if ($ranges[0][0] >= $start && $ranges[0][1] <= $end) return false;
+                return true;
+            }, ARRAY_FILTER_USE_BOTH);
+            // Markup a page also carries is that page's content: a part
+            // holding it would store chrome the page still owns.
+            if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
+            $slug = 'article-chrome';
+            for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
+            $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
+            // A single short block is not worth its own file in the Site Editor.
+            if (4 * strlen($reference) > strlen($markup)) continue;
+            $used[$slug] = true;
+            foreach ($owners as $index => [$range]) {
+                $claimed[$index][] = $range;
+                $edits[$index][$range[0]] = array($reference, $range[1] - $range[0]);
+            }
+            $shared[] = self::sharedContentPart($slug, 'Article chrome' . ($suffix > 2 ? ' ' . ($suffix - 1) : ''), $markup, array_map(static fn(int $index): string => $templates[$index]['slug'], array_keys($owners)), true);
+        }
+        if (array() === $shared) return $bindings;
+        $rewritten = $templates;
+        $before = array();
+        $after = array();
+        $sources = array();
+        foreach ($edits as $index => $replacements) {
+            krsort($replacements);
+            $markup = $templates[$index]['canonical_block_markup'];
+            foreach ($replacements as $offset => [$reference, $length]) $markup = substr_replace($markup, $reference, $offset, $length);
+            $rewritten[$index]['canonical_block_markup'] = $markup;
+            $rewritten[$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
+            if (!isset($templates[$index]['source_path'])) continue;
+            $source = $templates[$index]['source_path'];
+            $before[$source] = $templates[$index]['canonical_block_markup'];
+            $after[$source] = $markup;
+            $sources[$source] = $replacements;
+        }
+        if (array() !== $before) {
+            $bindings = BindingAnchors::reproject($declarations, $records, $before, $after, static function (string $source, int $offset) use ($sources): array {
+                $moved = $offset;
+                foreach ($sources[$source] as $start => [$reference, $length]) if ($start < $offset) $moved += strlen($reference) - $length;
+                return array($source, $moved);
+            });
+            if (null === $bindings) return array('declarations' => $declarations, 'records' => $records);
+        }
+        $templates = $rewritten;
+        foreach ($shared as $part) {
+            $parts[] = $part;
+            $theme['templateParts'][] = array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']);
+        }
+        return $bindings;
+    }
+
     /** Share the generated native title without replacing either lifecycle's layout. */
     public static function shareAuthoredTitle(array &$templates, array &$parts, array $pages): void
     {
@@ -741,7 +847,7 @@ final class ThemeTemplates
             // Shared footer content is also referenced once per footer its
             // source document authors, as extraction recorded.
             $allowed = 'inline_shared_shell' === ($part['placement']['kind'] ?? null) ? max(self::documentCopyCount($template['canonical_block_markup']), (int) ($part['placement']['references_per_source'][$template['source_path'] ?? ''] ?? 0)) : 1;
-            $contentOwnsChrome = self::contentCarriesChrome($template['canonical_block_markup'], $part['area']);
+            $contentOwnsChrome = self::contentCarriesChrome(strtr($template['canonical_block_markup'], $inlined), $part['area']);
             foreach ($plan['pages'] as $page) if (TemplateSlugs::forPage($page) === $template['slug'] && self::pageRetainsChrome($page, $part)) $contentOwnsChrome = true;
             if (0 === $references && $contentOwnsChrome) continue;
             if (in_array($template['slug'], $boundTemplates, true) && ($references < 1 || $references > $allowed)) throw new InvalidArgumentException('WordPress site plan template part binding is invalid.');

@@ -1074,7 +1074,7 @@ final class PostChrome
     {
         $post = $pages[$index];
         $source = $post['source_path'];
-        $bindingSource = array() === $this->postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
+        $bindingSource = array() === self::postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
         $templateSource = null;
         if (null !== $bindingSource) {
             $templateSource = 'wordpress-site-plan/templates/' . self::deviceTemplateSlug($markup, $bindingSource) . '.html';
@@ -1425,7 +1425,7 @@ final class PostChrome
      */
     private function factoringStrandsBindings(array $post, array $retained, array $declarations, array $records): bool
     {
-        $ranges = $this->postBoundBlockRanges($declarations, $records, $post);
+        $ranges = self::postBoundBlockRanges($declarations, $records, $post);
         if (array() === $ranges) return false;
         foreach ($ranges as $range) {
             foreach ($retained as $kept) {
@@ -1444,7 +1444,7 @@ final class PostChrome
      * @param array<string,mixed> $post
      * @return list<array{offset:int,length:int}>
      */
-    private function postBoundBlockRanges(array $declarations, array $records, array $post): array
+    public static function postBoundBlockRanges(array $declarations, array $records, array $post): array
     {
         $markup = (string) ($post['canonical_block_markup'] ?? '');
         if (array() === $declarations) return array();
