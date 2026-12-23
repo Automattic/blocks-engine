@@ -74,6 +74,8 @@ foreach (array(false, true) as $responsive) {
     foreach (array('h1' => array('60px', '800', '1'), 'h2' => array('36px', '700', '2.5rem'), 'h3' => array('20px', '700', null)) as $level => [$size, $weight, $lineHeight]) {
         $type = $headingTheme['styles']['elements'][$level]['typography'] ?? array();
         $expectedSize = 'var:preset|font-size|' . array_search($size, $sizes, true);
+        // A phone size is part of the element's size: WordPress prints no viewport state for an element.
+        if ($responsive && 'h1' === $level) $expectedSize = 'clamp(32px, calc(-12.5033px + 9.2715vw), 60px)';
         $assert($expectedSize === ($type['fontSize'] ?? null) && $weight === ($type['fontWeight'] ?? null) && $lineHeight === ($type['lineHeight'] ?? null), 'reduced headings: ' . $level . ' exposes its rendered size, weight and line height: ' . json_encode($type));
     }
     $headingCss = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? null) ? ($asset['content'] ?? '') : '', $headingPlan['assets']));
