@@ -55,14 +55,22 @@ final class HeaderOverlay
         return array_values($rows);
     }
 
-    /** The page's first header or navigation landmark outside its content. */
+    /**
+     * The page's first header landmark outside its content, else its first
+     * navigation. A pager in the content is a navigation too, and can come
+     * before the header.
+     */
     private static function siteHeader(DOMElement $body): ?DOMElement
     {
+        $navigation = null;
         foreach ($body->getElementsByTagName('*') as $element) {
-            if (in_array(self::landmark($element), array('header', 'nav'), true)
-                && !self::within($element, static fn(DOMElement $ancestor): bool => in_array(strtolower($ancestor->tagName), array('article', 'section', 'aside'), true) || in_array(self::landmark($ancestor), array('main', 'footer'), true))) return $element;
+            $landmark = self::landmark($element);
+            if (!in_array($landmark, array('header', 'nav'), true) || ('nav' === $landmark && null !== $navigation)
+                || self::within($element, static fn(DOMElement $ancestor): bool => in_array(strtolower($ancestor->tagName), array('article', 'section', 'aside'), true) || in_array(self::landmark($ancestor), array('main', 'footer'), true))) continue;
+            if ('header' === $landmark) return $element;
+            $navigation = $element;
         }
-        return null;
+        return $navigation;
     }
 
     /**
