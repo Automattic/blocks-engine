@@ -46,6 +46,8 @@ final class HtmlTransformerSession
     private readonly GeneratedSupportStylesheetState $generatedSupportStylesheetState;
     private bool $preserveShellLandmarks = false;
     private bool $fallbackReductionMode = false;
+    /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} */
+    private array $destinationBlockSupports = array();
     private string $sourcePath = '';
     private string $sourceRootTheme = '';
     /** @var list<string> */
@@ -303,6 +305,12 @@ final class HtmlTransformerSession
         return $this->fallbackReductionMode;
     }
 
+    /** @return array<string, list<string>> */
+    public function destinationBlockSupports(): array
+    {
+        return $this->destinationBlockSupports;
+    }
+
     public function presentationResolutionCache(): PresentationResolutionCache
     {
         return $this->presentationResolutionCache;
@@ -356,6 +364,7 @@ final class HtmlTransformerSession
             trim((string) ($options['generated_asset_root'] ?? ''), '/'),
             TransformOptions::assetMetadataFromOptions($options)
         ));
+        $this->destinationBlockSupports = TransformOptions::destinationBlockSupports($options);
         $this->configurePolicy(! empty($options['extract_global_shell']), ! empty($options['fallback_reduction_mode']));
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(
