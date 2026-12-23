@@ -109,11 +109,8 @@ final class TabsPattern implements PatternRecognizerInterface
             $tabListPresentation = $context->presentationAttributes($tabList);
             unset($tabListPresentation['anchor']);
             // core/tab-list saves bare buttons, so the source tab classes match
-            // nothing; their look travels as a class on the tab list.
-            $triggerClass = $context->tabTriggerClass(array_column($controls, 'element'), $activeIndex, $tabList);
-            if ( '' !== $triggerClass ) {
-                $tabListPresentation['className'] = trim((string) ( $tabListPresentation['className'] ?? '' ) . ' ' . $triggerClass);
-            }
+            // nothing; their look travels on the tab list.
+            $tabListPresentation = $context->withTabTriggerLook($tabListPresentation, array_column($controls, 'element'), $activeIndex, $tabList);
             $tabListAttributes = array_merge($tabListPresentation, $tabListAttributes);
         }
         $ariaLabel = $this->trimmedAttribute($tabListSource, 'aria-label');
