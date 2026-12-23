@@ -2030,6 +2030,30 @@ final class NavigationPatternContext
     }
 
     /**
+     * Whether the landmark scrolls sideways, at any viewport, over a list that
+     * states its own width. The two widths differ by design: the landmark's is
+     * the visible strip and the list's (`min-width:fit-content`) is the content
+     * that overflows it. One box holding both grows to its content and widens
+     * the page instead of scrolling, so the list needs its own host.
+     */
+    public function scrollsSizedList(DOMElement $landmark, ?DOMElement $list): bool
+    {
+        if ( ! $list instanceof DOMElement || $list->isSameNode($landmark) ) {
+            return false;
+        }
+        $conditional = $this->styleResolver->conditionalStyle();
+        $states = static fn (DOMElement $element, array $properties, string $pattern): bool => array() !== preg_grep(
+            $pattern,
+            array_map(CssValueInspector::comparable(...), array_merge(array(), ...array_values($conditional->authorDeclaredValuesAtAnyViewport($element, $properties))))
+        );
+
+        // The first keyword of the shorthand is the horizontal axis. A list no
+        // wider than its landmark (`width:100%`, `min-width:0`) can share its box.
+        return $states($landmark, array( 'overflow', 'overflow-x' ), '/^(?:auto|scroll)(?![\w-])/')
+            && $states($list, array( 'width', 'min-width' ), '/^(?!(?:auto|0(?:px)?|100%|initial|unset)(?:\s*!\s*important)?$)/');
+    }
+
+    /**
      * Whether the element is hidden once its authored cascade — inline, static,
      * AND media/feature-conditional rules that apply at the desktop reference
      * viewport — is fully resolved. A `hidden md:flex` element correctly reads
