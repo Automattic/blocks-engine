@@ -131,6 +131,13 @@ final class ListItemLowering
             return SourceDom::innerHtmlWithoutTags($item, array( 'ul', 'ol', 'menu' ));
         }
 
+        // The elements the source authored: the colour carriers added next are
+        // generated, and a source-tag marker would give them the author's
+        // rules for a tag the source never used.
+        $authored = new \SplObjectStorage();
+        foreach ( $content->getElementsByTagName('*') as $descendant ) {
+            $authored[$descendant] = true;
+        }
         $this->richTextMaterializer->carryFormatRunColors($item, $content);
         $directLists = array();
         foreach ( $content->childNodes as $child ) {
@@ -158,7 +165,7 @@ final class ListItemLowering
         // topology survives. Materialize every source-tag marker that author CSS
         // rewrites, not just nested list leaves.
         foreach ( $content->getElementsByTagName('*') as $descendant ) {
-            if ( ! $descendant instanceof DOMElement ) {
+            if ( ! $descendant instanceof DOMElement || ! isset($authored[$descendant]) ) {
                 continue;
             }
             $marker = $this->session->authorSelectorProjectionState()->tagMarker($descendant->tagName);
