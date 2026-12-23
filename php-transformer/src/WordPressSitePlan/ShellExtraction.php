@@ -1183,8 +1183,12 @@ final class ShellExtraction
                 $excluded = array_diff_key($excluded, $population['indexes']);
             }
             // A route left out for its bound entities does show this area's
-            // shell, so it can still move into a part of its own below.
-            if ('shared_shell' === $placement) foreach (array_intersect_key($excluded, $uncoveredRoutes[$area] ?? array()) as $index => $_) $excluded[$index] = 'non_equivalent';
+            // shell. Its device copies can still move into a part of their own
+            // below; a route with one document keeps its shell in content.
+            if ('shared_shell' === $placement) foreach (array_intersect_key($excluded, $uncoveredRoutes[$area] ?? array()) as $index => $_) {
+                $bundled = array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null) && !empty($candidate['device_document_bundle']));
+                if (array() !== $bundled) $excluded[$index] = 'non_equivalent';
+            }
             $diagnostics[] = array('code' => $singlePage ? 'wordpress_site_plan_shell_entry_extracted' : 'wordpress_site_plan_shell_extracted', 'severity' => 'info', 'message' => $singlePage ? "Extracted the entry {$area} shell for the front-page template." : "Extracted the dominant semantically equivalent {$area} shell cluster.", 'area' => $area, 'page_count' => count($cluster['indexes']), 'applicable_page_count' => count($applicable), 'exclusions' => array_map(static fn(int $index, string $reason): array => array('source_path' => $pages[$index]['source_path'], 'reason' => $reason), array_keys($excluded), $excluded));
         }
         ['pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics] = $this->routeVariants->withRouteLocalShellVariants($pages, $parts, $diagnostics, $runtimeDeclarations, $this->withoutNestedShell(...), $this->withReanchoredPageBindings(...), $stylesheetIds);
