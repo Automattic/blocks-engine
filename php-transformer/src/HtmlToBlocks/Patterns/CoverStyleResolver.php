@@ -259,31 +259,39 @@ final class CoverStyleResolver
 
     /**
      * The image layer's `background-position`, from the later of the longhand
-     * and the `background` shorthand, which resets a position it omits. An
-     * image without either sits at the initial `0% 0%`. Empty when unknown.
+     * and a `background` shorthand that states one. Empty when the source
+     * states none, or one that cannot be read.
      */
     private function imagePositionFromStyle(string $style): string
     {
-        $declarations = $this->declarations($style);
-        $value        = null !== $this->winningBackgroundDeclaration($style) ? '0% 0%' : '';
-        foreach ( array_reverse($declarations) as $name => $declared ) {
+        $layer = $this->imageLayerIndex($style);
+        foreach ( array_reverse($this->declarations($style)) as $name => $value ) {
             if ( in_array($name, array( 'background-position-x', 'background-position-y' ), true) ) {
                 return '';
             }
-            if ( 'background-position' === $name || 'background' === $name ) {
-                $value = 'background' === $name
-                    ? (string) (CssBackgroundShorthand::geometry($declared)['background-position'] ?? '')
-                    : $declared;
-                break;
+            if ( 'background-position' !== $name && 'background' !== $name ) {
+                continue;
             }
+            $positions = 'background' === $name
+                ? (string) (CssBackgroundShorthand::geometry($value)['background-position'] ?? '')
+                : $value;
+            // Position lists repeat across all background layers, not just urls.
+            // Use the same image index as background-attachment before interpreting
+            // the selected position with the existing single-value mapping.
+            $positions = CssValueSplitter::splitTopLevel(strtolower(trim($positions)), array( ',' ));
+            $position  = trim($positions[ $layer % max(1, count($positions)) ] ?? '');
+            if ( 'background' === $name ) {
+                // The initial position stands in for one the layer omits.
+                $layers = CssValueSplitter::splitTopLevel($value, array( ',' ));
+                if ( '' === $position || ( '0% 0%' === $position && ! in_array('0%', CssValueSplitter::splitTopLevelWhitespace((string) ($layers[ $layer ] ?? '')), true) ) ) {
+                    continue;
+                }
+            }
+
+            return $position;
         }
 
-        // Position lists repeat across all background layers, not just urls.
-        // Use the same image index as background-attachment before interpreting
-        // the selected position with the existing single-value mapping.
-        $positions = CssValueSplitter::splitTopLevel(strtolower(trim($value)), array( ',' ));
-
-        return trim($positions[ $this->imageLayerIndex($style) % max(1, count($positions)) ] ?? '');
+        return '';
     }
 
     /**

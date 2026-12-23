@@ -3,9 +3,8 @@ declare(strict_types=1);
 
 /**
  * A cover image sits where the source background sat. The position may come
- * from the longhand or from the `background` shorthand, defaults to the top
- * left corner (core's image defaults to the centre), and may be an offset by
- * length, which a focal point cannot hold: a scoped rule carries that one.
+ * from the longhand or from the `background` shorthand, and may be an offset
+ * by length, which a focal point cannot hold: a scoped rule carries that one.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -19,8 +18,8 @@ $cases = array(
     'length offset in the longhand'  => array( '.b{background-image:url(a.jpg);background-size:cover;background-position:10px 20px}', null, '10px 20px' ),
     'offsets from named edges'       => array( '.b{background:url(a.jpg) right 10px bottom 20px/cover}', null, 'right 10px bottom 20px' ),
     'percentages in the shorthand'   => array( '.b{background:url(a.jpg) 25% 75%/cover}', $focus(0.25, 0.75), null ),
-    'no position'                    => array( '.b{background-image:url(a.jpg);background-size:cover}', $focus(0.0, 0.0), null ),
-    'shorthand without a position'   => array( '.b{background:url(a.jpg) no-repeat;background-size:cover}', $focus(0.0, 0.0), null ),
+    'top left in the shorthand'      => array( '.b{background:url(a.jpg) 0% 0%/cover no-repeat}', $focus(0.0, 0.0), null ),
+    'longhand under a shorthand without a position' => array( '.b{background:url(a.jpg) no-repeat;background-size:cover;background-position:right top}', $focus(1.0, 0.0), null ),
     'centred'                        => array( '.b{background:url(a.jpg) center/cover}', null, null ),
 );
 
