@@ -452,6 +452,13 @@ final class NavigationPatternContext
     public const LABEL_TOGGLE_SUBMENUS_CLASS = 'blocks-engine-label-toggle-submenus';
 
     /**
+     * Marks a navigation imported with `showSubmenuIcon: false`, which core's
+     * markup does not reveal: the editor stylesheet hides the icon core's
+     * submenu block draws there regardless.
+     */
+    public const NO_SUBMENU_ICON_CLASS = 'blocks-engine-no-submenu-icon';
+
+    /**
      * Whether a block-level element inside a navigation link declares its own
      * text presentation. Such an element (a logo heading) is what paints the
      * label, so it must survive the label's inline reduction.

@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedDialogBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
@@ -29,7 +30,7 @@ final class CapturedDialogProjector
      * says nothing about how the panel looks: a node's number, a control's
      * recorded value, and the binding of a control that closes the dialog.
      */
-    private const ONE_COPY_EVIDENCE = array('data-blocks-engine-node-id', CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
+    private const ONE_COPY_EVIDENCE = array(BoxTree::NODE_ATTRIBUTE, CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
 
     private const MAX_STATES_PER_PAGE = 8;
     // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
@@ -635,7 +636,7 @@ final class CapturedDialogProjector
         $diagnostics = array();
         $this->nativeGalleryPanels = array();
         $galleryCount = $this->prepareGalleries($document, $states, $sourcePath, $diagnostics);
-        $adoption = $this->adoptWiredPanels($document, $sourcePath);
+        $adoption = $this->adoptWiredPanels($document, $sourcePath, $states);
         $adopted = $adoption['triggers'];
         $projected = $adoption['count'];
         $handledNavigationDropdown = false;
@@ -720,6 +721,7 @@ final class CapturedDialogProjector
             $dropdown = 'dropdown' === strtolower(trim((string) ($dialog['presentation'] ?? '')));
             $modalId = ! $dropdown && empty($dialog['restingInline']) && $fragment['native'] ? $fragment['id'] : '';
             $dialogElement = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, modalId: $modalId);
+            $this->carryStateNodeIds($dialogElement, array(ArrayField::string($dialog, CapturedInteractionReport::STAMPED_MARKUP)));
             $this->consumeMatchedCloseHelper($document, $triggers, $dialogElement);
             ++$projected;
         }
@@ -1016,9 +1018,10 @@ final class CapturedDialogProjector
      * its trigger, so the wiring runtime is retired like any other projected
      * dialog instead of leaving an unbound trigger target behind.
      *
+     * @param array<int, array<string, mixed>> $states The page's captured dialog states.
      * @return array{triggers:array<int, DOMElement>, count:int}
      */
-    private function adoptWiredPanels(DOMDocument $document, string $sourcePath): array
+    private function adoptWiredPanels(DOMDocument $document, string $sourcePath, array $states): array
     {
         $xpath = new DOMXPath($document);
         $adopted = array();
@@ -1111,7 +1114,9 @@ final class CapturedDialogProjector
                 // it (`data-blocks-engine-capture-observed-placement`); the dialog stays there.
                 $scopedPanel = array() === $resting && $nativeScopedWiring && $scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && $dropdown;
                 $sourcePlace = array() !== $resting || ($dropdown && ($scopedPanel || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT))) || $this->isNativeGalleryPanel($panel) ? $panel : null;
+                $stamped = $this->stampedMarkup($document, $states, $triggers);
                 $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting, $this->modalPanelDialogId($panel, $resting, $placed), $panel);
+                $this->carryStateNodeIds($dialog, $stamped);
                 // The resting panel now holds the opened snapshot as its open
                 // content, so the trigger's copy of it is spent capture evidence.
                 if (array() !== $resting || null !== $nativeDialogHtml) {
@@ -1351,6 +1356,11 @@ final class CapturedDialogProjector
                     $closedContent->appendChild($document->importNode($child, true));
                 }
             }
+            // Only the report proves an opened state's numbers; a replay copy's
+            // must not keep it apart from the resting copy the page numbered.
+            foreach ($openedContent->getElementsByTagName('*') as $element) {
+                if ('' !== BoxTree::stateNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE))) $element->removeAttribute(BoxTree::NODE_ATTRIBUTE);
+            }
             $this->carryNativeControlState($closedContent, $openedContent);
             if ($this->mergeCaptureEvidence($closedContent, $openedContent, false)) {
                 // Opening changed nothing the page shows:
@@ -1396,6 +1406,94 @@ final class CapturedDialogProjector
                 foreach ($other->attributes as $attribute) $child->setAttribute($attribute->name, $attribute->value);
             }
             if (! $this->mergeCaptureEvidence($child, $other, $apply)) return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * The verified markup of each captured state these triggers open.
+     *
+     * @param array<int, array<string, mixed>> $states
+     * @param array<int, DOMElement> $triggers
+     * @return list<string>
+     */
+    private function stampedMarkup(DOMDocument $document, array $states, array $triggers): array
+    {
+        $stamped = array();
+        foreach ($states as $state) {
+            $markup = is_array($state['dialog'] ?? null) ? ArrayField::string($state['dialog'], CapturedInteractionReport::STAMPED_MARKUP) : '';
+            if ('' === $markup || ! is_array($state['trigger'] ?? null)) continue;
+            $opens = $this->matchesAdoptedTrigger($triggers, $state['trigger']);
+            foreach ($this->findTriggers($document, $state['trigger'])['elements'] as $element) $opens = $opens || $this->isAdopted($triggers, $element);
+            if ($opens) $stamped[] = $markup;
+        }
+
+        return $stamped;
+    }
+
+    /**
+     * Number a projected dialog's content as its opened state was observed,
+     * where it is the same markup as that state. The content usually comes
+     * from the page's own replay copy, which the capture does not number. A
+     * page id stays in front of the state's: each names its own evidence.
+     *
+     * @param list<string> $stamped Verified markup, one entry per captured state.
+     */
+    private function carryStateNodeIds(DOMElement $dialog, array $stamped): void
+    {
+        $target = $this->openedContent($dialog);
+        $matches = array();
+        foreach (array_unique(array_filter($stamped, static fn (string $markup): bool => '' !== $markup)) as $markup) {
+            // The dialog holds the source panel itself, or takes its place.
+            foreach (array('<div>' . $markup . '</div>', $markup) as $html) {
+                $nodes = $this->safeDialogFragment($html)['nodes'] ?? array();
+                $content = $nodes[0]->ownerDocument?->createElement('div') ?? null;
+                if (! $content instanceof DOMElement) continue;
+                foreach ($nodes as $node) $content->appendChild($node);
+                if (! $this->sameMarkup($target, $content)) continue;
+                $matches[] = $content;
+                break;
+            }
+        }
+        // Two states with this markup leave open which one was observed.
+        if (1 !== count($matches)) return;
+        $numbered = iterator_to_array($matches[0]->getElementsByTagName('*'));
+        foreach (iterator_to_array($target->getElementsByTagName('*')) as $index => $element) {
+            $id = BoxTree::stateNodeId($numbered[$index]->getAttribute(BoxTree::NODE_ATTRIBUTE));
+            if ('' !== $id) $element->setAttribute(BoxTree::NODE_ATTRIBUTE, trim(BoxTree::pageNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE)) . ' ' . $id));
+        }
+    }
+
+    /** The element holding a projected dialog's opened content. */
+    private function openedContent(DOMElement $dialog): DOMElement
+    {
+        foreach ($dialog->childNodes as $child) {
+            if ($child instanceof DOMElement && 'captured-dialog-open-content' === $child->getAttribute('class')) return $child;
+        }
+
+        return $dialog;
+    }
+
+    /** Whether two elements hold the same source markup, whatever evidence and close marks either copy carries. */
+    private function sameMarkup(DOMElement $one, DOMElement $other): bool
+    {
+        $children = $this->contentNodes($one);
+        $others = $this->contentNodes($other);
+        if (count($children) !== count($others)) return false;
+        $authored = static function (DOMElement $element): array {
+            $attributes = array();
+            foreach ($element->attributes as $attribute) {
+                if (! in_array($attribute->name, array(...self::ONE_COPY_EVIDENCE, 'data-blocks-engine-dialog-close'), true)) $attributes[$attribute->name] = $attribute->value;
+            }
+            ksort($attributes);
+            return $attributes;
+        };
+        foreach ($children as $index => $child) {
+            $match = $others[$index];
+            if (! $child instanceof DOMElement || ! $match instanceof DOMElement) {
+                if ($child->nodeType !== $match->nodeType || $child->textContent !== $match->textContent) return false;
+            } elseif ($child->tagName !== $match->tagName || $authored($child) !== $authored($match) || ! $this->sameMarkup($child, $match)) return false;
         }
 
         return true;

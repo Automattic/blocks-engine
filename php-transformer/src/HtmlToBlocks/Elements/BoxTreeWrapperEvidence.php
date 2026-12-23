@@ -35,6 +35,13 @@ use DOMText;
  * both inert; a static wrapper's offsets apply to nothing and are ignored.
  * A relative wrapper with a non-zero offset moves its box and is
  * `load_bearing`. Each answer carries the first failing reason.
+ *
+ * A projected dialog's elements may also carry the id of their opened state
+ * ({@see BoxTree::stateNodeId()}). The wrapper proofs then read the opened
+ * boxes at the viewports where the page shows none of the dialog; a viewport
+ * neither observed is missing, as it is for page content. Readers of the
+ * resting page's layout ({@see self::renderedBoxes()} and its peers) never
+ * read an opened state.
  */
 final class BoxTreeWrapperEvidence
 {
@@ -75,6 +82,12 @@ final class BoxTreeWrapperEvidence
     /** @var array<string, array<string, mixed>> */
     private array $nodes = array();
 
+    /** @var array<string, array<string, array<string, mixed>>> Opened-state observations by node id, then viewport. */
+    private array $stateNodes = array();
+
+    /** @var \SplObjectStorage<DOMElement, array<string, mixed>> Nodes of elements that carry an opened state's id. */
+    private \SplObjectStorage $openedNodes;
+
     /**
      * Bound source elements and their node ids. Strong references keep each
      * element's PHP object, and so its identity, alive for the transform.
@@ -89,9 +102,14 @@ final class BoxTreeWrapperEvidence
     /** The text of the bound document's inline scripts. */
     private string $sourceScriptText = '';
 
-    /** @param array<string, mixed> $tree A decoded box-tree sidecar, or an empty array. */
-    public function __construct(array $tree = array())
+    /**
+     * @param array<string, mixed> $tree A decoded box-tree sidecar, or an empty array.
+     * @param array<array-key, mixed> $stateTrees Verified trees of opened states. They need the
+     *        page's own tree, which names the viewports a proof has to cover.
+     */
+    public function __construct(array $tree = array(), array $stateTrees = array())
     {
+        $this->openedNodes = new \SplObjectStorage();
         $this->boundIds = new \SplObjectStorage();
         $this->omitted = new \SplObjectStorage();
         $tree = BoxTree::read($tree);
@@ -113,6 +131,18 @@ final class BoxTreeWrapperEvidence
         $this->viewports = $viewports;
         $this->viewportWidths = $widths;
         $this->nodes = $nodes;
+        foreach ($stateTrees as $stateTree) {
+            if (! is_array($stateTree) || ! is_array($stateTree['viewports'] ?? null) || ! is_array($stateTree['nodes'] ?? null)) continue;
+            // The same name at another size is another viewport.
+            $shared = array_filter($viewports, static fn (string $name): bool => is_array($stateTree['viewports'][$name] ?? null)
+                && ($stateTree['viewports'][$name]['width'] ?? null) == ($tree['viewports'][$name]['width'] ?? null)
+                && ($stateTree['viewports'][$name]['height'] ?? null) == ($tree['viewports'][$name]['height'] ?? null));
+            foreach ($stateTree['nodes'] as $id => $node) {
+                if (! BoxTree::isStateNodeId($id) || ! is_array($node) || ! is_array($node['viewports'] ?? null)) continue;
+                $observations = array_filter(array_intersect_key($node['viewports'], array_flip($shared)), 'is_array');
+                if (array() !== $observations) $this->stateNodes[(string) $id] = $observations;
+            }
+        }
     }
 
     /**
@@ -127,9 +157,13 @@ final class BoxTreeWrapperEvidence
     {
         $ids = array();
         $counts = array();
+        $opened = array();
         foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
             if (! $element instanceof DOMElement || ! $element->hasAttribute(BoxTree::NODE_ATTRIBUTE)) continue;
-            $id = $element->getAttribute(BoxTree::NODE_ATTRIBUTE);
+            $value = $element->getAttribute(BoxTree::NODE_ATTRIBUTE);
+            $stateId = BoxTree::stateNodeId($value);
+            if (isset($this->stateNodes[$stateId])) $opened[$stateId][] = $element;
+            $id = BoxTree::pageNodeId($value);
             if ('' === $id) continue;
             $counts[$id] = ($counts[$id] ?? 0) + 1;
             $ids[] = array($element, $id);
@@ -148,6 +182,7 @@ final class BoxTreeWrapperEvidence
             // A duplicated id identifies no single source element.
             if (1 === $counts[$id] && isset($this->nodes[$id])) $this->boundIds[$element] = $id;
         }
+        $this->bindOpenedStates($opened);
         // Head and body scripts alike, as authored.
         $scripts = array();
         preg_match_all('@<script\b([^>]*)>(.*?)</script\s*>@is', CaptureReplayScripts::withoutReplayScripts($sourceHtml), $matches, PREG_SET_ORDER);
@@ -158,6 +193,44 @@ final class BoxTreeWrapperEvidence
             $scripts[] = $match[2];
         }
         $this->sourceScriptText = implode("\n", $scripts);
+    }
+
+    /**
+     * Gives each element of a projected dialog its opened boxes. Every device
+     * document may hold one copy of the dialog; two copies in one document
+     * identify no single observed element. Where the page itself shows part of
+     * a copy at rest, the page's observations of that copy stand alone: boxes
+     * of two states are never compared with each other.
+     *
+     * @param array<string, list<DOMElement>> $opened Elements by state node id.
+     */
+    private function bindOpenedStates(array $opened): void
+    {
+        $copies = array();
+        $repeated = array();
+        foreach ($opened as $id => $elements) {
+            foreach ($elements as $element) {
+                $variant = $element;
+                while ($variant instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($variant)) $variant = $variant->parentNode;
+                $copy = strstr($id, ':', true) . ' ' . ($variant instanceof DOMElement ? spl_object_id($variant) : '');
+                if (isset($copies[$copy][$id])) $repeated[$copy] = true;
+                $copies[$copy][$id] = $element;
+            }
+        }
+        foreach (array_diff_key($copies, $repeated) as $elements) {
+            $shown = array();
+            foreach ($elements as $element) {
+                foreach ($this->viewports as $viewport) {
+                    $observation = self::observation($this->pageNode($element) ?? array(), $viewport);
+                    if (null !== $observation && 'none' !== self::style($observation['used_styles'], 'display') && $observation['border_box']['width'] > 0.0) $shown[$viewport] = true;
+                }
+            }
+            foreach ($elements as $id => $element) {
+                $node = $this->pageNode($element) ?? array('viewports' => array());
+                $node['viewports'] = array_diff_key($this->stateNodes[$id], $shown) + $node['viewports'];
+                $this->openedNodes[$element] = $node;
+            }
+        }
     }
 
     /** The bound source document's inline script text: what page scripts may read. */
@@ -1403,7 +1476,7 @@ final class BoxTreeWrapperEvidence
      */
     public function borderBoxWidths(DOMElement $element): ?array
     {
-        $node = $this->node($element);
+        $node = $this->pageNode($element);
         if (null === $node) return null;
         $widths = array();
         foreach ($this->viewports as $viewport) {
@@ -1425,7 +1498,7 @@ final class BoxTreeWrapperEvidence
      */
     public function renderedBoxes(DOMElement $element): ?array
     {
-        $node = $this->node($element);
+        $node = $this->pageNode($element);
         if (null === $node) return null;
         $boxes = array();
         foreach ($this->viewports as $viewport) {
@@ -1450,7 +1523,7 @@ final class BoxTreeWrapperEvidence
     public function renderedPlacement(DOMElement $element): ?array
     {
         $rendered = $this->renderedBoxes($element);
-        $node = $this->node($element);
+        $node = $this->pageNode($element);
         if (null === $rendered || null === $node) return null;
         $placement = array();
         foreach ($this->viewports as $viewport) {
@@ -1477,7 +1550,7 @@ final class BoxTreeWrapperEvidence
      */
     public function renderedContentBoxes(DOMElement $element): ?array
     {
-        $node = $this->node($element);
+        $node = $this->pageNode($element);
         if (null === $node) return null;
         $boxes = array();
         foreach ($this->viewports as $viewport) {
@@ -2046,6 +2119,12 @@ final class BoxTreeWrapperEvidence
 
     /** @return array<string, mixed>|null */
     private function node(DOMElement $element): ?array
+    {
+        return $this->openedNodes->offsetExists($element) ? $this->openedNodes[$element] : $this->pageNode($element);
+    }
+
+    /** @return array<string, mixed>|null What the page's own sidecar observed, at rest. */
+    private function pageNode(DOMElement $element): ?array
     {
         if (array() === $this->nodes || ! $this->boundIds->offsetExists($element)) return null;
         return $this->nodes[$this->boundIds[$element]] ?? null;

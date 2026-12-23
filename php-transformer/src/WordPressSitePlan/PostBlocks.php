@@ -258,10 +258,11 @@ final class PostBlocks
     }
 
     /**
-     * The single plan-owned image of a card slot, which the post owns as its
-     * featured image. Remote or ambiguous images stay out of the handoff.
+     * The single image of a card slot, which the post owns as its featured
+     * image: a plan asset, or the absolute http(s) URL of an image the plan
+     * does not own. Any other reference, or several images, is not handed off.
      *
-     * @return array{asset_token:string,alt:string}|null
+     * @return array{asset_token:string,alt:string}|array{source_url:string,alt:string}|null
      */
     public static function leadImage(string $slice): ?array
     {
@@ -270,9 +271,25 @@ final class PostBlocks
         if (1 !== count($images)) return null;
         $attributes = is_array($images[0]['attributes'] ?? null) ? $images[0]['attributes'] : array();
         $visibleImage = self::sourceAttributes($slice)['metadata']['blocksEngineVisibleImage']['url'] ?? null;
-        $url = is_string($visibleImage) ? $visibleImage : (string) ($attributes['src'] ?? '');
-        if (1 !== preg_match('/^' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '(asset-[0-9a-f]{16})\}\}$/', $url, $match)) return null;
-        return array('asset_token' => $match[1], 'alt' => html_entity_decode((string) ($attributes['alt'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $url = is_string($visibleImage) ? $visibleImage : html_entity_decode((string) ($attributes['src'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $alt = html_entity_decode((string) ($attributes['alt'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (1 === preg_match('/^' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '(asset-[0-9a-f]{16})\}\}$/', $url, $match)) return array('asset_token' => $match[1], 'alt' => $alt);
+        return self::isRemoteImageUrl($url) ? array('source_url' => $url, 'alt' => $alt) : null;
+    }
+
+    public static function isRemoteImageUrl(mixed $url): bool
+    {
+        return is_string($url) && 1 === preg_match('~^https?://[^\s/?#]~i', $url);
+    }
+
+    /**
+     * What a featured image names, in either form: its asset token or its URL.
+     *
+     * @param array<string,mixed>|null $image
+     */
+    public static function imageIdentity(?array $image): ?string
+    {
+        return $image['asset_token'] ?? $image['source_url'] ?? null;
     }
 
     /**
