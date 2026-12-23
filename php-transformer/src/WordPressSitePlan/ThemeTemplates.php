@@ -148,7 +148,7 @@ final class ThemeTemplates
     {
         // Authors can also assign the new-page template explicitly.
         if (in_array(self::AUTHORED_PAGE, array_column($templates, 'slug'), true)) $themeProjection['theme']['customTemplates'][] = array('name' => self::AUTHORED_PAGE, 'title' => 'New page', 'postTypes' => self::authoredPageServesPosts($templates) ? array('page', 'post') : array('page'));
-        $registeredTemplates = array();
+        $registeredTemplates = array(self::AUTHORED_PAGE => true);
         foreach ($pages as $page) if (isset($page['route_template']) && !isset($registeredTemplates[$page['route_template']])) {
             $registeredTemplates[$page['route_template']] = true;
             $themeProjection['theme']['customTemplates'][] = array('name' => $page['route_template'], 'title' => $sharedTemplateTitles[$page['route_template']] ?? $page['title'], 'postTypes' => array($page['post_type']));
@@ -183,6 +183,12 @@ final class ThemeTemplates
                 continue;
             }
             if ($key === $generic) continue;
+            if ('page' === $page['post_type'] && $key !== self::AUTHORED_PAGE && isset($bySlug[self::AUTHORED_PAGE]) && $template['canonical_block_markup'] === $bySlug[self::AUTHORED_PAGE]['canonical_block_markup']) {
+                $renames[$key] = self::AUTHORED_PAGE;
+                $redundant[$key] = true;
+                $pages[$index]['route_template'] = $pages[$index]['metadata']['post_meta']['_wp_page_template'] = self::AUTHORED_PAGE;
+                continue;
+            }
             $groups[$page['post_type'] . "\0" . $template['canonical_block_markup']][] = $index;
         }
         $titles = array(); $shared = array(); $layouts = array();
