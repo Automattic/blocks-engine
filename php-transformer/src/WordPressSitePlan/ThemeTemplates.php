@@ -22,6 +22,9 @@ final class ThemeTemplates
      */
     public const AUTHORED_PAGE = 'authored-page';
 
+    /** The native title of a generated page. */
+    private const PAGE_TITLE = '/<!-- wp:post-title \{"level":1[,}].*?\/-->/s';
+
     private const LISTING_TEMPLATES = array('index', 'archive', 'search');
 
     /**
@@ -40,7 +43,7 @@ final class ThemeTemplates
     private static function authoredPageShowsTitle(array $templates): bool
     {
         $markup = array_column($templates, 'canonical_block_markup', 'slug');
-        return isset($markup[self::AUTHORED_PAGE]) && str_contains((string) $markup[self::AUTHORED_PAGE], '<!-- wp:post-title {"level":1} /-->');
+        return isset($markup[self::AUTHORED_PAGE]) && 1 === preg_match(self::PAGE_TITLE, (string) $markup[self::AUTHORED_PAGE]);
     }
 
     /**
@@ -384,15 +387,19 @@ final class ThemeTemplates
      *        than a lone entry page render through page.html.
      * @param array<string,array{page:float,main:float}> $headerClearances Space the content of a generated template needs below an out-of-flow header, by header part slug.
      * @param list<array<string,mixed>> $phoneTexts Where captured pages set their text on a phone ({@see PageGutter}).
+     * @param array{attributes:array<string,mixed>,tag:string}|null $pageTitle The look captured page titles share ({@see HeadingElementStyles::pageTitle()}).
      * @return array<int,array<string,mixed>>
      */
-    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array()): array
+    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array(), ?array $pageTitle = null): array
      {
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
          $fallbackProseColumns = $authoredPage['prose_columns'] ?? array();
          $separateAuthoredPage = !empty($authoredPage['separate']);
          $authoredTitle = self::authoredShowsTitle($pages);
+         // Titles the source never had look like the titles its pages share.
+         $nativeTitle = '<!-- wp:post-title ' . BlockAttributes::encode($pageTitle['attributes'] ?? array('level' => 1)) . ' /-->';
+         $notFoundTitle = '<!-- wp:heading ' . BlockAttributes::encode($pageTitle['attributes'] ?? array('level' => 1)) . ' -->' . ($pageTitle['tag'] ?? '<h1 class="wp-block-heading">') . 'Page not found</h1><!-- /wp:heading -->';
          $bound = array_values(array_filter($parts, static fn(array $part): bool => in_array($part['placement']['kind'] ?? '', array('entry_shell', 'shared_shell'), true)));
          usort($bound, static function (array $left, array $right): int {
              $priority = array('header' => 0, 'footer' => 2);
@@ -415,7 +422,7 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links): string {
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle): string {
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
@@ -454,18 +461,18 @@ final class ThemeTemplates
                       . PostBlocks::defaultQueryLoop(true, $preserveParagraphMargin);
                   $content = $main . "\n" . $mainElement . "\n" . $query . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
               } elseif ('404' === $templateSlug) {
-                  $content = $main . "\n" . $mainElement . "\n" . '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Page not found</h1><!-- /wp:heading -->' . "\n" . '<!-- wp:search {"label":"Search","showLabel":false,"buttonText":"Search"} /-->' . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
+                  $content = $main . "\n" . $mainElement . "\n" . $notFoundTitle . "\n" . '<!-- wp:search {"label":"Search","showLabel":false,"buttonText":"Search"} /-->' . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
              } else {
                  $content = $postTemplates[$templateSlug] ?? (('single' === $templateSlug && is_string($singleContent) && '' !== $singleContent) ? $singleContent : '<!-- wp:post-content /-->');
                  if ('single' === $templateSlug && !$hasCapturedPosts) {
-                     $content = $main . $mainElement . '<!-- wp:post-title {"level":1} /--><!-- wp:post-content /--></main><!-- /wp:group -->';
+                     $content = $main . $mainElement . $nativeTitle . '<!-- wp:post-content /--></main><!-- /wp:group -->';
                  }
              }
             // Captured pages own their bespoke layout, title included, in
             // content. New pages use the entry's prose column, not its
             // full-width app shell, and show their own title where the entry,
             // or most captured pages they join, show theirs as a heading.
-            $title = $authored && $authoredTitle ? '<!-- wp:post-title {"level":1} /-->' : '';
+            $title = $authored && $authoredTitle ? $nativeTitle : '';
             if ($authored && null !== $fallbackProseWidth && '<!-- wp:post-content /-->' === $content) {
                 $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($fallbackProseWidth)));
                 // The slot constrains its blocks itself. Without the size they
@@ -847,7 +854,8 @@ final class ThemeTemplates
         $indexes = array_flip(array_column($templates, 'slug'));
         if (!isset($indexes['single'], $indexes[self::AUTHORED_PAGE])) return;
         $owners = array('single', self::AUTHORED_PAGE);
-        $markup = '<!-- wp:post-title {"level":1} /-->';
+        if (1 !== preg_match(self::PAGE_TITLE, $templates[$indexes[self::AUTHORED_PAGE]]['canonical_block_markup'], $title)) return;
+        $markup = $title[0];
         foreach ($owners as $owner) {
             $template = $templates[$indexes[$owner]];
             if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || 1 !== substr_count($template['canonical_block_markup'], $markup)) return;

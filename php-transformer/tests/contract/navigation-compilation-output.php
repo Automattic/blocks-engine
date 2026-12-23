@@ -41,7 +41,8 @@ $hash   = hash('sha256', serialize($output));
 // So does the presentation donor of generated views (#9379).
 // Generated templates keep the page's 10px phone gutter (#9443).
 // Each menu owns the colour its links share, and restates what its items inherited (#9550).
-if ('d5f143412675985b423edcc9fa6d699a020779c19b6570711985a09724f80c30' !== $hash) {
+// The theme's h2 element states the look its headings render (#9573).
+if ('9747c917a2bf06c8bcfbd62e0cdf55e5e41a95527909e1a15963ac40fe4d0abf' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

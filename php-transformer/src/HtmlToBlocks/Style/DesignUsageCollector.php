@@ -798,6 +798,8 @@ final class DesignUsageCollector
                     default => $safe && preg_match('/^(?:normal|\d*\.?\d+|\d*\.?\d+(?:px|rem))$/', $value) ? $value : null,
                 };
             }
+            $observation['classes'] = $this->resolver->presentationClassName($element->getAttribute('class'));
+            $observation['presentation'] = $this->headingPresentation($element, $parent);
             $this->headingTypography[] = $observation;
         }
         if ('input' === $tag && in_array(strtolower($element->getAttribute('type')), array('submit', 'button'), true) && '' !== trim($element->getAttribute('value'))) {
@@ -823,6 +825,92 @@ final class DesignUsageCollector
         $this->widthFrom($declarations, $context['size'], $mass);
         $this->recordClassStyles($element, $declarations, $parent['size_known'] ? $parent['size'] : null, $context['size'], in_array('font-size', $parent['conditional'], true));
         return $mass;
+    }
+
+    /**
+     * What a heading renders for each property a theme's heading element can
+     * state, as steps `[from width, value, follows theme]`: the value holds
+     * from that viewport width up to the next step. It follows the theme when
+     * no declaration on the heading outranks an `h1` rule printed after the
+     * source stylesheets. A value that cannot be stated is null.
+     *
+     * @param array<string,mixed> $parent
+     * @return array<string,list<array{0:int|float,1:string|null,2:bool}>>
+     */
+    private function headingPresentation(DOMElement $element, array $parent): array
+    {
+        $tag = strtolower($element->tagName);
+        $inline = SourceDeclarations::inline($element);
+        $pendingFont = null !== $this->resolver->typography()->restingFontShorthand($element);
+        $presentation = array();
+        foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'line-height' => 'line_height', 'color' => 'color') as $property => $field) {
+            $rules = $this->resolver->conditionalStyle()->declaringRules($element, $property);
+            $widths = array(320.0, StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+            foreach ($rules as $rule) foreach ($rule['queries'] as $query) {
+                preg_match_all('/([\d.]+)(px|r?em)/i', $query, $lengths, PREG_SET_ORDER);
+                foreach ($lengths as $length) {
+                    $boundary = (float) $length[1] * ('px' === strtolower($length[2]) ? 1 : 16);
+                    array_push($widths, $boundary, $boundary + 0.1);
+                }
+            }
+            $widths = array_unique($widths);
+            sort($widths);
+            $steps = array();
+            foreach ($widths as $width) {
+                $declared = null;
+                $followsTheme = true;
+                foreach ($rules as $rule) {
+                    if (!$this->resolver->cascade->conditionsApplyAtViewport($rule['queries'], $width)) continue;
+                    $declared = $rule['value'];
+                    [$ids, $classes, $types] = $this->resolver->cascade->specificity($rule['selector']);
+                    $followsTheme = !$rule['important'] && (null !== $rule['layer'] || (0 === $ids && 0 === $classes && $types < 2));
+                }
+                if (isset($inline[$property])) {
+                    $declared = $inline[$property];
+                    $followsTheme = false;
+                }
+                $value = $pendingFont && 'color' !== $property ? null : $this->headingValue($element, $property, $declared, $parent, $tag);
+                // A whole width is an integer, as a receipt read back from JSON has it.
+                $step = array(floor($width) === $width ? (int) $width : $width, $value, $followsTheme);
+                $last = array() === $steps ? null : $steps[array_key_last($steps)];
+                if (null === $last || array_slice($last, 1) !== array_slice($step, 1)) $steps[] = $step;
+            }
+            $presentation[$field] = $steps;
+        }
+        return $presentation;
+    }
+
+    /**
+     * One heading value as a block attribute or element style can state it,
+     * or null when it depends on something neither can follow. A family or
+     * line height the heading inherits is null as well: it follows the root
+     * style, which a stated value would stop.
+     *
+     * @param array<string,mixed> $parent
+     */
+    private function headingValue(DOMElement $element, string $property, ?string $declared, array $parent, string $tag): ?string
+    {
+        $value = null === $declared ? null : self::clean($this->resolver->customProperties->resolve($declared, $element));
+        if (null !== $value && (str_contains($value, 'var(') || self::schemeDependent($value) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($property)))) return null;
+        $inherits = null === $value ? !in_array($property, array('font-size', 'font-weight'), true) : in_array(strtolower($value), array('inherit', 'unset', 'currentcolor'), true);
+        if ($inherits) {
+            if ('font-family' === $property || 'line-height' === $property) return null;
+            if (in_array($property, $parent['conditional'], true)) return null;
+            $inherited = match ($property) {
+                'font-size' => $parent['size_known'] ? CssLength::format((float) $parent['size']) : null,
+                'font-weight' => (string) $parent['weight'],
+                default => $parent['color'],
+            };
+            return is_string($inherited) && '' !== $inherited ? $inherited : null;
+        }
+        if ('font-family' === $property) return in_array(strtolower((string) $value), array('initial', 'revert', 'revert-layer'), true) ? null : $value;
+        if ('font-weight' === $property) return (string) $this->fontWeight($value, $tag, (int) $parent['weight']);
+        if ('color' === $property) return CssColor::opaque((string) $value) ? CssColor::hex((string) $value) : null;
+        if ('line-height' === $property) return 1 === preg_match('/^(?:normal|\d*\.?\d+(?:px|rem|em|%)?)$/', (string) $value) ? $value : null;
+        if (null !== $value && 1 === preg_match('/^(?:clamp|min|max)\(/i', $value)) return 1 === preg_match('/[\d.](?:em|%)/', $value) ? null : $value;
+        if ((null === $value || 1 === preg_match('/(?:[\d.](?:em|%)|smaller|larger)$/i', $value)) && (!$parent['size_known'] || in_array('font-size', $parent['conditional'], true))) return null;
+        $size = null === $value ? self::HEADING_EM[$tag] * $parent['size'] : $this->fontSize($value, $parent['size']);
+        return null === $size ? null : CssLength::format((float) $size);
     }
 
     /**

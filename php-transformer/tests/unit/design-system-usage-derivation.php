@@ -73,7 +73,7 @@ foreach (array(false, true) as $responsive) {
     $assert(false !== $heroSlug, 'reduced headings: the largest rendered size is a preset, including breakpoint-only sizes');
     foreach (array('h1' => array('60px', '800', '1'), 'h2' => array('36px', '700', '2.5rem'), 'h3' => array('20px', '700', null)) as $level => [$size, $weight, $lineHeight]) {
         $type = $headingTheme['styles']['elements'][$level]['typography'] ?? array();
-        $expectedSize = $responsive && 'h1' === $level ? null : 'var:preset|font-size|' . array_search($size, $sizes, true);
+        $expectedSize = 'var:preset|font-size|' . array_search($size, $sizes, true);
         $assert($expectedSize === ($type['fontSize'] ?? null) && $weight === ($type['fontWeight'] ?? null) && $lineHeight === ($type['lineHeight'] ?? null), 'reduced headings: ' . $level . ' exposes its rendered size, weight and line height: ' . json_encode($type));
     }
     $headingCss = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? null) ? ($asset['content'] ?? '') : '', $headingPlan['assets']));
@@ -113,7 +113,7 @@ foreach ($solvedTheme['styles']['elements'] as $level => $element) {
     $fields = array_intersect_key($element['typography'] ?? array(), array_flip(array('fontSize', 'fontWeight', 'lineHeight')));
     if (array() !== $fields) $solvedTypography[$level] = $fields;
 }
-$assert(array('h1' => array('fontWeight' => '500', 'lineHeight' => '.92')) === $solvedTypography, 'solved architecture: only the h1 declarations shared by every heading of that level become element fields');
+$assert(array('h1' => array('fontWeight' => '500', 'lineHeight' => '.92', 'fontSize' => 'clamp(3.5rem, 7.2vw, 7.2rem)'), 'h2' => array('fontSize' => 'clamp(2.5rem, 5vw, 5.1rem)')) === $solvedTypography, 'solved architecture: the values most pages render for a heading level become element fields: ' . json_encode($solvedTypography));
 
 // Rendered stacks need no @font-face to become editable role presets (#3302).
 $systemStackCss = ':root{--font-body:ui-sans-serif,system-ui,sans-serif;--font-display:Georgia,serif}'
