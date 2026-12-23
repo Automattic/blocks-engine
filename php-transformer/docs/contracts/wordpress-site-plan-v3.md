@@ -59,6 +59,13 @@ slot is then a native `core/post-featured-image` carrying the source width,
 height, scale and class, so each post renders its own image. A card image that
 is not a plan-owned asset is not handed off.
 
+An article that opens with its own photo as a Group background hands that image
+off the same way, when the article is factored in place and some peer article
+does not carry the image. The template's Group keeps its native background
+settings, names no image, and is marked
+`metadata.blocksEngineFeaturedBackground`; the theme reads the viewed post's
+featured image into it on render. A post without a featured image shows none.
+
 `metadata.post_meta` is an optional map of nonempty string keys to string values.
 Consumers pass the map through native `meta_input` with the same WordPress
 slashing contract. Linked listing metadata uses these post-owned fields through
