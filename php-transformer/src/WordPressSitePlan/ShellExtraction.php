@@ -1866,13 +1866,18 @@ final class ShellExtraction
      * between the shells, a main landmark inside the frame, a second reference,
      * or a runtime binding anchored in the frame.
      *
+     * A native archive is left alone too: its captured markup becomes its own
+     * template, with no post-content slot to frame, so a hoisted wrapper would
+     * be lost with the page template it moved to.
+     *
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
+     * @param array<int,string> $archiveSources Source paths of native archives.
      * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,generic_source:?string}
      */
-    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array()): array
+    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array(), array $archiveSources = array()): array
     {
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
@@ -1914,10 +1919,11 @@ final class ShellExtraction
             }
         }
         $mixedHeaders = array_keys(array_filter($placements, static fn(array $kinds): bool => 2 === count($kinds)));
+        $archives = array_fill_keys($archiveSources, true);
         $frames = array();
         $split = array();
         foreach ($pages as $index => $page) {
-            if (!empty($page['synthetic'])) continue;
+            if (!empty($page['synthetic']) || isset($archives[$page['source_path'] ?? ''])) continue;
             $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
             $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader) ?? ($invariant[$index] ?? null);
             if (null === $frame) continue;
