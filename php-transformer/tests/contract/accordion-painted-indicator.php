@@ -79,4 +79,33 @@ if ('content:"\25B2"' !== $glyph('[aria-expanded="true"]')) {
     throw new RuntimeException('the open state shows the source open glyph, got ' . $glyph('[aria-expanded="true"]'));
 }
 
+// Two empty bars laid over each other in an empty wrapper draw the indicator.
+// The slot paints both, so core's `+` and a second icon in the label must not.
+$bars = static function (string $wrapper, string $bar) : array {
+    $row = static fn (string $name): string => '<div class="item"><div id="h' . $name . '"><button type="button" class="head collapsed" aria-expanded="false" aria-controls="' . $name . '"><strong>' . $name . '</strong> <span class="mark"><span class="bar"></span> <span class="bar"></span></span></button></div><div id="' . $name . '" class="panel" hidden><p>Body</p></div></div>';
+    $html = '<style>.head{display:flex;justify-content:space-between}.panel[hidden]{display:none}.mark{width:10px;height:10px;' . $wrapper . '}.bar{display:block;' . $bar . 'width:10px;height:1px;margin-top:4px;background-color:#123;opacity:1}'
+        . '.bar:last-child{opacity:0;transform:rotate(-90deg)}.collapsed .bar:last-child{opacity:1;transform:rotate(90deg)}</style><main><div class="list accordion">' . $row('One') . $row('Two') . '</div></main>';
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+    $css = implode("\n", array_column($result['assets'], 'content'));
+    $slot = static fn (string $state): string => 1 === preg_match('/__toggle' . preg_quote(str_contains($state, '[') ? '[aria-expanded="true"]' : '', '/') . '>\.wp-block-accordion-heading__toggle-icon' . preg_quote(str_replace('[open]', '', $state), '/') . '\{([^}]*)\}/', $css, $found) ? $found[1] : '';
+
+    return array((string) $result['serialized_blocks'], $slot);
+};
+[$markup, $slot] = $bars('', 'position:absolute;');
+if (!str_contains($markup, '__toggle-title"><strong>One</strong></span>')) {
+    throw new RuntimeException('the label drops the bars the slot paints: ' . $markup);
+}
+foreach (array('' => array('width:10px', 'height:10px', 'font-size:0'), '::before' => array('content:""', 'position:absolute', 'height:1px', 'margin-top:4px', 'background-color:#123'), '::after' => array('content:""', 'transform:rotate(90deg)', 'opacity:1'), '[open]::after' => array('opacity:0', 'transform:rotate(-90deg)')) as $state => $declarations) {
+    foreach ($declarations as $declaration) {
+        if (!str_contains($slot($state), $declaration)) throw new RuntimeException('bar indicator ' . $state . ' restates ' . $declaration . ', got ' . $slot($state));
+    }
+}
+// The slot cannot place bars that flow, or whose offsets an outer box measures.
+foreach (array('in-flow bars' => '', 'offset from an outer box' => 'position:absolute;top:3px;') as $case => $placement) {
+    if (str_contains($bars('', $placement)[1]('::after'), 'rotate(90deg)')) throw new RuntimeException($case . ' must not become generated boxes');
+}
+if (!str_contains($bars('position:relative;', 'position:absolute;top:3px;')[1]('::after'), 'top:3px')) {
+    throw new RuntimeException('a positioned wrapper places its own bars');
+}
+
 echo "accordion painted indicator ok\n";
