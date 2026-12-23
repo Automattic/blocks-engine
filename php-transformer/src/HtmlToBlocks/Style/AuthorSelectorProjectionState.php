@@ -74,6 +74,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
 
+    /** @var list<array{control: DOMElement, states: list<array<string, string>>}> */
+    private array $stateColorOwners = array();
+
     /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
     private array $compiledSelectorSources = array();
 
@@ -625,6 +628,22 @@ final class AuthorSelectorProjectionState
     public function consumedCoverBackground(string $path): bool
     {
         return isset($this->consumedCoverBackgroundPaths[$path]);
+    }
+
+    /**
+     * A control whose block owns its text colour in each state ({@see StateColorOwnership}).
+     *
+     * @param list<array<string, string>> $states The attributes each state renders.
+     */
+    public function recordStateColorOwner(DOMElement $control, array $states): void
+    {
+        $this->stateColorOwners[] = array( 'control' => $control, 'states' => $states );
+    }
+
+    /** @return list<array{control: DOMElement, states: list<array<string, string>>}> */
+    public function stateColorOwners(): array
+    {
+        return $this->stateColorOwners;
     }
 
     /** A container block's link colour control owns the declared colour of the link at `$path`. */
