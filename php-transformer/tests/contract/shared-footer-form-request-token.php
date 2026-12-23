@@ -16,13 +16,13 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $failures = array();
-$routes = array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact', 'prices/index.html' => 'Prices');
+$routes = array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact', 'prices/index.html' => 'Prices', 'help/index.html' => 'Help');
 $compile = static function (array $devices, callable $footer) use ($routes): array {
     $files = array(array('path' => 'site.css', 'content' => 'body{margin:0}header,footer{padding:20px;background:#333;color:#fff}'));
     foreach ($routes as $path => $title) {
         $documents = '';
         foreach ($devices as $device) {
-            $document = '<header><nav><a href="/">Home</a> <a href="/about/">About</a> <a href="/contact/">Contact</a> <a href="/prices/">Prices</a></nav></header>'
+            $document = '<header><nav><a href="/">Home</a> <a href="/about/">About</a> <a href="/contact/">Contact</a> <a href="/prices/">Prices</a> <a href="/help/">Help</a></nav></header>'
                 . '<main><h1>' . $title . '</h1><p>Body text for ' . $title . '.</p></main>' . $footer($title, $device);
             $documents .= '' === $device ? $document : '<div class="data-blocks-engine-capture-' . $device . '-document" data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope="">' . $document . '</div>';
         }
@@ -64,6 +64,19 @@ foreach (array('single document' => array(''), 'device documents' => array('desk
         if (!str_contains($all, $own)) $failures[] = "{$mode}: the route's own {$difference} must survive.";
     }
 }
+
+// One route's own stylesheet restyles the form, so its entity is not the shared
+// part's. That lone route's footer moves into a part of its own; it does not
+// stay in page content.
+$restyled = $compile(array('desktop', 'mobile'), static fn (string $title, string $device): string => ('Prices' === $title ? '<style>footer form button{padding:21px}</style>' : '') . $form($title, $device));
+$copies = $state($restyled);
+if (2 !== $copies['parts'] || array() !== $copies['inline']) $failures[] = "a lone route whose form is restyled must get its own footer part, got {$copies['parts']} parts and " . json_encode($copies['inline']) . '.';
+if (array() !== array_filter($restyled['diagnostics'], static fn (array $diagnostic): bool => 'wordpress_site_plan_shell_retained_runtime_binding' === ($diagnostic['code'] ?? null))) $failures[] = 'a footer that moved into its own part must not be reported as page-owned.';
+
+// Two routes share a second footer design: they share its one variant part.
+$variants = $compile(array('desktop', 'mobile'), static fn (string $title, string $device): string => $form($title, $device, 'signup', in_array($title, array('Contact', 'Prices'), true) ? '/refunds/' : '/terms/'));
+$copies = $state($variants);
+if (2 !== $copies['parts'] || array() !== $copies['inline']) $failures[] = "routes sharing a second footer design must share one variant part, got {$copies['parts']} parts and " . json_encode($copies['inline']) . '.';
 
 if (array() !== $failures) {
     fwrite(STDERR, "Shared footer form request token contract failed:\n- " . implode("\n- ", $failures) . "\n");
