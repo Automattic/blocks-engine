@@ -34,8 +34,7 @@ $transform = static function (?string $views): array {
     $visit($result['blocks']);
     $css = '';
     foreach ($result['assets'] as $asset) if ('css' === ($asset['kind'] ?? '')) $css .= $asset['content'];
-    $script = '';
-    foreach ($result['source_reports']['generated_blocks'] ?? array() as $generated) foreach ($generated['assets'] ?? array() as $name => $content) if (str_ends_with((string) $name, 'view.js')) $script .= $content;
+    $script = implode('', array_column($result['source_reports']['generated_blocks'] ?? array(), 'view_js'));
     return array($found[0]['attrs'] ?? array(), $result['serialized_blocks'], $css, $script);
 };
 
@@ -59,7 +58,7 @@ foreach (array(
 ) as $media => $columns) {
     $assert(1 === preg_match('~' . preg_quote($media, '~') . '[^{}]*' . preg_quote($class, '~') . '[^{}]*\{grid-auto-columns:' . preg_quote($columns, '~') . '~', $flat), 'the track is sized for ' . $media);
 }
-$assert('' === $script || str_contains($script, 'restingIndex'), 'the view script opens the track on the captured slide');
+$assert(str_contains($script, 'restingIndex') && str_contains($script, "setProperty( 'translate', 'none', 'important' )"), 'the view script opens the track on the captured slide, in place of the static shift');
 
 foreach (array(null, 'not json', '[{"width":1000,"framesPerView":0,"start":0}]', '[{"width":1000,"framesPerView":3,"start":9}]') as $ignored) {
     [$attributes, $markup] = $transform($ignored);

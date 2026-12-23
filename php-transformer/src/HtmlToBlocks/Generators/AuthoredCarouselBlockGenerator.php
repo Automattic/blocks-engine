@@ -365,8 +365,12 @@ const restingIndex = ( root, context ) => 'track' === context.presentation
 const restTrack = ( root, context ) => {
     context.index = restingIndex( root, context );
     const viewport = root.querySelector( '.blocks-engine-authored-carousel__viewport' );
-    const slide = slidesOf( root )[ context.index ];
-    if ( viewport && slide ) scrollerOf( viewport ).scrollTo( { left: slide.offsetLeft, behavior: 'instant' } );
+    const slides = slidesOf( root );
+    const slide = slides[ context.index ];
+    if ( ! viewport || ! slide ) return;
+    // The static page shifts its slides to the opening one; scrolling replaces that.
+    slides.forEach( ( item ) => item.style.setProperty( 'translate', 'none', 'important' ) );
+    scrollerOf( viewport ).scrollTo( { left: slide.offsetLeft, behavior: 'instant' } );
 };
 
 store( 'blocks-engine/carousel', {
