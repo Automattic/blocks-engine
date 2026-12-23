@@ -1020,6 +1020,7 @@ final class PresetThemeStyles
                 foreach ($published as $setter) $contexts[$class][$setter] = true;
             }
             foreach (ArrayField::array($usage, 'class_styles') as $row) {
+                if (array() === ArrayField::array($row, 'properties')) continue;
                 foreach (explode(' ', (string) ($row['classes'] ?? '')) as $class) if ('' !== $class && !isset($own[$class]) && !isset($places[$class])) $used[$class] = true;
             }
         }
