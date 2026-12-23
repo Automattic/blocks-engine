@@ -209,7 +209,7 @@ final class BoxTreeWrapperEvidence
             $box = $observation['border_box'];
             if ('none' === self::style($styles, 'display') || $box['width'] <= 0.0) {
                 // The panel not shown at capture is read from the one that was.
-                if ($restate && null !== $this->shownPeer($wrapper, $child, $viewport)) continue;
+                if ($restate && null !== ($this->shownPeer($wrapper, $child, $viewport) ?? $this->shownCounterpart($wrapper, $child, $viewport))) continue;
                 return self::answer(self::LOAD_BEARING, 'hidden:' . $viewport);
             }
             $paintStyles = $styles;
@@ -283,20 +283,88 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * The box that shows, at the viewport, what a wrapper inside a hidden
+     * panel looks like once the panel is shown, or null: the items of a set
+     * of panels, one of them open. A shown sibling of the panel has its tag
+     * and classes, the state class aside, and computes the same styles; so do
+     * the elements on the way down to the counterpart, which is itself a
+     * neutral wrapper of its only child. The panels may hold different
+     * numbers of items.
+     */
+    public function shownCounterpart(DOMElement $wrapper, DOMElement $child, string $viewport): ?DOMElement
+    {
+        $path = array();
+        for ($panel = $wrapper; $panel instanceof DOMElement; $panel = $panel->parentNode) {
+            $observation = self::observation($this->node($panel) ?? array(), $viewport);
+            if (null === $observation || isset($this->node($panel)['viewports'][$viewport]['pseudo'])) return null;
+            if ('none' === self::style($observation['used_styles'], 'display')) break;
+            array_unshift($path, $panel);
+        }
+        if (! $panel instanceof DOMElement || array() === $path) return null;
+        $shown = array();
+        foreach ($panel->parentNode?->childNodes ?? array() as $peer) {
+            if (! $peer instanceof DOMElement || $peer->isSameNode($panel) || $peer->tagName !== $panel->tagName
+                || array() !== array_diff(SourceDom::classNames($panel), SourceDom::classNames($peer))
+                || SourceDom::attr($peer, 'style') !== SourceDom::attr($panel, 'style')) continue;
+            $hidden = self::observation($this->node($panel) ?? array(), $viewport);
+            $open = self::observation($this->node($peer) ?? array(), $viewport);
+            if (null !== $hidden && null !== $open && $open['border_box']['width'] > 0.0 && ! isset($this->node($peer)['viewports'][$viewport]['pseudo'])
+                && self::computesAlike($hidden['used_styles'], $open['used_styles'], array('display'), true)) $shown[] = $peer;
+        }
+        foreach ($path as $element) {
+            $next = array();
+            foreach ($shown as $parent) {
+                foreach ($parent->childNodes as $candidate) {
+                    if ($candidate instanceof DOMElement && $this->looksAlikeOnceShown($element, $candidate, $viewport)) $next[] = $candidate;
+                }
+            }
+            $shown = $next;
+        }
+        foreach ($shown as $candidate) {
+            $elements = array_values(array_filter(iterator_to_array($candidate->childNodes), static fn (DOMNode $node): bool => $node instanceof DOMElement));
+            if (1 === count($elements) && $this->looksAlikeOnceShown($child, $elements[0], $viewport)
+                && self::NEUTRAL === $this->classify($candidate, true)['state']) return $candidate;
+        }
+        return null;
+    }
+
+    /** Whether a rendered element has the tag, classes, inline style and computed styles of one in a hidden panel. */
+    private function looksAlikeOnceShown(DOMElement $element, DOMElement $candidate, string $viewport): bool
+    {
+        if ($candidate->tagName !== $element->tagName || SourceDom::classNames($candidate) !== SourceDom::classNames($element)
+            || SourceDom::attr($candidate, 'style') !== SourceDom::attr($element, 'style')) return false;
+        $hidden = self::observation($this->node($element) ?? array(), $viewport);
+        $shown = self::observation($this->node($candidate) ?? array(), $viewport);
+        return null !== $hidden && null !== $shown && $shown['border_box']['width'] > 0.0
+            && ! isset($this->node($element)['viewports'][$viewport]['pseudo']) && ! isset($this->node($candidate)['viewports'][$viewport]['pseudo'])
+            && self::computesAlike($hidden['used_styles'], $shown['used_styles'], array(), true);
+    }
+
+    /**
      * Whether a hidden element computes the styles a shown one uses, besides
      * `$except` and the properties whose used value takes a layout: a size
      * or offset must then be `auto` on the hidden one.
+     *
+     * With `$unresolved` a percentage size and a list of as many grid tracks
+     * agree too: the hidden element computes what was declared, the shown one
+     * its length.
      *
      * @param array<string, mixed> $hidden
      * @param array<string, mixed> $shown
      * @param list<string> $except
      */
-    private static function computesAlike(array $hidden, array $shown, array $except = array()): bool
+    private static function computesAlike(array $hidden, array $shown, array $except = array(), bool $unresolved = false): bool
     {
         foreach (array_keys($hidden + $shown) as $property) {
             if (in_array($property, $except, true) || in_array($property, array('transform-origin', 'perspective-origin'), true)) continue;
             $value = self::style($hidden, $property);
             if ($value === self::style($shown, $property)) continue;
+            if ($unresolved && in_array($property, array('width', 'height'), true) && 1 === preg_match('/^[\d.]+%$/', $value)) continue;
+            // A hidden flex or grid item computes an automatic minimum as `0px`.
+            if ($unresolved && in_array($property, array('min-width', 'min-height'), true) && '0px' === $value && 'auto' === self::style($shown, $property)) continue;
+            if ($unresolved && in_array($property, array('grid-template-columns', 'grid-template-rows'), true)
+                && ('grid-template-rows' === $property && in_array($value, array('auto', 'none'), true)
+                    || ! str_contains($value, '(') && count(preg_split('/\s+/', $value) ?: array()) === count(preg_split('/\s+/', self::style($shown, $property)) ?: array()))) continue;
             if ('auto' !== $value || ! in_array($property, array('width', 'height', 'top', 'right', 'bottom', 'left'), true)) return false;
         }
         return true;
@@ -988,29 +1056,40 @@ final class BoxTreeWrapperEvidence
      * wrapper's containing block is then its grid area, which the child takes
      * over as the grid's sole item.
      *
-     * With `$widthOnly` the parent is a block container and need only be as
-     * wide as the wrapper, not as tall: all a percentage width reads.
+     * With `$widthOnly` the parent need only be as wide as the wrapper, not
+     * as tall: all a percentage width reads. It is a block container, or a
+     * grid of one column however many items it stacks
+     * ({@see self::gridColumnTransfers()}).
      */
     public function containingBlockTransfers(DOMElement $wrapper, DOMElement $child, bool $widthOnly = false): bool
     {
-        $wrapperNode = $this->node($wrapper);
-        $childNode = $this->node($child);
-        $parent = $wrapper->parentNode;
-        $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
-        if (null === $wrapperNode || null === $childNode || null === $parentNode || $child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        if ($child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
         foreach ($this->viewports as $viewport) {
-            $outer = self::observation($wrapperNode, $viewport);
-            $inner = self::observation($childNode, $viewport);
-            $container = self::observation($parentNode, $viewport);
-            if (null === $outer || null === $inner || null === $container) return false;
-            $display = self::style($container['used_styles'], 'display');
-            if (! in_array(self::style($outer['used_styles'], 'position'), array('static', 'relative'), true)
-                || ! self::sameBox($outer['border_box'], $inner['border_box'])
-                || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport, $widthOnly)) return false;
-            if (in_array($display, array('block', 'flow-root', 'list-item'), true)) continue;
-            if ($widthOnly || ! in_array($display, array('grid', 'inline-grid'), true) || ! $this->gridAreaTransfers($wrapper, $child, $viewport)) return false;
+            if ($this->containingBlockTransfersAt($wrapper, $child, $viewport, $widthOnly)) continue;
+            // Inside a panel hidden here nothing has a size: its counterpart in
+            // the shown panel tells its width. Its height is its own content's.
+            $counterpart = $widthOnly ? $this->shownCounterpart($wrapper, $child, $viewport) : null;
+            $counterpartChild = null === $counterpart ? null : $this->soleRenderedChild($counterpart);
+            if (null === $counterpart || null === $counterpartChild || ! $this->containingBlockTransfersAt($counterpart, $counterpartChild, $viewport, true)) return false;
         }
         return true;
+    }
+
+    /** {@see self::containingBlockTransfers()} at one viewport, for a wrapper without padding or border. */
+    private function containingBlockTransfersAt(DOMElement $wrapper, DOMElement $child, string $viewport, bool $widthOnly): bool
+    {
+        $parent = $wrapper->parentNode;
+        $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+        $inner = self::observation($this->node($child) ?? array(), $viewport);
+        $container = $parent instanceof DOMElement ? self::observation($this->node($parent) ?? array(), $viewport) : null;
+        if (null === $outer || null === $inner || null === $container) return false;
+        if (! in_array(self::style($outer['used_styles'], 'position'), array('static', 'relative'), true)
+            || ! self::sameBox($outer['border_box'], $inner['border_box'])
+            || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport, $widthOnly)) return false;
+        $display = self::style($container['used_styles'], 'display');
+        if (in_array($display, array('block', 'flow-root', 'list-item'), true)) return true;
+        return in_array($display, array('grid', 'inline-grid'), true)
+            && ($widthOnly ? $this->gridColumnTransfers($wrapper, $child, $viewport) : $this->gridAreaTransfers($wrapper, $child, $viewport));
     }
 
     /**
@@ -1054,20 +1133,57 @@ final class BoxTreeWrapperEvidence
         if (abs($tracks['width'] - $outer['border_box']['width']) > self::BOX_TOLERANCE
             || abs($tracks['height'] - $outer['border_box']['height']) > self::BOX_TOLERANCE) return false;
         if (! $this->isOnlyInFlowContent($wrapper, $viewport)) return false;
-        $styles = $inner['used_styles'];
-        if (! in_array(self::style($styles, 'display'), array('block', 'flow-root', 'list-item', 'flex', 'grid'), true)
-            || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
-            || 'none' !== self::style($styles, 'float')) return false;
+        return self::takesGridPlacement($gridStyles, $outer['used_styles'], $inner['used_styles']);
+    }
+
+    /**
+     * Whether, at the viewport, the child of a wrapper in a grid of one
+     * column would span that column after the fold, so a percentage width on
+     * it resolves against the same length. The caller has proven the wrapper
+     * in flow, without padding or border, as wide as the grid's content box
+     * and sharing its border box with the child. The one column track is as
+     * long as the content box, so each row's area is as wide, whichever row
+     * the item lands in and whatever is stacked beside it.
+     */
+    private function gridColumnTransfers(DOMElement $wrapper, DOMElement $child, string $viewport): bool
+    {
+        $grid = $wrapper->parentNode;
+        $gridNode = $grid instanceof DOMElement ? $this->node($grid) : null;
+        $container = null === $gridNode ? null : self::observation($gridNode, $viewport);
+        $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+        $inner = self::observation($this->node($child) ?? array(), $viewport);
+        if (null === $container || null === $outer || null === $inner) return false;
+        $columns = self::style($container['used_styles'], 'grid-template-columns');
+        $track = 1 === preg_match('/^\S+$/', $columns) ? self::pixels($columns) : null;
+        if (null === $track || abs($track - $outer['border_box']['width']) > self::BOX_TOLERANCE) return false;
+        return self::takesGridPlacement($container['used_styles'], $outer['used_styles'], $inner['used_styles']);
+    }
+
+    /**
+     * Whether the child of a grid item takes the item's place unchanged: it is
+     * block-level, so it is not blockified, neither floated nor out of flow,
+     * without margins the grid would stop collapsing, and its line placement
+     * and self-alignment agree with the item's.
+     *
+     * @param array<string, mixed> $grid
+     * @param array<string, mixed> $item
+     * @param array<string, mixed> $child
+     */
+    private static function takesGridPlacement(array $grid, array $item, array $child): bool
+    {
+        if (! in_array(self::style($child, 'display'), array('block', 'flow-root', 'list-item', 'flex', 'grid'), true)
+            || ! in_array(self::style($child, 'position'), array('static', 'relative'), true)
+            || 'none' !== self::style($child, 'float')) return false;
         foreach (array('top', 'right', 'bottom', 'left') as $side) {
-            if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
+            if (! self::zeroLength(self::style($child, 'margin-' . $side))) return false;
         }
         foreach (array('grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end') as $property) {
-            if (self::style($outer['used_styles'], $property) !== self::style($styles, $property)) return false;
+            if (self::style($item, $property) !== self::style($child, $property)) return false;
         }
         foreach (array('justify-self' => 'justify-items', 'align-self' => 'align-items') as $property => $items) {
-            $default = trim(str_replace('legacy', '', self::style($gridStyles, $items)));
+            $default = trim(str_replace('legacy', '', self::style($grid, $items)));
             $values = array();
-            foreach (array($outer['used_styles'], $styles) as $itemStyles) {
+            foreach (array($item, $child) as $itemStyles) {
                 $value = self::style($itemStyles, $property);
                 $value = 'auto' === $value ? $default : $value;
                 $values[] = in_array($value, array('', 'normal', 'stretch'), true) ? 'stretch' : $value;

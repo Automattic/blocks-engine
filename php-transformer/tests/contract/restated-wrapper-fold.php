@@ -316,9 +316,10 @@ foreach (array(
 // A grid parent: the wrapper's containing block is its grid area. When the
 // wrapper is the sole in-flow item of a one-track grid whose area is the
 // grid's content box, the child takes over that area and its percentages
-// resolve alike. More tracks, an area narrower than the content box, an
-// in-flow sibling, or placement or self-alignment the child does not
-// restate keeps the wrapper.
+// resolve alike. A percentage width reads only the column, so the rows and
+// what they stack do not matter to it. More columns, an area narrower than
+// the content box, or placement or self-alignment the child does not restate
+// keeps the wrapper; so do more rows when the child's height is a percentage.
 $gridHtml = static fn (string $sibling = ''): string => str_replace(array('<div class="col"', '</div></div><p>Outro'), array('<section class="g" data-blocks-engine-node-id="g">' . $sibling . '<div class="col"', '</div></div></section><p>Outro'), $html);
 $gridStyles = array('display' => 'grid', 'grid-template-columns' => '1424px', 'grid-template-rows' => '200px', 'justify-items' => 'normal', 'align-items' => 'normal');
 $gridNodes = $neutral + array('g' => array('box' => $box, 'styles' => $gridStyles));
@@ -337,13 +338,16 @@ foreach (array(
         $nodes['g']['styles']['grid-template-columns'] = '1200px';
         $nodes['w']['box'] = $nodes['c']['box'] = $narrowBox;
     }), false),
-    'row track shorter than the item' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['g']['styles']['grid-template-rows'] = '150px'; }), false),
-    'in-flow sibling' => array($gridHtml('<i class="x" data-blocks-engine-node-id="s"></i>'), $gridNodes + array('s' => array('box' => array(8, 120, 0, 0))), false),
+    'row track shorter than the item' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['g']['styles']['grid-template-rows'] = '150px'; }), true),
+    'row track shorter than the item, percentage height' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['g']['styles']['grid-template-rows'] = '150px'; }), false, 'height:100%'),
+    'in-flow sibling' => array($gridHtml('<i class="x" data-blocks-engine-node-id="s"></i>'), $gridNodes + array('s' => array('box' => array(8, 120, 0, 0))), true),
+    'in-flow sibling, percentage height' => array($gridHtml('<i class="x" data-blocks-engine-node-id="s"></i>'), $gridNodes + array('s' => array('box' => array(8, 120, 0, 0))), false, 'height:100%'),
     'wrapper placement' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['w']['styles']['grid-column-start'] = '1'; }), false),
     'wrapper self-alignment' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['w']['styles']['justify-self'] = 'center'; }), false),
     'child self-alignment' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['c']['styles']['align-self'] = 'end'; }), false),
-) as $case => [$caseHtml, $nodes, $expectFold]) {
-    $markup = $compile($caseHtml, $gridCss, $nodes)['markup'];
+) as $case => $gridItem) {
+    [$caseHtml, $nodes, $expectFold] = $gridItem;
+    $markup = $compile($caseHtml, str_replace('width:100%', $gridItem[3] ?? 'width:100%', $gridCss), $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "grid item wrapper ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
 // A child taking `box-sizing: inherit` contests the wrapper's `box-sizing`.
