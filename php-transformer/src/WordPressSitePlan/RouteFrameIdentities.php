@@ -14,7 +14,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * so each route got its own template although every route shares one layout.
  *
  * An anchor in a route's frame that no other route, no part and no element
- * of the route's own content names is that route's identity. Frames equal
+ * of the route's own content names is that route's identity. So is a class
+ * built on the same route token as such an anchor (`backdrop_q5ych` beside
+ * `#canvas_q5ych`). An identifier a script, a link or an id reference still
+ * names is kept, and so is that route's template. Frames equal
  * once those identities and attribute hooks (which follow an attribute one
  * route's frame matched) are set aside are one layout: every member takes the
  * first member's identifiers, so their templates share one file. Each
@@ -30,15 +33,21 @@ final class RouteFrameIdentities
 {
     private const IDENTIFIER = '/^[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*$/';
 
+    /** A fragment link, or an attribute that lists element ids. */
+    private const REFERENCE = '/#([A-Za-z_][A-Za-z0-9_-]*)|(?<![A-Za-z0-9_-])(?:for|form|list|headers|popovertarget|commandfor|aria-(?:activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))"?[=:]"([^"\\\\]*)"/';
+
     /**
      * @param array<int,array<string,mixed>> $frames Route frames keyed by page index (opening, closing, content).
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $assets
      * @return array{frames:array<int,array<string,mixed>>,aliases:list<array{renames:array<string,string>,gate:string}>}
      */
-    public static function shared(array $frames, array $pages, array $parts): array
+    public static function shared(array $frames, array $pages, array $parts, array $assets = array()): array
     {
         if (count($frames) < 2) return array('frames' => $frames, 'aliases' => array());
+        $scripts = '';
+        foreach ($assets as $asset) if ('js' === ($asset['kind'] ?? null)) $scripts .= "\0" . (string) ($asset['content'] ?? '');
         $layouts = array();
         $identities = array();
         foreach ($frames as $index => $frame) {
@@ -51,16 +60,20 @@ final class RouteFrameIdentities
             // path such as `q5ych/Containerq5ych/…`), but no element there
             // may carry it as a class or id a renamed selector would lose.
             preg_match_all('/(?:\sclass|\sid)="([^"]*)"|"(?:className|anchor)":"([^"\\\\]*)"/', (string) ($frame['content'] ?? ''), $tokens);
-            $elsewhere = implode(' ', array_merge($tokens[1], $tokens[2]));
-            foreach ($pages as $other => $page) if ($other !== $index) $elsewhere .= "\0" . (string) ($page['canonical_block_markup'] ?? '');
-            foreach ($parts as $part) $elsewhere .= "\0" . (string) ($part['canonical_block_markup'] ?? '');
+            // Nor may it link to the identity or reference it by id.
+            preg_match_all(self::REFERENCE, (string) ($frame['content'] ?? ''), $references);
+            $others = '';
+            foreach ($pages as $other => $page) if ($other !== $index) $others .= "\0" . (string) ($page['canonical_block_markup'] ?? '');
+            foreach ($parts as $part) $others .= "\0" . (string) ($part['canonical_block_markup'] ?? '');
+            $elsewhere = implode(' ', array_merge($tokens[1], $tokens[2], $references[1], $references[2])) . $others;
+            $free = static fn(string $token): bool => 1 === preg_match(self::IDENTIFIER, $token) && 1 !== preg_match(self::segment($token), $elsewhere) && !self::scripted($token, $scripts);
             $own = array();
             preg_match_all('/"anchor":"([^"\\\\]+)"/', $chrome, $anchors);
             foreach (array_unique($anchors[1]) as $anchor) {
-                if (1 !== preg_match(self::IDENTIFIER, $anchor) || 1 === preg_match(self::segment($anchor), $elsewhere)) continue;
-                $own[] = $anchor;
+                if ($free($anchor)) $own[] = $anchor;
             }
             if (array() === $own) continue;
+            foreach (self::routeClasses($chrome, $own, $others) as $class) if ($free($class)) $own[] = $class;
             // Identities pair by the order the frame names them in.
             $placeholders = array();
             foreach ($own as $position => $anchor) $placeholders[$anchor] = "\x01" . $position . "\x01";
@@ -195,10 +208,43 @@ final class RouteFrameIdentities
         return array('frame' => $frame, 'lacking' => $lacking);
     }
 
-    /** An identifier as a whole hyphen-delimited segment of a token. */
+    /**
+     * Classes in a frame that carry the route token of one of its own
+     * anchors: the `_` or `-` delimited piece no other route or part names.
+     *
+     * @param list<string> $anchors
+     * @return list<string>
+     */
+    private static function routeClasses(string $chrome, array $anchors, string $others): array
+    {
+        $pieces = static fn(string $token): array => preg_split('/[_-]+/', $token, -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        $routeTokens = array();
+        foreach ($anchors as $anchor) foreach ($pieces($anchor) as $piece) $routeTokens[$piece] ??= 1 !== preg_match('/(?<![A-Za-z0-9])' . preg_quote($piece, '/') . '(?![A-Za-z0-9])/', $others);
+        $routeTokens = array_filter($routeTokens);
+        preg_match_all('/"className":"([^"\\\\]*)"/', $chrome, $lists);
+        $classes = array();
+        foreach (array_unique(preg_split('/\s+/', implode(' ', $lists[1]), -1, PREG_SPLIT_NO_EMPTY) ?: array()) as $class) {
+            if (array() === array_intersect_key($routeTokens, array_flip($pieces($class)))) continue;
+            // A class that holds an anchor whole is renamed with it.
+            foreach ($anchors as $anchor) if (1 === preg_match(self::segment($anchor), $class)) continue 2;
+            $classes[] = $class;
+        }
+        return $classes;
+    }
+
+    /** Whether a script names an identifier as a string or in a selector. */
+    private static function scripted(string $identity, string $scripts): bool
+    {
+        return str_contains($scripts, $identity) && 1 === preg_match('/["\'`#.\s]' . preg_quote($identity, '/') . '(?![A-Za-z0-9_-])/', $scripts);
+    }
+
+    /**
+     * An identifier as a whole hyphen-delimited segment of a token. JSON inside
+     * a block attribute escapes its quotes, so `\u0022` also starts a token.
+     */
     private static function segment(string $identity): string
     {
-        return '/(?<![A-Za-z0-9_])' . preg_quote($identity, '/') . '(?![A-Za-z0-9_])/';
+        return '/(?:(?<![A-Za-z0-9_])|(?<=\\\\u[0-9a-f]{4}))' . preg_quote($identity, '/') . '(?![A-Za-z0-9_])/';
     }
 
     /** @param array<string,string> $renames */
