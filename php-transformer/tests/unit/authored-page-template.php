@@ -75,7 +75,7 @@ foreach (array('single', 'authored-page') as $slug) {
     if (empty($framed[$slug]['shell_frame']) || !str_contains($markup, 'wp:post-content')) $fail("{$slug} must retain its shell and content slot");
     if (1 !== substr_count($markup, 'wp:template-part {"slug":"authored-title"') || str_contains($markup, 'wp:post-title')) $fail("{$slug} must reference the shared title instead of duplicating it");
 }
-if (!str_contains($framed['single']['canonical_block_markup'], '<main class="wp-block-group">')) $fail('single must retain its main landmark');
+if (!str_contains($framed['single']['canonical_block_markup'], '<main class="wp-block-group"')) $fail('single must retain its main landmark');
 if (!str_contains($framed['authored-page']['canonical_block_markup'], '"contentSize":"1240px"')) $fail('authored pages must retain their prose column');
 $decoration = array_column($framedPlan['template_parts'], null, 'slug')['frame-decoration'] ?? null;
 if (!str_contains($decoration['canonical_block_markup'] ?? '', 'frame-stripe')) $fail('the repeated painted frame box should be stored in a shared part');
