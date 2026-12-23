@@ -591,6 +591,38 @@ $assert(
     $focusRevealedSkipMarkup . "\n" . $focusRevealedSkipAfterAuthor
 );
 
+// #9290: hovering opens the header submenu only. A footer list reusing its
+// class outside that menu stays closed at the source, and at the import.
+$submenu = '<ul class="sub"><li><a href="/legal.html">Legal</a></li><li><a href="/medical.html">Medical</a></li></ul>';
+$sharedSubmenuStyle = '<style>.sub{display:none}.menu .has:hover>.sub{display:block}</style>';
+$sharedSubmenuBody = '<header><nav aria-label="Primary"><ul class="menu"><li><a href="/index.html">Home</a></li><li class="has"><a href="/services.html">Services</a>' . $submenu . '</li></ul></nav></header>'
+    . '<main><p>Body</p></main>'
+    . '<footer><ul class="items"><li><a href="/index.html">Home</a></li><li class="has"><a href="/services.html">Services</a>' . $submenu . '</li></ul></footer>';
+$sharedSubmenuCss = $cssContent(( new HtmlTransformer() )->transform($sharedSubmenuStyle . $sharedSubmenuBody)->toArray(), 'after-author', 'both');
+$assert(
+    ! str_contains($sharedSubmenuCss, ':root .sub{display:revert!important}'),
+    'a repair for an openable submenu leaves a list sharing its class closed',
+    $sharedSubmenuCss
+);
+$assert(
+    1 === preg_match('/:root \.blocks-engine-semantic-[a-f0-9]+-\d+\{display:revert!important\}/', $sharedSubmenuCss),
+    'the openable submenu keeps its own repair',
+    $sharedSubmenuCss
+);
+
+// A header compiled once for several pages cannot see their footers, yet its
+// styles join each of them.
+$sharedShellPages = array();
+foreach ( array( 'index', 'services', 'contact' ) as $sharedShellPage ) {
+    $sharedShellPages[$sharedShellPage . '.html'] = '<!doctype html><html><head><title>' . $sharedShellPage . '</title>' . $sharedSubmenuStyle . '</head><body>'
+        . str_replace('<p>Body</p>', '<h1>' . $sharedShellPage . '</h1><p>Body of ' . $sharedShellPage . '</p>', $sharedSubmenuBody) . '</body></html>';
+}
+$sharedShellPlan = json_encode(( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => $sharedShellPages ))->toArray()['source_reports']['wordpress_site_plan'] ?? array(), JSON_UNESCAPED_SLASHES);
+$assert(
+    str_contains((string) $sharedShellPlan, 'template_parts') && ! str_contains((string) $sharedShellPlan, ':root .sub{display:revert!important}'),
+    'a shared header repair leaves the pages\' lists sharing its class closed'
+);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "inert closed-state interactions: {$failures} failed, {$passes} passed\n");
     exit(1);
