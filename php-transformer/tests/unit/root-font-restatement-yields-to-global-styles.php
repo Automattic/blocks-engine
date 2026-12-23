@@ -30,7 +30,7 @@ $unconditionalFonts = static function (string $css, string $class): array {
     preg_match_all('/([^{}]*\.' . $class . '\b[^{}]*)\{([^}]*)\}/', $css, $rules, PREG_SET_ORDER);
     $pinned = array();
     foreach ($rules as [, $selector, $body]) {
-        if (str_contains($body, 'font-family') && !str_contains($selector, ':where(h1')) $pinned[] = trim($selector);
+        if (str_contains($body, 'font-family') && 1 !== preg_match('/:where\((?:h1|button)\b/', $selector)) $pinned[] = trim($selector);
     }
     return $pinned;
 };
@@ -41,7 +41,7 @@ $assert(array() === $unconditionalFonts($css, 'banner'), 'A class restating the 
 $assert(array() === $unconditionalFonts($css, 'kicker'), 'A context rule restating the root font yields it to Global Styles: ' . json_encode($unconditionalFonts($css, 'kicker')));
 // Form controls render their own font and keep the class font; `code`
 // already renders the root font through its own rule, which stays.
-$assert(1 === preg_match('/\.banner:where\(([^)]*)\)[^{]*\{font-family:/', $css, $keepers) && str_contains($keepers[1], 'textarea') && !str_contains($keepers[1], 'code'), 'Only elements that would not inherit the font keep the class font: ' . ($keepers[1] ?? ''));
+$assert(1 === preg_match('/\.banner:where\(([^)]*)\)[^{]*\{font-family:/', $css, $keepers) && !str_contains($keepers[1], 'h2') && str_contains($keepers[1], 'textarea') && !str_contains($keepers[1], 'code'), 'Only elements that would not inherit the font keep the class font: ' . ($keepers[1] ?? ''));
 $assert(1 === preg_match('/(?:^|[}\s])code[^{]*\{font-family:/', $css), 'The rule giving code the root font stays');
 $assert(str_contains($css, 'letter-spacing:.2em') && str_contains($css, 'text-transform:uppercase'), 'The rules keep their other declarations');
 
@@ -54,6 +54,24 @@ foreach (array(':after', '::after') as $pseudo) {
     [$css] = $compile('.card .kicker{font-family:var(--mono)}.banner' . $pseudo . '{content:"x";font-family:Icons}');
     $assert(array() === $unconditionalFonts($css, 'kicker'), "An icon font on $pseudo does not keep the class font: " . json_encode($unconditionalFonts($css, 'kicker')));
 }
+
+// Fonts that never meet an element stating the root font: an icon font on
+// empty elements, a label's own font. The rules beside them yield, inside a
+// width condition too, and so do the ones reaching a heading.
+$icons = '.card .kicker{font-family:var(--mono)}@media (min-width:600px){.card .kicker{font-family:var(--mono);font-size:20px}}.fas{font-family:"Icon Free";font-weight:900}';
+$iconPage = static function (string $css, string $markup, ?string &$delivered = null) use ($unconditionalFonts): array {
+    $html = '<!doctype html><html><head><style>:root{--mono:"Helvetica Neue",Helvetica,Arial,sans-serif}body{font-family:var(--mono)}' . $css . '</style></head><body><main><h1>Hats</h1>' . $markup . '</main></body></html>';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
+    $delivered = implode("\n", array_column($plan['assets'], 'content'));
+    return $unconditionalFonts($delivered, 'kicker');
+};
+$card = static fn(string $icon): string => '<article class="card"><p class="kicker">This week ' . $icon . '</p><h2 class="kicker">Offers</h2></article>';
+$pinned = $iconPage($icons, $card('<i class="fas"></i>'));
+$assert(array() === $pinned, 'An icon font on empty elements keeps no root font restatement: ' . json_encode($pinned));
+$assert(array() !== $iconPage($icons, '<div class="fas">' . $card('') . '</div>'), 'The same font around the text keeps it');
+$assert(array() !== $iconPage($icons . '.card:hover{font-family:"Icon Free"}', $card('<i class="fas"></i>')), 'The same font on a hovered ancestor keeps it');
+$iconPage($icons . 'h2{font-family:Georgia,serif}', $card('<i class="fas"></i>') . '<h2>Other</h2><h2>Third</h2>', $css);
+$assert(1 === preg_match('/\.kicker:where\(h2,[^{]*\{font-family:/', $css), 'A heading level with another element font keeps the root font: ' . $css);
 
 // A page wrapper around all body content (a builder canvas) sets the font
 // every text run renders; body only has a reset family. The wrapper's font is
@@ -79,5 +97,33 @@ $assert(array() !== $unconditionalFonts($css, 'label'), 'Text with its own class
 // The same class on an element inside the page could inherit another font.
 [$css] = $wrapped('<div class="title"><p class="canvas">Nested</p></div>');
 $assert(array() !== $unconditionalFonts($css, 'canvas'), 'A wrapper class also used inside the page keeps its font');
+
+// A utility class restating the body font on page wrappers yields it although
+// the site has other class fonts: every element carrying it would inherit the
+// same font. One element inside another font keeps it for all of them.
+$utility = static function (string $aboutExtra = '', ?string &$css = null) use ($assert): array {
+    $page = static fn(string $content): string => '<!doctype html><html><head><link rel="stylesheet" href="site.css"></head><body>' . $content . '</body></html>';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+        'site.css' => 'body{font-family:Jost,sans-serif;margin:0}.font-sans{font-family:Jost,sans-serif}.font-serif{font-family:Georgia,serif}.home{color:#222}',
+        'index.html' => $page('<div class="home font-sans"><header><a href="/">Shop</a></header><main><h1 class="font-serif">Hats</h1><p>First paragraph of body text.</p><p>Badge <span class="badge font-sans">1</span></p></main></div>'),
+        'about.html' => $page('<div class="font-sans"><header><a href="/">Shop</a></header><main><h1 class="font-serif">About</h1><p>Second paragraph of body text.</p>' . $aboutExtra . '</main></div>'),
+    )))->toArray()['source_reports']['wordpress_site_plan'];
+    // The author stylesheet; every arm of a rule must yield.
+    $css = implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => str_ends_with((string) ($asset['target_path'] ?? ''), '/site.css')), 'content'));
+    $assert(str_contains($css, '.font-serif'), 'The author stylesheet is delivered');
+    preg_match_all('/([^{}]+)\{([^}]*font-family:[^}]*)\}/', $css, $rules, PREG_SET_ORDER);
+    // Rules giving the body font to every element they match.
+    return array_values(array_filter(array_map(static fn(array $rule): string => trim($rule[1]) . '{' . $rule[2] . '}', $rules), static fn(string $rule): bool => !str_contains($rule, ':where(h1') && 1 === preg_match('/font-family:[^;}]*(?:Jost|font-family--body)/', $rule)));
+};
+$pinned = $utility();
+$assert(array() === $pinned, 'A class that only restates the inherited body font yields it to Global Styles: ' . json_encode($pinned));
+// Inside another font the class is what sets the body font (a badge in a
+// display heading): the rule stays there, and the wrappers still yield it.
+$pinned = $utility('<h2 class="font-serif"><span class="badge font-sans">1</span> Choose a style</h2>', $css);
+$assert(array() === $pinned, 'A class also used inside another font still yields it on the wrappers: ' . json_encode($pinned));
+$assert(1 === preg_match('/\.font-sans[^{},]*:where\([^{}]*\.font-serif \*\)[^{}]*\{font-family:/', $css), 'The class keeps the body font inside the other font: ' . $css);
+// Another font no class sets has no selector to keep the rule for.
+$pinned = $utility('<div style="font-family:Georgia,serif"><p class="font-sans">Set back to the body font.</p></div>');
+$assert(array() !== $pinned, 'A class set back inside a font without a class keeps its font everywhere');
 
 echo "Root font restatement yields to Global Styles passed\n";

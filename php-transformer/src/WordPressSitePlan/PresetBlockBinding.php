@@ -169,6 +169,10 @@ final class PresetBlockBinding
             $kind = 'text' === $key || is_string($literal) || !$this->classDeclaresColor($property, $tokens) ? 'block-color' : 'color';
             if ($buttonLook && null === $literal && $this->buttons->matchesButtonElement($property, (string) ($observed[$observedProperty] ?? ''))) continue;
             if (is_string($literal) && str_starts_with($literal, 'var:')) continue;
+            if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $derivedReason, true) && $this->values->inlineDerivedColor($style->color, $key, $d->declarations, $property, $literal)) {
+                ++$d->bound;
+                continue;
+            }
             if (!in_array($name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) {
                 // Observed paint can reach any block after authored-style
                 // projection. Bind only a proven inline literal here: unlike
@@ -343,8 +347,9 @@ final class PresetBlockBinding
         $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
         if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
         $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
-        if (null === $slug) return;
-        $color->text = 'var:preset|color|' . $slug;
+        $derived = null === $slug ? $this->system->derivedColorSlug($this->values->resolve($literal)) : null;
+        if (null === $slug && null === $derived) return;
+        $color->text = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var:preset|color|' . $slug;
         ++$d->bound;
     }
 
@@ -396,7 +401,7 @@ final class PresetBlockBinding
                 }
             }
             $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
-            if (null !== $slug && $this->values->inlinePreset($group, 'color', 'color', $slug, $d->declarations, $property, $literal)) ++$d->bound;
+            if (null !== $slug ? $this->values->inlinePreset($group, 'color', 'color', $slug, $d->declarations, $property, $literal) : $this->values->inlineDerivedColor($group, 'color', $d->declarations, $property, $literal)) ++$d->bound;
         }
     }
 

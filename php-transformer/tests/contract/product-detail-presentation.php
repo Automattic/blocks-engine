@@ -46,4 +46,12 @@ $lamp = array_column($labelledPlan['runtime_declarations'], 'payload', 'type')['
 $assert('40.00' === ($lamp['regular_price'] ?? null), 'The labelled detail page declares its product: ' . json_encode($lamp));
 $assert(!isset($lamp['price_presentation']), 'A visually hidden label is not a visible price suffix: ' . json_encode($lamp['price_presentation'] ?? null));
 
+// The detail page shows whole amounts without decimals.
+$wholePlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'products/desk-lamp.html', 'files' => array(
+    'products/desk-lamp.html' => str_replace('£40.00', '£40', $labelled),
+    'shop.css' => '.a11y{clip:rect(0,0,0,0);border:0;height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px}',
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$lamp = array_column($wholePlan['runtime_declarations'], 'payload', 'type')['products']['entities'][0] ?? array();
+$assert(array('decimals' => 0, 'prefix' => '', 'suffix' => '') === ($lamp['price_presentation'] ?? null), 'A whole detail price records that it shows no decimals: ' . json_encode($lamp['price_presentation'] ?? null));
+
 echo "product-detail-presentation: ok\n";

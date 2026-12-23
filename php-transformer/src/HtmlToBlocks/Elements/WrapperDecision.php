@@ -429,6 +429,7 @@ final class WrapperDecision
             array(self::STAGE_GEOMETRY, 'inert_hidden_capture_iframe', fn (): bool => 'iframe' === $tagName && $signals->isInertHiddenCaptureIframe($element)),
             array(self::STAGE_GEOMETRY, 'measurement_copy', fn (): bool => $signals->isCascadedMeasurementCopy($element)),
             array(self::STAGE_GEOMETRY, 'hidden_presentation_scaffolding', fn (): bool => $signals->isHiddenPresentationScaffolding($element)),
+            array(self::STAGE_GEOMETRY, 'off_canvas_measuring_copy', fn (): bool => $signals->isOffCanvasMeasuringCopy($element)),
             array(self::STAGE_IDENTITY, 'inert_live_region_scaffolding', fn (): bool => $signals->isInertLiveRegionScaffolding($element)),
             array(self::STAGE_GEOMETRY, 'inert_empty_custom_element', fn (): bool => str_contains($tagName, '-') && $signals->isInertEmptyCustomElement($element)),
             array(self::STAGE_GEOMETRY, 'inert_empty_container', fn (): bool => 'div' === $tagName && $signals->isInertEmptyContainer($element)),
@@ -583,6 +584,7 @@ final class WrapperDecision
                 'inert_hidden_capture_iframe' => self::STAGE_GEOMETRY,
                 'measurement_copy' => self::STAGE_GEOMETRY,
                 'hidden_presentation_scaffolding' => self::STAGE_GEOMETRY,
+                'off_canvas_measuring_copy' => self::STAGE_GEOMETRY,
                 'inert_live_region_scaffolding' => self::STAGE_IDENTITY,
                 'inert_empty_custom_element' => self::STAGE_GEOMETRY,
                 'inert_empty_container' => self::STAGE_GEOMETRY,
@@ -1143,10 +1145,16 @@ final class WrapperDecision
             }, 'no_box_tree_evidence'),
             // A flex, grid or flow-root wrapper is a formatting context its
             // child is laid out in, even when their boxes coincide.
-            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', static function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
+            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
                 if ($inlineShell()) return false;
-                foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $display) {
+                foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
                     if ('block' === $display) continue;
+                    // Hidden, it is laid out as the peer that is shown.
+                    if ('none' === $display) {
+                        $child = $this->signals->soleElementChildOf($wrapper);
+                        $peer = $child instanceof DOMElement ? $evidence->shownPeer($wrapper, $child, (string) $viewport) : null;
+                        if (null !== $peer && 'block' === ($evidence->usedValues($peer, 'display')[$viewport] ?? '')) continue;
+                    }
                     $detail = '' === $display ? 'unobserved' : $display;
                     return true;
                 }

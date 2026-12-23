@@ -17,9 +17,10 @@ final class SourceDocuments
 {
     /**
      * @param array{files: array<int, array<string, mixed>>} $artifact
+     * @param array<string, list<string>> $destinationBlockSupports
      * @return array{documents: array<int, array<string, mixed>>, components: array<int, array<string, mixed>>, diagnostics: array<int, array<string, mixed>>}
      */
-    public static function compile(array $artifact): array
+    public static function compile(array $artifact, array $destinationBlockSupports = array()): array
     {
         $documents = array();
         $components = array();
@@ -42,7 +43,7 @@ final class SourceDocuments
                 $documentDiagnostics = array_merge($documentDiagnostics, $mdx['diagnostics']);
             }
 
-            $conversion = self::convertMarkdownToBlocks($body);
+            $conversion = self::convertMarkdownToBlocks($body, $destinationBlockSupports);
             $documentDiagnostics = array_merge($documentDiagnostics, $conversion['diagnostics']);
             $diagnostics = array_merge($diagnostics, $documentDiagnostics);
 
@@ -73,9 +74,10 @@ final class SourceDocuments
     }
 
     /**
+     * @param array<string, list<string>> $destinationBlockSupports
      * @return array{serialized_blocks: string, diagnostics: array<int, array<string, mixed>>}
      */
-    private static function convertMarkdownToBlocks(string $markdown): array
+    private static function convertMarkdownToBlocks(string $markdown, array $destinationBlockSupports): array
     {
         $result = ( new FormatBridge() )->convertResult(
             $markdown,
@@ -87,6 +89,7 @@ final class SourceDocuments
                     'source_format' => 'markdown',
                     'target_format' => 'blocks',
                 ),
+                'destination_block_supports' => $destinationBlockSupports,
             )
         )->toArray();
 

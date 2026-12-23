@@ -47,7 +47,12 @@ final class DetailsPattern implements PatternRecognizerInterface
                 // The toggle's markup becomes the summary; its icons keep their sprite symbols.
                 static fn (DOMElement $toggle): string => SourceDom::innerHtml(SourceDom::copyReferencedSvgDefinitions($toggle->cloneNode(true))),
                 $this->createBlock->createBlock(...),
-                $context->disclosureSummaryMarker(...)
+                $context->disclosureSummaryMarker(...),
+                static function (\DOMNode $sibling) use ($converter, &$fallbacks): array {
+                    return $sibling instanceof DOMElement
+                        ? array_filter(array( $converter->element($sibling, $fallbacks, true) ))
+                        : $converter->text(trim($sibling->textContent ?? ''));
+                }
             );
         }
 
@@ -193,9 +198,10 @@ final class DetailsPattern implements PatternRecognizerInterface
      * @param callable(DOMElement): array<string, mixed> $presentationAttributes
      * @param callable(DOMElement): string $innerHtml
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
+     * @param (callable(\DOMNode): array<int, array<string, mixed>>)|null $convertSibling Lowers content beside the disclosure.
      * @return array<string, mixed>|null
      */
-    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null): ?array
+    public function matchDisclosure(DOMElement $element, callable $convertChildren, callable $presentationAttributes, callable $innerHtml, callable $createBlock, ?callable $summaryMarker = null, ?callable $convertSibling = null): ?array
     {
         if ( $this->hasRuntimeHeavyDescendant($element) ) {
             return null;
@@ -236,21 +242,83 @@ final class DetailsPattern implements PatternRecognizerInterface
             || in_array(strtolower($this->trimmedAttribute($panel, 'role')), array('dialog', 'alertdialog'), true)
             || 'true' === strtolower($this->trimmedAttribute($panel, 'aria-modal'))) return null;
 
+        $panelBranch = $this->headerForToggle($element, $panel);
+        if ( ! $panelBranch instanceof DOMElement || $this->hasContentBesides($panelBranch, $panel) ) {
+            return null;
+        }
+
         $panelBlocks = $convertChildren($panel);
         if ( array() === $panelBlocks ) {
             return null;
         }
 
+        // Content beside the toggle and its panel is not part of the
+        // disclosure. It stays at its source position around the details.
+        $before = array();
+        $after = array();
+        $passedHeader = false;
+        foreach ( null === $convertSibling ? array() : iterator_to_array($element->childNodes, false) as $sibling ) {
+            if ( $sibling->isSameNode($header) ) {
+                $passedHeader = true;
+            } elseif ( ! $sibling->isSameNode($panelBranch) && $this->isSiblingContent($sibling) ) {
+                if ( $passedHeader ) {
+                    array_push($after, ...$convertSibling($sibling));
+                } else {
+                    array_push($before, ...$convertSibling($sibling));
+                }
+            }
+        }
+        $hasSiblings = array() !== $before || array() !== $after;
+
         // Unlike an accordion heading, details has no separate icon slot. Keep
         // the whole trigger, with safe styling hooks on core's content carrier.
         $marker = null !== $summaryMarker ? $summaryMarker($toggle) : '';
-        $attrs = $presentationAttributes($element);
+        $attrs = $hasSiblings ? array() : $presentationAttributes($element);
         $attrs['summary'] = $this->summaryContentCarrier($toggle, $summaryHtml, '' !== $marker);
         if ( '' !== $marker ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
         }
 
-        return $createBlock('core/details', array_filter($attrs, static fn ($value): bool => '' !== $value), $panelBlocks, $element);
+        $details = $createBlock('core/details', array_filter($attrs, static fn ($value): bool => '' !== $value), $panelBlocks, $hasSiblings ? null : $element);
+
+        return $hasSiblings
+            ? $createBlock('core/group', $presentationAttributes($element), array( ...$before, $details, ...$after ), $element)
+            : $details;
+    }
+
+    /** Whether a node beside the disclosure is content rather than the toggle's own icon or an empty box. */
+    private function isSiblingContent(\DOMNode $node): bool
+    {
+        if ( ! $node instanceof DOMElement ) {
+            return XML_TEXT_NODE === $node->nodeType && '' !== trim($node->textContent ?? '');
+        }
+        if ( $this->isDecorativeDisclosureIcon($node) || in_array(strtolower($node->tagName), array( 'script', 'style', 'template', 'noscript' ), true) ) {
+            return false;
+        }
+        if ( '' !== trim($node->textContent ?? '') || 'img' === strtolower($node->tagName) ) {
+            return true;
+        }
+        foreach ( array( 'img', 'video', 'audio', 'picture', 'input', 'select', 'textarea' ) as $tag ) {
+            if ( 0 < $node->getElementsByTagName($tag)->length ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a wrapper around the panel also holds content the panel does not. */
+    private function hasContentBesides(DOMElement $wrapper, DOMElement $panel): bool
+    {
+        for ( $node = $panel; ! $node->isSameNode($wrapper) && $node->parentNode instanceof DOMElement; $node = $node->parentNode ) {
+            foreach ( $node->parentNode->childNodes as $sibling ) {
+                if ( ! $sibling->isSameNode($node) && $this->isSiblingContent($sibling) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -317,7 +385,8 @@ final class DetailsPattern implements PatternRecognizerInterface
 
     /**
      * The ancestor-or-self of the toggle that is a direct child of the widget
-     * container — the clickable header whose text becomes the summary.
+     * container — the clickable header whose text becomes the summary. Also
+     * finds the direct child holding the panel.
      */
     private function headerForToggle(DOMElement $element, DOMElement $toggle): ?DOMElement
     {

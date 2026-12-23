@@ -14,13 +14,13 @@ const sourceCss = [
     '.bar>button{display:none;border:0;background:none;padding:8px}',
     '.bar nav{display:flex;gap:16px}',
     '.bar nav a{display:block;padding:8px 12px;white-space:nowrap}',
-    '@media (max-width:1000px){.bar>button{display:flex}.bar nav{display:none}.bar nav.open{display:flex}}',
+    '@media (max-width:1000px){.bar>button{display:flex}.bar nav{display:none;padding:12px 20px}.bar nav.open{display:flex}}',
 ].join('');
 const sourceHtml = '<style>' + sourceCss + '</style>'
     + '<header><div class="bar">'
     + '<a class="brand" href="/">Brand</a>'
     + '<button aria-controls="site-menu" aria-expanded="false" aria-label="Menu"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>'
-    + '<nav id="site-menu">'
+    + '<nav id="site-menu" class="menu primary links top header-menu main-menu">'
     + '<a href="/">Home</a>'
     + '<a href="/about">About</a>'
     + '<a href="/work">Work</a>'
@@ -151,6 +151,8 @@ try {
             document.querySelector('.wp-block-navigation__responsive-container').classList.add('is-menu-open');
             return (${probe.toString()})();
         })()`);
+        assert.equal(await page.locator('.wp-block-navigation__container').evaluate(el => getComputedStyle(el).padding),
+            '12px 20px', 'the open overlay keeps its padding even when the menu has many classes');
         assert.equal(opened.visibleLinks, labels.length, `${width}px imported open overlay must show every link: ${JSON.stringify(opened)}`);
         await page.close();
     }

@@ -896,6 +896,8 @@ final class BlockFactory
         $linkAttrs = HtmlSerialization::attributes(array(
             'target' => (string) ($attrs['linkTarget'] ?? ''),
             'rel'    => (string) ($attrs['rel'] ?? ''),
+            // Core saves the name only on a link that has a destination.
+            'aria-label' => '' !== $href ? (string) ($attrs['ariaLabel'] ?? '') : '',
         ));
         return '<div' . HtmlSerialization::attributes($wrapperAttrs) . '><a' . HtmlSerialization::attributes($controlAttrs) . $href . $linkAttrs . '>' . $this->preserveRichTextPunctuation((string) ($attrs['text'] ?? '')) . '</a></div>';
     }

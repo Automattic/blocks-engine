@@ -550,6 +550,34 @@ final class ImageDimensionResolver
         return false;
     }
 
+    /**
+     * The `vertical-align` that puts an image on its figure's line where its
+     * `inline-block` frame was, or '' when the frame is not on that line at
+     * every viewport, or the image is hidden at one.
+     */
+    public function inlineFrameVerticalAlign(DOMElement $image, DOMElement $figure): string
+    {
+        $frame = $image->parentNode;
+        if ( ! $frame instanceof DOMElement || true !== $frame->parentNode?->isSameNode($figure) ) {
+            return '';
+        }
+        $values = fn (DOMElement $element, string $property): array => array_unique(array_map(
+            CssValueInspector::comparable(...),
+            $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( $property ))[$property] ?? array()
+        ));
+        if ( array( 'inline-block' ) !== array_values($values($frame, 'display'))
+            || array() !== array_diff($values($frame, 'float'), array( 'none' ))
+            || in_array('none', $values($image, 'display'), true) ) {
+            return '';
+        }
+        // `vertical-align` does not apply to a block image: there the frame's
+        // own alignment places it.
+        $display = CssValueInspector::declared($this->styles->authorViewport->reference($image, array( 'display' )), 'display');
+        $aligned = in_array($display, array( '', 'inline', 'inline-block' ), true) ? $image : $frame;
+
+        return CssValueInspector::declared($this->styles->authorViewport->reference($aligned, array( 'vertical-align' )), 'vertical-align') ?: 'baseline';
+    }
+
     /** @param array<string, string> $declarations */
     private function passesFillThrough(DOMElement $wrapper, array $declarations): bool
     {

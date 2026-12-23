@@ -574,8 +574,9 @@ final class PresetBinding
                 [$property, $value] = $declaration;
                 if (!in_array($property, array('color', 'font-family'), true) || str_contains($value, 'var(')) continue;
                 $slug = $this->values->matchBindingPresetSlug($property, $value, null);
-                if (null === $slug || !$this->cascade->safe($property, $tokens, array(), true, false, $reason, true)) continue;
-                $declaration[1] = 'var(--wp--preset--' . $property . '--' . $slug . ')';
+                $derived = null === $slug && 'color' === $property ? $this->system->derivedColorSlug($this->values->resolve($value)) : null;
+                if ((null === $slug && null === $derived) || !$this->cascade->safe($property, $tokens, array(), true, false, $reason, true)) continue;
+                $declaration[1] = null === $slug ? 'var(--wp--custom--color--' . $derived . ')' : 'var(--wp--preset--' . $property . '--' . $slug . ')';
                 $changed = true;
                 ++$this->tally->bound;
             }

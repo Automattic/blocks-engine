@@ -20,7 +20,7 @@ function core_dialog_match(string $markup): array
     return $find($runtime->parseBlocks($markup));
 }
 
-/** Render Group shells for render-free browser fixtures. */
+/** Render Group shells and control boxes for render-free browser fixtures. */
 function render_core_dialogs(string $markup): string
 {
     $runtime = new \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime();
@@ -46,6 +46,17 @@ function render_core_dialogs(string $markup): string
                 $opening .= '>';
                 if (!empty($shell['addCloseButton'])) $opening .= '<button type="button" data-blocks-engine-dialog-close="true" aria-label="Close">Close</button>';
                 $content = preg_replace('/^<div\b[^>]*>(.*)<\/div>$/s', $opening . '$1</' . $shell['tagName'] . '>', $content);
+            }
+            $box = $block['attrs']['metadata']['blocksEngineControlBox'] ?? null;
+            if (is_array($box)) {
+                // A control box publishes as its source element, keeping the
+                // engine classes its group saved.
+                $tag = $block['attrs']['metadata']['blocksEngineControlTagName'] ?? 'div';
+                preg_match_all('/\b(?:blocks-engine|be-inline-geometry)-[\w-]+/', (string) ($block['attrs']['className'] ?? ''), $markers);
+                $box['class'] = trim(implode(' ', array_merge(array($box['class'] ?? ''), $markers[0])));
+                $opening = '<' . $tag;
+                foreach ($box as $name => $value) $opening .= ' ' . $name . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+                $content = preg_replace_callback('/^<div\b[^>]*>(.*)<\/div>$/s', static fn (array $match): string => $opening . '>' . $match[1] . '</' . $tag . '>', $content) ?? $content;
             }
             $html .= $content;
         }

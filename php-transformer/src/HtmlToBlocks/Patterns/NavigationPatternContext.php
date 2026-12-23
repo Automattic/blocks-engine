@@ -2709,9 +2709,34 @@ final class NavigationPatternContext
             $resets[] = 'border-radius:0!important';
             $resets[] = 'box-shadow:none!important';
         }
-        if ( $this->navigationDeclaresAny($navigation, array( 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'border-top', 'border-bottom', 'border-block', 'border-width', 'border-top-width', 'border-bottom-width' )) ) {
+        $frameProperties = array( 'padding', 'padding-top', 'padding-bottom', 'padding-block', 'border-top', 'border-bottom', 'border-block', 'border-width', 'border-top-width', 'border-bottom-width' );
+        $conditionalResets = array();
+        if ( $this->navigationDeclaresAny($navigation, $frameProperties) ) {
             $resets[] = 'padding:0!important';
             $resets[] = 'border:0!important';
+        } else {
+            // Keep breakpoint-only resets inside the source query and preserve
+            // each part of the frame that a distinct list supplies itself.
+            $conditional = $this->styleResolver->conditionalStyle();
+            $listFrame = array();
+            if ( $list instanceof DOMElement && ! $list->isSameNode($navigation) ) {
+                foreach ( array_keys($conditional->authorDeclaredValuesAtAnyViewport($list, null)) as $property ) {
+                    $listFrame[explode('-', $property, 2)[0]] = true;
+                }
+            }
+            foreach ( $frameProperties as $property ) {
+                $family = explode('-', $property, 2)[0];
+                if ( isset($listFrame[$family]) ) {
+                    continue;
+                }
+                $presentation = $conditional->declaredPresentation($navigation, $property);
+                foreach ( $presentation->conditional() as $queries => $value ) {
+                    if ( in_array(CssValueInspector::comparable($value), array( 'none', '0', '0px', '0 none' ), true) ) {
+                        continue;
+                    }
+                    $conditionalResets[$queries][$family] = $family . ':0!important';
+                }
+            }
         }
         // Core already zeroes the container's margin, but a source rule keyed on
         // the menu class outranks that reset and offsets the list inside its own
@@ -2719,7 +2744,7 @@ final class NavigationPatternContext
         if ( $this->navigationDeclaresAny($navigation, array( 'margin', 'margin-top', 'margin-bottom', 'margin-block' )) ) {
             $resets[] = 'margin:0!important';
         }
-        if ( array() === $resets ) {
+        if ( array() === $resets && array() === $conditionalResets ) {
             return;
         }
 
@@ -2740,8 +2765,16 @@ final class NavigationPatternContext
 
         // Descendant, not child: core nests the container inside its responsive
         // wrapper, so a child combinator never reaches it.
-        $selector = '.wp-block-navigation' . CssIdent::compoundClassSelector($classes) . ' .wp-block-navigation__container';
-        $this->sourceTargetProjection->record(SourceDom::elementSelector($navigation), $selector, implode(';', $resets));
+        $compound = CssIdent::compoundClassSelector($classes);
+        $selector = '.wp-block-navigation' . $compound . ' .wp-block-navigation__container';
+        $source = SourceDom::elementSelector($navigation);
+        $this->sourceTargetProjection->record($source, $selector, implode(';', $resets));
+        // The open overlay puts its own padding on the list. Extra source
+        // classes must not give the breakpoint reset priority over that rule.
+        $selector = '.wp-block-navigation:where(' . $compound . ') .wp-block-navigation__container';
+        foreach ( $conditionalResets as $queries => $declarations ) {
+            $this->sourceTargetProjection->record($source, $selector, implode(';', $declarations), explode('{', $queries));
+        }
     }
 
     /**

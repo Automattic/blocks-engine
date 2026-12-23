@@ -683,6 +683,9 @@ final class FormControlMetadataBuilder
                 if ( array() !== ($glyphs = $this->buttonIconGlyphs($control)) ) {
                     $metadata['icon_glyphs'] = $glyphs;
                 }
+                if ( '' !== ($image = $this->buttonImage($control)) ) {
+                    $metadata['image'] = $image;
+                }
             }
             if ( null !== $this->presentation ) {
                 $presentation = $this->presentation->presentationAttributes($control);
@@ -1822,6 +1825,23 @@ final class FormControlMetadataBuilder
     }
 
     /**
+     * The picture a button shows instead of a caption (`<a class="submit"
+     * title="Send"><img src="send.png"></a>`), named like the button itself.
+     * It is markup, so its source resolves like every other image of the form.
+     * A button with rendered text, or with several pictures, reports none.
+     */
+    private function buttonImage(DOMElement $control): string
+    {
+        $images = $control->getElementsByTagName('img');
+        $image = $images->item(0);
+        if ( 1 !== $images->length || ! $image instanceof DOMElement || '' !== $this->renderedCaption($control) ) return '';
+        $src = trim(SourceDom::attr($image, 'src'));
+        if ( '' === $src || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($image) ?? false) ) return '';
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return '<img src="' . $escape($src) . '" alt="' . $escape($this->buttonText($control)) . '">';
+    }
+
+    /**
      * A button's rendered caption and its accessible name are separate facts
      * once an author names it apart from its content: `<button
      * aria-label="Request email updates">↗</button>` shows an arrow and is
@@ -1837,11 +1857,7 @@ final class FormControlMetadataBuilder
      */
     private function buttonCaptionAndName(DOMElement $control, string $name): array
     {
-        $caption = '';
-        foreach ( $control->childNodes as $child ) {
-            $caption .= $this->renderedText($child);
-        }
-        $caption = trim(preg_replace('/\s+/u', ' ', $caption) ?? '');
+        $caption = $this->renderedCaption($control);
         if ( $caption === $name ) {
             return array();
         }
@@ -1852,12 +1868,21 @@ final class FormControlMetadataBuilder
         if ( '' === $caption && 'input' === strtolower($control->tagName) ) {
             return array();
         }
-        // A picture is the caption here. Form metadata carries no images, so
-        // the button's name stands in for it rather than leaving it blank.
+        // A picture is the caption here: `image` reports it (buttonImage()),
+        // and the name stands in for it wherever the picture cannot be shown.
         if ( '' === $caption && '' !== $name && 0 < $control->getElementsByTagName('img')->length ) {
             return array();
         }
         return array( 'visible_text' => $caption, 'accessible_name' => $name );
+    }
+
+    private function renderedCaption(DOMElement $control): string
+    {
+        $caption = '';
+        foreach ( $control->childNodes as $child ) {
+            $caption .= $this->renderedText($child);
+        }
+        return trim(preg_replace('/\s+/u', ' ', $caption) ?? '');
     }
 
     /**
