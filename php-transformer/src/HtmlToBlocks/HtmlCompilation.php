@@ -574,7 +574,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             $this->styleResolver,
             $this->blockFactory,
-            $this
+            $this,
+            $this->tableAttributesBuilder,
+            $this->tableClassificationPolicy
         );
         $this->syntheticImageFigureFlow = new Elements\SyntheticImageFigureFlow($this->styleResolver, $this->sourceElementClassifier, $this->tableClassificationPolicy, $this->layoutTables);
         $definitionLists = new Elements\DefinitionListLowering($this, $this->runtime, $this->styleResolver);
@@ -1109,6 +1111,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->layoutTables->nestedLayoutTableColumnsBlock(...),
             $this->layoutTables->singleColumnLayoutTableGroupBlock(...),
             $this->layoutTables->mediaLayoutTableColumnsBlock(...),
+            $this->layoutTables->tableEndingInTablesBlock(...),
             $this->tableAttributesBuilder->tableAttributes(...),
             function (DOMElement $table): bool {
                 $roundTrips = function (DOMElement $table, ?\Closure $prepareCell = null): bool {

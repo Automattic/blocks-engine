@@ -46,6 +46,10 @@ final class TableElementConverter implements ElementConverter
             return ConversionOutcome::handled($this->context->singleColumnLayoutTableGroupBlock($element, $fallbacks));
         }
 
+        if ( $policy->isTextTableEndingInTables($element) ) {
+            return ConversionOutcome::handled($this->context->tableEndingInTablesBlock($element, $fallbacks));
+        }
+
         if ( $policy->isNestedLayoutTableMember($element) ) {
             return ConversionOutcome::handled($this->context->nestedLayoutTableColumnsBlock($element, $fallbacks));
         }

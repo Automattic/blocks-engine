@@ -2871,7 +2871,7 @@ final class AuthorSelectorProjector
         $table = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
         if (in_array($tag, array('table', 'tr', 'td'), true)
             && $table instanceof DOMElement
-            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersToColumns($table)
+            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersTablePart($element)
         ) {
             $marker = $context->selectorProjections->semanticMarker($element->getNodePath() ?? '');
             if ('' !== $marker) {
