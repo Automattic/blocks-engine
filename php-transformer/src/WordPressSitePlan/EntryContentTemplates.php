@@ -10,7 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 /** Shares single layouts already split at a proven microformat article boundary. */
 final class EntryContentTemplates
 {
-    public const META = '_blocks_engine_single_chrome';
+    public const META = 'blocks_engine_single_chrome';
 
     /**
      * @param array<int,array<string,mixed>> $pages
@@ -212,7 +212,7 @@ final class EntryContentTemplates
 $blocks_engine_single_chrome = static function ( string $content, array $block ): string {
     $field = $block['attrs']['metadata']['blocksEngineSingleChrome'] ?? null;
     if ( ! is_string( $field ) || ! is_singular( 'post' ) ) return $content;
-    $fragments = json_decode( (string) get_post_meta( get_queried_object_id(), '_blocks_engine_single_chrome', true ), true );
+    $fragments = json_decode( (string) get_post_meta( get_queried_object_id(), 'blocks_engine_single_chrome', true ), true );
     $fragment = $fragments[$field] ?? null;
     // An archive row renders its own content; any other slot is empty without a fragment.
     $archive = str_starts_with( $field, 'archive-' );
