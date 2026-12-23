@@ -1078,7 +1078,10 @@ final class SitePlanRun
         $shells['pages'] = $footerContent['pages'];
         $shells['parts'] = $footerContent['parts'];
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $footerContent['diagnostics']);
-        $parts = array_merge($existingParts, $inlineShells['parts'], $shells['parts']);
+        $sharedVariants = RouteShellVariants::sharedAcrossBoxTrees($shells['pages'], array_merge($inlineShells['parts'], $shells['parts']), $shells['runtime_declarations'], $assets);
+        $shells['pages'] = $sharedVariants['pages'];
+        $shells['diagnostics'] = array_merge($shells['diagnostics'], $sharedVariants['diagnostics']);
+        $parts = array_merge($existingParts, $sharedVariants['parts']);
         $documentChrome = $this->shellExtraction->discovery->separateCaptureDocumentChrome($shells['pages'], $shells['runtime_declarations'], $runtimeEntityRecords);
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $documentChrome['diagnostics']);
         $leadingChrome = $this->shellExtraction->withLeadingBoundChromeInHeader($documentChrome['pages'], $parts, $shells['runtime_declarations'], $assets);
