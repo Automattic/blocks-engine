@@ -275,15 +275,24 @@ final class UnreachableSelectorPruner
      * and identifiers across every document and box tree: tens of megabytes
      * reduce to a few hundred kilobytes, and each distinct escaped utility no
      * longer scans the whole site.
+     *
+     * Markup spells `&`, `<`, `>` and quotes in an attribute value as character
+     * references: the class `[&_svg]:size-4` reads `[&amp;_svg]:size-4`. Such a
+     * chunk is evidence for its decoded name too.
      */
     private function evidenceContains(string $needle): bool
     {
         if (isset($this->evidenceContains[$needle])) return $this->evidenceContains[$needle];
-        if (1 === preg_match('/[\s"]/', $needle)) return $this->evidenceContains[$needle] = str_contains($this->evidenceText, $needle);
+        if (1 === preg_match('/\s/', $needle)) return $this->evidenceContains[$needle] = str_contains($this->evidenceText, $needle);
+        if (str_contains($needle, '"') && str_contains($this->evidenceText, $needle)) return $this->evidenceContains[$needle] = true;
         if (!isset($this->evidenceChunks->text)) {
             $chunks = array();
             foreach ($this->evidenceTexts as $text) {
                 $chunks += array_flip(preg_split('/[\s"]++/', $text, -1, PREG_SPLIT_NO_EMPTY) ?: array());
+            }
+            foreach (array_keys($chunks) as $chunk) {
+                $decoded = str_contains((string) $chunk, '&') ? html_entity_decode((string) $chunk, ENT_QUOTES | ENT_HTML5, 'UTF-8') : (string) $chunk;
+                if ($decoded !== (string) $chunk) $chunks[$decoded] = true;
             }
             $this->evidenceChunks->text = implode("\n", array_keys($chunks));
         }
