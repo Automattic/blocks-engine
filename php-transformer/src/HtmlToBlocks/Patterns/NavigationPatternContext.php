@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
@@ -2648,8 +2649,112 @@ final class NavigationPatternContext
         return array_map(static fn (array $variant): array => array( 'conditions' => $variant['conditions'], 'declarations' => $analyzer->cssDeclarationString($variant['declarations']) ), $variants);
     }
 
-    /** @var list<array{path: string, source: string, classes: array<int, string>, declarations: string, variants: list<array{conditions: list<string>, declarations: string}>}> */
+    /** A link's own resting value for a text property, or '' when it only inherits one. */
+    public function restingLinkText(DOMElement $anchor, string $property): string
+    {
+        $value = trim(CssValueInspector::withoutImportant(SourceDeclarations::parse($this->restingStyle($anchor))[ $property ] ?? ''));
+
+        return in_array(strtolower($value), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer' ), true) ? '' : $value;
+    }
+
+    /**
+     * Keep everything the imported menu already inherits as it was once the
+     * navigation owns its links' text: the items' line boxes and icons, the
+     * submenu panels and the overlay's buttons. Returns the values that can be
+     * owned; one whose inherited counterpart is not known stays on the links.
+     *
+     * @param list<DOMElement> $items The top-level items.
+     * @param array<string, mixed> $attrs
+     * @param array<string, string> $owned
+     * @return array<string, string>
+     */
+    public function retainInheritedItemText(DOMElement $navigation, array $items, array $attrs, array $owned): array
+    {
+        $host = $items[0]->parentNode;
+        if ( ! $this->publishesSubjects || ! $host instanceof DOMElement ) {
+            return array();
+        }
+        $typography = $this->styleResolver->typography();
+        $inherited = array();
+        foreach ( array_keys($owned) as $property ) {
+            $inherited[ $property ] = 'font-size' === $property
+                ? $typography->inheritedFontSize($host)
+                : ( $typography->resolvedInheritedTypographyValue($host, $property) ?: 'initial' );
+        }
+        $root = $host->ownerDocument?->documentElement ?? $host;
+        $variants = $this->inheritedNavigationPresentationVariants(array( $host ), $root, array_keys($owned));
+        $relative = '/[\d.](?:%|em|ex|ch|lh)(?![a-z])/i';
+        // A length in `em` on the menu's own boxes follows its font size.
+        $boxes = (string) json_encode(array( $attrs['style'] ?? array(), array_diff_key($this->resolvedDeclarations($host), array( 'font-size' => '' )), array_diff_key($this->resolvedDeclarations($navigation), array( 'font-size' => '' )) ));
+        if ( '' === ( $inherited['font-size'] ?? '' )
+            || 1 === preg_match('/[\d.](?:em|ex|ch|lh)(?![a-z])|"line-height":"[\d.]+%/i', $boxes)
+            || array() !== array_filter($variants, static fn (array $variant): bool => 1 === preg_match($relative, SourceDeclarations::parse($variant['declarations'])['font-size'] ?? '')) ) {
+            unset($owned['font-size'], $inherited['font-size']);
+        }
+        // A border the menu's boxes paint without a colour follows their text colour.
+        foreach ( array_merge(array_values($this->resolvedDeclarations($host)), array_values($this->resolvedDeclarations($navigation))) as $value ) {
+            $tokens = SourceDom::tokens(strtolower(CssValueInspector::withoutImportant($value)));
+            if ( array() !== array_intersect($tokens, array( 'solid', 'dashed', 'dotted', 'double' )) && ! in_array('0', $tokens, true) && ! in_array('0px', $tokens, true) && count($tokens) > 1
+                && ! str_contains($value, '(') && array() === array_filter($tokens, static fn (string $token): bool => 'currentcolor' !== $token && null !== CssColor::parse($token)) ) {
+                unset($owned['color'], $inherited['color']);
+            }
+        }
+        if ( array() === $owned ) {
+            return array();
+        }
+
+        $analyzer = $this->styleResolver->stylesheetRuleAnalyzer();
+        // An item's own rules outrank what it inherits, except a reset that
+        // only says `inherit`, which would now read the navigation's value.
+        $own = array();
+        foreach ( $items as $element ) {
+            if ( 'a' !== strtolower($element->tagName) ) {
+                array_push($own, ...array_values(array_intersect_key($this->resolvedDeclarations($element), $owned + array( 'font' => '' ))));
+            }
+        }
+        $resets = array_intersect($own, array( 'inherit', 'unset', '100%', '1em' ));
+        if ( array() !== $resets && count($resets) !== count($own) ) {
+            return array();
+        }
+        $important = static fn (string $css): string => array() === $resets ? $css : str_replace(';', '!important;', $css) . '!important';
+        $rules = array(
+            // WordPress repeats the navigation's classes on its list, whose
+            // author rules would otherwise stop the owned values there.
+            array( '%s .wp-block-navigation__container', array_fill_keys(array_keys($owned), 'inherit'), array() ),
+            array(
+                ':where(%s .wp-block-navigation__container>.wp-block-navigation-item%2$s)',
+                $important($analyzer->cssDeclarationString($inherited)),
+                array_map(static fn (array $variant): array => array( 'declarations' => $important($variant['declarations']) ) + $variant, $variants),
+            ),
+        );
+        foreach ( array( 'open', 'close' ) as $button ) {
+            // Core has its buttons inherit type with a tripled class.
+            $rules[] = array( '%s.wp-block-navigation .wp-block-navigation__responsive-container-' . $button, $inherited, $variants );
+        }
+        if ( isset($owned['color']) && ! isset($attrs['customOverlayTextColor']) ) {
+            // Core's default for a navigation without a text colour.
+            $rules[] = array( '%s .wp-block-navigation__submenu-container', array( 'color' => '#000' ), array() );
+            $rules[] = array( '%s.wp-block-navigation .is-menu-open .wp-block-navigation__responsive-container-close', array( 'color' => '#000' ), array() );
+        }
+        foreach ( $rules as [ $target, $declarations, $conditioned ] ) {
+            $this->pendingInheritedPresentations[] = array( 'path' => $navigation->getNodePath() ?? '', 'source' => SourceDom::elementSelector($navigation), 'classes' => array(), 'declarations' => is_string($declarations) ? $declarations : $analyzer->cssDeclarationString($declarations), 'variants' => $conditioned, 'target' => $target, 'owned' => array_keys($owned) );
+        }
+
+        return $owned;
+    }
+
+    /** @var list<array{path: string, source: string, classes: array<int, string>, declarations: string, variants: list<array{conditions: list<string>, declarations: string}>, target?: string, owned?: list<string>}> */
     private array $pendingInheritedPresentations = array();
+
+    /** @param array<string, mixed> $attrs @return list<string> The text properties a navigation block states natively. */
+    private static function ownedLinkText(array $attrs): array
+    {
+        return array_keys(array_filter(array(
+            'color' => $attrs['customTextColor'] ?? null,
+            'font-size' => $attrs['style']['typography']['fontSize'] ?? null,
+            'font-weight' => $attrs['style']['typography']['fontWeight'] ?? null,
+        )));
+    }
 
     /**
      * Publish recovered type only on the emitted menu that owns it.
@@ -2666,14 +2771,37 @@ final class NavigationPatternContext
             // inheritance may belong to its enclosing landmark.
             if ($pending['path'] !== $root && !str_starts_with($pending['path'], $root . '/') && !str_starts_with($root, $pending['path'] . '/')) continue;
             if (array() !== array_diff($pending['classes'], $classes)) continue;
+            // Restating what the items inherited is only right on the menu
+            // that took the values over, not on another reading of its source.
+            if (isset($pending['owned']) && $pending['owned'] !== self::ownedLinkText($block['attrs'] ?? array())) continue;
             if ('' === $scope) {
                 preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($block['attrs']['className'] ?? ''), $existing);
                 $scope = $existing[1] ?? $this->navigationInstance($source, $pending['declarations']);
                 $block['attrs']['className'] = SourceDom::mergeClassNames($block['attrs']['className'] ?? '', $scope);
             }
-            $this->recordInheritedNavigationPresentationRules($pending, '.wp-block-navigation.' . $scope . ' .wp-block-navigation-item__content');
+            $target = $pending['target'] ?? '%s .wp-block-navigation-item__content';
+            // Imported items by their own markers: a class predicate would keep
+            // every navigation class of the site at its internal name.
+            $items = str_contains($target, '%2$s') ? self::topLevelItemMarkers($block) : '';
+            if ('' !== $items || !str_contains($target, '%2$s')) {
+                $this->recordInheritedNavigationPresentationRules($pending, sprintf($target, '.wp-block-navigation.' . $scope, $items));
+            }
             unset($this->pendingInheritedPresentations[$index]);
         }
+    }
+
+    /** @param array<string, mixed> $block @return string A compound selecting the menu's imported top-level items, or ''. */
+    private static function topLevelItemMarkers(array $block): string
+    {
+        $markers = array();
+        foreach ($block['innerBlocks'] ?? array() as $item) {
+            foreach (preg_grep('/^blocks-engine-navigation-(?:item|anchor)-/', SourceDom::tokens((string) ($item['attrs']['className'] ?? ''))) ?: array() as $marker) {
+                $markers['.' . $marker] = true;
+                break;
+            }
+        }
+
+        return array() === $markers ? '' : ':is(' . implode(',', array_keys($markers)) . ')';
     }
 
     /** @param array{source: string, declarations: string, variants: list<array{conditions: list<string>, declarations: string}>} $pending */

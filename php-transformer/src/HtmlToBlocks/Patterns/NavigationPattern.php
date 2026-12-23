@@ -392,11 +392,13 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withProjectedFontFamily($navigationAttrs, $navigationSource, $navigationContext);
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($navigationSource, 'never' === ($navigationAttrs['overlayMenu'] ?? '') ? $listSource : null, 'default' === ($navigationAttrs['layout']['type'] ?? '') ? ($navigationAttrs['style']['spacing']['blockGap'] ?? null) : null));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $element, $navigationContext);
+        $ownsLinkColor = isset($navigationAttrs['customTextColor']);
+        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $navigationSource);
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.
         $scopedClasses = $this->responsive->scopedNavigationClasses($authorClasses, $navigation);
-        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource), isset($navigationAttrs['customTextColor']));
+        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource), $ownsLinkColor);
         // WordPress copies the emitted block's classes onto its inner list.
         $navigationContext->recordNavigationContainerReset(
             $navigationSource,
@@ -931,6 +933,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withProjectedFontFamily($navigationAttrs, $cluster, $navigationContext);
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($cluster));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $cluster, $navigationContext);
+        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $cluster, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $cluster);
         // The cluster's classes travel onto this block and, through WordPress,
         // onto its inner list; keep what the cluster states placed once.
