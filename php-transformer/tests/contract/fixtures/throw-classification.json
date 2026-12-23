@@ -1254,6 +1254,22 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('Form label row flow is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form label row has no layout evidence.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form label row is duplicated.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form label rows are invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('Form presentation conditional control container has no variants.')": {
         "class": "integrity",
         "count": 1
@@ -1301,6 +1317,10 @@
         "test": "tests/unit/form-presentation-unrepresentable-style-value.php"
       },
       "InvalidArgumentException('Form presentation caption variant has no caption layer.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form presentation unsupported rule is invalid.')": {
         "class": "integrity",
         "count": 1
       },

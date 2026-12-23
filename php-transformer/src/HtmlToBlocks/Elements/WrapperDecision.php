@@ -168,18 +168,21 @@ final class WrapperDecision
     }
 
     /**
-     * Whether a preflight refusal rests only on the child's record of the
-     * classes a script had added at capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}).
-     * That record is kept for chrome comparison: it restores no attribute,
-     * entrance or interaction state on the child. Every other preflight guard
-     * must still pass without it.
+     * Whether a preflight refusal rests only on capture records of the child
+     * that do not depend on its wrapper: the classes a script had added at
+     * capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}), kept for chrome
+     * comparison, and the original id hash links name
+     * ({@see CaptureEvidence::RESPONSIVE_FRAGMENT}), which the runtime only
+     * scrolls to: the fold keeps the child and its box, so a link still lands
+     * there. Neither restores an entrance or interaction state. Every other
+     * preflight guard must still pass without them.
      *
      * @param array<string, mixed> $childBlock
      */
-    public function onlyRuntimeStateClassesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock): bool
+    public function onlyCaptureRecordsKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock): bool
     {
         if ('child_has_runtime_attributes' !== $refusal->reason
-            || array(CaptureEvidence::RUNTIME_STATE_CLASSES) !== array_keys($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])) return false;
+            || array() !== array_diff(array_keys($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']), array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT))) return false;
         unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
         return null === $this->preflight($wrapper, $childBlock);
     }
@@ -1095,10 +1098,11 @@ final class WrapperDecision
             }, 'child_block_not_from_sole_child'),
             // A moved attribute lands only where the child does not already
             // carry a different value of it.
-            array(self::STAGE_IDENTITY, 'child_has_moved_attribute', static function () use (&$sourceChild, &$movedAttributes, &$detail): bool {
+            array(self::STAGE_IDENTITY, 'child_has_moved_attribute', static function () use ($wrapper, $identity, &$sourceChild, &$movedAttributes, &$detail): bool {
                 foreach ($movedAttributes as $name => $value) {
                     if (! $sourceChild->hasAttribute($name)) continue;
-                    if ($value === $sourceChild->getAttribute($name)) {
+                    if ($value === $sourceChild->getAttribute($name)
+                        || (CaptureEvidence::RESPONSIVE_FRAGMENT === $name && null === $identity->fragmentReference($wrapper, $value))) {
                         unset($movedAttributes[$name]);
                         continue;
                     }

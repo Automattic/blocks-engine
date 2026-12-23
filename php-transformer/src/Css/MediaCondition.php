@@ -166,6 +166,17 @@ final class MediaCondition
         return true;
     }
 
+    /** Whether one condition is `(min-width:Npx)` and the other the `(max-width)` just below it. */
+    public static function splitEveryWidth(string $left, string $right): bool
+    {
+        $edges = array();
+        foreach (array($left, $right) as $condition) {
+            if (!preg_match('/^(?:(?:only\s+)?(?:all|screen)\s+and\s+)?\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?|\.\d+)px\s*\)$/i', trim($condition), $edge)) return false;
+            $edges[strtolower($edge[1])] = (float) $edge[2];
+        }
+        return 2 === count($edges) && $edges['min'] >= $edges['max'] && $edges['min'] - $edges['max'] <= 1.0;
+    }
+
     /** @return array{type:?string,min:float,max:float}|null */
     private static function query(string $query): ?array
     {

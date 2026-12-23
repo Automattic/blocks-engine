@@ -80,4 +80,35 @@ foreach (array(
 ) as $message => $case) {
     $assert(!in_array('stacked', array_column($flow(...$case)['control_rows'] ?? array(), 'flow'), true), $message);
 }
+// The provider drops the wrappers between stacked purchase controls, so the row states the space they made.
+$spaced = '<form action="/cart/add" method="post"><div class="amount"><input type="text" name="quantity" value="1"></div><div class="line"><input type="hidden" name="id" value="7"><div class="buy"><span></span><button type="submit">Add to cart</button></div></div></form>';
+$margins = '.amount { margin-bottom:10px } .buy { margin:.625rem 0 20px } button { display:block; width:100% }';
+$space = static function (array $graph) use ($assert): array {
+    $assert(array('stacked') === array_column($graph['control_rows'] ?? array(), 'flow'), 'the spaced purchase form stays stacked');
+    FormPresentationGraphBuilder::assertValid($graph);
+    $sides = array_flip(array('margin_top', 'margin_bottom'));
+    $result = array();
+    foreach ($graph['control_rows'][0]['members'] as $position => $member) $result[$position] = array_intersect_key($member['styles'], $sides);
+    foreach ($graph['variants'] as $variant) {
+        $patch = array_intersect_key($variant['style_patch'], $sides);
+        if ('control_row_item' === $variant['role'] && $patch) $result[$variant['member_index'] . '@' . $variant['condition']['query']] = $patch;
+    }
+    return $result;
+};
+foreach (array(
+    'a flex wrapper keeps both margins apart' => array($spaced, $margins . '.line { display:flex }', array(array('margin_bottom' => '10px'), array('margin_bottom' => '20px', 'margin_top' => '10px'))),
+    'nested block margins collapse into one space' => array($spaced, $margins . '.buy { margin-top:16px }', array(array('margin_bottom' => '16px'), array('margin_bottom' => '20px'))),
+    'padding keeps a nested margin from collapsing' => array($spaced, $margins . '.line { padding-top:1px }', array(array('margin_bottom' => '10px'), array('margin_bottom' => '20px', 'margin_top' => '10px'))),
+    'content between the controls keeps their margins apart' => array(str_replace('<div class="line">', '<p>In stock</p><div class="line">', $spaced), $margins, array(array('margin_bottom' => '10px'), array('margin_bottom' => '20px', 'margin_top' => '10px'))),
+    'content above the button owns the wrapper edge' => array(str_replace('<span></span>', '<p>Ships today</p>', $spaced), $margins . '.line { display:flex } button { margin-top:9px }', array(array('margin_bottom' => '10px'), array('margin_bottom' => '20px', 'margin_top' => '10px'))),
+    'a breakpoint restates the space it changes' => array($spaced, $margins . '.line { display:flex } @media (min-width:600px) { .amount { margin-bottom:20px } } @media (min-width:900px) { .buy { margin-bottom:5px } }', array(array('margin_bottom' => '10px'), array('margin_bottom' => '20px', 'margin_top' => '10px'), '0@(min-width:600px)' => array('margin_bottom' => '20px'), '1@(min-width:900px)' => array('margin_bottom' => '5px'))),
+    'nested breakpoints on two wrappers add up' => array($spaced, $margins . '.line { display:flex } @media (min-width:900px) { .buy { margin-bottom:30px } } @media (min-width:600px) { .line { margin-bottom:5px } }', array(array('margin_bottom' => '10px'), array('margin_bottom' => '20px', 'margin_top' => '10px'), '1@(min-width:600px)' => array('margin_bottom' => '25px'), '1@(min-width:900px)' => array('margin_bottom' => '35px'))),
+    'an unresolvable margin is not reported' => array($spaced, '.amount { margin-bottom:5% } .buy { margin-bottom:20px }', array(array(), array('margin_bottom' => '20px'))),
+) as $message => $case) {
+    $actual = $space($flow($case[0], $case[1]));
+    $assert(array_filter($case[2]) === array_filter($actual), $message . ': ' . json_encode($actual));
+}
+// Any other form keeps its wrappers' space to its own provider.
+$contact = $flow('<form action="/contact" method="post"><div class="fields"><div class="buy"><input type="email" name="email"></div><div><button type="submit">Send</button></div></div></form>', $margins);
+$assert(array('stacked') === array_column($contact['control_rows'] ?? array(), 'flow') && !isset($contact['control_rows'][0]['members'][0]['styles']['margin_bottom']), 'a contact form reports no control spacing');
 echo "form presentation control row passed\n";

@@ -591,8 +591,8 @@ final class AuthorSelectorProjector
         }
         $entrancePose = $this->projectEntrancePoseSelector($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
         if ( null !== $entrancePose ) {
-            array_push($arms, ...$entrancePose);
-            return $arms;
+            array_push($arms, ...$entrancePose['arms']);
+            if ($entrancePose['complete']) return $arms;
         }
         $runtimeProjection = $this->projectRuntimeAttributeSelector($selector, $context);
         if ( null !== $runtimeProjection ) {
@@ -841,7 +841,12 @@ final class AuthorSelectorProjector
      * into an attribute-state marker.
      * Stylesheet selector arms can include whitespace before the brace.
      *
-     * @return array<int, string>|null
+     * A selector can also match subjects that never replay: a device copy
+     * whose document saw no entrance shares its rule with the copy that did.
+     * The live arms then name only the replay owners, and the caller still
+     * projects the captured pose of the others.
+     *
+     * @return array{arms: array<int, string>, complete: bool}|null
      */
     private function projectEntrancePoseSelector(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): ?array
     {
@@ -863,13 +868,15 @@ final class AuthorSelectorProjector
                 $state = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
                 return is_array($state) && array_key_exists($pose[2], $state['attributes'] ?? array());
             });
-            if (array() !== $driven && count($driven) === count($subjects)) {
+            if (array() !== $driven) {
+                $complete = count($driven) === count($subjects);
+                $owner = $complete ? '' : ':where([' . CaptureEvidence::VIEWPORT_ENTRANCE . '])';
                 $projected = $this->rewriteSelectorPreludeOnce($base, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
                 $arms = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($projected) ?? array() as $target) {
-                    $arms[] = $target . $pose[1];
+                    $arms[] = $target . $owner . $pose[1];
                 }
-                return $arms;
+                return array('arms' => $arms, 'complete' => $complete);
             }
         }
         return null;

@@ -206,6 +206,13 @@ final class TableAttributesBuilder
         $tablePresentation = array();
         foreach ( array( 'border-collapse', 'border-spacing', 'width' ) as $property ) {
             $value = trim((string) ($tableDeclarations[$property] ?? ''));
+            if ( 'width' === $property && str_ends_with($value, '%') ) {
+                // The figure takes the source classes, and with them this
+                // width. The table inside fills it: a second share of the
+                // share would be too narrow.
+                $rules[] = '.' . $marker . '{width:' . $value . '}';
+                $value = '100%';
+            }
             if ( '' !== $value ) {
                 $tablePresentation[] = $property . ':' . $value;
             }
@@ -313,9 +320,17 @@ final class TableAttributesBuilder
             return array();
         }
         $isBorder = static fn (string $property): bool => 1 === preg_match('/^border(?:-(?:top|right|bottom|left|width|style|color))*$/', $property);
-        if ( array() !== array_filter(array_keys(SourceDeclarations::inline($table)), $isBorder)
-            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($table, 'border') ) {
+        if ( array() !== array_filter(array_keys(SourceDeclarations::inline($table)), $isBorder) ) {
             return array();
+        }
+        foreach ( $this->sourceStyles()->matchingRules($table, 'conditional') as $rule ) {
+            foreach ( $rule['declarations'] as $property => $value ) {
+                // A print rule that repeats `collapse` (Bootstrap) changes nothing.
+                $collapses = 'collapse' === strtolower(CssValueInspector::withoutImportant((string) $value));
+                if ( $isBorder((string) $property) || ('border-collapse' === $property && ! $collapses) ) {
+                    return array();
+                }
+            }
         }
         $border = array();
         foreach ( $declarations as $property => $value ) {

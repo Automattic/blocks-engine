@@ -10,7 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 /** Shares single layouts already split at a proven microformat article boundary. */
 final class EntryContentTemplates
 {
-    public const META = '_blocks_engine_single_chrome';
+    public const META = 'blocks_engine_single_chrome';
 
     /**
      * @param array<int,array<string,mixed>> $pages
@@ -30,11 +30,14 @@ final class EntryContentTemplates
             $candidate = self::layout($templates[$j]['canonical_block_markup'], $page);
             if (null === $candidate) continue;
             $identity = WordPressSitePlan::contentHash(ChromeIdentity::markup($candidate['markup']));
-            $groups[$identity][$i] = $candidate + array('template' => $j);
+            $groups[$page['post_type']][$identity][$i] = $candidate + array('template' => $j);
         }
         $projected = array();
-        foreach ($groups as $group) {
-            if (count($group) < 2) continue;
+        foreach ($groups as $type => $layouts) {
+            $groups[$type] = array_filter($layouts, static fn(array $group): bool => count($group) > 1);
+            self::shareWithNewEntries($type, $pages, $templates, $groups[$type]);
+        }
+        foreach (array_merge(...array_values(array_map(array_values(...), $groups))) as $group) {
             $markup = reset($group)['markup'];
             foreach ($group as $i => $candidate) {
                 $j = $candidate['template'];
@@ -46,6 +49,74 @@ final class EntryContentTemplates
             }
         }
         return $projected;
+    }
+
+    /**
+     * The design most entries share also serves entries written later. New
+     * posts render `single` once every captured post left it for its own
+     * layout; new pages render the new-page template, which takes the design
+     * when most captured pages are entries. The group folds into the template.
+     * Slots without a captured fragment render nothing on a new entry.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $templates
+     * @param array<string,array<int,array{markup:string,template:int}>> $groups
+     */
+    private static function shareWithNewEntries(string $type, array $pages, array &$templates, array $groups): void
+    {
+        $slugs = array_flip(array_column($templates, 'slug'));
+        $generic = $slugs['page' === $type ? 'page' : 'single'] ?? null;
+        if (null === $generic || isset($templates[$generic]['source_path'])) return;
+        $captured = array_filter($pages, static fn(array $page): bool => $type === ($page['post_type'] ?? null) && empty($page['entrypoint']) && empty($page['synthetic']));
+        if ('page' === $type) {
+            if (2 * array_sum(array_map(count(...), $groups)) <= count($captured)) return;
+        } elseif (in_array('single', array_map(TemplateSlugs::forPage(...), $captured), true)) return;
+        // Keep every shell part the generic template already renders.
+        $parts = self::partSlugs($templates[$generic]['canonical_block_markup']);
+        $groups = array_filter($groups, static fn(array $group): bool => array() === array_diff($parts, self::partSlugs(reset($group)['markup'])));
+        if (array() === $groups) return;
+        usort($groups, static fn(array $a, array $b): int => count($b) <=> count($a));
+        $design = reset($groups[0]);
+        $slug = 'page' === $type ? ThemeTemplates::AUTHORED_PAGE : 'single';
+        $target = 'templates/' . $slug . '.html';
+        $templates[$slugs[$slug] ?? count($templates)] = array(
+            'slug' => $slug,
+            'target_path' => $target,
+            'canonical_block_markup' => $design['markup'],
+            'reconciliation_identity' => WordPressSitePlan::identity('template', 'wordpress-site-plan/' . $target, $target),
+            'content_hash' => WordPressSitePlan::contentHash($design['markup']),
+        ) + $templates[$design['template']];
+    }
+
+    /**
+     * Pages laid out as entries like a post: one titled article body inside
+     * chrome that at least one other page repeats.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array<int,true> By page index.
+     */
+    public static function entryPages(array $pages): array
+    {
+        $groups = array();
+        foreach ($pages as $i => $page) {
+            $markup = (string) ($page['canonical_block_markup'] ?? '');
+            if ('page' !== ($page['post_type'] ?? null) || !empty($page['entrypoint']) || !empty($page['synthetic']) || str_contains($markup, 'wp-block-post-content')) continue;
+            $body = ListingQueryLoops::articleBody(new BlockMarkupIndex($markup));
+            if (null === $body) continue;
+            $layout = self::layout(substr_replace($markup, '<!-- wp:post-content /-->', $body['offset'], $body['length']), $page);
+            if (null === $layout || null === $layout['title']) continue;
+            $groups[ChromeIdentity::markup($layout['markup'])][$i] = true;
+        }
+        $entries = array();
+        foreach ($groups as $group) if (count($group) > 1) $entries += $group;
+        return $entries;
+    }
+
+    /** @return list<string> */
+    private static function partSlugs(string $markup): array
+    {
+        preg_match_all('/<!-- wp:template-part \{[^>]*?"slug":"([^"]+)"/', $markup, $matches);
+        return $matches[1];
     }
 
     /** @param array<string,mixed> $page @return array{markup:string,title:?string,fragments:array<string,string>}|null */
@@ -103,15 +174,15 @@ final class EntryContentTemplates
             if (null === $replacement && null !== $field) {
                 if (isset($fragments[$field]) || !self::staticFragment($slice)) return null;
                 $fragments[$field] = $slice;
-                $replacement = self::slot('html', array(), $field, '<!-- /wp:html -->');
+                $replacement = self::slot('group', array(), $field, '<div class="wp-block-group"></div><!-- /wp:group -->');
             }
             if (null === $replacement) continue;
             $end = $range['offset'] + $range['length'];
             $edits[] = $range + array('markup' => $replacement);
         }
-        // Require the post lifecycle's date and entry title evidence; other
-        // microformats keep the original per-route extraction unchanged.
-        if (!isset($fields['date']) || !isset($fields['title'])) return null;
+        // An entry names its title. A date heading is optional: a blog can
+        // hide it, and layouts with and without one never compare equal.
+        if (!isset($fields['title'])) return null;
         foreach (array_reverse($edits) as $edit) $markup = substr_replace($markup, $edit['markup'], $edit['offset'], $edit['length']);
         return array('markup' => $markup, 'title' => $title, 'fragments' => $fragments);
     }
@@ -178,13 +249,15 @@ final class EntryContentTemplates
         return <<<'PHP'
 $blocks_engine_single_chrome = static function ( string $content, array $block ): string {
     $field = $block['attrs']['metadata']['blocksEngineSingleChrome'] ?? null;
-    if ( ! is_string( $field ) || ! is_singular( 'post' ) ) return $content;
-    $fragments = json_decode( (string) get_post_meta( get_queried_object_id(), '_blocks_engine_single_chrome', true ), true );
+    if ( ! is_string( $field ) || ! is_singular( array( 'post', 'page' ) ) ) return $content;
+    $fragments = json_decode( (string) get_post_meta( get_queried_object_id(), 'blocks_engine_single_chrome', true ), true );
     $fragment = $fragments[$field] ?? null;
-    if ( ! is_string( $fragment ) ) return $content;
+    // An archive row renders its own content; any other slot is empty without a fragment.
+    $archive = str_starts_with( $field, 'archive-' );
+    if ( ! is_string( $fragment ) ) return $archive ? $content : '';
     // The saved fragments are static capture HTML, never executable blocks.
     $fragment = wp_kses_post( preg_replace( '/<!--.*?-->/s', '', $fragment ) ?? '' );
-    if ( 'core/group' !== $block['blockName'] ) return $fragment;
+    if ( ! $archive ) return $fragment;
     $tag = new WP_HTML_Tag_Processor( $content );
     if ( ! $tag->next_tag( 'LI' ) ) return $content;
     $tag->remove_class( 'collapsed' );
@@ -195,7 +268,6 @@ $blocks_engine_single_chrome = static function ( string $content, array $block )
     $end = strrpos( $content, '</li>' );
     return false === $end ? $content : substr_replace( $content, $fragment, $end, 0 );
 };
-add_filter( 'render_block_core/html', $blocks_engine_single_chrome, 10, 2 );
 add_filter( 'render_block_core/group', $blocks_engine_single_chrome, 10, 2 );
 PHP;
     }

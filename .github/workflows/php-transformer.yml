@@ -217,6 +217,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/click-through-layer-editor-selection-browser.mjs
 
+      - name: Verify a parked off-canvas drawer takes no space in the editor until selected
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/editor-off-canvas-drawer-browser.mjs
+
       - name: Verify a floated image beside text stays selectable in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/floated-image-editor-selection-browser.mjs

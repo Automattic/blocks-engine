@@ -12,7 +12,7 @@ require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $table = static fn (string $class): string => '<table class="' . $class . '"><tbody><tr><th>Name</th><th>Length</th></tr><tr><td>One</td><td>Two</td></tr></tbody></table><p>After</p>';
 $html = '<!doctype html><html><head><meta charset="utf-8"><title>Tables</title><style>body{margin:0;font:16px/24px Arial}p{margin:0}table{border-collapse:collapse}.grid{width:100%}'
-    . '.lined,.lined td,.lined th{border:1px solid #dee2e6}td,th{padding:12px}.framed{border:4px solid #123456}'
+    . '.lined,.lined td,.lined th{border:1px solid #dee2e6}td,th{padding:12px}.framed{border:4px solid #123456}@media print{.grid{border-collapse:collapse!important}}'
     . '</style></head><body><main>' . $table('grid lined') . $table('grid framed') . '</main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 if (2 !== substr_count($result['serialized_blocks'], '<!-- wp:table')) {

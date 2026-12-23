@@ -793,6 +793,20 @@ final class AuthorSelectorProjectionState
     }
 
     /**
+     * The source controls whose marker is among a carrier's class tokens.
+     *
+     * @param list<string> $classes
+     * @return list<DOMElement>
+     */
+    public function controlSourceElements(array $classes): array
+    {
+        return array_values(array_filter(array_map(
+            fn (int|string $path): ?DOMElement => $this->authorStyles?->sourceElementAtPath((string) $path),
+            array_keys(array_intersect($this->controlMarkers, $classes))
+        )));
+    }
+
+    /**
      * Class tokens a captured viewport entrance replays on the control that
      * owns `$marker`: the tokens its before and after class poses disagree on.
      *
