@@ -686,11 +686,11 @@ final class WrapperCoalescer
         if (null !== $framed) return $framed;
         $preflight = $this->decision()->preflight($element, $childBlock);
         if ( null !== $preflight ) {
-            // The observation of classes a script had added is chrome
-            // comparison evidence, not script identity. It still keeps the
-            // wrapper from the paths that prove nothing about it, but not
+            // The observation of classes a script had added and the id a hash
+            // link names are not script identity. They still keep the
+            // wrapper from the paths that prove nothing about them, but not
             // from the fold that proves box, paint, selectors and scripts.
-            return $this->decision()->onlyRuntimeStateClassesKeep($preflight, $element, $childBlock)
+            return $this->decision()->onlyCaptureRecordsKeep($preflight, $element, $childBlock)
                 ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
                 : null;
         }
@@ -859,7 +859,7 @@ final class WrapperCoalescer
         // A moved viewport entrance and its state attributes are restored on
         // every native block root, as they would have been on the wrapper's.
         $carried = array_intersect_key($decision['moved_attributes'], $this->runtimeIslands->runtimeAttributesCarriedBy($sourceChild, (string) $childBlock['blockName'])
-            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
+            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
         if (array() !== $carried) {
             $runtime = is_array($childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? null) ? $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] : array();
             $runtime = array_merge($carried, $runtime);
