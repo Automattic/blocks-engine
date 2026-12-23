@@ -35,7 +35,7 @@ foreach (require dirname(__DIR__) . '/fixtures/navigation-list-box-properties.ph
             // Only facts that actually select the rendering box count, not
             // declarations stranded on Core's display:contents container.
             if (!(CssSelectorMatcher::matches($nav, CssSelectorMatcher::parse($selectors))['matches'] ?? false)) return;
-            foreach (array('display', 'overflow-x', 'column-count', 'margin', 'margin-top', 'margin-bottom', 'padding') as $property) {
+            foreach (array('display', 'min-width', 'overflow-x', 'column-count', 'margin', 'margin-top', 'margin-bottom', 'padding') as $property) {
                 if (preg_match('/(?:^|;)\s*' . $property . '\s*:\s*([^;!}]+)/', $body, $m)) $facts[] = array($property, trim($m[1]), $conditions);
             }
         });
@@ -58,6 +58,13 @@ foreach (require dirname(__DIR__) . '/fixtures/navigation-list-box-properties.ph
     } elseif ('columns' === $name) {
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'column-count' === $f[0] && '3' === $f[1] && array() === $f[2]), 'multi-column rendering box receives column-count');
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'display' === $f[0] && 'block' === $f[1] && array() === $f[2]), 'multi-column list stays a block, the box columns apply to');
+    } elseif ('scrolling-landmark' === $name) {
+        $landmark = array_values(array_filter($flatten($result['blocks']), static fn(array $b): bool => 'nav' === ($b['attrs']['tagName'] ?? '')));
+        $assert(array('strip blocks-engine-scrolling-navigation-landmark') === array_column(array_column($landmark, 'attrs'), 'className'), 'the scrolling landmark keeps its own box');
+        $css = implode("\n", array_column($result['assets'], 'content'));
+        $assert(str_contains($css, ':where(.wp-block-group:not(.blocks-engine-scrolling-navigation-landmark):has('), 'a submenu does not release the scrolling landmark');
+        $assert((bool) array_filter($facts, static fn(array $f): bool => 'min-width' === $f[0] && 'fit-content' === $f[1]), 'the list width reaches the navigation that renders the list');
+        $assert(!array_filter($facts, static fn(array $f): bool => 'overflow-x' === $f[0]), 'the box sized to the list is not the scroll container');
     } else {
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'overflow-x' === $f[0] && 'scroll' === $f[1] && array() === $f[2]), 'scroller rendering box receives overflow-x:scroll');
     }

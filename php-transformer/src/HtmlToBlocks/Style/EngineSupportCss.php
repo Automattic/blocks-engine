@@ -20,6 +20,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 
 /**
@@ -1349,8 +1350,13 @@ final class EngineSupportCss
             // menu. Core's generated desktop submenu extends outside that
             // box, so release only converted Group ancestors that contain it.
             // Zero specificity lets an authored !important overflow remain
-            // authoritative, and leaves Core's mobile overlay untouched.
-            $parts[] = ':where(.wp-block-group:has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            // authoritative, and leaves Core's mobile overlay untouched. A
+            // landmark that scrolls its menu keeps its clip: released, the row
+            // widens the page.
+            $released = str_contains($serializedBlocks, NavigationPattern::SCROLLING_LANDMARK_CLASS)
+                ? '.wp-block-group:not(.' . NavigationPattern::SCROLLING_LANDMARK_CLASS . ')'
+                : '.wp-block-group';
+            $parts[] = ':where(' . $released . ':has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
         }
 
         return array_map(
