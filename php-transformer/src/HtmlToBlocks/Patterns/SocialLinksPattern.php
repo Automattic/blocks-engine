@@ -233,8 +233,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $linkAttrs = $context->presentationAttributes($sourceElement);
             if (isset($imageSizes[$index])) {
                 $linkAttrs[SocialSourceStyleProjector::IMAGE_SIZE] = $imageSizes[$index];
-                $linkAttrs[SocialSourceStyleProjector::IMAGE_ARTWORK] = $this->imageFileArtwork($linkAnchors[$index], (string) ($socialAttrs['service'] ?? ''), $context);
             }
+            $artwork = $iconOnly ? $this->imageFileArtwork($linkAnchors[$index], (string) ($socialAttrs['service'] ?? ''), $context) : '';
+            if ('' !== $artwork) $linkAttrs[SocialSourceStyleProjector::IMAGE_ARTWORK] = $artwork;
             if ($sourceRow || $split) $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' blocks-engine-social-source-item');
             if (isset($artworkPaint[$index])) {
                 $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' ' . SocialSourceStyleProjector::ARTWORK_CLASS);
@@ -856,11 +857,16 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         return (float) max($file['width'] ?? 0, $file['height'] ?? 0);
     }
 
-    /** An icon's SVG file, when a mask can paint its drawing and core's own glyph is another one. */
+    /**
+     * An icon file's drawing, when a mask can paint it and core's own glyph is
+     * another one: the markup of an SVG file, or a raster icon as a data URI.
+     */
     private function imageFileArtwork(DOMElement $anchor, string $service, PatternContext $context): string
     {
         $image = $anchor->getElementsByTagName('img')->item(0);
-        $file = $image instanceof DOMElement ? (string) ($context->assetMetadata(trim(SourceDom::attr($image, 'src')))['glyph_svg'] ?? '') : '';
+        $asset = $image instanceof DOMElement ? $context->assetMetadata(trim(SourceDom::attr($image, 'src'))) : array();
+        if ('' !== ($asset['glyph_image'] ?? '')) return (string) $asset['glyph_image'];
+        $file = (string) ($asset['glyph_svg'] ?? '');
         $svg = SvgDocument::parse($file)?->documentElement;
         return null !== $svg && '' !== $svg->getAttribute('viewBox') && $this->drawsArtwork($svg)
             && SocialSourceStyleProjector::isSingleColourArtwork($svg) && !$this->matchesCoreArtwork($svg, $service) ? $file : '';
