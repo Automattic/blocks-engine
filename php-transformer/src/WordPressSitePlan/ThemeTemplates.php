@@ -593,7 +593,9 @@ final class ThemeTemplates
             $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
-                if (str_contains($box, '{{') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
+                // An image URL resolves the same in a part as in a template;
+                // any other token stands for the template's own route.
+                if (str_contains(str_replace(WordPressSitePlan::TOKEN_PREFIX, '', $box), '{{') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
                 // A layer may carry shell part references, never another part,
                 // and a bare reference stays the template's own.
                 preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);
