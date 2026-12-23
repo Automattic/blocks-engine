@@ -97,4 +97,23 @@ $assert(1 === preg_match('/([^{}]*)\{animation-name:none !important\}/', $css, $
 $assert(str_starts_with(trim($rule[1]), ':where(:root' . $not('mobile') . $not('tablet') . ') .be-inline-geometry-'), 'A declaration both devices drop applies on neither: ' . $rule[1]);
 $assert(1 === preg_match('/([^{}]*)\{min-height:40px\}/', $css, $rule) && str_starts_with(trim($rule[1]), ':root:where(' . $not('mobile') . ') '), 'A declaration one device restates is scoped away only from the device that drops it.');
 
+// Margins and picture sizes stay native only when every device's stylesheets
+// agree on them: a native value is saved inline and would replace a device's own.
+foreach (array('differing' => array('0 0 36px', '280px', false), 'agreeing' => array('82px 0 10px', '134px', true)) as $case => list($mobileMargin, $mobileWidth, $native)) {
+    $sheet = static fn (string $devices, string $margin, string $width): string => '<style media="not all" data-blocks-engine-capture-device-style="' . $devices . '" data-blocks-engine-capture-source-media="all">'
+        . '#card{margin:' . $margin . '}#picture{width:' . $width . ';height:134px;object-fit:cover}</style>';
+    $result = (new ArtifactCompiler())->compile(array(
+        'entrypoint' => 'index.html',
+        'files' => array('index.html' => '<!doctype html><html lang="en"><head><title>Device box geometry</title>'
+            . $sheet('mobile', $mobileMargin, $mobileWidth) . $sheet('desktop tablet', '82px 0 10px', '134px')
+            . '<script data-blocks-engine-capture-device-selection="">document.documentElement.setAttribute("data-blocks-engine-capture-selected-document","desktop")</script></head>'
+            . '<body><main><h1>Title</h1><div id="card"><p>One</p><p>Two</p></div><div><img id="picture" src="picture.png" alt="Picture" width="280" height="256"></div><p>After</p></main></body></html>'),
+    ))->toArray();
+    $markup = (string) $result['serialized_blocks'];
+    $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+    $assert($native === str_contains($markup, 'margin-top:82px'), "{$case} device margins: the desktop margin is " . ($native ? 'saved inline.' : 'not saved inline over the mobile one.'));
+    $assert($native === str_contains($markup, 'width:134px'), "{$case} device picture widths: the desktop width is " . ($native ? 'saved inline.' : 'not saved inline over the mobile one.'));
+    $assert(str_contains($css, 'margin:' . $mobileMargin) && str_contains($css, 'width:' . $mobileWidth), "{$case}: the mobile stylesheet keeps its margin and width.");
+}
+
 fwrite(STDOUT, "Device inline geometry contract passed\n");

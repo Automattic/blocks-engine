@@ -327,7 +327,7 @@ final class ImageBoxResolver
         $desktop = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->reference($image, array( $property ))[$property] ?? ''));
         $mobile = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->collapsed($image, array( $property ))[$property] ?? ''));
 
-        return $desktop !== $mobile;
+        return $desktop !== $mobile || $this->authorViewport->differsByCaptureDevice($image, $property);
     }
 
     /**
