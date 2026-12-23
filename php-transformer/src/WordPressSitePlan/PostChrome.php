@@ -150,6 +150,7 @@ final class PostChrome
         $capturedComments = null;
         $microformats = array();
         $frozenFrames = self::needsFrozenArticleFrames($pages);
+        $entryPages = EntryContentTemplates::entryPages($pages);
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null)) continue;
             $source = $page['canonical_block_markup'];
@@ -166,7 +167,7 @@ final class PostChrome
         $ordered = $pages;
         uasort($ordered, static fn(array $a, array $b): int => (substr_count($a['canonical_block_markup'], 'wp-block-post-content') <=> substr_count($b['canonical_block_markup'], 'wp-block-post-content')) ?: (substr_count($b['canonical_block_markup'], '<!-- wp:post-navigation-link ') <=> substr_count($a['canonical_block_markup'], '<!-- wp:post-navigation-link ')));
         foreach ($ordered as $index => $post) {
-            if ('post' !== ($post['post_type'] ?? null)) continue;
+            if ('post' !== ($post['post_type'] ?? null) && !isset($entryPages[$index])) continue;
             $markup = $post['canonical_block_markup'];
             $markupIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
             $contents = array();
