@@ -3205,7 +3205,10 @@ final class ShellExtraction
      * whole member copy rather than combining evidence across members: the
      * member that observed the most entrances among those the cluster's own
      * preferences (the entry route's wordmark, scroll state) treat alike.
-     * Ties keep the cluster's copy, then the earliest member.
+     * Among equal entrance counts, prefer the member that observed the most
+     * startup canvases: the runtime cannot prove an entrance on a canvas its
+     * evidence does not name. Ties keep the cluster's copy, then the earliest
+     * member.
      *
      * @param array<int,array<string,mixed>> $pages @param array<string,mixed> $first @param list<int> $indexes @param array<int,array<int,array<string,mixed>>> $candidates
      * @return array<string,mixed>
@@ -3213,7 +3216,11 @@ final class ShellExtraction
     private static function entranceRepresentative(array $pages, array $first, array $indexes, array $candidates): array
     {
         foreach ($indexes as $index) if (!empty($first['wordmark_route_state']) && !empty($pages[$index]['entrypoint']) && ($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) return $first;
-        $entrances = static fn(array $row): int => substr_count((string) ($row['template_part_markup'] ?? ''), CaptureEvidence::VIEWPORT_ENTRANCE);
+        $entrances = static function (array $row): array {
+            $markup = (string) ($row['template_part_markup'] ?? '');
+            // The evidence's quotes are literal, entities, or block-comment escapes of either.
+            return array(substr_count($markup, CaptureEvidence::VIEWPORT_ENTRANCE), (int) preg_match_all('/started(?:"|&quot;|\\\\u0022|\\\\u0026quot;):/', $markup));
+        };
         $best = $first;
         $most = $entrances($first);
         foreach ($indexes as $index) {

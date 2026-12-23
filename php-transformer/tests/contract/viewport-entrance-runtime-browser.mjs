@@ -43,6 +43,17 @@ try {
         if (mode !== 'no-js') await compiled('#card0');
         await page.close();
     }
+    // A selected device document outranks the viewport query: a tablet document
+    // laid out at desktop width settles entrances only the desktop one plays.
+    for (const [selected, expected] of [['tablet', 'wp-block-group reveal in'], ['desktop', 'wp-block-group reveal']]) {
+        const page = await browser.newPage({ viewport: { width: 980, height: 612 } });
+        await page.setContent(html(['desktop']));
+        await page.evaluate(value => document.documentElement.setAttribute('data-blocks-engine-capture-selected-document', value), selected);
+        await page.addScriptTag({ content: runtime });
+        await page.waitForTimeout(100);
+        assert.equal(await page.locator('#card0').getAttribute('class'), expected, `${selected} document at desktop width`);
+        await page.close();
+    }
     // A below-only repeating entrance replays only when it leaves below the viewport.
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const belowOnly = JSON.stringify({ attributes: { class: { before: 'reveal', after: 'reveal in' } }, threshold: [0], rootMargin: '0px', repeat: true, repeatSides: ['below'] });

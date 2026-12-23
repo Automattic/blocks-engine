@@ -16,9 +16,11 @@ final class ViewportEntranceRuntime
      * the evidence is a replay contract, not an animation-provider heuristic.
      *
      * Evidence may carry `devices`: the device documents whose source plays the
-     * entrance. `$viewportQueries` is a JSON object of media queries keyed by
+     * entrance. The selected device document decides when the page names one:
+     * a tablet document laid out at 980px is still the tablet document. Without
+     * one, `$viewportQueries` does: a JSON object of media queries keyed by
      * device (the site's core viewport queries, the same ones block visibility
-     * uses); a device without a query matches the selected device document.
+     * uses).
      */
     public static function script(string $viewportQueries = '{}'): string
     {
@@ -29,8 +31,8 @@ function replayViewportEntrances() {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const viewportQueries = __VIEWPORT_QUERIES__;
     const selected = document.documentElement.getAttribute('__SELECTED_DOCUMENT__');
-    const onDevice = (devices) => devices.some(device => typeof viewportQueries[device] === 'string'
-        ? matchMedia(viewportQueries[device]).matches : selected === null || selected === device);
+    const onDevice = (devices) => selected !== null ? devices.includes(selected)
+        : devices.some(device => typeof viewportQueries[device] !== 'string' || matchMedia(viewportQueries[device]).matches);
     // Engines enumerate a keyframe's properties in different orders (Chromium
     // changed it between releases), so the binding compares values, not order.
     // Lengths serialize at engine precision (177.140625px reads back as 177.141px,
