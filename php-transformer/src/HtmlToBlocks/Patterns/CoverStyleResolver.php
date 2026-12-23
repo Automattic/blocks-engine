@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -202,22 +203,72 @@ final class CoverStyleResolver
     }
 
     /**
+     * The image's focal point, or null when it is centred (core's default) or
+     * not a pair of percentages.
+     *
      * @return array{x:float, y:float}|null
      */
     public function focalPointFromStyle(string $style): ?array
     {
+        $focus = $this->focusFromPosition($this->imagePositionFromStyle($style));
+
+        return null === $focus || ( 0.5 === $focus['x'] && 0.5 === $focus['y'] ) ? null : $focus;
+    }
+
+    /**
+     * The `object-position` that places the cover image where the background
+     * painted. Unlike a focal point it also states a centred image and offsets
+     * by length. Empty when the source position cannot be read.
+     */
+    public function objectPositionFromStyle(string $style): string
+    {
+        $position = $this->imagePositionFromStyle($style);
+        $focus    = $this->focusFromPosition($position);
+        if ( null !== $focus ) {
+            return (int) round($focus['x'] * 100) . '% ' . (int) round($focus['y'] * 100) . '%';
+        }
+
+        // Three-value positions are valid for a background only.
+        return in_array(count(CssValueSplitter::splitTopLevelWhitespace($position)), array( 1, 2, 4 ), true)
+            ? CssValueInspector::carriableDeclarationValue($position)
+            : '';
+    }
+
+    /**
+     * The image layer's `background-position`, from the later of the longhand
+     * and the `background` shorthand, which resets a position it omits. An
+     * image without either sits at the initial `0% 0%`. Empty when unknown.
+     */
+    private function imagePositionFromStyle(string $style): string
+    {
         $declarations = $this->declarations($style);
-        $value        = strtolower(trim((string) ($declarations['background-position'] ?? '')));
-        if ( '' === $value ) {
-            return null;
+        $value        = null !== $this->winningBackgroundDeclaration($style) ? '0% 0%' : '';
+        foreach ( array_reverse($declarations) as $name => $declared ) {
+            if ( in_array($name, array( 'background-position-x', 'background-position-y' ), true) ) {
+                return '';
+            }
+            if ( 'background-position' === $name || 'background' === $name ) {
+                $value = 'background' === $name
+                    ? (string) (CssBackgroundShorthand::geometry($declared)['background-position'] ?? '')
+                    : $declared;
+                break;
+            }
         }
 
         // Position lists repeat across all background layers, not just urls.
         // Use the same image index as background-attachment before interpreting
         // the selected position with the existing single-value mapping.
-        $positions = CssValueSplitter::splitTopLevel($value, array( ',' ));
-        $value     = trim($positions[ $this->imageLayerIndex($style) % max(1, count($positions)) ] ?? '');
-        $parts     = CssValueSplitter::splitTopLevelWhitespace($value);
+        $positions = CssValueSplitter::splitTopLevel(strtolower(trim($value)), array( ',' ));
+
+        return trim($positions[ $this->imageLayerIndex($style) % max(1, count($positions)) ] ?? '');
+    }
+
+    /**
+     * @return array{x:float, y:float}|null
+     */
+    private function focusFromPosition(string $value): ?array
+    {
+        $parts = CssValueSplitter::splitTopLevelWhitespace($value);
         if ( count($parts) < 1 || count($parts) > 2 ) {
             return null;
         }
@@ -248,7 +299,7 @@ final class CoverStyleResolver
                 $y = $this->positionValue($parts[0], $verticalKeywords);
             }
         }
-        if ( null === $x || null === $y || ( 0.5 === $x && 0.5 === $y ) ) {
+        if ( null === $x || null === $y ) {
             return null;
         }
 
@@ -469,6 +520,10 @@ final class CoverStyleResolver
     {
         if ( array_key_exists($value, $keywords) ) {
             return $keywords[ $value ];
+        }
+
+        if ( in_array($value, array( '0', '0px' ), true) ) {
+            return 0.0;
         }
 
         if ( ! preg_match('/^(-?(?:\d+(?:\.\d+)?|\.\d+))%$/', $value, $matches) ) {

@@ -2196,12 +2196,16 @@ final class StyleResolver implements ElementPresentationResolver
         return $outranked;
     }
 
-    /** Carry media-owned image positions onto Core's image, not the emptied background wrapper. */
+    /**
+     * Carry the image positions Core's focal point cannot hold onto Core's
+     * image, not the emptied background wrapper: an offset by length, and the
+     * positions media rules own.
+     */
     public function responsiveCoverPositionClassName(DOMElement $element): string
     {
         $resolver = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverStyleResolver();
         $style = $this->coverPresentationStyle($element);
-        $base = $resolver->focalPointFromStyle($style);
+        $base = $resolver->objectPositionFromStyle($style);
         $sequence = $this->conditionalStyle()->declarationSequence($element, 'background-position');
         $inlinePosition = SourceDeclarations::inline($element)['background-position'] ?? null;
         $fact = self::stylesheetCascadeFact(...);
@@ -2220,13 +2224,17 @@ final class StyleResolver implements ElementPresentationResolver
         }
         usort($conditional, static fn (array $a, array $b): int => CssCascade::wins($fact($a), $fact($b)) ? (CssCascade::wins($fact($b), $fact($a)) ? 0 : 1) : -1);
         $rules = array();
+        // Core saves no inline position without a focal point, so an editor's
+        // focal point still wins over this rule.
+        if ('' !== $base && '50% 50%' !== $base && null === $resolver->focalPointFromStyle($style)) {
+            $rules[] = '.%s>.wp-block-cover__image-background{object-position:' . $base . '}';
+        }
         foreach ($conditional as $entry) {
-            $position = $resolver->focalPointFromStyle($style . ';background-position:' . $entry['value']);
-            if (null === $position || $position === $base) continue;
+            $position = $resolver->objectPositionFromStyle($style . ';background-position:' . $entry['value']);
+            if ('' === $position || $position === $base) continue;
             // Core saves the base object-position inline, so the scoped override
             // must be important even when the source declaration is not.
-            $rule = '.%s>.wp-block-cover__image-background{object-position:'
-                . (int) round($position['x'] * 100) . '% ' . (int) round($position['y'] * 100) . '%!important}';
+            $rule = '.%s>.wp-block-cover__image-background{object-position:' . $position . '!important}';
             foreach (array_reverse($entry['queries']) as $query) $rule = $query . '{' . $rule . '}';
             $rules[] = $rule;
         }
