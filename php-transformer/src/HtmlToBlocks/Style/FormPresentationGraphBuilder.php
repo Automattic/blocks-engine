@@ -123,13 +123,15 @@ final class FormPresentationGraphBuilder
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
     );
-    private const ROW_ITEM_PROPERTIES = array('flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width');
-    /** Block flow has no gap: these margins space the members of a stacked purchase row. */
-    private const STACKED_ITEM_PROPERTIES = array(...self::ROW_ITEM_PROPERTIES, 'margin', 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end');
+    private const ROW_ITEM_PROPERTIES = array(
+        'flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width',
+        // The space around a stacked purchase control, summed over its wrappers.
+        'margin-top', 'margin-bottom',
+    );
     /** How a row places a caption beside its control. */
     private const LABEL_ROW_PROPERTIES = array('display', 'flex-direction', 'flex-wrap', 'gap', 'column-gap', 'grid-template-columns', 'align-items', 'justify-content');
     /** Elements whose default display opens a block box; a member of this kind breaks the shared line. */
-    private const BLOCK_FLOW_TAGS = array(
+    public const BLOCK_FLOW_TAGS = array(
         'address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure',
         'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul',
     );
@@ -240,10 +242,9 @@ final class FormPresentationGraphBuilder
      * @param list<DOMElement> $scopeElements
      * @param CssSelectorMatchCache|null $selectorMatchCache A cache the caller owns and shares across one compile's passes; by default this builder owns one.
      * @param (Closure(int, DOMElement, array<string, string>, float, float): void)|null $carryLabelStrut
-     * @param bool $purchaseRegion Whether the built element is a purchase region without a form owner.
      * @param array{control: DOMElement, caption: DOMElement}|null $controlCaption Visible text the caller recognized as a non-native control's label.
      */
-    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null, private readonly bool $purchaseRegion = false, private readonly ?array $controlCaption = null)
+    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null, private readonly ?array $controlCaption = null)
     {
         $this->matchCache = $selectorMatchCache ?? new CssSelectorMatchCache();
         $this->customProperties = new FormCustomPropertyResolver($this->matchCache);
@@ -662,7 +663,7 @@ final class FormPresentationGraphBuilder
         $groupCaptions = $this->captionElements($form);
         $controlsForCustomProperties = array_merge($this->presentationElements($form), $groupCaptions['elements']);
         if ( null !== $this->controlCaption ) $controlsForCustomProperties[] = $this->controlCaption['caption'];
-        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? array('float') : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
+        $analysis = (new CssRuleAnalyzer())->analyze($stylesheets, $inlineCss, array_merge(self::PROPERTIES, self::BORDER_SIDES, self::ROW_ONLY_PROPERTIES, self::CHOICE_CONTROL_PAINT_PROPERTIES, $isPurchaseForm ? StackedControlSpacing::BOX_PROPERTIES : array()), CssAnalysisLimits::MAX_STYLESHEET_BYTES, self::MAX_RULES, self::MAX_SELECTORS, self::MAX_CONDITION_DEPTH, $this->cascadeFilter($controlsForCustomProperties), CssAnalysisLimits::MAX_SCANNED_SELECTORS);
         $customPropertyAnalysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -1744,10 +1745,11 @@ final class FormPresentationGraphBuilder
             $row = array('index' => $rowIndex) + $this->rowRole($element, self::ROW_PROPERTIES, 'control_row', $rowIndex, null, $rules, $customRules, $variants);
             if (null !== $flow) $row['flow'] = $flow;
             $row['members'] = array();
-            $itemProperties = 'stacked' === $flow && ($isPurchaseForm || $this->purchaseRegion) ? self::STACKED_ITEM_PROPERTIES : self::ROW_ITEM_PROPERTIES;
             foreach ($members as $index => $item) {
-                $row['members'][] = array('index' => $index) + $this->rowRole($item, $itemProperties, 'control_row_item', $rowIndex, $index, $rules, $customRules, $variants);
+                $row['members'][] = array('index' => $index) + $this->rowRole($item, array_diff(self::ROW_ITEM_PROPERTIES, array('margin-top', 'margin-bottom')), 'control_row_item', $rowIndex, $index, $rules, $customRules, $variants);
             }
+            // Only a purchase region's provider rebuilds the controls without their wrappers.
+            if ('stacked' === $flow && ($isPurchaseForm || 'form' !== strtolower($form->tagName))) $row['members'] = $this->withStackedSpacing($row['members'], $members, $controls, $rowIndex, $rules, $customRules, $variants);
             $rows[] = $row;
         }
         return $rows;
@@ -1788,6 +1790,50 @@ final class FormPresentationGraphBuilder
         if (!in_array($display, array('grid', 'inline-grid'), true)) return false;
         $columns = CssValueSplitter::splitTopLevelWhitespace($styles['grid_template_columns'] ?? '');
         return count($columns) > 1 || 1 === preg_match('/^repeat\(\s*(?!1\s*,)/i', $columns[0] ?? '');
+    }
+
+    /**
+     * Add the block margins the members' wrappers put around stacked controls.
+     *
+     * @param list<array<string, mixed>> $rowMembers
+     * @param array<int, DOMElement> $members
+     * @param array<int, DOMElement> $controls
+     * @return list<array<string, mixed>>
+     */
+    private function withStackedSpacing(array $rowMembers, array $members, array $controls, int $rowIndex, array $rules, array $customRules, array &$variants): array
+    {
+        $spacing = (new StackedControlSpacing(
+            fn (DOMElement $element): array => $this->matched($element, $rules, true, StackedControlSpacing::BOX_PROPERTIES),
+            function (string $value, DOMElement $element) use ($rules, $customRules): ?float {
+                if (str_contains($value, 'var(')) {
+                    // A length that changes with a condition has no single value here.
+                    if (array() !== $this->customProperties->conditionsChanging($value, $element, $customRules, true)) return null;
+                    $value = $this->customProperties->resolve($value, $element, null, $customRules, true);
+                }
+                return CssLength::toPx($value, 16.0, 1 === preg_match('/\dem\b/i', $value) ? $this->fontPixels($element, $rules, $customRules) : null);
+            },
+            fn (array $facts): array => $this->shorthandCascade($facts),
+        ))->measure($members, $controls);
+        // Each contributing source rule is evidence for the summed margin.
+        $evidence = function (array $sides, ?array $condition): array {
+            $provenance = array();
+            foreach ($sides as $property => $space) foreach ($space['facts'] as $fact) $provenance = array_merge($provenance, $this->provenance(array($property => $fact), $condition));
+            return array_slice(array_values(array_unique($provenance, SORT_REGULAR)), 0, self::MAX_PROVENANCE);
+        };
+        $styles = static fn (array $sides): array => array_combine(array_map(self::key(...), array_keys($sides)), array_map(static fn (array $space): string => CssLength::format($space['value']), $sides));
+        foreach ($rowMembers as $position => $member) {
+            $measured = $spacing[$member['index']];
+            $member['styles'] += $styles($measured['base']);
+            ksort($member['styles']);
+            $member['provenance'] = array_slice(array_merge($member['provenance'], $evidence($measured['base'], null)), 0, self::MAX_PROVENANCE);
+            $rowMembers[$position] = $member;
+            foreach ($measured['variants'] as $variant) {
+                if (count($variants) >= self::MAX_VARIANTS) { $this->truncated = true; $this->diagnostics[] = 'variant_limit'; break 2; }
+                $condition = json_decode($variant['condition'], true);
+                $variants[] = array('index' => $rowIndex, 'role' => 'control_row_item', 'condition' => $condition, 'style_patch' => $styles($variant['sides']), 'precedence' => array(), 'provenance' => $evidence($variant['sides'], $condition), 'member_index' => $member['index']);
+            }
+        }
+        return $rowMembers;
     }
 
     /**
@@ -1887,7 +1933,7 @@ final class FormPresentationGraphBuilder
             if (isset($owners[$row['index']]) || !is_array($row['members']) || !array_is_list($row['members']) || count($row['members']) < 2 || count($row['members']) > self::MAX_CONTROLS) throw new InvalidArgumentException('Form control row members are invalid.');
             $owners[$row['index']] = array();
             foreach ($row['members'] as $member) {
-                self::assertRowFact($member, array('index', 'source_selector', 'styles', 'provenance'), 'stacked' === ($row['flow'] ?? null) ? self::STACKED_ITEM_PROPERTIES : self::ROW_ITEM_PROPERTIES);
+                self::assertRowFact($member, array('index', 'source_selector', 'styles', 'provenance'), self::ROW_ITEM_PROPERTIES);
                 if (isset($owners[$row['index']][$member['index']])) throw new InvalidArgumentException('Form control row member is duplicated.');
                 $owners[$row['index']][$member['index']] = true;
             }
@@ -1917,7 +1963,7 @@ final class FormPresentationGraphBuilder
         if ($item) $keys[] = 'member_index';
         if (array_diff(array_keys($variant), $keys) || array_diff($keys, array_keys($variant)) || !is_int($variant['index']) || !isset($owners[$variant['index']]) || ($item && (!is_int($variant['member_index']) || !isset($owners[$variant['index']][$variant['member_index']]))) || !is_array($variant['condition']) || !self::validCondition($variant['condition']) || !is_array($variant['style_patch']) || !$variant['style_patch'] || !is_array($variant['precedence']) || !is_array($variant['provenance'])) throw new InvalidArgumentException('Form control row variant is invalid.');
         $properties = match ($variant['role']) {
-            'control_row_item' => self::STACKED_ITEM_PROPERTIES,
+            'control_row_item' => self::ROW_ITEM_PROPERTIES,
             'label_row' => self::LABEL_ROW_PROPERTIES,
             default => self::ROW_PROPERTIES,
         };

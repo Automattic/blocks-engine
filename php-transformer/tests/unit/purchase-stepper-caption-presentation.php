@@ -34,7 +34,7 @@ $form = '<form method="post" action="/cart/add"><div class="amount">' . $input .
 // Each case: markup, CSS, then the caption's styles, its rows, the stacked members' styles and the new conditional facts.
 $cases = array(
     'a caption beside the stepper' => array($region($caption, $readout), $css . $row . '.cart{margin-top:8px}', $muted, array($beside), array(array(), array(), array(), array('margin_top' => '8px')), array()),
-    'a parent that spaces its stack' => array($region($caption, $readout), $css . $row . '.buy>*+*{margin-top:.5rem}', $muted, array($beside), array(array(), array(), array(), array('margin_top' => '.5rem')), array()),
+    'a parent that spaces its stack' => array($region($caption, $readout), $css . $row . '.buy>*+*{margin-top:.5rem}', $muted, array($beside), array(array(), array(), array(), array('margin_top' => '8px')), array()),
     'a margin below the row' => array($region($caption, $readout), $css . $row . '.row{margin-bottom:8px}', $muted, array($beside), array_merge(array_fill(0, 3, array('margin_bottom' => '8px')), array(array())), array()),
     'a grid row' => array($region($caption, $readout), $css . '.row{display:grid;grid-template-columns:auto 1fr;column-gap:12px}', $muted, array(array('column_gap' => '12px', 'display' => 'grid', 'grid_template_columns' => 'auto 1fr')), array_fill(0, 4, array()), array()),
     'an inline line' => array($region($caption, $readout), $css . '.step{display:inline-flex}', $muted, array(array('flow' => 'inline')), array_fill(0, 4, array()), array()),

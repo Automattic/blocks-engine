@@ -1619,7 +1619,6 @@ final class CommerceFallbackReporter
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),
                 fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
                 additionalControls: $additionalControls,
-                purchaseRegion: true,
                 controlCaption: null === $caption ? null : array( 'control' => $readout, 'caption' => $caption )
             ))->build(
                 $element,
