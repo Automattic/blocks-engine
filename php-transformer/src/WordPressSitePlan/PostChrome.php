@@ -809,18 +809,18 @@ final class PostChrome
     }
 
     /**
-     * The same chrome in documents with different author CSS carries a
-     * different richtext marker in each. Compare it with the marker hashes
+     * The same chrome in documents with different author CSS carries different
+     * richtext and semantic markers in each. Compare it with the marker hashes
      * zeroed: the length is unchanged, so offsets still address the original.
      */
     private static function markerNeutral(string $template): string
     {
-        return preg_replace_callback('/(?<=blocks-engine-richtext-)[a-f0-9]+(?=-\d)/', static fn(array $match): string => str_repeat('0', strlen($match[0])), $template) ?? $template;
+        return preg_replace_callback('/blocks-engine-(?:richtext|semantic)-\K[a-f0-9]+(?=-\d)/', static fn(array $match): string => str_repeat('0', strlen($match[0])), $template) ?? $template;
     }
 
     /**
      * A template with the capture evidence each document measures or numbers
-     * for itself blanked: richtext marker hashes, generated dialog ids, and the
+     * for itself blanked: context marker hashes, generated dialog ids, and the
      * pixel lengths of an opened panel's snapshot (a menu overlay as tall as
      * its page). The same menu in two posts differs in nothing else. Block
      * comments keep their count and order, so a cut maps back by position.
