@@ -66,7 +66,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
  *   original names and representatives; missing heading sizes and exact
  *   block sizes fill the scale up to 8.
  * - Owner scale: the palette holds at most 12 colours and the type scale 8
- *   sizes, whatever adds to them (withinOwnerScale()).
+ *   sizes, whatever adds to them; past that, values blocks use keep their
+ *   place over values only stylesheets paint (withinOwnerScale()).
  * - Spacing: positive absolute lengths merge only when they are the same
  *   pixel length. The 10 heaviest are kept and ordered by size.
  * - Widths: centred `max-width` containers; the heaviest is the content
@@ -873,33 +874,77 @@ final class DesignSystem
 
     /**
      * The system limited to the scale a site owner picks from: at most
-     * PRIMARY_COLORS colours and MAX_FONT_SIZES font sizes. The colours and
-     * sizes that cover the most of the pages come first; exact block values
-     * and heading sizes only fill the room they leave, and derived tints and
-     * shades come last. Call it after every other value is collected.
+     * PRIMARY_COLORS colours and MAX_FONT_SIZES font sizes. Call it after
+     * every other value is collected.
+     *
+     * The role colours and the body size always keep their place. The rest
+     * keep the order they were collected in, by how much of the pages they
+     * cover, except that one no block or theme-wide style uses (PresetUses)
+     * goes last: without a preset a block's value becomes a literal, while
+     * paint that stays in a stylesheet loses nothing on the block. Derived
+     * tints and shades only take the room plain colours leave; using one
+     * uses the colour it follows.
      *
      * Nothing repaints. A value without room stays the literal its block or
      * stylesheet already carries. A tint or shade of a palette colour still
      * has to follow that colour, so its derivation moves to
      * `settings.custom` (derivedColorSlug()), outside the colour picker.
+     *
+     * @param list<string> $markups Block markup before binding.
+     * @param array<string,array<string,mixed>> $usageBySource
      */
-    public function withinOwnerScale(): self
+    public function withinOwnerScale(array $markups = array(), array $usageBySource = array()): self
     {
+        if (count($this->colors) <= self::PRIMARY_COLORS && count($this->fontSizes) <= self::MAX_FONT_SIZES) return $this;
+        $uses = PresetUses::of($this, $markups, $usageBySource);
         $exact = $derived = array();
         foreach ($this->colors as $color) {
             if (str_contains($color['color'], 'var(')) $derived[] = $color;
             else $exact[] = $color;
         }
-        $ordered = array_merge($exact, $derived);
-        $colors = array_slice($ordered, 0, self::PRIMARY_COLORS);
-        if (count($ordered) === count($colors) && count($this->fontSizes) <= self::MAX_FONT_SIZES) return $this;
+        $exact = self::usedFirst($exact, self::PRIMARY_COLORS, $uses['colors'], array('base', 'contrast', 'primary', 'secondary'));
+        $room = self::PRIMARY_COLORS - count($exact);
+        $colors = array_merge($exact, array_slice($derived, 0, $room));
         $derivedColors = array();
         $kept = array_fill_keys(array_column($colors, 'slug'), true);
-        foreach (array_slice($ordered, self::PRIMARY_COLORS) as $color) {
+        foreach (array_slice($derived, $room) as $color) {
             // A derivation whose own colour is dropped has nothing to follow.
-            if (1 === preg_match('/var\(--wp--preset--color--([a-z0-9-]+)\)/', $color['color'], $base) && isset($kept[$base[1]])) $derivedColors[$color['slug']] = $color['color'];
+            if (isset($kept[self::derivationBase($color['color'])])) $derivedColors[$color['slug']] = $color['color'];
         }
-        return new self($colors, array_slice($this->fontSizes, 0, self::MAX_FONT_SIZES), $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients, $derivedColors);
+        return new self($colors, self::usedFirst($this->fontSizes, self::MAX_FONT_SIZES, $uses['font_sizes'], array('medium')), $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients, $derivedColors);
+    }
+
+    /**
+     * The `$limit` presets that keep a place in the owner's scale, in their
+     * original order: the reserved slugs, then the used ones, then the
+     * rest, each by weight and then position.
+     *
+     * @template T of array{slug:string,weight:int}
+     * @param list<T> $presets
+     * @param array<string,true> $used Used slugs, as keys.
+     * @param list<string> $reserved
+     * @return list<T>
+     */
+    private static function usedFirst(array $presets, int $limit, array $used, array $reserved): array
+    {
+        if (count($presets) <= $limit) return $presets;
+        $rank = static fn(int $index): array => array(
+            in_array($presets[$index]['slug'], $reserved, true) ? 0 : 1,
+            isset($used[$presets[$index]['slug']]) ? 0 : 1,
+            -$presets[$index]['weight'],
+            $index,
+        );
+        $order = array_keys($presets);
+        usort($order, static fn(int $a, int $b): int => $rank($a) <=> $rank($b));
+        $kept = array_slice($order, 0, $limit);
+        sort($kept);
+        return array_map(static fn(int $index): array => $presets[$index], $kept);
+    }
+
+    /** Slug of the palette colour a tint or near shade is derived from; empty for a plain colour. */
+    public static function derivationBase(string $color): string
+    {
+        return 1 === preg_match('/var\(--wp--preset--color--([a-z0-9-]+)\)/', $color, $base) ? $base[1] : '';
     }
 
     /**

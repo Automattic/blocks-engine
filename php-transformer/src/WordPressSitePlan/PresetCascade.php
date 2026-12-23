@@ -883,7 +883,7 @@ final class PresetCascade
      * @param array<string,array<string,mixed>> $usageBySource
      * @return array<string,array<string,string>>
      */
-    private static function mergeClassStyles(array $usageBySource): array
+    public static function mergeClassStyles(array $usageBySource): array
     {
         ksort($usageBySource, SORT_STRING);
         $observations = array();
