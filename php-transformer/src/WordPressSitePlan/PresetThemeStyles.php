@@ -84,7 +84,7 @@ final class PresetThemeStyles
     /** Colours author rules give a heading level at a bare `h2` rule's weight, as hex; null for any other value. @var array<string,list<?string>> */
     private array $headingColorRules = array();
 
-    /** Author colours by selector; null where a nested rule may state another. @var list<array{selector:string,value:?string}> */
+    /** Author colours by selector; null where a nested rule may state another. @var list<array{selector:string,value:?string,layered:bool}> */
     private array $colorRules = array();
     /** Class lists of the links the documents render. @var list<array<string,true>> */
     private array $linkClassLists = array();
@@ -209,17 +209,19 @@ final class PresetThemeStyles
     }
 
     /**
-     * Records the colours stated for a heading level at the weight of a bare
-     * `h2` rule, in any condition: one that differs from the element default
-     * would show where a matching rule yields.
+     * Records every author colour, and those stated for a heading level at
+     * the weight of a bare `h2` rule, in any condition: one that differs from
+     * the element default would show where a matching rule yields.
+     *
+     * @param list<string> $ancestors
      */
-    public function indexHeadingColors(string $prelude, string $body): void
+    public function indexColors(string $prelude, string $body, array $ancestors): void
     {
         $color = PresetValues::declared(PresetValues::declarationPairs($body), 'color');
         if (null === $color && !str_contains($body, '{')) return;
         $stated = str_contains($body, '{') ? null : $color;
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
-            $this->colorRules[] = array('selector' => trim($selector), 'value' => $stated);
+            $this->colorRules[] = array('selector' => trim($selector), 'value' => $stated, 'layered' => array() !== preg_grep('/^@layer(?![\w-])/i', $ancestors));
             if (1 !== preg_match('/^(h[1-6])(?![\w-])/i', PresetCascade::subjectCompound(trim($selector)), $level)) continue;
             $parsed = CssSelectorMatcher::parse(trim($selector));
             $weight = ($parsed['supported'] ?? false) ? CssSelectorMatcher::specificityCounts($parsed) : null;
@@ -731,16 +733,27 @@ final class PresetThemeStyles
         if (null === $class || isset($this->otherThanLinkClasses[$class])) return false;
         $lists = array_filter($this->linkClassLists, static fn(array $list): bool => isset($list[$class]));
         if (array() === $lists) return false;
+        $weight = self::weight($selector);
         foreach ($this->colorRules as $rule) {
             if (null !== $rule['value'] && $this->rendersLinkColorDefault($rule['value'])) continue;
-            $subject = PresetCascade::subjectCompound($rule['selector']);
-            if (preg_match(PresetCascade::TYPE_SELECTOR, $subject, $type) && 'a' !== strtolower($type[1])) continue;
-            foreach (self::subjectArms($subject) as $arm) {
+            // A rule that already outranks this one keeps winning without it.
+            if (!$rule['layered'] && null !== $weight && self::weight($rule['selector']) > $weight) continue;
+            foreach (self::subjectArms(PresetCascade::subjectCompound($rule['selector'])) as $arm) {
+                if (preg_match(PresetCascade::TYPE_SELECTOR, $arm, $type) && 'a' !== strtolower($type[1])) continue;
                 $required = array_flip(self::requiredSubjectClasses($arm));
                 foreach ($lists as $list) if (array() === array_diff_key($required, $list)) return false;
             }
         }
         return true;
+    }
+
+    /** @return array{int,int,int}|null Specificity, or null for a selector the matcher cannot read. */
+    private static function weight(string $selector): ?array
+    {
+        $parsed = CssSelectorMatcher::parse(trim($selector));
+        if (!($parsed['supported'] ?? false)) return null;
+        $counts = CssSelectorMatcher::specificityCounts($parsed);
+        return array($counts['ids'], $counts['classes'], $counts['types']);
     }
 
     /** Whether an author link colour renders the emitted link element colour. */

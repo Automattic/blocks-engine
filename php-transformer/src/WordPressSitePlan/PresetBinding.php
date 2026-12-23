@@ -179,7 +179,7 @@ final class PresetBinding
                 }
                 $this->values->indexVariables($prelude, $body, $conditional && null === $devices ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')), $devices);
                 $this->theme->indexFonts($prelude, $body, $ancestors);
-                $this->theme->indexHeadingColors($prelude, $body);
+                $this->theme->indexColors($prelude, $body, $ancestors);
                 $this->cascade->indexClassColors($prelude, $body, $ancestors);
                 if (null !== $devices) $this->cascade->indexDeviceClassColors($prelude, $body, $ancestors, $devices);
             });
