@@ -766,23 +766,27 @@ final class PostChrome
             $varies = static fn(array $layout): bool => count(array_unique(array_map(self::markerNeutral(...), $layout['factored']['post_templates'] ?? array()))) > 1;
             $design = count($section) > 1 || $varies($section[0]) ? self::mergeDesign($section) : null;
             // A design with no chrome left shares nothing: one outlier layout
-            // would strip every other post's template. Merge the layouts that
-            // do share chrome with the largest; the others stay their own.
-            if (null !== $design && count($section) > 1 && self::isBareSlot($design)) {
+            // would strip every other post's template. Neither does one that
+            // moves the title a layout of several posts renders into each
+            // post's content. Merge the layouts that do share chrome with the
+            // largest; the others stay their own.
+            $titled = count($section[0]['members']) > 1 && self::rendersTitle($section[0]);
+            $stripped = static fn(array $layout): bool => self::isBareSlot($layout) || ($titled && !self::rendersTitle($layout));
+            if (null !== $design && count($section) > 1 && $stripped($design)) {
                 $own = static fn(array $layout): array => ($varies($layout) ? self::mergeDesign(array($layout)) : null) ?? $layout;
                 $kept = array($section[0]);
                 $rest = array();
                 $shared = $own($section[0]);
                 foreach (array_slice($section, 1) as $layout) {
                     $trial = self::mergeDesign(array(...$kept, $layout));
-                    if (null === $trial || self::isBareSlot($trial)) {
+                    if (null === $trial || $stripped($trial)) {
                         $rest[] = $own($layout);
                         continue;
                     }
                     $kept[] = $layout;
                     $shared = $trial;
                 }
-                if (!self::isBareSlot($shared)) {
+                if (!$stripped($shared)) {
                     $section = array($shared, ...$rest);
                     $design = null;
                 }
@@ -803,6 +807,12 @@ final class PostChrome
 
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
     private const DIALOG_ID = '/(blocks-engine-dialog-(?:trigger-|close-)?)([a-f0-9]{16})\b/';
+
+    /** Whether a layout's template renders the post title itself. */
+    private static function rendersTitle(array $layout): bool
+    {
+        return str_contains((string) $layout['factored']['single'], '<!-- wp:post-title');
+    }
 
     /** Whether a layout's template renders nothing but its content slot and wrappers. */
     private static function isBareSlot(array $layout): bool
