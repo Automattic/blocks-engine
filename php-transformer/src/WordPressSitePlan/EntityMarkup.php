@@ -37,6 +37,10 @@ final class EntityMarkup
         // A provider rebuilds a form from its readable blocks, so their media
         // must reference published assets exactly as the page does.
         if (is_array($entity['readable_blocks'] ?? null)) $entity['readable_blocks'] = self::mapBlockTree($entity['readable_blocks'], $map);
+        // So must the picture a button of that form shows as its caption.
+        foreach (ArrayField::array($entity, 'controls') as $controlIndex => $control) {
+            if (is_string($control['image'] ?? null)) $entity['controls'][$controlIndex]['image'] = $map($control['image']);
+        }
         return $entity;
     }
 
