@@ -133,10 +133,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         // A sheet the capture limits to one device is conditional too, although
         // its rules carry no condition of their own. Margins and paddings are
         // read per side, so a side every device agrees on stays native.
-        foreach (array_keys($declarations) as $property) {
-            if (! $this->authorViewport->differsByCaptureDevice($element, $property)) {
-                continue;
-            }
+        foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
             if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property)) {
                 unset($declarations[$property]);
             } else {
