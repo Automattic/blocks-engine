@@ -1270,7 +1270,7 @@ final class DesignUsageCollector
         if ($fontFamily && $this->resolver->hasStateStyleFamily($element, 'font')) return '!state';
         if ($fontFamily && $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'font')) return '!breakpoint';
         if (!$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) return $observation;
-        if (!in_array($property, array('color', 'background-color', 'font-size'), true)) return '!breakpoint';
+        if (!in_array($property, array('color', 'background-color', 'font-size', 'font-family'), true)) return '!breakpoint';
         $variants = array();
         $properties = 'background-color' === $property ? array('background', 'background-color') : array($property);
         foreach ($this->resolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($element, $properties) as $name => $values) {
@@ -1279,9 +1279,15 @@ final class DesignUsageCollector
                 $variant = match ($property) {
                     'color' => self::colorObservation($value),
                     'background-color' => self::backgroundObservation(array($name => $value)),
+                    'font-family' => self::familyObservation($value),
                     default => $this->fontSizeObservation($value, $parentPx),
                 };
                 if (str_starts_with($variant, '!') || '' === $variant) return '!breakpoint';
+                // A condition that repeats the resting family changes nothing.
+                if ('font-family' === $property) {
+                    if ($variant === CssValueInspector::comparable($observation)) continue;
+                    return '!breakpoint';
+                }
                 $variants[$variant] = true;
             }
         }

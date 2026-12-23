@@ -515,9 +515,11 @@ $assert(str_contains($once, '"fontFamily":"') && str_contains($once, 'var:preset
 $refused = array(
     'elements with the class list disagree' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('!')))),
     'a breakpoint gives another token' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('#e11d48;#111111')))),
-    'the value is not a token' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('#00ff00')))),
+    'a breakpoint changes a value that is not a token' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('#00ff00;#111111')))),
 );
 foreach ($refused as $why => $rows) $assert($plain === (new PresetBinding($bindSystem, array(), $classUsage($rows)))->bind($plain), "class-driven colour is not bound when $why");
+$literalColor = (new PresetBinding($bindSystem, array(), $classUsage(array(array('classes' => 'text-rose', 'properties' => array('color' => array('#00ff00')))))))->bind($plain);
+$assert(str_contains($literalColor, '"style":{"color":{"text":"#00ff00"}}') && str_contains($literalColor, 'has-text-color') && !str_contains($literalColor, '"textColor"'), 'a class-driven colour that is no token is stated as the block\'s own colour: ' . $literalColor);
 $sameToken = (new PresetBinding($bindSystem, array(), $classUsage(array(array('classes' => 'text-rose', 'properties' => array('color' => array('#e11d48;#e11d48')))))))->bind($plain);
 $assert(str_contains($sameToken, '"textColor":"' . $slug . '"'), 'a breakpoint value that matches the same token does not block binding');
 $roseUsage = $classUsage(array(array('classes' => 'text-rose', 'properties' => array('color' => array('#e11d48')))));

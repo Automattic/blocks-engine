@@ -245,7 +245,14 @@ final class PresetBlockBinding
                 else $this->tally->refuse($reason ?? 'inconsistent_source');
                 continue;
             }
+            if (null === $slug && null === $literal && 'text' === $key && 'no_matching_token' === $reason && $this->stateClassColor($d, (string) $observation)) continue;
             $safe = null !== $slug && $this->cascade->safe($property, $tokens, array_map(static fn(string $class): string => sprintf($class, $slug), $added), false, false, $reason);
+            if (null === $slug && is_string($literal) && 'text' === $key && 'no_matching_token' === $reason && $this->ownsClassColor($d, $literal)) {
+                // The block's own literal is what its colour control edits;
+                // it stays even where a class paints the same.
+                $this->tally->refuse($reason);
+                continue;
+            }
             if (!$safe && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->matchValuePresetSlug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
                 // A preset class would mask the hover colour; the button
                 // element or author class renders this value with its state, so the
@@ -310,6 +317,28 @@ final class PresetBlockBinding
             array_push($d->addClasses, ...array_map(static fn(string $class): string => sprintf($class, $slug), $added));
             ++$d->bound;
         }
+    }
+
+    /**
+     * State on a paragraph or heading the text colour only a class paints and
+     * no palette colour names, so its colour control shows and edits it.
+     */
+    private function stateClassColor(PresetBlockDraft $d, string $color): bool
+    {
+        if (array() !== array_filter($d->declarations, static fn(array $declaration): bool => 'color' === $declaration[0]) || !$this->ownsClassColor($d, $color)) return false;
+        if (!($d->style->color ?? null) instanceof \stdClass) $d->style->color = new \stdClass();
+        $d->style->color->text = $color;
+        $d->declarations[] = array('color', $color);
+        $d->addClasses[] = 'has-text-color';
+        ++$d->bound;
+        return true;
+    }
+
+    /** Whether a text block may state a colour no palette colour names: no state or `!important` rule repaints it. */
+    private function ownsClassColor(PresetBlockDraft $d, string $color): bool
+    {
+        return in_array($d->name, array('paragraph', 'heading'), true) && CssColor::opaque($color)
+            && $this->cascade->safe('color', $d->tokens, array('has-text-color'), false, true);
     }
 
     /**
@@ -505,7 +534,7 @@ final class PresetBlockBinding
             // Nor may a class outlive the inline style another device swaps
             // out, unless the block needs none and inherits the family.
             $released = is_string($literal) && isset($d->deviceReleased[$property])
-                && ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal)));
+                && ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal), $tokens));
             if ($important || $released || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
                 if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
@@ -516,7 +545,7 @@ final class PresetBlockBinding
             }
             // Element defaults own matching fonts; a preset class would pin
             // the block to the imported font after a Global Styles change.
-            if ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal ?? $observed[$property] ?? ''))) {
+            if ('fontFamily' !== $key || !$this->theme->inheritsFont($html, $this->values->resolve($literal ?? $observed[$property] ?? ''), $tokens)) {
                 $attributes->{$attribute} = $slug;
                 $d->addClasses[] = sprintf($presetClass, $slug);
             }
