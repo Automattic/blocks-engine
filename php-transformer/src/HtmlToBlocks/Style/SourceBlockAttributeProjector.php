@@ -532,8 +532,9 @@ final class SourceBlockAttributeProjector
             // Entrance links retain their own painted box and live classes.
             // A second paragraph box would add border/spacing and resize the
             // grid item even though the authored rules now reach the leaf.
-            if ( ! ('a' === $sourceTagName && $sourceElement->hasAttribute(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::VIEWPORT_ENTRANCE))
-                && $this->styleResolver->sourceChildHasParentBoxStyling($sourceElement) ) {
+            $carrierOwnsBox = ! ('a' === $sourceTagName && $sourceElement->hasAttribute(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::VIEWPORT_ENTRANCE))
+                && $this->styleResolver->sourceChildHasParentBoxStyling($sourceElement);
+            if ( $carrierOwnsBox ) {
                 // The projected parent > child rule now addresses this carrier.
                 // display:contents would discard its margin/paint/geometry.
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SOURCE_BOX_PARAGRAPH_CLASS);
@@ -544,6 +545,15 @@ final class SourceBlockAttributeProjector
                 && $this->styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($sourceElement);
             if ( $alignedLineBox ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SOURCE_BOX_PARAGRAPH_CLASS);
+                if ( 'a' === $sourceTagName && ! $carrierOwnsBox ) {
+                    // This box exists only to hold the alignment. The link
+                    // keeps its classes and inline style, so it still draws
+                    // its own border; a second one adds its width to the row.
+                    unset($attrs['style']['border'], $attrs['borderColor']);
+                    if ( array() === ($attrs['style'] ?? null) ) {
+                        unset($attrs['style']);
+                    }
+                }
             }
             if ( 'a' === $sourceTagName && $this->sourceAnchorHasNoTextDecoration($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS);
