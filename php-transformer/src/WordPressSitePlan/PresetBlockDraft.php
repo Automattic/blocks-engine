@@ -25,6 +25,7 @@ final class PresetBlockDraft
      * @param array<string,string> $observed Author-class style observations.
      * @param list<string> $supports Preset classes the block type supports.
      * @param array<string,true> $deviceOverridden Properties a device-inline runtime rewrites.
+     * @param array<string,true> $deviceReleased Class-derived inline properties that runtime drops: bound in place, never as a class.
      */
     public function __construct(
         public readonly string $name,
@@ -38,6 +39,7 @@ final class PresetBlockDraft
         public readonly array $supports,
         public readonly bool $isLink,
         public readonly array $deviceOverridden,
+        public readonly array $deviceReleased,
         public readonly bool $buttonLook,
     ) {
     }
