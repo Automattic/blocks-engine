@@ -1197,7 +1197,7 @@ final class DesignUsageCollector
                 if (str_starts_with($variant, '!') || '' === $variant) return '!breakpoint';
                 // A condition that repeats the resting family changes nothing.
                 if ('font-family' === $property) {
-                    if ($variant === $observation) continue;
+                    if ($variant === CssValueInspector::comparable($observation)) continue;
                     return '!breakpoint';
                 }
                 $variants[$variant] = true;
