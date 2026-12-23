@@ -1951,6 +1951,7 @@ final class PostChrome
         }
         $cardFields = array();
         $bound = array();
+        $cardDates = ListingQueryLoops::cardDates($cardIndex, $cards);
         foreach ($cards as $card) {
             $ordinal = 0;
             foreach ($cardIndex->ranges() as $range) {
@@ -1961,7 +1962,7 @@ final class PostChrome
                 if ('title' === $kind || $this->listings->isLinkedCardTitle($cardMarkup, $card, $range['offset'])) continue;
                 // Each related post's own date renders through post-date.
                 if ('date' === $kind) {
-                    $bound[$range['offset']] = PostBlocks::date($slice);
+                    $bound[$range['offset']] = PostBlocks::date($slice, format: $cardDates->format($slice));
                     continue;
                 }
                 $key = 'blocks_engine_post_field_' . substr(hash('sha256', $heading . ':' . $ordinal++), 0, 12);
