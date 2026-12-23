@@ -393,6 +393,16 @@ final class DesignSystem
         unset($root['link_color']);
         if (array() === ($root['raised'] ?? null)) unset($root['raised']);
         $nearShades = array();
+        // The button element names presets, so its colours join the palette even
+        // where only a menu collapsed at rest shows the button.
+        $buttonLook = self::dominantButtonLook($usageBySource);
+        foreach (array('background', 'color') as $field) {
+            $color = self::opaqueHex($buttonLook[$field] ?? null);
+            if (null === $color || isset($prominence[$color])) continue;
+            $prominence[$color] = 1;
+            if ('background' === $field) $backgroundByColor[$color] = $ctaByColor[$color] = 1;
+            else $textByColor[$color] = 1;
+        }
         $colors = self::palette($prominence, $textByColor, $backgroundByColor, $ctaByColor, $textOnBackground, $root, $sourceRoles, $nearShades);
         foreach ($colors as &$color) $color['name'] = self::sourceName($sourceRoles, $color['color'], 'color') ?? $color['name'];
         unset($color);
@@ -401,7 +411,6 @@ final class DesignSystem
         foreach ($usageBySource as $usage) foreach ($usage['heading_typography'] ?? array() as $heading) {
             if (($heading['size_px'] ?? 0) > 0) $headingSizes[CssLength::format((float) $heading['size_px'])] = 1;
         }
-        $buttonLook = self::dominantButtonLook($usageBySource);
         if (isset($buttonLook['font_size'])) $headingSizes[$buttonLook['font_size']] = 1;
         // A rem preset resolves against whichever root the rendering document
         // has. Spell presets in rem only when every document renders the one
