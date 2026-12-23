@@ -743,6 +743,7 @@ PHP, array(
             $lines[] = "    return \$templates;";
             $lines[] = "} );";
         }
+        if (self::markupContains($templates, AuthoredPostColumn::MARKER)) $lines[] = AuthoredPostColumn::bootstrap($pages);
         $dateHierarchy = DateArchives::templateHierarchy($templates);
         if ('' !== $dateHierarchy) $lines[] = $dateHierarchy;
         $archivePageSizes = ArchivePageSizes::bootstrap($templates);
