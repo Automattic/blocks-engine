@@ -58,6 +58,13 @@ Consumers attach that file and set it as the post thumbnail. The card's image
 slot is then a native `core/post-featured-image` carrying the source width,
 height, scale and class, so each post renders its own image.
 
+Lead images of one post design that differ only in width, each shown at its
+file's own pixel width, share one slot that states no width or height. It is
+marked `blocks-engine-intrinsic-featured-image`, and the theme shows each post's
+image at its attachment's width, within the author's rules. The proof is
+`design_usage.intrinsic_images`: the files a document's `<img width>` shows at
+their own width. Any other lead image keeps its explicit size.
+
 A single image whose source is an absolute `http(s)` URL, such as media a
 capture deferred, is handed off in a second form:
 `{ "source_url": "<exact URL>", "alt": "..." }`, without `asset_token` or

@@ -319,7 +319,7 @@ final class PostChrome
      * @param array<int,array<string,mixed>> $runtimeEntityRecords
      * @return array{pages:array<int,array<string,mixed>>,single:?string}
      */
-    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array()): array
+    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array(), array $intrinsicImages = array()): array
     {
         $this->allPosts = array_values(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null) && empty($page['synthetic'])));
         $this->projectedFields = array();
@@ -516,7 +516,7 @@ final class PostChrome
                     if (null !== $layout['factored']['single'] && !isset($layout['factored']['split'])) $collected[] = $layout;
                 }
             }
-            foreach (self::mergeSectionDesigns($collected) as $layout) {
+            foreach (self::mergeSectionDesigns($collected, $intrinsicImages) as $layout) {
                 $identity = $layout['identity'];
                 $factored = $layout['factored'];
                 // A partial group cannot change the template used by the other
@@ -738,9 +738,10 @@ final class PostChrome
      * templates are identical share one layout.
      *
      * @param list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}> $layouts
+     * @param array<string,array{width:int,height:int}> $intrinsicImages Asset token => file size.
      * @return list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}>
      */
-    private static function mergeSectionDesigns(array $layouts): array
+    private static function mergeSectionDesigns(array $layouts, array $intrinsicImages): array
     {
         $sections = array();
         $result = array();
@@ -760,6 +761,7 @@ final class PostChrome
         }
         $merged = array();
         foreach ($sections as $section) {
+            $section = self::withIntrinsicLeads($section, $intrinsicImages);
             usort($section, static fn(array $a, array $b): int => count($b['members']) <=> count($a['members']));
             // One layout merges too when its members' own templates differ
             // (a per-post hero image), so each post keeps its own values.
@@ -799,6 +801,32 @@ final class PostChrome
             }
         }
         return array_merge(array_values($merged), $result);
+    }
+
+    /**
+     * Lead images shown at their files' own, differing widths are one design:
+     * their slot states no size, and each post's image keeps its own. Any
+     * other lead image leaves every slot's explicit size.
+     *
+     * @param array<int,array<string,mixed>> $section
+     * @param array<string,array{width:int,height:int}> $intrinsicImages Asset token => file size.
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withIntrinsicLeads(array $section, array $intrinsicImages): array
+    {
+        $widths = array();
+        foreach ($section as $layout) foreach ($layout['factored']['leads'] ?? array() as $index => $lead) {
+            $size = $intrinsicImages[$layout['factored']['pages'][$index]['metadata']['featured_image']['asset_token'] ?? ''] ?? null;
+            if (null === $size || $size['width'] . 'px' !== ($lead['width'] ?? null) || isset($lead['aspectRatio']) || $size['height'] . 'px' !== ($lead['height'] ?? $size['height'] . 'px')) return $section;
+            $widths[$size['width']] = true;
+        }
+        if (count($widths) < 2) return $section;
+        foreach ($section as &$layout) {
+            $layout['factored']['single'] = PostBlocks::withIntrinsicLead($layout['factored']['single']);
+            $layout['factored']['post_templates'] = array_map(PostBlocks::withIntrinsicLead(...), $layout['factored']['post_templates']);
+        }
+        unset($layout);
+        return $section;
     }
 
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
@@ -1521,10 +1549,11 @@ final class PostChrome
             unset($attrs['metadata']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
         }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup);
+        $leads = array_filter(array_map(static fn(string $template): ?array => PostBlocks::leadSlot($template)['attrs'] ?? null, $postTemplates), is_array(...));
         foreach ($postTemplates as $index => $template) {
             if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
         }
-        return array('pages' => $pages, 'single' => $single, 'post_templates' => $postTemplates);
+        return array('pages' => $pages, 'single' => $single, 'post_templates' => $postTemplates, 'leads' => $leads);
     }
 
     /**
