@@ -489,6 +489,12 @@ final class EngineSupportCss
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover) img{width:100%;height:100%;object-fit:cover}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain) img{width:100%;height:100%;object-fit:contain}';
         }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CELL_CLASS) ) {
+            // An empty table cell takes no part in its row's baseline. The
+            // image that now fills it would, and would push the row's other
+            // cells down to its bottom edge. An authored alignment still wins.
+            $parts[] = ':where(:has(>.' . ImageLowering::BACKGROUND_IMAGE_CELL_CLASS . ')){vertical-align:top}';
+        }
         if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
             // The figure is the source background host's own box: author CSS
             // sizes it, and its image fills that box out of flow, as the
