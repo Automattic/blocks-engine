@@ -62,15 +62,16 @@ final class EntryContentTemplates
     private static function shareWithNewPosts(array $pages, array &$templates, array $groups): void
     {
         $single = array_search('single', array_column($templates, 'slug'), true);
-        if (false === $single || array() === $groups || isset($templates[$single]['source_path'])) return;
+        if (false === $single || isset($templates[$single]['source_path'])) return;
         foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && 'single' === TemplateSlugs::forPage($page)) return;
+        // Keep every shell part the generic template already renders.
+        $parts = self::partSlugs($templates[$single]['canonical_block_markup']);
+        $groups = array_filter($groups, static fn(array $group): bool => array() === array_diff($parts, self::partSlugs(reset($group)['markup'])));
+        if (array() === $groups) return;
         usort($groups, static fn(array $a, array $b): int => count($b) <=> count($a));
         $design = reset($groups[0]);
-        // Keep every shell part the generic template already renders.
-        if (array_diff(self::partSlugs($templates[$single]['canonical_block_markup']), self::partSlugs($design['markup']))) return;
-        $templates[$single]['canonical_block_markup'] = $design['markup'];
-        $templates[$single]['content_hash'] = WordPressSitePlan::contentHash($design['markup']);
-        $templates[$single]['shell_frame'] = array_values(array_unique(array_merge($templates[$single]['shell_frame'] ?? array(), $templates[$design['template']]['shell_frame'] ?? array())));
+        $own = array_intersect_key($templates[$single], array_flip(array('slug', 'target_path', 'reconciliation_identity')));
+        $templates[$single] = array('canonical_block_markup' => $design['markup'], 'content_hash' => WordPressSitePlan::contentHash($design['markup'])) + $own + $templates[$design['template']];
     }
 
     /** @return list<string> */
