@@ -626,6 +626,7 @@ final class InlineGeometry
                 if ( is_string($deviceStyle) ) $deviceProperties += SourceDeclarations::parse($deviceStyle);
             }
         }
+        $droppedOn = $this->devicesDroppingInline($geometry, $declarations, is_array($deviceStyles) ? $deviceStyles : array());
         if (array() === $geometry) {
             return '';
         }
@@ -674,6 +675,7 @@ final class InlineGeometry
         }
         $signature = implode(';', array_merge($normalPriorityDeclarations, $importantDeclarations, $linkShadowDeclarations));
         if ( array() !== $linkShadowDeclarations ) $signature .= "\nbutton-link-shadow";
+        if ( array() !== $droppedOn ) $signature .= "\ndropped-on:" . json_encode($droppedOn, JSON_THROW_ON_ERROR);
         $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($element) . "\n" . $signature . ($imageLeaf ? "\nimage-leaf" : ''));
         $importantCompound = '.' . $className;
         $boostedImportantDeclarations = array();
@@ -696,21 +698,24 @@ final class InlineGeometry
             }
         }
         $rules = array();
-        if ( array() !== $normalPriorityDeclarations ) {
-            $carrier = ':root ' . $this->normalTierCarrierCompound($element, $className, $normalPriorityOverrides);
-            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors(':root .wp-block-image' . $this->normalTierCarrierCompound($element, $className, $normalPriorityOverrides)) : $carrier;
-            $rules[] = $selector . '{' . implode(';', $normalPriorityDeclarations) . '}';
+        foreach ( $this->declarationsByDroppingDevices($normalPriorityDeclarations, $droppedOn) as [$declared, $devices] ) {
+            $root = ':root' . ( array() === $devices ? '' : ':where(' . $this->unselectedDevices($devices) . ')' );
+            $compound = $this->normalTierCarrierCompound($element, $className, $normalPriorityOverrides);
+            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($root . ' .wp-block-image' . $compound) : $root . ' ' . $compound;
+            $rules[] = $selector . '{' . implode(';', $declared) . '}';
         }
-        if ( array() !== $importantDeclarations ) {
-            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors('.wp-block-image.' . $className) : '.' . $className;
-            $rules[] = $selector . '{' . implode(';', $importantDeclarations) . '}';
+        foreach ( array(
+            array( $importantDeclarations, '.' . $className ),
+            array( $boostedImportantDeclarations, $importantCompound ),
+        ) as [$tier, $compound] ) {
+            foreach ( $this->declarationsByDroppingDevices($tier, $droppedOn) as [$declared, $devices] ) {
+                $scope = $this->unselectedDeviceScope($devices);
+                $selector = $imageLeaf ? NativeImageLeafPresentation::selectors($scope . '.wp-block-image' . $compound) : $scope . $compound;
+                $rules[] = $selector . '{' . implode(';', $declared) . '}';
+            }
         }
-        if ( array() !== $boostedImportantDeclarations ) {
-            $selector = $imageLeaf ? NativeImageLeafPresentation::selectors('.wp-block-image' . $importantCompound) : $importantCompound;
-            $rules[] = $selector . '{' . implode(';', $boostedImportantDeclarations) . '}';
-        }
-        if ( array() !== $linkShadowDeclarations ) {
-            $rules[] = '.' . $className . '>.wp-block-button__link{' . implode(';', $linkShadowDeclarations) . '}';
+        foreach ( $this->declarationsByDroppingDevices($linkShadowDeclarations, $droppedOn) as [$declared, $devices] ) {
+            $rules[] = $this->unselectedDeviceScope($devices) . '.' . $className . '>.wp-block-button__link{' . implode(';', $declared) . '}';
         }
         if ('video' === strtolower($element->tagName) && isset($geometry['object-fit'], $geometry['width'], $geometry['height'])) {
             // core/video places the source box carrier on a new figure. Its
@@ -743,6 +748,61 @@ final class InlineGeometry
         $this->session->layoutGeometryState()->registerRule($className, implode("\n", $rules));
 
         return $className;
+    }
+
+    /**
+     * Devices whose captured inline style no longer declares a carried property.
+     *
+     * The device runtime replaces the inline style, which removes a declaration
+     * the device lacks. A class rule outlives that, so it has to stop matching.
+     *
+     * @param array<string, string> $geometry
+     * @param array<string, string> $declarations
+     * @param array<mixed> $deviceStyles
+     * @return array<string, list<string>>
+     */
+    private function devicesDroppingInline(array $geometry, array $declarations, array $deviceStyles): array
+    {
+        $dropped = array();
+        foreach ( $deviceStyles as $device => $style ) {
+            if ( ! is_string($style) || 1 !== preg_match('/^[a-z][a-z0-9_-]{0,63}$/', (string) $device) ) continue;
+            foreach ( array_diff_key(array_intersect_key($geometry, $declarations), SourceDeclarations::parse($style)) as $property => $_value ) {
+                $dropped[ $property ][] = (string) $device;
+            }
+        }
+
+        return $dropped;
+    }
+
+    /**
+     * @param list<string> $declarations
+     * @param array<string, list<string>> $droppedOn
+     * @return list<array{0: list<string>, 1: list<string>}>
+     */
+    private function declarationsByDroppingDevices(array $declarations, array $droppedOn): array
+    {
+        $groups = array();
+        foreach ( $declarations as $declaration ) {
+            $devices = $droppedOn[ substr($declaration, 0, (int) strpos($declaration, ':')) ] ?? array();
+            $key = implode(' ', $devices);
+            $groups[ $key ] ??= array( array(), $devices );
+            $groups[ $key ][0][] = $declaration;
+        }
+
+        return array_values($groups);
+    }
+
+    /** @param list<string> $devices */
+    private function unselectedDevices(array $devices): string
+    {
+        return implode('', array_map(static fn (string $device): string => ':not([' . CaptureEvidence::SELECTED_DOCUMENT . '="' . $device . '"])', $devices));
+    }
+
+    /** @param list<string> $devices */
+    private function unselectedDeviceScope(array $devices): string
+    {
+        // Zero specificity: the carrier keeps its place in the cascade.
+        return array() === $devices ? '' : ':where(:root' . $this->unselectedDevices($devices) . ') ';
     }
 
     /**
