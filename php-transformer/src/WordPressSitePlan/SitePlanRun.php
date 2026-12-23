@@ -584,6 +584,8 @@ final class SitePlanRun
         $pruned = self::withoutUnreferencedEngineClasses(array('pages' => $pages, 'parts' => $parts, 'templates' => $templates, 'synced_patterns' => $syncedPatterns, 'menus' => $menus, 'entities' => $taxonomyProjection['entities']), $hookReferences, $runtimeDeclarations, $runtimeEntityRecords);
         if (null !== $pruned) {
             ['pages' => $pages, 'parts' => $parts, 'templates' => $templates, 'synced_patterns' => $syncedPatterns, 'menus' => $menus, 'entities' => $taxonomyProjection['entities'], 'declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = $pruned;
+            // Two frames that differed only in a dropped hook are now one.
+            $templates = ThemeTemplates::withoutRedundant($templates, $pages);
         }
         // Match extracted layouts after selector delivery and marker pruning have
         // settled. Variable chrome keeps the styling of its original route.
