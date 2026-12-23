@@ -1963,7 +1963,17 @@ final class ShellExtraction
         // A header written after the content is that route's own order: a new
         // page takes such a frame only when no page leads with its header.
         $leadsWithHeader = static fn(array $indexes): bool => array() === array_filter($areas, static fn(string $area, string $slug): bool => 'header' === $area && str_contains($split[$indexes[0]]['closing'], '"slug":"' . $slug . '"'), ARRAY_FILTER_USE_BOTH);
-        foreach ($groups as $indexes) if (null === $generic || array($leadsWithHeader($indexes), count($indexes)) > array($leadsWithHeader($generic), count($generic))) $generic = $indexes;
+        // Several routes can share a frame around their own variant of an area.
+        // The site part is the one most captured routes render, posts and the
+        // entry included. A new page takes a frame that holds only site parts
+        // when some page has one, however many pages share a variant's frame.
+        $routeCounts = array();
+        foreach ($parts as $part) if (isset($areas[(string) $part['slug']])) $routeCounts[$areas[(string) $part['slug']]][(string) $part['slug']] = count($part['placement']['source_paths'] ?? array());
+        $variantSlugs = array();
+        foreach ($routeCounts as $counts) foreach ($counts as $slug => $count) if ($count < max($counts)) $variantSlugs[] = (string) $slug;
+        $rendersSiteParts = static fn(array $indexes): bool => array() === array_filter($variantSlugs, static fn(string $slug): bool => str_contains($split[$indexes[0]]['opening'] . $split[$indexes[0]]['closing'], '"slug":"' . $slug . '"'));
+        $rank = static fn(array $indexes): array => array($leadsWithHeader($indexes), $rendersSiteParts($indexes), count($indexes));
+        foreach ($groups as $indexes) if (null === $generic || $rank($indexes) > $rank($generic)) $generic = $indexes;
         $genericSource = null !== $generic ? (string) $pages[$generic[0]]['source_path'] : null;
         $generic = null !== $generic ? $split[$generic[0]] : null;
         $postGroups = array();

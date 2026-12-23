@@ -178,7 +178,9 @@ final class RouteShellVariants
                 // landmark is when it shares what the site part shows, or when
                 // the site part is the entry route's alone: the two page
                 // landmarks tied, so each is its route's chrome by declaration.
-                $pageChrome = $edgeRow || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
+                // A section or div named footer that ends the page is that
+                // route's footer as a contentinfo landmark is.
+                $pageChrome = $edgeRow || (!empty($row['named_page_footer']) || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''))) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
