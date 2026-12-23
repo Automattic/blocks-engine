@@ -57,6 +57,15 @@ foreach (array('h3' => $heading, 'p' => $paragraph) as $tag => $source) {
     }
 }
 
+// A rule that matches the source card link itself paints the group it became,
+// not the generated link too, also when the rule paints a social link as well.
+$social = '<div class="social"><a class="icon" href="https://www.instagram.com/example" aria-label="Instagram"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"></path></svg></a><a class="icon" href="https://www.facebook.com/example" aria-label="Facebook"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"></path></svg></a></div>';
+foreach (array('' => 'no social link', $social => 'social link') as $extra => $name) {
+    $out = $transform($base . '.page section a{color:inherit;text-decoration:underline!important}', $heading . $extra);
+    $check(('' === $extra) !== str_contains($out['markup'], 'wp:social-link '), "$name: the fixture must hold what it names", $out);
+    $check(1 === preg_match('/section [^{]*' . preg_quote(GUARD, '/') . '/', $preludes($out['css'], 'underline!important')), "$name: a rule matching the card link must not paint the generated link", $out);
+}
+
 // Rules that cannot outweigh the inherited paint, rules that name another
 // element, focus styles, and rules outside the card stay as authored.
 foreach (array('a', 'a:hover', '.page .panel a.more', '.page .panel a:focus-visible', '.page .aside a', '.page .panel em') as $selector) {
