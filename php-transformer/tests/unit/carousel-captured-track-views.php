@@ -60,6 +60,16 @@ foreach (array(
 }
 $assert(str_contains($script, 'restingIndex') && str_contains($script, "setProperty( 'translate', 'none', 'important' )"), 'the view script opens the track on the captured slide, in place of the static shift');
 
+// Slide classes that differ between the widths are named per view.
+$stated = $views;
+$stated[0]['states'] = array('at-wide-is-raised', 'at-wide-is-near');
+$stated[1]['states'] = array();
+$stated[2]['states'] = array('two names', 7, '"><b>');
+[$attributes] = $transform(json_encode($stated, JSON_THROW_ON_ERROR));
+$expected = $views;
+$expected[0]['states'] = $stated[0]['states'];
+$assert($expected === ($attributes['capturedViews'] ?? null), 'the class names each view has in effect are kept, and nothing that is not a class name');
+
 foreach (array(null, 'not json', '[{"width":1000,"framesPerView":0,"start":0}]', '[{"width":1000,"framesPerView":3,"start":9}]') as $ignored) {
     [$attributes, $markup] = $transform($ignored);
     $assert(3 === ($attributes['itemsPerView'] ?? null) && !isset($attributes['capturedViews']) && !str_contains($markup, '--views-'), 'without usable views the exposed slides still count: ' . var_export($ignored, true));
