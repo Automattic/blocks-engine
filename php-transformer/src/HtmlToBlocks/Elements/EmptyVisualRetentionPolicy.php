@@ -576,6 +576,31 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
             || $this->hasStaticPseudoElementRule($sourceInline);
     }
 
+    /**
+     * Whether an author `::before` or `::after` draws this textless inline
+     * element, and nothing needs it to stay empty: a script that fills it, an
+     * event handler, or an `:empty` rule.
+     */
+    public function isPseudoPaintedRichTextInline(DOMElement $element): bool
+    {
+        $tagName = strtolower($element->tagName);
+        if ( ( 'a' !== $tagName && ! $this->sourceElementClassifier->isInlineContentElement($tagName) )
+            || null !== SourceDom::ancestorElement($element, 'svg')
+            || ! $this->styleResolver->mayGeneratePseudoElementBox($element)
+            || ! $this->emptyElementFootprint->subtreeIsDrawnByStyles($element)
+            || $this->runtimeIslands->isRuntimeDomTarget($element)
+            || array() !== SourceDom::eventMetadata($element) ) {
+            return false;
+        }
+        foreach ( $this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule ) {
+            if ( str_contains($rule['selector'], ':empty') && $this->session->sourceStyleResolutionState()->matches($element, $rule['selector']) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function hasEmptyVisualInlineChild(DOMElement $element): bool
     {
         foreach ( $element->childNodes as $child ) {

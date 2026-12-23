@@ -331,13 +331,15 @@ const scrollerOf = ( viewport ) => {
 
 // A source slider marks slides by their place in its window (the current one,
 // the centred one) with classes its styles build on. They were saved for the
-// resting window and move along with it.
+// resting window and move along with it. A capture names the ones that differ
+// between its widths; their styles say at which widths each is in effect.
 const slideStates = new WeakMap();
 const STATE_CLASS = /(?:^|[-_])(?:active|current|selected|center|centered)$/;
 
 const readSlideStates = ( root, context ) => {
     const slides = slidesOf( root );
-    const names = new Set( slides.flatMap( ( slide ) => [ ...slide.classList ].filter( ( name ) => STATE_CLASS.test( name ) ) ) );
+    const captured = new Set( JSON.parse( root.dataset.carouselViews || '[]' ).flatMap( ( view ) => view.states ?? [] ) );
+    const names = new Set( slides.flatMap( ( slide ) => [ ...slide.classList ].filter( ( name ) => captured.has( name ) || STATE_CLASS.test( name ) ) ) );
     const states = [ ...names ].map( ( name ) => [ name, slides.map( ( slide ) => slide.classList.contains( name ) ) ] );
     slideStates.set( root, { initial: context.index, states: states.filter( ( [ , marks ] ) => marks.includes( false ) ) } );
 };
@@ -1628,8 +1630,10 @@ JS;
     /**
      * The slides per view a capture measured at each width, widest first.
      * Evidence that is not a complete list of possible views is ignored.
+     * `states` names the slide classes in effect at that width that move with
+     * the window; a capture without any leaves it out.
      *
-     * @return list<array{width: int, framesPerView: int, start: int}>
+     * @return list<array{width: int, framesPerView: int, start: int, states?: list<string>}>
      */
     private function capturedTrackViews(DOMElement $list, int $slideCount): array
     {
@@ -1646,6 +1650,9 @@ JS;
                 return array();
             }
             $views[$width] = array('width' => $width, 'framesPerView' => $visible, 'start' => $start);
+            $states = is_array($view['states'] ?? null) ? $view['states'] : array();
+            $states = array_values(array_filter($states, static fn(mixed $state): bool => is_string($state) && 1 === preg_match('/^[^\s"\'<>&]{1,200}$/D', $state)));
+            if ( array() !== $states ) $views[$width]['states'] = $states;
         }
         krsort($views);
         return array_values($views);
@@ -1656,7 +1663,7 @@ JS;
      * stylesheet, which both canvases load, so the count is right before any
      * script runs.
      *
-     * @param non-empty-list<array{width: int, framesPerView: int, start: int}> $views
+     * @param non-empty-list<array{width: int, framesPerView: int, start: int, states?: list<string>}> $views
      * @return string The root class the rules are scoped to.
      */
     private function recordCapturedTrackViews(array $views, DOMElement $element, HtmlTransformerSession $session): string

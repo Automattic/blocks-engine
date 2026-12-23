@@ -46,26 +46,38 @@ final class TableAttributesBuilder
     /**
      * A cell element with no text that RichText cannot keep (an empty `<div>`
      * or `<span>`) would make core/table save different markup from what was
-     * stored. When every such element renders nothing, removing it keeps the
-     * table native instead of falling back to core/html. Probe the cleaned
-     * clones first so a table that still fails keeps all its original markup.
+     * stored. An element that renders nothing is removed; one that a
+     * pseudo-element paints gets a character RichText wraps, which keeps the
+     * element and its author rules. Probe the changed clones first so a table
+     * that still fails keeps all its original markup.
      *
+     * @param Closure(DOMElement): bool $isPseudoPainted
      * @param Closure(DOMElement): bool $keepsElement
      * @param Closure(DOMElement, Closure(DOMElement, DOMElement): void): bool $cellsRoundTrip
      */
-    public function dropRenderlessCellElements(DOMElement $table, Closure $keepsElement, Closure $cellsRoundTrip): bool
+    public function reconcileTextlessCellElements(DOMElement $table, Closure $isPseudoPainted, Closure $keepsElement, Closure $cellsRoundTrip): bool
     {
         // A detached core/html island fragment has no author styles that
-        // could prove an element renders nothing.
+        // could prove what an element renders.
         if ( $this->session->usesFallbackReductionMode() ) {
             return false;
         }
 
         $drops = array();
-        $prepare = static function (DOMElement $cell, DOMElement $clone) use ($keepsElement, &$drops): void {
-            // The canonical clone keeps source element order until we prune it.
+        $painted = array();
+        $prepare = static function (DOMElement $cell, DOMElement $clone) use ($isPseudoPainted, $keepsElement, &$drops, &$painted): void {
+            // The canonical clone keeps source element order until we change it.
             $sourceElements = SourceDom::subtreeElements($cell);
             $savedElements = SourceDom::subtreeElements($clone);
+            foreach ( RichTextRoundTrip::lossyElements($clone) as $lossy ) {
+                foreach ( SourceDom::subtreeElements($lossy) as $saved ) {
+                    $index = array_search($saved, $savedElements, true);
+                    if ( false !== $index && $isPseudoPainted($sourceElements[$index]) ) {
+                        self::holdOpen($saved);
+                        $painted[] = $sourceElements[$index];
+                    }
+                }
+            }
             foreach ( RichTextRoundTrip::lossyElements($clone) as $lossy ) {
                 $index = array_search($lossy, $savedElements, true);
                 if ( false === $index ) {
@@ -79,16 +91,58 @@ final class TableAttributesBuilder
                 $drops[] = $element;
             }
         };
-        if ( ! $cellsRoundTrip($table, $prepare) || array() === $drops ) {
+        if ( ! $cellsRoundTrip($table, $prepare) || ( array() === $drops && array() === $painted ) ) {
             return false;
         }
 
+        // Markers are keyed by source path, which a removed sibling shifts.
+        foreach ( $painted as $element ) {
+            $this->carrySemanticClasses($element);
+        }
+        foreach ( $painted as $element ) {
+            self::holdOpen($element);
+        }
         foreach ( $drops as $element ) {
             self::removeRenderlessElement($element);
         }
         $this->onSourceMarkupMutated();
 
         return true;
+    }
+
+    /**
+     * Author rules may be projected onto an element's semantic marker, which a
+     * block made from it would carry. A cell makes no such block, so the icon
+     * and the elements around it carry their own markers.
+     */
+    private function carrySemanticClasses(DOMElement $element): void
+    {
+        $projections = $this->authorSelectorProjections();
+        for ( $node = $element; $node instanceof DOMElement && ! in_array(strtolower($node->tagName), array( 'td', 'th' ), true); $node = $node->parentNode ) {
+            $path = SourceDom::sourceElementIdentity($node);
+            $marker = $projections->semanticMarker($path);
+            if ( '' !== $marker ) {
+                $node->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($node, 'class'), ...$projections->semanticCarrierClasses($marker, $path)));
+            }
+        }
+    }
+
+    /**
+     * RichText saves a textless element as a start tag alone, so the next edit
+     * would pull the following text into it. A word joiner is invisible, has no
+     * width and is not announced. Out of flow it adds no line box either, so
+     * the element keeps the size and baseline its author rules gave it empty.
+     */
+    private static function holdOpen(DOMElement $element): void
+    {
+        $document = $element->ownerDocument;
+        if ( ! $document instanceof \DOMDocument ) {
+            return;
+        }
+        $joiner = $document->createElement('mark', "\u{2060}");
+        $joiner->setAttribute('style', 'position:absolute');
+        $joiner->setAttribute('role', 'none');
+        $element->appendChild($joiner);
     }
 
     private static function removeRenderlessElement(DOMElement $element): void

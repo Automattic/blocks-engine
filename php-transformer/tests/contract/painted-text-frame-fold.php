@@ -57,6 +57,31 @@ foreach (array(
 [$markup] = $compile($badge . $count, '<div class="badge"><div class="count">1<b>st</b></div></div>');
 $check('a label with inline elements keeps its group', 1 === preg_match('/<div class="[^"]*\bbadge\b/', $markup));
 
+// The paragraph names the text styles it renders in block support, so the
+// editor's controls reach them: the label's where it states them, else the box's.
+$attributes = static function (string $css, string $inner): array {
+    $source = '<!doctype html><html><head><style>*{box-sizing:border-box}body{color:#222}' . $css . '</style></head><body><main><h1>Steps</h1><div class="steps"><div class="step">' . $inner . '<p>Apply online.</p></div></div></main></body></html>';
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $source)))->toArray()['source_reports']['wordpress_site_plan'];
+    if (1 !== preg_match('/<!-- wp:paragraph (\{[^\n]*?\}) -->\s*<p [^>]*>1<\/p>/', (string) $plan['pages'][0]['canonical_block_markup'], $match)) return array('', array());
+    $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    $color = (string) ($attrs['style']['color']['text'] ?? '');
+    $slug = $attrs['textColor'] ?? (str_starts_with($color, 'var:preset|color|') ? substr($color, 17) : '');
+    foreach ($plan['theme']['design_system']['palette'] ?? array() as $entry) if ($slug === $entry['slug']) $color = strtolower((string) $entry['color']);
+    return array($color, $attrs);
+};
+foreach (array(
+    'a label coloured by its class' => array($count, '<div class="count">1</div>', array('#fff', '#ffffff')),
+    'a label coloured by a custom property' => array(':root{--ink:#fff}.count{color:var(--ink)}', '<div class="count">1</div>', array('#fff', '#ffffff')),
+    'a label coloured by its place in the box' => array('.badge div{color:#fff}', '<div>1</div>', array('#fff', '#ffffff')),
+    'a label coloured inline' => array('', '<div style="color:#fff">1</div>', array('#fff', '#ffffff')),
+    'a label in the colour of its box' => array('.count{font-weight:500}', '<div class="count">1</div>', array('red', '#ff0000')),
+) as $name => [$styles, $label, $expected]) {
+    [$color, $attrs] = $attributes($badge . $styles, '<div class="badge">' . $label . '</div>');
+    $check($name . ' names the colour it renders, got ' . json_encode($attrs), in_array($color, $expected, true));
+}
+[, $attrs] = $attributes($badge . '.badge{font-family:Georgia,serif}', '<div class="badge"><div style="font-family:Arial,sans-serif">1</div></div>');
+$check('a label names its own family, not its box\'s, got ' . json_encode($attrs), 'georgia' !== ($attrs['fontFamily'] ?? 'georgia') || str_contains((string) ($attrs['style']['typography']['fontFamily'] ?? ''), 'Arial'));
+
 if (array() !== $failures) {
     throw new RuntimeException("Painted text frame fold:\n- " . implode("\n- ", $failures));
 }
