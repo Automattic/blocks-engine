@@ -116,6 +116,10 @@ final class SourceBlockAttributeProjector
     public const SYNTHETIC_FILL_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-fill';
     /** A core/video figure that took over the source video's authored aspect-ratio box. */
     public const SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-ratio';
+    /** A core/video figure around a source <video> whose media alone sizes its height. */
+    public const SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-auto';
+    /** An auto video figure whose source <video> sat on a text line, on the baseline. */
+    public const SYNTHETIC_LINE_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-line';
     public const SYNTHETIC_EMBED_FIGURE_CLASS = 'blocks-engine-synthetic-embed-figure';
     /** A core/embed whose source frame covered its positioned containing block. */
     public const FILL_EMBED_FIGURE_CLASS = 'blocks-engine-fill-embed-figure';
@@ -168,7 +172,7 @@ final class SourceBlockAttributeProjector
             self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/accordion-heading' => array(self::SYNTHETIC_HEADING_CLASS),
-        'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS),
+        'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS, self::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS, self::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS),
         'core/image'     => array(
             self::SYNTHETIC_IMAGE_FIGURE_CLASS,
             self::GENERATED_CONTENT_IMAGE_HOST_CLASS,
@@ -409,7 +413,7 @@ final class SourceBlockAttributeProjector
     }
 
     /**
-     * Zero-specificity size hints for a video's HTML dimensions, and its fill class.
+     * Zero-specificity size hints for a video's HTML dimensions, and the class naming what sizes its figure.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -455,9 +459,42 @@ final class SourceBlockAttributeProjector
                 // fill that box rather than take its intrinsic (often portrait)
                 // ratio.
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS);
+            } else {
+                $attrs['className'] = SourceDom::mergeClassNames(
+                    (string) ($attrs['className'] ?? ''),
+                    self::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS,
+                    $this->sourceVideoSitsOnBaseline($sourceElement) ? self::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS : ''
+                );
             }
         }
         return $attrs;
+    }
+
+    /**
+     * Whether the source <video> is inline content on its line's baseline at
+     * every viewport, so the line keeps the descent below it. Any other
+     * display, alignment, float or position leaves core's `middle` in place.
+     */
+    private function sourceVideoSitsOnBaseline(DOMElement $video): bool
+    {
+        if ( $this->styleResolver->imageBox()->imageIsFlexOrGridItem($video) ) {
+            return false;
+        }
+        $inFlow = array(
+            'display'        => array( 'inline', 'inline-block' ),
+            'vertical-align' => array( 'baseline' ),
+            'float'          => array( 'none' ),
+            'position'       => array( 'static', 'relative' ),
+        );
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($video, array_keys($inFlow)) as $property => $values ) {
+            foreach ( $values as $value ) {
+                if ( ! in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $inFlow[ $property ], true) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function declaresAspectRatio(DOMElement $element): bool

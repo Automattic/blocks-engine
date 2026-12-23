@@ -87,6 +87,7 @@ final class EngineSupportCss
      */
     private const DOCUMENT_ZERO_MARGIN_BOX_CLASSES = array(
         SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS,
+        SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS,
     );
 
     /**
@@ -347,6 +348,11 @@ final class EngineSupportCss
                 // figure. Core covers any poster; restore the source fit.
                 . ':where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '){object-fit:contain}'
                 . '.wp-block-video.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '>video{object-fit:inherit}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS) ) {
+            // Core's `.wp-block-video video{vertical-align:middle}` closes the
+            // descent an inline source <video> leaves below its baseline.
+            $parts[] = '.wp-block-video:where(.' . SourceBlockAttributeProjector::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS . ')>video{vertical-align:baseline}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FILL_EMBED_FIGURE_CLASS) ) {
             // The source frame covered its positioned containing block, which
@@ -861,6 +867,9 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '){margin:0}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS) ) {
+            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS . '){margin:0}';
         }
         if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_PARAGRAPH_CLASS) ) {
             $parts[] = ':root :where(p.' . HtmlCompilation::LOWERED_PARAGRAPH_CLASS . '){margin-block-start:0;margin-block-end:0}';

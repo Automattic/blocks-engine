@@ -33,8 +33,8 @@ if ( ! str_contains($blocks, '<figure class="wp-block-video aspect-video w-full 
 if ( ! str_contains($blocks, '<figure class="wp-block-video fixed-h w-full blocks-engine-synthetic-video-figure-ratio">') ) {
     throw new RuntimeException('A source video sized by a fixed height marks its core/video figure as a sized figure.');
 }
-if ( ! str_contains($blocks, '<figure class="wp-block-video w-full">') ) {
-    throw new RuntimeException('A video sized only by its intrinsic media keeps its unmarked core/video figure.');
+if ( ! str_contains($blocks, '<figure class="wp-block-video w-full blocks-engine-synthetic-video-figure-auto blocks-engine-synthetic-video-figure-line">') ) {
+    throw new RuntimeException('A video sized only by its intrinsic media is not marked as a sized figure.');
 }
 if ( ! str_contains($css, ':root :where(figure.blocks-engine-synthetic-video-figure-ratio)>video{width:100%;height:100%}') ) {
     throw new RuntimeException('The <video> fills its sized figure so the source box, not the poster, sets its height.');
