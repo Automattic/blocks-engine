@@ -422,6 +422,7 @@ final class InlineStyleResolver
                 }
             }
         }
+        $overridden += $this->unpaintedInlineBorderWidths($element, $inline);
         $kept = array();
         foreach ( $inline as $property => $value ) {
             if ( ! isset($overridden[ $property ]) || CssValueInspector::isImportant((string) $value) ) {
@@ -431,6 +432,43 @@ final class InlineStyleResolver
         if ( count($kept) !== count($inline) ) {
             $element->setAttribute('style', array() === $kept ? '' : implode(';', $kept) . ';');
         }
+    }
+
+    /**
+     * Inline border widths on an element no declaration ever gives a border
+     * style. CSS starts at `none`, so they draw nothing, but WordPress core
+     * makes every element with an inline `border-width` solid.
+     *
+     * @param array<string, string> $inline
+     * @return array<string, true>
+     */
+    private function unpaintedInlineBorderWidths(DOMElement $element, array $inline): array
+    {
+        $widths = array_filter(
+            array_keys($inline),
+            static fn (string $property): bool => 1 === preg_match('/^border(?:-[a-z]+)*-width$/', $property)
+        );
+        // The browser itself draws a border on these.
+        if ( array() === $widths
+            || in_array(strtolower($element->tagName), array( 'button', 'fieldset', 'hr', 'iframe', 'input', 'select', 'textarea' ), true) ) {
+            return array();
+        }
+
+        $sources = array( $inline );
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') as $rule ) {
+            $sources[] = $rule['declarations'];
+        }
+        foreach ( $sources as $declarations ) {
+            foreach ( $declarations as $property => $value ) {
+                if ( str_starts_with(strtolower((string) $property), 'border')
+                    && 1 === preg_match('/\b(?:solid|dotted|dashed|double|groove|ridge|inset|outset|inherit)\b|var\(/i', (string) $value)
+                    && 1 !== preg_match('/-(?:width|color|radius)$/i', (string) $property) ) {
+                    return array();
+                }
+            }
+        }
+
+        return array_fill_keys($widths, true);
     }
 
     public function inlineGeometryStyle(DOMElement $element, array $excludedProperties = array(), array $forcedProperties = array()): string
