@@ -203,10 +203,18 @@ final class ShellExtraction
             $area = (string) $artifact['area'];
             $opened = $this->soleShellCandidate($donor, $area);
             if (null === $opened || array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $donor, array($opened))['refs']) continue;
-            foreach ($placement['resting_source_paths'] as $path) {
-                $index = $byPath[$path] ?? null;
-                $resting = null === $index ? null : $this->soleShellCandidate($pages[$index], $area);
-                if (null === $resting) continue;
+            // Source markup equality misses a route that differs only in what an
+            // earlier pass made equal, such as the link to its own translation.
+            // Its compiled shell equals a resting member's, so it joins them.
+            $paths = array_fill_keys(array_map('strval', $placement['resting_source_paths']), true);
+            $restingIdentities = array();
+            foreach (array_keys($paths) as $path) {
+                $resting = isset($byPath[$path]) ? $this->soleShellCandidate($pages[$byPath[$path]], $area) : null;
+                if (null !== $resting) $restingIdentities[$resting['identity_markup'] ?? $resting['markup']] = true;
+            }
+            foreach ($byPath as $path => $index) {
+                $resting = $this->soleShellCandidate($pages[$index], $area);
+                if (null === $resting || (!isset($paths[$path]) && !isset($restingIdentities[$resting['identity_markup'] ?? $resting['markup']]))) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($resting));
                 if ($bindings['blocked'] || array() !== $bindings['refs']) continue;
                 $markup = substr_replace($pages[$index]['canonical_block_markup'], $opened['markup'], $resting['offset'], $resting['length']);
