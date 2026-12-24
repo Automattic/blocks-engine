@@ -58,11 +58,18 @@ foreach ($posts as $slug => $author) {
 $plan = $compile($posts, $meta, 'By ');
 $check(1 === count($singles($plan)) && $expected === $authorsOf($plan), 'The author meta tag is the same proof.');
 
+// A site's JSON-LD may name its organization on every post while the share
+// card names the writer.
+$cardOf = static fn(string ...$pairs): string => implode('', array_map(static fn(int $index, string $value): string => '<meta name="twitter:label' . ($index + 1) . '" content="Label"><meta name="twitter:data' . ($index + 1) . '" content="' . $value . '">', array_keys($pairs), $pairs));
+$plan = $compile($posts, static fn(string $author): string => $jsonLd('Site Owner') . $cardOf($author, '6 minutes'));
+$check(1 === count($singles($plan)) && $expected === $authorsOf($plan), 'The share card names the author its byline prints.');
+
 // A name outside the post's own byline proves nothing about the post.
 $card = '<section><h2>Related</h2><p>By Site Owner</p></section>';
 foreach (array(
     'no author evidence' => array(static fn(string $author): string => '', ''),
     'evidence naming someone else' => array(static fn(string $author): string => $meta('Site Owner'), $card),
+    'a share card with one value' => array(static fn(string $author): string => $cardOf($author), ''),
     'a person who is not the article author' => array(static fn(string $author): string => '<script type="application/ld+json">' . json_encode(array('@graph' => array(array('@type' => 'Person', 'name' => $author), array('@type' => 'BlogPosting', 'headline' => 'Post')))) . '</script>', ''),
 ) as $case => [$evidence, $aside]) {
     $plan = $compile($posts, $evidence, 'By ', $aside);

@@ -69,7 +69,7 @@ final class AuthorProjection
         return array_filter($authors, static fn(array $author): bool => empty($author['conflict']) && count($author['membership_source_paths']) <= 10000);
     }
 
-    /** @param array<string,mixed> $document @return list<string> Names from the article's JSON-LD and the author meta tag. */
+    /** @param array<string,mixed> $document @return list<string> Names from the article's JSON-LD, the author meta tag and the share card. */
     private static function metadataAuthors(array $document): array
     {
         $names = $articles = $byId = array();
@@ -91,9 +91,15 @@ final class AuthorProjection
                 $names[] = is_array($author) ? $author['name'] ?? $byId[is_string($author['@id'] ?? null) ? $author['@id'] : ''] ?? null : $author;
             }
         }
+        $card = array();
         foreach (HtmlTagScanner::scan((string) ($document['html'] ?? ''), 'meta') as $meta) {
-            if ('author' === strtolower(HtmlTagScanner::attribute($meta['tag'], 'name'))) $names[] = HtmlTagScanner::attribute($meta['tag'], 'content');
+            $name = strtolower(HtmlTagScanner::attribute($meta['tag'], 'name'));
+            if ('author' === $name) $names[] = HtmlTagScanner::attribute($meta['tag'], 'content');
+            elseif (str_starts_with($name, 'twitter:')) $card[substr($name, 8)] = HtmlTagScanner::attribute($meta['tag'], 'content');
         }
+        // SEO plugins print the author, then the reading time, as a share
+        // card's two values; without an author the reading time is alone.
+        if (isset($card['label1'], $card['data1'], $card['label2'], $card['data2']) && !preg_match('/\p{N}/u', $card['data1'])) $names[] = $card['data1'];
         $names = array_map(static fn(string $name): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($name, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''), array_filter($names, 'is_string'));
         return array_values(array_unique(array_filter($names, static fn(string $name): bool => '' !== $name)));
     }
