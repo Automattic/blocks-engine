@@ -61,6 +61,21 @@ foreach ( array(
     $row = $convert($expected[0], $link('<div>Watch</div>'));
     $assert(1 === preg_match($expected[1], $row['css']), "{$case} keeps its label position", $row['css']);
 }
+// Automatic margins place the label in a flex row, whatever packing the row declares.
+$row = '.btn{display:flex;width:200px;padding:6px 12px;justify-content:flex-start}';
+foreach ( array(
+    'both sides'        => array( $row . '.btn div{display:block;margin:0 auto}', 'justify-content:center' ),
+    'the left side'     => array( $row . '.btn div{margin-left:auto}', 'justify-content:right' ),
+    'the right side'    => array( $row . '.btn div{margin-right:auto}', 'justify-content:left' ),
+    'a growing label'   => array( $row . '.btn div{margin:0 auto;flex:1}', '' ),
+    'a block button'    => array( '.btn{display:block;width:200px;padding:6px 12px}.btn div{margin:0 auto}', '' ),
+    'a column'          => array( $row . '.btn{flex-direction:column}.btn div{margin:0 auto}', '' ),
+) as $case => [$css, $packing] ) {
+    foreach ( array( 'link' => $link, 'button' => $button ) as $kind => $control ) {
+        $sheet = $convert($css, $control('<div>Watch</div>'))['css'];
+        $assert('' === $packing ? ! str_contains($sheet, 'label-align') : 1 === preg_match('~label-align[^{}]*\{' . $packing . '!important\}~', $sheet), "{$case}: a {$kind} places its caption by the label's automatic margins", $sheet);
+    }
+}
 $assert(! str_contains($convert('.btn div{padding:2px}', $link('<div>Watch</div>'))['css'], 'label-align'), 'an unaligned label adds no alignment rule');
 
 // One value at every width: the padding control owns it.

@@ -31,7 +31,10 @@ final class ButtonLabelInset
         'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
     );
     /** Declarations {@see self::alignment()} reads from each label box, besides its width. */
-    public const ALIGNMENT_PROPERTIES = array( 'display', 'text-align', 'vertical-align' );
+    public const ALIGNMENT_PROPERTIES = array(
+        'display', 'position', 'text-align', 'vertical-align', 'flex', 'flex-grow',
+        'margin', 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end',
+    );
     /** The margin collapses out through a control that does not contain it. */
     private const LEAKS = 'leaks';
     private const SIDES = array( 'top', 'right', 'bottom', 'left' );
@@ -137,6 +140,7 @@ final class ButtonLabelInset
         $table = array( 'table' => 'grid', 'inline-table' => 'inline-grid!important' )[self::keyword($outer, 'display')] ?? '';
         $text = '';
         $placement = '';
+        $packing = isset($boxes[0]) ? self::autoMarginPacking($outer, $boxes[0]['declarations']) : '';
         foreach ( $boxes as $index => $box ) {
             $declarations = $box['declarations'];
             $display = self::keyword($declarations, 'display');
@@ -159,7 +163,39 @@ final class ButtonLabelInset
             }
         }
 
-        return implode(';', array_filter(array( $text, $placement )));
+        return implode(';', array_filter(array( $text, $placement, $packing )));
+    }
+
+    /**
+     * The row packing that places the caption where automatic side margins put
+     * its label box, or '' when the box takes up the free space itself.
+     *
+     * Only the item of a flex row moves by its automatic margins, and they win
+     * over the row's own `justify-content`. The bare caption has no margins.
+     *
+     * @param array<string, string> $control
+     * @param array<string, string> $label
+     */
+    private static function autoMarginPacking(array $control, array $label): string
+    {
+        if ( ! in_array(self::keyword($control, 'display'), array( 'flex', 'inline-flex' ), true)
+            || str_contains(self::keyword($control, 'flex-direction') . ' ' . self::keyword($control, 'flex-flow'), 'column')
+            || 'contents' === self::keyword($label, 'display')
+            || ! in_array(self::keyword($label, 'position'), array( '', 'static', 'relative' ), true)
+            || ! in_array(self::keyword($label, 'width'), self::CONTENT_SIZES, true)
+            || ! in_array(strtok(self::keyword($label, 'flex', '0'), ' '), array( '0', 'none', 'initial' ), true)
+            || 0.0 < (float) self::keyword($label, 'flex-grow') ) {
+            return '';
+        }
+        $margin = self::sides($label, 'margin', array( '0', '0', '0', '0' ), true);
+        $packing = match ( array( 'auto' === ( $margin[3] ?? '' ), 'auto' === ( $margin[1] ?? '' ) ) ) {
+            array( true, true ) => 'center',
+            array( true, false ) => 'right',
+            array( false, true ) => 'left',
+            default => '',
+        };
+
+        return '' === $packing ? '' : 'justify-content:' . $packing . '!important';
     }
 
     /** @param array{0: string, 1: string, 2: string, 3: string} $sides */
@@ -176,9 +212,10 @@ final class ButtonLabelInset
      *
      * @param array<string, string> $declarations
      * @param array{0: string, 1: string, 2: string, 3: string} $sides Values of the undeclared sides.
+     * @param bool $keepAuto Report an automatic margin as `auto` instead of the zero it adds.
      * @return array{0: string, 1: string, 2: string, 3: string}|null
      */
-    private static function sides(array $declarations, string $family, array $sides): ?array
+    private static function sides(array $declarations, string $family, array $sides, bool $keepAuto = false): ?array
     {
         $targets = array(
             '' => array( 0, 1, 2, 3 ), '-top' => array( 0 ), '-right' => array( 1 ), '-bottom' => array( 2 ), '-left' => array( 3 ),
@@ -194,7 +231,10 @@ final class ButtonLabelInset
             $expanded = CssValueInspector::expandBoxShorthand($value);
             foreach ( $sidesOf as $index => $side ) {
                 $length = strtolower($expanded[$index]);
-                if ( 'margin' === $family && 'auto' === $length ) $length = '0';
+                if ( 'margin' === $family && 'auto' === $length ) {
+                    $sides[$side] = $keepAuto ? 'auto' : '0';
+                    continue;
+                }
                 if ( ! CssValueInspector::isZeroLength($length) && ! self::isLength($length) ) return null;
                 $sides[$side] = $length;
             }
