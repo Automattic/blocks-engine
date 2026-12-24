@@ -17,6 +17,7 @@ require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autol
 require_once __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SourceShells;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 
@@ -70,6 +71,17 @@ foreach (array('no box tree' => array(), 'a box tree on every route' => array_ke
 }
 $got = $compile(array(), static fn (string $title): string => 'Prices' === $title ? 'quote' : 'signup');
 if (2 !== $got['parts'] + count($got['inline'])) $failures[] = 'a different hidden view name must keep its footer apart, got ' . json_encode($got) . '.';
+
+// The number is a count only while nothing names the id.
+$form = '<footer><form class="f" id="form3"></form></footer>';
+foreach (array(
+    'an unnamed id' => array($form, array('#form31{color:red}'), '<footer><form class="f" id="form"></form></footer>'),
+    'an id a stylesheet names' => array($form, array('#form3{color:red}'), $form),
+    'an id the document names' => array($form . '<button form="form3">Send</button>', array(), $form),
+) as $label => [$document, $stylesheets, $expected]) {
+    $identity = SourceShells::withoutCountedFormIds($form, $document, $stylesheets);
+    if ($expected !== $identity) $failures[] = "{$label}: got {$identity}.";
+}
 
 if (array() !== $failures) {
     fwrite(STDERR, "Shared footer form captured token contract failed:\n- " . implode("\n- ", $failures) . "\n");
