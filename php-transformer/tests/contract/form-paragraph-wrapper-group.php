@@ -127,4 +127,16 @@ $titled = array_values(array_filter($chains['blocks'], static fn (array $block):
 $assert(1 === count($titled) && 'div' === $titled[0]['attrs']['wrappers'][0]['tagName'], 'A paragraph a Group cannot carry is a shell saved as a div.');
 $assert(str_contains((string) $titled[0]['attrs']['wrappers'][0]['attributes']['class'], 'blocks-engine-form-paragraph-frame'), 'That shell keeps the paragraph\'s default margins.');
 
+// A span around an input and its icon draws one composite control: it stays the
+// shell a provider moves as a whole, also inside a paragraph.
+$pill = '<span class="pill"><div class="entry"><input id="e" type="text" name="e"></div><span class="trail"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 5l6 6 6-6"/></svg></span></span>';
+foreach (array('div', 'p') as $tag) {
+    $composite = $compile('.pill{display:flex;border:1px solid #333}.entry{flex:1}.trail{display:flex}', '<form action="/quote" method="post">'
+        . "<div class=\"field\"><div class=\"caption\"><label for=\"e\">E</label></div><$tag class=\"slot\">$pill</$tag></div><button type=\"submit\">Go</button></form>");
+    $assertNoParagraphHoldsBlocks($composite['blocks'], "composite control in $tag");
+    $pills = array_filter($composite['blocks'], static fn (array $block): bool => $isShell($block)
+        && str_contains((string) json_encode($block['attrs']['wrappers']), 'pill'));
+    $assert(1 === count($pills), "A composite control's span stays one shell in $tag.");
+}
+
 echo "Form paragraph wrappers import as core Groups.\n";

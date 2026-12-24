@@ -505,8 +505,12 @@ final class ReadableFormBlockBuilder
                 // child count. A row or a field's error/help content does not
                 // require a generated block. Provider control boxes and wrappers
                 // with attributes outside this native contract still need shells.
+                // A `<span>` around several items (an input with its icon) draws
+                // one composite control, whose frame a provider moves as a whole.
+                $isNativeFrame = static fn (DOMElement $source): bool => FormFieldFrame::isNativeTag($source)
+                    && ('span' !== strtolower($source->tagName) || 1 === count($inner));
                 $nativeContainerGroup = 1 === count($elements)
-                    && FormFieldFrame::isNativeTag($element)
+                    && $isNativeFrame($element)
                     && $this->hasNativeContainerAttributes($element)
                     && ! $providerBox;
                 // Unowned div chains can also contain a control with help/error
@@ -529,7 +533,7 @@ final class ReadableFormBlockBuilder
                 $nativeChain = ! $providerBox && count($elements) > 1
                     && (1 === count($inner) || $controlWithFeedback || $fieldLayout || $holdsParagraph);
                 foreach ($elements as $source) {
-                    $nativeChain = $nativeChain && FormFieldFrame::isNativeTag($source)
+                    $nativeChain = $nativeChain && $isNativeFrame($source)
                         && $this->hasNativeContainerAttributes($source);
                 }
                 if ($nativeChain) {
