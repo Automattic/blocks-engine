@@ -297,8 +297,9 @@ final class DesignSystem
     /**
      * @param array<string,array<string,mixed>> $usageBySource Usage keyed by document source path.
      * @param array<string,list<array{key:string,value:string,loaders:list<string>}>> $rootOwnership Each document's own body declarations (RootStyleOwnership::collect()).
+     * @param list<string> $unstyledSources Documents that author no styles (UnstyledDocuments::sources()): their routes restore the browser defaults, so they have no say in the site's palette, scales or root, link and heading defaults. Their buttons still count: no route restores those.
      */
-    public static function fromUsage(array $usageBySource, array $rootOwnership = array()): ?self
+    public static function fromUsage(array $usageBySource, array $rootOwnership = array(), array $unstyledSources = array()): ?self
     {
         $usageBySource = array_filter($usageBySource, static fn(mixed $usage): bool => is_array($usage) && self::USAGE_SCHEMA === ($usage['schema'] ?? null));
         if (array() === $usageBySource) return null;
@@ -308,7 +309,8 @@ final class DesignSystem
         $familyWeights = $familyStacks = $headingFamilyWeights = $headingFamilyProminence = $bodyFamilyWeights = array();
         $textOnBackground = $headingSizes = array();
         $rootPx = $renderedRoots = $sourceRoles = array();
-        foreach ($usageBySource as $usage) {
+        $styledUsage = array_diff_key($usageBySource, array_fill_keys($unstyledSources, true));
+        foreach ($styledUsage as $usage) {
             $px = (float) ($usage['root_font_size_px'] ?? 16);
             $rendered = self::renderedRootPx($usage);
             $renderedRoots[null === $rendered ? 'unknown' : CssLength::format($rendered)] = true;
@@ -378,12 +380,12 @@ final class DesignSystem
         arsort($rootPx);
         $rootFontPx = array() === $rootPx ? 16.0 : (float) rtrim((string) array_key_first($rootPx), 'px');
 
-        $root = self::dominantRoot($usageBySource, $rootOwnership);
+        $root = self::dominantRoot($styledUsage, $rootOwnership);
         if (isset($root['font_family']) && self::buttonsInheritRootFamily($usageBySource, $root['font_family'])) $root['button_family_inherited'] = true;
         // An explicit pixel size replaces the UA medium keyword, which also
         // changes bare monospace sizing. Require root author evidence on every
         // document before applying the rendered size site-wide.
-        foreach ($usageBySource as $usage) {
+        foreach ($styledUsage as $usage) {
             if (true !== ($usage['root']['font_size_authored'] ?? false)) {
                 unset($root['font_size'], $root['raised']['font_size']);
                 break;
@@ -419,7 +421,7 @@ final class DesignSystem
         // sizes, spacing steps and layout widths all follow this.
         $sharedRoot = array(CssLength::format($rootFontPx) => true) === $renderedRoots;
         $fontSizes = self::fontSizes($sizeWeights, $bodySizeWeights, $sharedRoot ? $rootFontPx : 16.0, $headingSizes);
-        $fontFamilies = self::fontFamilies($familyWeights, $familyStacks, $headingFamilyWeights, $bodyFamilyWeights, self::familyKey((string) ($root['font_family'] ?? '')), self::unanimousHeadingFamily($usageBySource), $headingFamilyProminence);
+        $fontFamilies = self::fontFamilies($familyWeights, $familyStacks, $headingFamilyWeights, $bodyFamilyWeights, self::familyKey((string) ($root['font_family'] ?? '')), self::unanimousHeadingFamily($styledUsage), $headingFamilyProminence);
         $spacing = self::spacing($spacingRows, $sharedRoot);
         $lengthNames = array();
         foreach ($usageBySource as $usage) foreach ($usage['root_design_tokens'] ?? array() as $name => $value) {
@@ -471,7 +473,7 @@ final class DesignSystem
         foreach (array('background' => 'colorSlug', 'color' => 'colorSlug', 'font_family' => 'fontFamilySlug', 'font_size' => 'fontSizeSlug') as $field => $method) {
             if (isset($buttonLook[$field]) && null === $system->{$method}($buttonLook[$field])) unset($buttonLook[$field]);
         }
-        return new self($colors, $fontSizes, $fontFamilies, $spacing, $layout, $root, array_replace(self::unanimousElements($usageBySource, $system), array() === $buttonLook ? array() : array('button' => $buttonLook)), $system->rootPx, $system->documentCount, $literalColors, array(), $nearShades);
+        return new self($colors, $fontSizes, $fontFamilies, $spacing, $layout, $root, array_replace(self::unanimousElements($usageBySource, $system, $unstyledSources), array() === $buttonLook ? array() : array('button' => $buttonLook)), $system->rootPx, $system->documentCount, $literalColors, array(), $nearShades);
     }
 
     /** Preserve the primary palette's stylesheet scope when adding block-only tokens. */
@@ -2212,10 +2214,16 @@ final class DesignSystem
      * through withElementColorsReadableOn().
      *
      * @param array<string,array<string,mixed>> $usageBySource
+     * @param list<string> $unstyledSources Documents whose links and headings do not count (fromUsage()); their buttons do.
      * @return array<string,array<string,string>>
      */
-    private static function unanimousElements(array $usageBySource, self $system): array
+    private static function unanimousElements(array $usageBySource, self $system, array $unstyledSources = array()): array
     {
+        foreach ($unstyledSources as $source) {
+            if (!isset($usageBySource[$source])) continue;
+            unset($usageBySource[$source]['heading_typography']);
+            $usageBySource[$source]['text'] = array_filter(ArrayField::array($usageBySource[$source], 'text'), static fn(array $row): bool => 'button' === ($row['role'] ?? null));
+        }
         $values = $headingTypography = $inheritedHeadingFamilies = array();
         foreach ($usageBySource as $usage) foreach ($usage['heading_typography'] ?? array() as $row) {
             if (true === ($row['font_family_authored'] ?? false)) continue;

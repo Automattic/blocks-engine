@@ -96,10 +96,78 @@ foreach (array('index.html', 'about/index.html', 'notes/index.html') as $page) {
     }
 }
 
-// A page that authors nothing renders the user-agent body, which a site
-// default would repaint, so it still keeps the root default out.
-[$theme] = $compile($files + array('bare/index.html' => '<!doctype html><html><head><title>Bare</title></head><body><main><h1>Bare</h1><p>Plain</p></main></body></html>'));
-if (isset($theme['styles']['color']['background']) || isset($theme['styles']['color']['text'])) throw new RuntimeException('a page relying on user-agent body paint must keep the root colours out of Global Styles');
+// A page that authors no styles renders the browser's defaults. It has no say
+// in the site's defaults, and must not be repainted by them: its route alone
+// reverts every root, link and heading value the theme states, in rules that
+// outrank the Global Styles rule stating it.
+$bare = 'bare/index.html';
+$markup = static fn(string $head, string $body = '<body>', string $extra = ''): string => '<!doctype html><html><head><title>Bare</title>' . $head . '</head>' . $body . '<main><h1>Bare</h1><h2>Plain</h2><p>Plain <a href="/">link</a></p>' . $extra . '</main></body></html>';
+$designed = $files;
+$designed['style.css'] .= 'h1,h2,h3,h4,h5,h6{color:#102040;font-family:Georgia,serif;font-weight:500;letter-spacing:.5px}a{color:#0a5a5a}';
+foreach (array('index.html', 'about/index.html', 'notes/index.html') as $page) $designed[$page] = str_replace('</main>', '<h2>Section</h2></main>', $designed[$page]);
+[$expected] = $compile($designed);
+[$theme, $sheets] = $compile($designed + array($bare => $markup('')));
+if ($theme['styles'] !== $expected['styles']) throw new RuntimeException('a page that authors no styles must not change the site defaults: ' . json_encode(array($theme['styles'], $expected['styles'])));
+$reverted = array();
+foreach ($sheets[$bare] ?? array() as $css) {
+    (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body, array $ancestors) use (&$reverted, $specificity): void {
+        if (array() !== $ancestors) return;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+            if (1 !== preg_match('/^(body|a|h[1-6])(?![\w-])/', trim($selector), $subject)) continue;
+            foreach (CssRuleAnalyzer::declarationList($body) as $declaration) {
+                if ('revert' === $declaration['value'] && $specificity($selector) > ('body' === $subject[1] ? array(0, 1, 0) : array(0, 0, 1))) $reverted[$subject[1]][$declaration['name']] = true;
+            }
+        }
+    });
+}
+$properties = array('color.text' => 'color', 'color.background' => 'background-color', 'typography.fontFamily' => 'font-family', 'typography.fontSize' => 'font-size', 'typography.lineHeight' => 'line-height', 'typography.fontWeight' => 'font-weight', 'typography.letterSpacing' => 'letter-spacing', 'typography.textTransform' => 'text-transform', 'typography.fontStyle' => 'font-style');
+$nodes = array('body' => array($theme['styles']), 'a' => array($theme['styles']['elements']['link'] ?? array()));
+foreach (array('h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $level) $nodes[$level] = array($theme['styles']['elements']['heading'] ?? array(), $theme['styles']['elements'][$level] ?? array());
+$stated = 0;
+foreach ($nodes as $subject => $styles) foreach ($styles as $style) foreach ($properties as $path => $property) {
+    [$group, $key] = explode('.', $path);
+    // `inherit` restates what the browser does without the rule.
+    if (!isset($style[$group][$key]) || 'inherit' === $style[$group][$key]) continue;
+    ++$stated;
+    if (!isset($reverted[$subject][$property])) throw new RuntimeException("the page that authors no styles must keep the browser's $subject $property: " . json_encode($reverted));
+}
+if ($stated < 12 || !isset($theme['styles']['elements']['h2']['typography']['letterSpacing'])) throw new RuntimeException('the site must state root, link and heading defaults here: ' . json_encode($theme['styles']));
+foreach (array_diff_key($sheets, array($bare => true)) as $page => $contents) foreach ($contents as $css) {
+    if (1 === preg_match('/(?:^|[},])body[^{}]*\{[^}]*:revert/', $css)) throw new RuntimeException("$page must not load the browser defaults of the page that authors no styles");
+}
+
+// Defaults that restate the browser's own values repaint nothing: the page
+// loads no stylesheet for them, and keeps following a Global Styles edit.
+[$theme, $sheets] = $compile(array('index.html' => str_replace('</head>', '<link rel="stylesheet" href="/plain.css"></head>', $markup('')), $bare => $markup(''), 'plain.css' => 'body{color:#000;background:#fff}main{max-width:40rem}'));
+if (str_contains(implode("\n", $sheets[$bare] ?? array()), ':revert')) throw new RuntimeException('a default that repaints nothing must not be reverted: ' . json_encode(array($theme['styles'], $sheets[$bare])));
+
+// The styled pages still yield their body colour to Global Styles, including
+// the overridden one in a sheet whose loading documents are not recorded: it
+// would otherwise resurface there, as the browser's black for the page that
+// authors no styles is not a colour that sheet renders.
+$layered = $designed;
+$layered['style.css'] = '@import "reset.css";' . $layered['style.css'];
+$layered['reset.css'] = 'body{color:#212529;margin:0}';
+foreach (array('without' => $layered, 'with' => $layered + array($bare => $markup(''))) as $case => $site) {
+    [$theme, $sheets] = $compile($site);
+    if (!isset($theme['styles']['color']['text'])) throw new RuntimeException("the site text colour must be published $case an unstyled page");
+    foreach (array_diff_key($sheets, array($bare => true)) as $page => $contents) if (1 === preg_match('/(?:^|[},])body\{[^}]*(?<![\w-])color:#212529/', implode("\n", $contents))) throw new RuntimeException("$page must yield the reset's body colour $case an unstyled page");
+}
+
+// Any style the page authors, or a stylesheet the capture could not read, may
+// decide what it renders without a `body` rule to raise. Such a page still
+// keeps the root colours out of Global Styles.
+foreach (array(
+    'an inline style' => $markup('', '<body>', '<p style="color:red">Red</p>'),
+    'an inline body style' => $markup('', '<body style="margin:0">'),
+    'a style element' => $markup('<style>p{margin:0}</style>'),
+    'a body colour attribute' => $markup('', '<body bgcolor="#eeeeee">'),
+    'a stylesheet missing from the capture' => $markup('<link rel="stylesheet" href="/missing.css">'),
+    'a remote stylesheet' => $markup('<link rel="stylesheet" href="https://cdn.example.com/site.css">'),
+) as $case => $html) {
+    [$theme] = $compile($files + array($bare => $html));
+    if (isset($theme['styles']['color']['background']) || isset($theme['styles']['color']['text'])) throw new RuntimeException("a page with $case and no body paint of its own must keep the root colours out of Global Styles");
+}
 
 // A dissenting page whose body paint comes from a stylesheet the majority
 // also loads cannot raise it without repainting the majority.
