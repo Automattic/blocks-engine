@@ -205,6 +205,28 @@ final class SitePlanRun
     }
 
     /**
+     * The width of the centered text column captured posts share, or null
+     * when no two of them share one.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     */
+    private function measuredPostColumn(array $pages): ?float
+    {
+        $posts = $widths = array();
+        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['source_path'])) $posts[$page['source_path']] = true;
+        // Each post's own widest text, not a box every post merely carries: a
+        // hidden phone copy is measured on desktop too.
+        foreach ($this->initialDocuments as $document) {
+            if (!isset($posts[$document['source_path'] ?? ''])) continue;
+            $width = AuthoredPostColumn::centeredWidth(self::proseColumn($document)['prose_columns'] ?? array());
+            if (null !== $width) $widths[] = (string) round($width);
+        }
+        $counts = array_count_values($widths);
+        arsort($counts);
+        return array() === $counts || reset($counts) < 2 ? null : (float) array_key_first($counts);
+    }
+
+    /**
      * The size of each image file the source shows at its own width.
      *
      * @param array<int,array<string,mixed>> $assets
@@ -546,6 +568,7 @@ final class SitePlanRun
         $pageSourceMarkup = array_column($pages, '_projected_source_block_markup', 'source_path');
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
         $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
+        $measuredPostColumn = $this->measuredPostColumn($pages);
         $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments), $this->headingStyles?->pageTitle($pages));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
@@ -692,7 +715,7 @@ final class SitePlanRun
         $templates = SharedTagTemplate::fold($templates, $taxonomyProjection['entities'], $pages, $runtimeDeclarations, $runtimeEntityRecords);
         $taxonomyProjection = TaxonomyProjection::withSharedTagPresentation($taxonomyProjection, $templates);
         // Template markup is final: the slot now holds what each post keeps.
-        $templates = AuthoredPostColumn::project($templates, $authoredPostColumn);
+        $templates = AuthoredPostColumn::project($templates, $authoredPostColumn, $measuredPostColumn);
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);

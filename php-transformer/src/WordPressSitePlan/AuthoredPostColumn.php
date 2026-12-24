@@ -76,12 +76,33 @@ final class AuthoredPostColumn
     }
 
     /**
+     * The width of a text column captured in the middle of the widest
+     * viewport, which a constrained slot reproduces; null for any other.
+     *
+     * @param list<array{viewport:int,left:float|int,width:float|int}> $boxes One column's box per viewport.
+     */
+    public static function centeredWidth(array $boxes): ?float
+    {
+        if (array() === $boxes) return null;
+        $box = $boxes[array_search(max(array_column($boxes, 'viewport')), array_column($boxes, 'viewport'), true)];
+        return abs(2 * $box['left'] + $box['width'] - $box['viewport']) <= 4 ? (float) $box['width'] : null;
+    }
+
+    /**
+     * Captured bodies can set a narrower column than the box their template
+     * keeps around the slot, so a slot in such a box records the posts'
+     * measured column. In a box already that wide it changes nothing.
+     *
      * @param array<int,array<string,mixed>> $templates
      * @param array{width:float,gutters:array{float,float}}|null $column
      * @return array<int,array<string,mixed>>
      */
-    public static function project(array $templates, ?array $column): array
+    public static function project(array $templates, ?array $column, ?float $measured = null): array
     {
+        if (null !== $measured) {
+            foreach ($templates as &$template) if ('single' === $template['slug']) $template = self::constrainNested($template, $measured);
+            unset($template);
+        }
         if (null === $column) return $templates;
         foreach ($templates as &$template) {
             if ('single' !== $template['slug']) continue;
@@ -103,6 +124,26 @@ final class AuthoredPostColumn
     }
 
     /**
+     * @param array<string,mixed> $template
+     * @return array<string,mixed>
+     */
+    private static function constrainNested(array $template, float $width): array
+    {
+        $markup = $template['canonical_block_markup'];
+        preg_match_all('/<!-- wp:post-content(?:\s[^\n]*?)?\/-->/', $markup, $slots, PREG_OFFSET_CAPTURE);
+        foreach (array_reverse($slots[0]) as [$source, $offset]) {
+            $attrs = PostBlocks::sourceAttributes($source);
+            if (isset($attrs['layout']) || !self::isNested($markup, $offset)) continue;
+            // The box around the slot keeps the gutters.
+            $attrs['metadata'][self::MARKER] = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($width)));
+            $markup = substr_replace($markup, '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->', $offset, strlen($source));
+        }
+        $template['canonical_block_markup'] = $markup;
+        $template['content_hash'] = WordPressSitePlan::contentHash($markup);
+        return $template;
+    }
+
+    /**
      * Theme source applying the recorded layout to posts the import did not
      * create, by captured identity or, where it was not kept, captured route.
      *
@@ -119,11 +160,13 @@ add_filter( 'render_block_data', static function ( array $block ): array {
     $id = get_queried_object_id();
     if ( '' !== (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) || isset( __CAPTURED__[ trim( (string) wp_parse_url( (string) get_permalink( $id ), PHP_URL_PATH ), '/' ) ] ) ) return $block;
     // The layout needs the slot's own element, which a layout frame leaves out.
+    $classes = array_diff( preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY ), array( '__FRAME__' ) );
     unset( $block['attrs']['className'] );
+    if ( array() !== $classes ) $block['attrs']['className'] = implode( ' ', $classes );
     $block['attrs'] = array_merge( $block['attrs'], $layout );
     return $block;
 } );
-PHP, array('__MARKER__' => self::MARKER, '__CAPTURED__' => BootstrapData::literal($captured)));
+PHP, array('__MARKER__' => self::MARKER, '__FRAME__' => WordPressSitePlan::FRAME_CONTENT_CLASS, '__CAPTURED__' => BootstrapData::literal($captured)));
     }
 
     private static function isNested(string $markup, int $offset): bool

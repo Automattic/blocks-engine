@@ -331,7 +331,7 @@ final class ContentDecisions
             // publication and must not vote in listing or dated-site inference.
             $evidenceByIndex[$index] = null === PageRoute::paginationParent($routes[$index]) && !TaxonomyProjection::isTermRoute($routes[$index]) && !isset($declaredByIndex[$index]['term_archive']) ? self::publicationEvidence($document, $localTimesByIndex[$index], $dateSlotsByIndex[$index]) : array();
             $pageTypes = array_intersect(array('WebPage', 'AboutPage', 'ContactPage', 'CollectionPage'), $structuredTypes[$index]);
-            if (self::hasDistinctJsonLdArticles($document)) {
+            if (self::listsJsonLdArticles($document)) {
                 // These dates describe listed entries, not this document.
                 $evidenceByIndex[$index] = array();
                 $pageEvidenceByIndex[$index] = array(array('source' => 'json-ld:CollectionPage'));
@@ -852,11 +852,17 @@ final class ContentDecisions
         return 1 === count($descriptions) ? $descriptions[0] : null;
     }
 
-    /** @param array<string,mixed> $document */
-    private static function hasDistinctJsonLdArticles(array $document): bool
+    /**
+     * Whether the document's articles are entries it lists: several distinct
+     * ones, or any a profile page names as its parts.
+     *
+     * @param array<string,mixed> $document
+     */
+    private static function listsJsonLdArticles(array $document): bool
     {
         $identities = array('url' => array(), 'datePublished' => array());
-        $collect = static function (mixed $value) use (&$collect, &$identities): void {
+        $profile = false;
+        $collect = static function (mixed $value) use (&$collect, &$identities, &$profile): void {
             if (!is_array($value)) return;
             if (array_is_list($value)) {
                 foreach ($value as $child) $collect($child);
@@ -865,6 +871,7 @@ final class ContentDecisions
             foreach ((array) ($value['@type'] ?? array()) as $type) {
                 if (!is_string($type)) continue;
                 $type = (string) preg_replace('~^https?://schema\.org/~', '', $type);
+                if ('ProfilePage' === $type && !empty($value['hasPart'])) $profile = true;
                 if (!str_ends_with($type, 'Article') && !in_array($type, array('BlogPosting', 'LiveBlogPosting', 'SocialMediaPosting', 'DiscussionForumPosting', 'Report'), true)) continue;
                 foreach (array_keys($identities) as $key) {
                     if (is_string($value[$key] ?? null) && '' !== trim($value[$key])) $identities[$key][trim($value[$key])] = true;
@@ -874,7 +881,7 @@ final class ContentDecisions
             if (isset($value['@graph'])) $collect($value['@graph']);
         };
         foreach (JsonLd::records($document) as $record) $collect($record);
-        return count($identities['url']) > 1 || count($identities['datePublished']) > 1;
+        return $profile || count($identities['url']) > 1 || count($identities['datePublished']) > 1;
     }
 
     /** @param array<string,mixed> $document @return list<string> */

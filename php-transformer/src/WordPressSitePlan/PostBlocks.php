@@ -51,7 +51,8 @@ final class PostBlocks
         if ($linkToPost || true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
         if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
-        $format ??= PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
+        $text = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
+        $format ??= PublicationDate::visibleFormat($text) ?? PublicationDate::ownFormat($text, $post);
         if (null !== $format) {
             $attrs['format'] = $format;
         }
@@ -174,7 +175,7 @@ final class PostBlocks
         $time = $timed ? $times->item(0) : self::classedDate($document, $post);
         if (!$time instanceof \DOMElement) return null;
         if (ListingExcerptProjection::text($slice) === ListingExcerptProjection::text($document->saveHTML($time) ?: '')) return null;
-        return self::splitAround($slice, $document, array(self::dateTarget($slice, $document, $time, $listingCard, $format)));
+        return self::splitAround($slice, $document, array(self::dateTarget($slice, $document, $time, $listingCard, $format ?? PublicationDate::ownFormat($time->textContent, $post))));
     }
 
     /** @return array{0:\DOMElement,1:string} The date element, or the link around only it, and its block. */

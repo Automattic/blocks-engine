@@ -41,6 +41,41 @@ final class PostDeviceDocuments
         return 1 === count($bundles) ? $bundles[0] : array();
     }
 
+    /**
+     * Sibling copies of one article within a single document: one shown only
+     * on some devices, beside the one those devices hide. A copy qualifies by
+     * holding a block the caller recognizes, such as the article's title.
+     *
+     * @param callable(string):bool $holds Whether a block's markup is the one every copy must hold.
+     * @return list<array{offset:int,length:int,device:string}> The copy other devices show last, with an empty device.
+     */
+    public static function articleCopies(BlockMarkupIndex $index, callable $holds): array
+    {
+        if (!str_contains($index->markup, CaptureEvidence::DEVICE_ONLY) || !str_contains($index->markup, CaptureEvidence::DEVICE_HIDE)) return array();
+        $landmarks = array();
+        foreach ($index->ranges() as $range) if ($holds(substr($index->markup, $range['offset'], $range['length']))) $landmarks[] = $range['offset'];
+        $siblings = array();
+        foreach ($index->ranges() as $range) {
+            $end = $range['offset'] + $range['length'];
+            if (array() === array_filter($landmarks, static fn(int $offset): bool => $offset > $range['offset'] && $offset < $end)) continue;
+            $attrs = PostBlocks::sourceAttributes(substr($index->markup, $range['offset'], $range['length']));
+            $attributes = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+            foreach ($attrs['wrappers'] ?? array() as $wrapper) $attributes += $wrapper['attributes'] ?? array();
+            $parent = $index->parent($range)['offset'] ?? -1;
+            if (is_string($attributes[CaptureEvidence::DEVICE_ONLY] ?? null)) $siblings[$parent]['only'][] = $range + array('device' => $attributes[CaptureEvidence::DEVICE_ONLY]);
+            elseif (is_string($attributes[CaptureEvidence::DEVICE_HIDE] ?? null)) $siblings[$parent]['hide'][] = array($range, preg_split('/\s+/', $attributes[CaptureEvidence::DEVICE_HIDE], -1, PREG_SPLIT_NO_EMPTY) ?: array());
+        }
+        $groups = array();
+        foreach ($siblings as $copies) {
+            if (!isset($copies['only']) || 1 !== count($copies['hide'] ?? array())) continue;
+            [$default, $hidden] = $copies['hide'][0];
+            $devices = array_column($copies['only'], 'device');
+            if (count($devices) !== count(array_unique($devices)) || array() !== array_diff($devices, $hidden)) continue;
+            $groups[] = array_merge($copies['only'], array($default + array('device' => '')));
+        }
+        return 1 === count($groups) ? $groups[0] : array();
+    }
+
     /** Compare only the capture's variant IDs, not arbitrary differences in body markup. */
     public static function bodyIdentity(string $body, string $device): string
     {
