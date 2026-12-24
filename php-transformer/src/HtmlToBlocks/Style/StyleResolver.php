@@ -3221,19 +3221,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function generatedContentDataAttributes(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        $names = array();
-        foreach ($state->pseudoElementRules() as $rule) {
-            $content = $rule['declarations']['content'] ?? null;
-            if (!is_string($content) || !in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
-                || !preg_match_all('/\battr\(\s*(data-[a-z0-9_.-]+)/i', $content, $matches)
-                || !$state->matches($element, (string) $rule['selector'])) continue;
-            foreach ($matches[1] as $name) {
-                $name = strtolower($name);
-                if ($element->hasAttribute($name)) $names[$name] = true;
-            }
-        }
-        return array_keys($names);
+        return $this->session->sourceStyleResolutionState()->generatedContentDataAttributes($element);
     }
 
     public function specificityResolvedSvgCascadeValue(DOMElement $element, string $property): ?string
