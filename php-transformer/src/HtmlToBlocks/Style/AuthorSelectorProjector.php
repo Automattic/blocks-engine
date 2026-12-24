@@ -1530,6 +1530,10 @@ final class AuthorSelectorProjector
                 $semanticLeaves[] = $marker;
             } elseif ( '' !== ($marker = $context->selectorProjections->semanticMarker($path)) ) {
                 $semanticLeaves[] = $marker;
+                // A leaf kept verbatim inside another block's content (an
+                // icon span in a button label) has its authored classes but
+                // no marker, so only the authored arm reaches it.
+                $hasNonProjected = $hasNonProjected || self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup);
             } else {
                 $hasNonProjected = true;
             }
@@ -1662,6 +1666,35 @@ final class AuthorSelectorProjector
         return ($parsed['supported'] ?? false) && AuthorSelectorSemanticPreparer::isSiblingStructuralSelector($parsed)
             ? ':not(:where(.' . self::SEMANTIC_ROLE_CLASS . '))'
             : '';
+    }
+
+    /**
+     * Whether a semantic leaf came out under its authored classes alone: no
+     * emitted element has its marker, and one outside every semantic carrier
+     * has all of its classes.
+     */
+    private static function isEmittedWithoutMarker(DOMElement $element, string $marker, string $markup): bool
+    {
+        static $cachedMarkup = null;
+        static $markers = array();
+        static $unmarked = array();
+        if ( $cachedMarkup !== $markup ) {
+            $cachedMarkup = $markup;
+            $markers = $unmarked = array();
+            preg_match_all('/<[a-z][^<>]*?\sclass="([^"]*)"/i', $markup, $found);
+            foreach ( array_unique($found[1]) as $value ) {
+                $classes = array_fill_keys(preg_split('/\s+/', html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+                $markers += $classes;
+                if ( isset($classes[self::SEMANTIC_ROLE_CLASS]) ) continue;
+                foreach ( array_keys($classes) as $class ) $unmarked[$class][] = $classes;
+            }
+        }
+        $classes = preg_split('/\s+/', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        if ( array() === $classes || isset($markers[$marker]) ) return false;
+        foreach ( $unmarked[$classes[0]] ?? array() as $emitted ) {
+            if ( array() === array_diff_key(array_flip($classes), $emitted) ) return true;
+        }
+        return false;
     }
 
     /**
