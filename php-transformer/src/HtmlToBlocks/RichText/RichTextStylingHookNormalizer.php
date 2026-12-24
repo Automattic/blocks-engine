@@ -76,8 +76,9 @@ final class RichTextStylingHookNormalizer
             // box value the link owns, like border or background: it cannot
             // travel to a descendant, and it must not fall off with the
             // inline style RichText strips from the anchor.
-            $paintsBox = 'box-shadow' === $property;
-            if (!$decorates && !$paintsBox && (!isset($visual[$property]) || $this->descendantInheritsLinkDeclaration($property))) {
+            // A text-shadow falls off with it too: no block style keeps one.
+            $paintsShadow = in_array($property, array( 'box-shadow', 'text-shadow' ), true);
+            if (!$decorates && !$paintsShadow && (!isset($visual[$property]) || $this->descendantInheritsLinkDeclaration($property))) {
                 continue;
             }
             unset($inline[$property]);
