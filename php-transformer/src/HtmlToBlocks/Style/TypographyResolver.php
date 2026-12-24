@@ -61,6 +61,7 @@ final class TypographyResolver implements TypographyPresentation
      * @param Closure(DOMElement): array<string, string> $beforePseudoDeclarations
      * @param Closure(DOMElement): ?DOMElement $documentRoot
      * @param Closure(DOMElement, string): bool $hasConditionalStyleFamily
+     * @param Closure(DOMElement, string): bool $differsByCaptureDevice
      * @param Closure(DOMElement): array<string, string> $presentationDeclarations
      * @param Closure(DOMElement, string): ?string $resolvedSvgCascadeValue
      * @param Closure(DOMElement, ?callable, bool): string $specificityResolvedPresentationStyle
@@ -77,6 +78,7 @@ final class TypographyResolver implements TypographyPresentation
         private readonly Closure $beforePseudoDeclarations,
         private readonly Closure $documentRoot,
         private readonly Closure $hasConditionalStyleFamily,
+        private readonly Closure $differsByCaptureDevice,
         private readonly Closure $presentationDeclarations,
         private readonly Closure $resolvedSvgCascadeValue,
         private readonly Closure $specificityResolvedPresentationStyle,
@@ -362,11 +364,14 @@ final class TypographyResolver implements TypographyPresentation
      * removes, or which an editor reset would otherwise hide. The nearest
      * cascaded declaration decides, including stylesheet-owned alignment.
      * Author rules need lifting only when they differ from the editor default,
-     * and never when a media-conditional rule on the path re-aligns the text.
+     * and never when a media-conditional rule, or a sheet the capture limits to
+     * one device, re-aligns the text on the path.
      */
     public function inheritedTextAlignmentDeclaration(DOMElement $element): string
     {
         $conditional = array() !== $this->session->sourceStyleResolutionState()->conditionalRules();
+        $realigned = fn (DOMElement $node): bool => ( $conditional && ($this->hasConditionalStyleFamily)($node, 'text-align') )
+            || ($this->differsByCaptureDevice)($node, 'text-align');
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
             $declarations = SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($node));
             $value = CssValueInspector::declared($declarations, 'text-align');
@@ -374,7 +379,7 @@ final class TypographyResolver implements TypographyPresentation
                 // Only resting at this width: a media-conditional rule here
                 // overrides the inherited value elsewhere, so lifting the
                 // ancestor's alignment onto the block would silence it.
-                if ( $conditional && ($this->hasConditionalStyleFamily)($node, 'text-align') ) {
+                if ( $realigned($node) ) {
                     return '';
                 }
                 continue;
@@ -390,7 +395,7 @@ final class TypographyResolver implements TypographyPresentation
             // A media-conditional rule on the deciding stylesheet owner
             // re-aligns the text at other widths; a static lift would
             // freeze the resting value over it.
-            if ( $conditional && ! in_array($value, $local, true) && ($this->hasConditionalStyleFamily)($node, 'text-align') ) {
+            if ( ! in_array($value, $local, true) && $realigned($node) ) {
                 return '';
             }
 

@@ -226,6 +226,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->beforePseudoDeclarations(...),
             $this->documentRoot(...),
             $this->conditionalStyle()->hasConditionalStyleFamily(...),
+            $this->authorViewport->differsByCaptureDevice(...),
             $this->presentationDeclarations(...),
             $this->resolvedSvgCascadeValue(...),
             $this->specificityResolvedPresentationStyle(...),
