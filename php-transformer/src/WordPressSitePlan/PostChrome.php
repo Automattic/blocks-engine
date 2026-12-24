@@ -320,9 +320,10 @@ final class PostChrome
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $runtimeEntityRecords
+     * @param array<string,string> $sourceHtml Captured HTML by source path.
      * @return array{pages:array<int,array<string,mixed>>,single:?string}
      */
-    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array(), array $intrinsicImages = array()): array
+    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array(), array $intrinsicImages = array(), array $sourceHtml = array()): array
     {
         $this->allPosts = array_values(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null) && empty($page['synthetic'])));
         $this->projectedFields = array();
@@ -330,7 +331,7 @@ final class PostChrome
         $this->orderRetained = array();
         $this->taxonomyEntities = $taxonomyEntities;
         $this->authorBylines = array();
-        $this->labelRows = new PostLabelRows($taxonomyEntities);
+        $this->labelRows = new PostLabelRows($taxonomyEntities, $this->allPosts, $sourceHtml);
         $this->collectBylineDates($pages);
         $this->relatedTermScopes = array();
         $this->uniformTemplate = null === $templates;
@@ -453,8 +454,18 @@ final class PostChrome
             $groups = array();
             $finalFindings = $this->orderRetained;
             $hasUntitled = array() !== array_filter($posts, fn(array $post): bool => $this->hasDeclaredEmptyTitle($post));
+            $labelBoxes = $this->labelRows->sharedBoxes($posts);
+            $labelled = $unlabelled = array();
             foreach ($posts as $index => $post) {
                 $transformed = $this->transformDocument($post['canonical_block_markup'], $post, $post['route']['path'] ?? '', $shared, null, $posts);
+                // A tag row renders nothing for a post without tags, so its
+                // absence there is not a different layout.
+                if (array() !== $labelBoxes) {
+                    $present = array_filter($labelBoxes, static fn(string $box): bool => str_contains($transformed['template'], $box));
+                    if ($present === $labelBoxes) $labelled[$index] = true;
+                    elseif (!$this->labelRows->rendersNothing($post, array_diff($labelBoxes, $present))) $unlabelled[$index] = true;
+                    if (!isset($unlabelled[$index])) $transformed['template'] = str_replace($labelBoxes, '', $transformed['template']);
+                }
                 // Editor labels describe the source article, not its layout.
                 $identityMarkup = preg_replace_callback('/<!-- wp:([a-z0-9\/-]+) (\{.*?\})(\s*\/?)-->/s', static function (array $match): string {
                     $attrs = json_decode($match[2], true);
@@ -480,6 +491,14 @@ final class PostChrome
                 if ($hasUntitled) $identityMarkup = preg_replace('/<!-- wp:post-title(?:\s+\{.*?\})?\s*\/-->/', '', $identityMarkup) ?? $identityMarkup;
                 $identity = ChromeIdentity::markup($this->ruleMatchNeutral($identityMarkup));
                 $groups[$identity][$index] = $post;
+            }
+            // A post that would show a row, or its box, that its source does
+            // not print keeps a layout of its own.
+            foreach ($groups as $identity => $group) {
+                $apart = array_intersect_key($group, $unlabelled);
+                if (array() === $apart || array() === array_intersect_key($group, $labelled)) continue;
+                $groups[$identity] = array_diff_key($group, $apart);
+                $groups[$identity . '<!-- wp:post-terms /-->'] = $apart;
             }
             // Grouping is speculative; only the final factoring pass owns findings.
             $this->orderRetained = $finalFindings;
@@ -520,6 +539,9 @@ final class PostChrome
                     if (null !== $layout['factored']['single'] && !isset($layout['factored']['split'])) $collected[] = $layout;
                 }
             }
+            // Layouts whose every post renders the shared tag row, or nothing for it.
+            foreach ($collected as &$layout) $layout['label_boxes'] = array() === array_intersect_key($layout['members'], $unlabelled) ? $labelBoxes : array();
+            unset($layout);
             foreach (self::mergeSectionDesigns($collected, $intrinsicImages) as $layout) {
                 $identity = $layout['identity'];
                 $factored = $layout['factored'];
@@ -901,10 +923,10 @@ final class PostChrome
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
     private const DIALOG_ID = '/(blocks-engine-dialog-(?:trigger-|close-)?)([a-f0-9]{16})\b/';
 
-    /** Whether a template still renders every post field (title, date, featured image) another one does. */
+    /** Whether a template still renders every post field (title, date, featured image, tags) another one does. */
     private static function keepsPostFields(string $template, string $from): bool
     {
-        $fields = static fn(string $markup): array => preg_match_all('/<!-- wp:post-(?:title|date|featured-image)\b/', $markup, $match) ? array_count_values($match[0]) : array();
+        $fields = static fn(string $markup): array => preg_match_all('/<!-- wp:post-(?:(?:title|date|featured-image)\b|terms \{"term":"post_tag")/', $markup, $match) ? array_count_values($match[0]) : array();
         $kept = $fields($template);
         foreach ($fields($from) as $field => $count) if (($kept[$field] ?? 0) < $count) return false;
         return true;
@@ -967,6 +989,73 @@ final class PostChrome
      * @return ?array{members:array,factored:array,scope:string,identity:string,merge_only:bool}
      */
     private static function mergeDesign(array $layouts): ?array
+    {
+        return self::mergeAroundLabelBoxes($layouts) ?? self::mergeTemplates($layouts);
+    }
+
+    /**
+     * Merge layouts of which only some carry the shared tag row's boxes. The
+     * others render nothing there, so the boxes are not a difference: compare
+     * the templates without them, then put them back in the merged one. Null
+     * when every template carries them, or their place was not kept.
+     *
+     * @param non-empty-list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool,label_boxes?:list<string>}> $layouts
+     * @return ?array{members:array,factored:array,scope:string,identity:string,merge_only:bool}
+     */
+    private static function mergeAroundLabelBoxes(array $layouts): ?array
+    {
+        $boxes = $layouts[0]['label_boxes'] ?? array();
+        if (array() === $boxes) return null;
+        $donor = null;
+        $lacking = false;
+        foreach ($layouts as $position => $layout) {
+            if ($boxes !== ($layout['label_boxes'] ?? array())) return null;
+            foreach ($layout['factored']['post_templates'] ?? array() as $index => $template) {
+                $found = count(array_filter($boxes, static fn(string $box): bool => 1 === substr_count($template, $box)));
+                if ($found === count($boxes)) $donor ??= $template;
+                else $lacking = true;
+                $layouts[$position]['factored']['post_templates'][$index] = str_replace($boxes, '', $template);
+            }
+        }
+        $merged = null === $donor || !$lacking ? null : self::mergeTemplates($layouts);
+        if (null === $merged) return null;
+        $offsets = array();
+        foreach ($boxes as $box) $offsets[$box] = strpos($donor, $box);
+        asort($offsets);
+        $single = $merged['factored']['single'];
+        $bare = str_replace($boxes, '', $donor);
+        $removed = 0;
+        $places = array();
+        foreach ($offsets as $box => $offset) {
+            $place = self::samePlace($bare, $offset - $removed, $single);
+            if (null === $place) return null;
+            $places[] = array($place, $box);
+            $removed += strlen($box);
+        }
+        foreach (array_reverse($places) as [$place, $box]) $single = substr_replace($single, $box, $place, 0);
+        $merged['factored']['single'] = $single;
+        return $merged;
+    }
+
+    /** Where a template's block boundary lies in a merged one that kept everything between it and the template's edge. */
+    private static function samePlace(string $template, int $offset, string $merged): ?int
+    {
+        preg_match('/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/', $template, $slot, PREG_OFFSET_CAPTURE);
+        $before = self::evidenceNeutral(substr($template, 0, $offset));
+        $after = self::evidenceNeutral(substr($template, $offset));
+        $neutral = self::evidenceNeutral($merged);
+        $leads = $offset <= $slot[0][1];
+        if (!($leads ? str_starts_with($neutral, $before) : str_ends_with($neutral, $after))) return null;
+        $place = $leads ? strlen($before) : strlen($neutral) - strlen($after);
+        if (!str_ends_with(substr($neutral, 0, $place), '-->') && !str_starts_with(substr($neutral, $place), '<!-- ')) return null;
+        return self::originalOffset($merged, $neutral, $place);
+    }
+
+    /**
+     * @param non-empty-list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}> $layouts
+     * @return ?array{members:array,factored:array,scope:string,identity:string,merge_only:bool}
+     */
+    private static function mergeTemplates(array $layouts): ?array
     {
         // Compare every member's own template: the layout template carries one
         // representative's literal values where its members' values differ.
@@ -1560,6 +1649,7 @@ final class PostChrome
         $single = null;
         $postTemplates = array();
         $singleHasTitle = false;
+        $singleHasTerms = false;
         $singleMenus = array();
         $bodies = array();
         $postMeta = array();
@@ -1597,8 +1687,10 @@ final class PostChrome
                 }
                 return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ($match[3] ?? '') . '-->';
             }, $this->listings->replaceArchives($transformed['template'], $posts)) ?? $transformed['template'];
-            if (null === $single || (!$singleHasTitle && $transformed['title'])) {
+            $hasTerms = str_contains($transformed['template'], '<!-- wp:post-terms ');
+            if (null === $single || (!$singleHasTitle && $transformed['title']) || (!$singleHasTerms && $hasTerms && $singleHasTitle === $transformed['title'])) {
                 $singleHasTitle = $transformed['title'];
+                $singleHasTerms = $hasTerms;
                 $single = $postTemplates[$indexes[$postIndex]];
                 $singleMenus = NavigationEntityProjection::renderedMenus($single);
             }
@@ -1636,7 +1728,7 @@ final class PostChrome
             if (!is_array($attrs)) return $match[0];
             unset($attrs['metadata']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
-        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup);
+        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $this->labelRows->withoutBoxes($markup)) ?? $markup) ?? $markup);
         $leads = array_filter(array_map(static fn(string $template): ?array => PostBlocks::leadSlot($template)['attrs'] ?? null, $postTemplates), is_array(...));
         foreach ($postTemplates as $index => $template) {
             if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
@@ -1833,6 +1925,8 @@ final class PostChrome
                 if ($sibling['offset'] < $parent['offset'] || $sibling['offset'] + $sibling['length'] > $parent['offset'] + $parent['length']) continue;
                 // Inspect only blocks outside the chosen body, not ancestors.
                 if ($sibling['offset'] < $best['offset'] + $best['length'] && $sibling['offset'] + $sibling['length'] > $best['offset']) continue;
+                // An untagged post's empty tag row stands where a row does.
+                if (isset($labelSlots[$sibling['offset']])) break 2;
                 $slice = substr($index->markup, $sibling['offset'], $sibling['length']);
                 if ('' !== ListingExcerptProjection::text($slice) || in_array(PostBlocks::sourceBlockName($slice), array('image', 'gallery', 'video', 'audio', 'embed', 'media-text', 'cover'), true) || preg_match('/<(?:img|video|iframe|picture|audio|svg|object|embed)\b/i', $slice)) break 2;
             }
@@ -2449,7 +2543,7 @@ final class PostChrome
     }
 
     /** @param array<string,mixed> $post */
-    private static function headingMatchesPostTitle(string $slice, array $post): bool
+    public static function headingMatchesPostTitle(string $slice, array $post): bool
     {
         $title = trim((string) ($post['title'] ?? ''));
         if ('' === $title || !in_array(PostBlocks::sourceBlockName($slice), array('heading', 'post-title'), true)) {
