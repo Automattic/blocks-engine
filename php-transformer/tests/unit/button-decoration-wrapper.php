@@ -39,4 +39,21 @@ if (1 !== $xpath->query('//a/span[@class="stack"]/span[@class="mark"][span="Bran
     || 1 !== $xpath->query('//a/span[@class="stack"]/span[contains(concat(" ",@class," ")," tag ")]')->length) {
     throw new RuntimeException('Text-bearing label wrappers must keep their classes as inline wrappers: ' . $stack);
 }
+
+// A menu trigger lays its caption and caret out in one row box around the whole
+// label. Without that box the caret wraps below the caption. A block box around
+// text alone still folds, so the control takes the font it set through a variable.
+$trigger = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<style>main{--menu-font:normal normal normal 16px/1.4em serif}button{border:0;padding:8px 0;font:normal normal normal 16px/1.5em serif}.content{flex:1}.row{display:flex;align-items:center;width:100%}.caption{display:flex}.short{overflow:hidden;font:var(--menu-font, )}</style><main><button type="button"><span class="content"><div class="row"><div class="caption"><span>Sort by:</span><div>Featured</div></div><svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 8L12 16L20 8Z"/></svg></div></span></button><button type="button"><span class="content"><div class="short"><div>Sort</div></div></span></button></main>'),
+))->toArray()['serialized_blocks'];
+$document = new DOMDocument();
+@$document->loadHTML($trigger);
+$xpath = new DOMXPath($document);
+if (1 !== $xpath->query('//button//span[@class="row"][span[@class="caption"]]/img')->length) {
+    throw new RuntimeException('A caption and its icon must keep the row box that lays them out: ' . $trigger);
+}
+if (1 !== $xpath->query('//button[normalize-space()="Sort"][contains(@style,"line-height:1.4em")][not(.//*[@class="short"])]')->length) {
+    throw new RuntimeException('A folded label box must pass on the font its variable set: ' . $trigger);
+}
 echo "Button decoration wrapper passed\n";
