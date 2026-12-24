@@ -124,6 +124,7 @@
     "tests/contract/css-subject-index-wrapped-subjects.php": 0.0,
     "tests/contract/current-descendant-shell-identity.php": 0.27,
     "tests/contract/current-link-run-navigation.php": 2.5,
+    "tests/contract/custom-block-root-editor-anchor.php": 0.1,
     "tests/contract/custom-element-navigation.php": 0.7,
     "tests/contract/custom-element-wrapper-attribute-selector.php": 0.1,
     "tests/contract/custom-element-wrapper-motion-structure.php": 0.1,

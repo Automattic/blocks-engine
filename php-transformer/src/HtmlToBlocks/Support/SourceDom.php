@@ -125,8 +125,9 @@ final class SourceDom
      * later selector matching still sees the authored classes.
      *
      * @param callable(DOMElement): list<string> $markersFor
+     * @param (callable(DOMElement, DOMElement): void)|null $projectClone Adjusts the clone against its source.
      */
-    public static function innerHtmlWithProjectedMarkers(DOMElement $element, callable $markersFor, ?callable $inlineStyleFor = null): string
+    public static function innerHtmlWithProjectedMarkers(DOMElement $element, callable $markersFor, ?callable $inlineStyleFor = null, ?callable $projectClone = null): string
     {
         $sourceDescendants = array();
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
@@ -136,6 +137,9 @@ final class SourceDom
         }
 
         $clone = self::canonicalizedSerializationClone($element, $inlineStyleFor);
+        if ( null !== $projectClone ) {
+            $projectClone($element, $clone);
+        }
         $index = 0;
         foreach ( $clone->getElementsByTagName('*') as $cloned ) {
             if ( ! $cloned instanceof DOMElement ) {

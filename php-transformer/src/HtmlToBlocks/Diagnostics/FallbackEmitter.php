@@ -168,6 +168,9 @@ final class FallbackEmitter
             $this->reusableComponents->withRestingNavigationEvidence($element, $projected);
             RouteStateProjector::withRestingNavigation($projected);
         }
+        if ($projected instanceof DOMElement) {
+            $this->withEditorAnchorClass($preserveRoot ? $projected : $this->firstContentElement($projected));
+        }
         $content = SourceDom::safeFallbackHtmlString(
             $projected instanceof DOMElement
                 ? ($preserveRoot ? SourceDom::outerHtml($projected) : SourceDom::innerHtml($projected))
@@ -218,6 +221,33 @@ final class FallbackEmitter
             'blockName' => $namespace . '/' . $localName,
             'attrs'     => $this->blockGenerator->referenceAttributes($content),
         );
+    }
+
+    /**
+     * The generated block's editor renders its first content element as the block
+     * wrapper, whose id is Gutenberg's `block-<clientId>`. Author `#id` rules
+     * reach it there through the anchor class, as on every other block.
+     */
+    private function withEditorAnchorClass(?DOMElement $root): void
+    {
+        $id = null === $root ? '' : SourceDom::safeAnchor(SourceDom::attr($root, 'id'));
+        if ( '' !== $id ) {
+            $root->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($root, 'class'), EngineMarker::editorAnchorClass($id)));
+        }
+    }
+
+    /** The element that leads an element's content, or null when text does. */
+    private function firstContentElement(DOMElement $element): ?DOMElement
+    {
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                return $child;
+            }
+            if ( $child instanceof DOMText && '' !== trim($child->data) ) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** Class on a link restored around frozen component content; styled layout-transparent. */
