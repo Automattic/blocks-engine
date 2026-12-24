@@ -129,6 +129,10 @@ foreach ( array(
     $shape = $measure($render($compile(array('index.html' => $html)), 'ltr', 3, '', true), 390);
     $assert(array(0, 80, 390, 764) === $shape['panel'] && array(25, 105, 340) === array_slice($shape['list'], 0, 3) && $shape['closeHit'], 'The panel is placed for ' . $start . ': ' . json_encode($shape));
 }
+// The rule that shows the panel states the open box; the closed one differs.
+$closedBox = '@media(max-width:991px){.panel{bottom:auto;height:100%;padding:60px 0 0;opacity:0}.panel.active{padding:25px;opacity:1}.panel.wide{background:#fff}}';
+$shown = $measure($render($compile(array('index.html' => $document('index', $closedBox))), 'rtl', 3, '', true), 390);
+$assert(array(0, 80, 390, 764) === $shown['panel'] && array(25, 105, 340) === array_slice($shown['list'], 0, 3), 'The panel takes its open padding and height: ' . json_encode($shown));
 $long = $measure($render($site, 'ltr', 40, '', true), 390);
 $assert($long['last'] <= 844 - 25, 'A long menu scrolls to its last item: ' . json_encode($long));
 $admin = $measure($render($site, 'ltr', 3, 'admin-bar', true), 700);

@@ -12,7 +12,8 @@ use DOMElement;
 /**
  * The fixed phone panel a menu button opens below its header: the box around
  * the menu, not around the button, that spans the screen from an authored
- * `top`. Its closed state (zero width, hidden, moved aside) is not carried.
+ * `top`. Its closed state (zero width, hidden, moved aside) is not carried,
+ * and its open state is read from the class that shows it.
  */
 final class OffsetNavigationPanel
 {
@@ -32,7 +33,7 @@ final class OffsetNavigationPanel
     ) {
     }
 
-    /** @param callable(DOMElement): list<string> $stateClasses Classes script adds to an open panel, when the source names them. */
+    /** @param callable(DOMElement): list<string> $stateClasses Classes script adds to an open panel, when the source names them; the author's own open rule tells otherwise. */
     public static function resolve(StyleResolver $styles, DOMElement $toggle, DOMElement $navigation, callable $stateClasses): ?self
     {
         // The list itself can be the panel, inside its landmark.
@@ -42,7 +43,7 @@ final class OffsetNavigationPanel
             if ( 'body' === strtolower($panel->tagName) || SourceDom::elementContains($panel, $toggle) ) {
                 return null;
             }
-            $box = self::box($styles, $panel, $stateClasses($panel));
+            $box = self::box($styles, $panel, $stateClasses($panel) ?: $styles->authorViewport->openingClasses($panel));
             if ( 'fixed' === strtolower($box['position'] ?? '') ) {
                 break;
             }
@@ -58,6 +59,9 @@ final class OffsetNavigationPanel
         // A closed panel is often zero wide and pinned to one edge only.
         $spansByEdges = 'auto' === strtolower($box['width'] ?? 'auto');
         $bottom = $box['bottom'] ?? 'auto';
+        if ( 'auto' === strtolower($bottom) && in_array(strtolower($box['height'] ?? ''), array( '100%', '100vh', '100dvh', '100svh', '100lvh' ), true) ) {
+            $bottom = '0';
+        }
         $level = $box['z-index'] ?? '';
 
         return new self(
@@ -107,7 +111,7 @@ final class OffsetNavigationPanel
     private static function box(StyleResolver $styles, DOMElement $element, array $stateClasses): array
     {
         $box = array();
-        $properties = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'width', 'max-width', 'z-index', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
+        $properties = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'width', 'max-width', 'height', 'z-index', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
         foreach ( $styles->authorViewport->collapsed($element, $properties, $stateClasses) as $property => $value ) {
             $value = trim($styles->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $element, StyleResolver::MOBILE_REFERENCE_WIDTH));
             if ( '' === $value || preg_match('/[{}<>;]|var\(|url\(/i', $value) ) {
