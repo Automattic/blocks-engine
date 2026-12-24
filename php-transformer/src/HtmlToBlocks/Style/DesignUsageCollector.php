@@ -219,6 +219,9 @@ final class DesignUsageCollector
             ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = $captured;
         }
         $this->phoneText = self::phoneText($this->proseColumnCandidates);
+        // The text of listed entries says where the page sets text on a phone,
+        // not which column a page's own text is in.
+        $this->proseColumnCandidates = array_filter($this->proseColumnCandidates, static fn(array $column): bool => empty($column['listed']));
         $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
@@ -535,7 +538,8 @@ final class DesignUsageCollector
      * (`candidates`), or null when the capture observed none. Body text is
      * what renders as a paragraph: a `p` or `address`, or a `div` holding
      * only a run of text, outside page chrome, forms and controls. A box
-     * outside its viewport, or only as wide as its text, is not a column. A column
+     * outside its viewport, or only as wide as its text, is not a column, and
+     * the box of a listed entry is only a candidate. A column
      * also names the content box of each named element around it, outermost
      * first (`wrappers`).
      *
@@ -560,15 +564,16 @@ final class DesignUsageCollector
                     if (null !== ($wrapper = DeclarativeProseColumns::wrapper($ancestor, $box['left'], $box['width']))) $wrappers[$viewport][] = $wrapper;
                 }
             }
+            $listed = DeclarativeProseColumns::isListed($element);
             foreach ($this->capture->renderedBoxes($element) ?? array() as $box) {
                 $viewport = (int) round($box['viewport']);
                 if ($box['left'] < 0 || $box['left'] + $box['width'] > $viewport + 1) continue;
                 $column = array('viewport' => $viewport, 'left' => $box['left'], 'width' => $box['width']);
-                $candidates[] = $column + array('page' => $page[$viewport] ?? null, 'wrappers' => $wrappers[$viewport] ?? array());
-                if ($box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($wrappers[$viewport]) ? array('wrappers' => $wrappers[$viewport]) : array());
+                $candidates[] = $column + array('page' => $page[$viewport] ?? null, 'wrappers' => $wrappers[$viewport] ?? array(), 'listed' => $listed);
+                if (!$listed && $box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($wrappers[$viewport]) ? array('wrappers' => $wrappers[$viewport]) : array());
             }
         }
-        if (array() === $columns) return null;
+        if (array() === $candidates) return null;
         ksort($columns);
         return array('columns' => array_values($columns), 'candidates' => $candidates);
     }
@@ -592,12 +597,20 @@ final class DesignUsageCollector
     /**
      * Whether the capture laid the element out as a row flex item that states
      * no size of its own and does not grow: its box is as wide as its text,
-     * not as a column.
+     * not as a column. So is a line of text in boxes that hold nothing else,
+     * the outermost such an item (a tab's label).
      */
     private function sizedByItsText(DOMElement $element): bool
     {
         $parent = $element->parentNode;
         if (! $parent instanceof DOMElement) return false;
+        if ($this->isOneLine($element)) {
+            while (array() === array_intersect($this->capture?->usedValues($parent, 'display') ?? array(), array('flex', 'inline-flex'))
+                && $parent->parentNode instanceof DOMElement && 1 === SourceDom::childElementCount($parent) && trim($parent->textContent) === trim($element->textContent)) {
+                $element = $parent;
+                $parent = $element->parentNode;
+            }
+        }
         $flex = array_intersect($this->capture?->usedValues($parent, 'display') ?? array(), array('flex', 'inline-flex'));
         $row = array_intersect_key($this->capture?->usedValues($parent, 'flex-direction') ?? array(), $flex);
         if (array() === array_intersect($row, array('row', 'row-reverse'))) return false;
@@ -607,6 +620,14 @@ final class DesignUsageCollector
             if (! in_array(CssValueInspector::declared($declarations, $property), array('', 'auto', 'none', 'initial', 'unset', '0 1 auto', '0 0 auto'), true)) return false;
         }
         return true;
+    }
+
+    /** Whether the capture laid the element's text out on one line at every viewport. */
+    private function isOneLine(DOMElement $element): bool
+    {
+        $heights = array_column($this->capture?->borderBoxWidths($element) ?? array(), 'height');
+        $sizes = array_map(floatval(...), $this->capture?->usedValues($element, 'font-size') ?? array());
+        return array() !== $heights && array() !== $sizes && max($heights) < 2 * min($sizes);
     }
 
     /**

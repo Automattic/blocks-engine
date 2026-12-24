@@ -256,17 +256,20 @@ final class ThemeTemplates
      * Whether a page authored later renders its native post title: the
      * captured entry page (else the first captured page) shows its own title
      * as a heading, or at least half of the other captured pages, the siblings
-     * a new page joins, each show theirs.
+     * a new page joins, each show theirs. When several pages share the column
+     * a new page renders in, those are the siblings it joins.
      *
      * @param array<int,array<string,mixed>> $pages
+     * @param list<string> $joined Source paths of the pages that share the column.
      */
-    private static function authoredShowsTitle(array $pages): bool
+    private static function authoredShowsTitle(array $pages, array $joined): bool
     {
         $captured = array_values(array_filter($pages, static fn(array $page): bool => 'page' === ($page['post_type'] ?? 'page')));
         if (array() === $captured) return false;
         $entry = array_key_first(array_filter($captured, static fn(array $page): bool => !empty($page['entrypoint']))) ?? 0;
         if (self::showsOwnTitle($captured[$entry])) return true;
         $siblings = array_diff_key($captured, array($entry => true));
+        if (count($joined) > 1) $siblings = array_filter($siblings, static fn(array $page): bool => in_array($page['source_path'] ?? null, $joined, true));
         return array() !== $siblings && 2 * count(array_filter($siblings, self::showsOwnTitle(...))) >= count($siblings);
     }
 
@@ -381,7 +384,7 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $taxonomyEntities Archive entities, including date archives before they split into the plan's date_archives field.
      * @param array<string,array<string,mixed>> $frames
      * @param array<string,string> $documentChrome Shared document chrome by template slug.
-     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool} $authoredPage
+     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool,joined?:list<string>} $authoredPage
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
      *        than a lone entry page render through page.html.
@@ -396,7 +399,7 @@ final class ThemeTemplates
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
          $fallbackProseColumns = $authoredPage['prose_columns'] ?? array();
          $separateAuthoredPage = !empty($authoredPage['separate']);
-         $authoredTitle = self::authoredShowsTitle($pages);
+         $authoredTitle = self::authoredShowsTitle($pages, $authoredPage['joined'] ?? array());
          // Titles the source never had look like the titles its pages share.
          $nativeTitle = '<!-- wp:post-title ' . BlockAttributes::encode($pageTitle['attributes'] ?? array('level' => 1)) . ' /-->';
          $notFoundTitle = '<!-- wp:heading ' . BlockAttributes::encode($pageTitle['attributes'] ?? array('level' => 1)) . ' -->' . ($pageTitle['tag'] ?? '<h1 class="wp-block-heading">') . 'Page not found</h1><!-- /wp:heading -->';

@@ -78,4 +78,26 @@ foreach (array('about' => '#020202', 'a' => '#030303', 'b' => '#040404') as $slu
 }
 // Route classes follow the source path, so they are the ones read above.
 foreach ($gates as $slug => $gate) if (str_starts_with($gate, 'is ') !== str_contains($gate, $route($slug))) $fail($slug . ' colour is gated to its route, got ' . $gate);
+
+// A button in the frame, outside the header and footer, carries a marker for
+// the rules it matched. Pages whose own stylesheets give that button another
+// hover colour still share one template, and each keeps its own.
+$docked = static fn(string $title, string $token, string $color, string $button): string => str_replace(array('</style>', '</footer>'), array('.dock{position:fixed;bottom:0;right:0;display:flex}.dock .act{display:block;height:44px;width:44px;background:#123456;color:#fff;text-align:center}.dock .act:hover{background:' . $button . '}.dock .act .lbl{position:absolute;white-space:nowrap}</style>', '</footer><div class="dock" id="dock"><a class="act" role="button" href="tel:123"><span class="lbl">Chat</span></a></div>'), $backdrop($title, $token, $color));
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $backdrop('Home', 'hm0aa', '#010101'),
+    'about.html' => $docked('About', 'ab1bb', '#020202', '#a10000'),
+    'a.html' => $docked('Alpha', 'al2cc', '#030303', '#a20000'),
+    'b.html' => $docked('Beta', 'be3dd', '#040404', '#a30000'),
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$custom = array_diff(array_keys($templates), WordPressSitePlan::NATIVE_TEMPLATE_SLUGS);
+if (array() !== $custom) $fail('pages whose frames differ by a button marker share the page template, got ' . implode(', ', $custom));
+$frame = $templates['page'] . implode('', array_column($plan['template_parts'], 'canonical_block_markup'));
+if (1 !== count(array_unique(preg_match_all('/blocks-engine-control-[a-f0-9]{12}-\d+/', $frame, $markers) ? $markers[0] : array()))) $fail('the shared frame carries one button marker');
+$css = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
+foreach (array('about' => '#a10000', 'a' => '#a20000', 'b' => '#a30000') as $slug => $color) {
+    preg_match('/([^{}]*' . $markers[0][0] . '[^{}]*)\{[^}]*' . $color . '/', $css, $rule) || $fail($slug . ' keeps its own button hover colour');
+    preg_match('/:root:(is|not)\(([^)]*)\)/', $rule[1], $gate) || $fail($slug . ' button hover colour is gated to its route, got ' . $rule[1]);
+    if (('is' === $gate[1]) !== str_contains($gate[2], $route($slug))) $fail($slug . ' button hover colour is gated to its route, got ' . $rule[1]);
+}
 echo "ok\n";

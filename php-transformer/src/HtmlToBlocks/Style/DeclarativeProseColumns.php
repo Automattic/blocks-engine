@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFluidLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 /**
  * Resolve only normal block flow, stretched single-column flex flow and
@@ -95,8 +96,9 @@ final class DeclarativeProseColumns
                 $width -= $pl + $pr;
                 if ($element->isSameNode($body)) $page = array('left' => $left, 'width' => $width);
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
-                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers);
-                    if ($width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid) + (array() === $wrappers ? array() : array('wrappers' => $wrappers));
+                    $listed = self::isListed($element);
+                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => $listed);
+                    if (!$listed && $width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid) + (array() === $wrappers ? array() : array('wrappers' => $wrappers));
                 }
                 if (null !== ($wrapper = self::wrapper($element, $left, $width))) $wrappers[] = $wrapper;
                 $tracks = null;
@@ -139,6 +141,47 @@ final class DeclarativeProseColumns
         $positioned = array_filter($columns, static fn(array $column): bool => $column['grid'] || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
         if (array() === $positioned) return array('columns' => array(), 'candidates' => $candidates);
         return array('columns' => array_map(static function (array $column): array { unset($column['grid']); return $column; }, $columns), 'candidates' => $candidates);
+    }
+
+    /**
+     * Whether an element sits in an entry of a list (a blog index's post
+     * cards), whose entries each link their own title to a page of its own:
+     * its box is the card's, not the page's column.
+     */
+    public static function isListed(DOMElement $element): bool
+    {
+        for ($entry = $element; $entry->parentNode instanceof DOMElement; $entry = $entry->parentNode) {
+            if (null === self::titleTarget($entry)) continue;
+            $tag = strtolower($entry->tagName);
+            $entries = array_filter(SourceDom::elementElementChildren($entry->parentNode), static fn(DOMElement $sibling): bool => !in_array(strtolower($sibling->tagName), array('script', 'style', 'template'), true));
+            // Articles may stand beside their list's heading and pagination;
+            // elements that say less about themselves are entries together.
+            if ('article' === $tag) $entries = array_filter($entries, static fn(DOMElement $sibling): bool => 'article' === strtolower($sibling->tagName));
+            if (count($entries) < 2) continue;
+            $targets = array();
+            foreach ($entries as $sibling) {
+                if ($tag !== strtolower($sibling->tagName) || null === ($target = self::titleTarget($sibling))) continue 2;
+                $targets[$target] = true;
+            }
+            if (count($targets) > 1) return true;
+        }
+        return false;
+    }
+
+    /** The one target an element's title links lead to: links that hold a block of text, or that a heading holds. */
+    private static function titleTarget(DOMElement $element): ?string
+    {
+        $target = null;
+        foreach ($element->getElementsByTagName('a') as $link) {
+            $href = trim($link->getAttribute('href'));
+            if ('' === $href || '#' === $href[0] || '' === trim($link->textContent)) continue;
+            $title = 1 === preg_match('/^h[1-6]$/i', $link->parentNode->nodeName);
+            foreach (SourceDom::elementElementChildren($link) as $child) $title = $title || 1 === preg_match('/^(?:h[1-6]|div|p)$/i', $child->tagName);
+            if (!$title || $target === $href) continue;
+            if (null !== $target) return null;
+            $target = $href;
+        }
+        return $target;
     }
 
     /**
