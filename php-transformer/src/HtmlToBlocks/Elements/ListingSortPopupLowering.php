@@ -127,7 +127,7 @@ final class ListingSortPopupLowering
         $box = $document->createElement('div');
         foreach ( iterator_to_array($trigger->attributes) as $attribute ) {
             $name = strtolower($attribute->nodeName);
-            if ( ! in_array($name, self::TRIGGER_ONLY_ATTRIBUTES, true) && ! str_starts_with($name, 'aria-') && 1 !== preg_match('/^data-blocks-engine-capture-(?:dialog|disclosure)/', $name) ) {
+            if ( ! in_array($name, self::TRIGGER_ONLY_ATTRIBUTES, true) && ! str_starts_with($name, 'aria-') && ! str_starts_with($name, CaptureEvidence::DIALOG_CLASS) && ! str_starts_with($name, CaptureEvidence::DISCLOSURE_CLASS) ) {
                 $box->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
             }
         }
