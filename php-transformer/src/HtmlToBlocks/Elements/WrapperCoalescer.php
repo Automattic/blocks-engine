@@ -745,6 +745,27 @@ final class WrapperCoalescer
     }
 
     /**
+     * A link wrapper around one block, whose destination that block's content
+     * now carries, folded into the block when the wrapper's evidence and
+     * rules prove its box adds nothing. What the link's own type rules
+     * declare moves with the classes that name its source tag. The guards
+     * are the ones every inline wrapper passes.
+     *
+     * @param array<string, mixed> $childBlock
+     * @param list<string> $carriers The classes the projection matches the link's type rules by.
+     * @return array<string, mixed>|null
+     */
+    public function foldedLinkWrapper(DOMElement $anchor, array $childBlock, array $carriers): ?array
+    {
+        $this->restatedLinkCarriers = $carriers;
+        try {
+            return $this->foldedInlineWrapper($anchor, $childBlock);
+        } finally {
+            $this->restatedLinkCarriers = array();
+        }
+    }
+
+    /**
      * The folded survivor's record of script-added classes, less the ones the
      * wrapper authored: they are the survivor's own now, and chrome
      * comparison strips every class the record names.
@@ -776,6 +797,9 @@ final class WrapperCoalescer
 
     private ?RestatedWrapperFold $restatementProof = null;
 
+    /** @var list<string> While a link its content already carries is folded ({@see self::foldedLinkWrapper()}), the classes naming its source tag. */
+    private array $restatedLinkCarriers = array();
+
     /**
      * A wrapper the coalescing guards kept, folded into its only child by
      * restating its consumed class and id there (#7505). The wrapper's
@@ -789,6 +813,7 @@ final class WrapperCoalescer
      */
     private function restatedWrapperFold(DOMElement $element, array $childBlock): ?array
     {
+        $linkCarriers = $this->restatedLinkCarriers;
         $evidence = $this->session->boxTreeWrapperEvidence();
         if (! $evidence->hasEvidence()) return null;
         $this->restatementProof ??= new RestatedWrapperFold($this->session, fn (string $property): bool => $this->isInheritedTextProperty($property), $this->styleResolver);
@@ -798,11 +823,12 @@ final class WrapperCoalescer
             $childBlock,
             $evidence,
             $this->restatedIdentity,
-            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled),
+            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled, array() !== $linkCarriers),
             static function (DOMElement $wrapper): bool {
                 $parent = $wrapper->parentNode;
                 return $parent instanceof DOMElement && in_array(strtolower($parent->tagName), array('body', 'html'), true);
-            }
+            },
+            array() !== $linkCarriers
         );
         $disposition = $decision['disposition'];
         $sourceChild = $decision['source_child'];
@@ -844,7 +870,7 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)));
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)), ...$linkCarriers);
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
