@@ -317,6 +317,27 @@ final class SitePlanRun
      */
     public function plan(): array
     {
+        // The finishing passes scan and rewrite the whole plan. Assembly's working
+        // copies are released when it returns, so they do not add to that peak.
+        $plan = $this->assembled();
+        $this->timer?->start('compose.site_plan.asset_consumers');
+        $plan = AssetConsumers::assign($plan);
+        $plan['quality']['metrics'] += UnreferencedEngineClasses::metrics($plan);
+        $plan = ContentConservation::check($plan, $this->compiled['pages']);
+        // Everything that ships is final: engine classes take the theme's names.
+        if (is_string($this->compiled['class_namespace'] ?? null)) {
+            $this->timer?->progress('compose.site_plan.class_publisher', 0, 1);
+            $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
+            $this->timer?->progress('compose.site_plan.class_publisher', 1, 1);
+        }
+        $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
+        WordPressSitePlan::assertValid($plan);
+        return $plan;
+    }
+
+    /** @return array<string,mixed> The complete plan in internal names, before consumers, publishing and identity. */
+    private function assembled(): array
+    {
         $data = $this->data;
         $documents = $this->initialDocuments;
         $assets = $this->initialAssets;
@@ -722,18 +743,6 @@ final class SitePlanRun
             $plan['synced_patterns'] = $syncedPatterns;
             $plan['reference_semantics']['synced_patterns'] = SyncedPatternProjection::REFERENCE_CONTRACT;
         }
-        $this->timer?->start('compose.site_plan.asset_consumers');
-        $plan = AssetConsumers::assign($plan);
-        $plan['quality']['metrics'] += UnreferencedEngineClasses::metrics($plan);
-        $plan = ContentConservation::check($plan, $this->compiled['pages']);
-        // Everything that ships is final: engine classes take the theme's names.
-        if (is_string($this->compiled['class_namespace'] ?? null)) {
-            $this->timer?->progress('compose.site_plan.class_publisher', 0, 1);
-            $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
-            $this->timer?->progress('compose.site_plan.class_publisher', 1, 1);
-        }
-        $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
-        WordPressSitePlan::assertValid($plan);
         return $plan;
     }
     /**
