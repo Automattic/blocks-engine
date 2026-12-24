@@ -13,7 +13,7 @@ $purchaseForm = static function (string $row): array {
     $schema = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Blue Lamp","offers":{"@type":"Offer","price":"20.00","priceCurrency":"USD"}}</script>';
     $result = (new ArtifactCompiler())->compile(array(
         'entrypoint' => 'index.html',
-        'files'      => array( 'index.html' => '<!doctype html><html><head><title>Blue Lamp</title>' . $schema . '<style>.row{display:flex}.step{width:44px}</style></head><body><main><h1>Blue Lamp</h1><p>$20.00</p><form method="post" action="/cart/add"><div class="row">' . $row . '</div><button type="submit">Add to cart</button></form></main></body></html>' ),
+        'files'      => array( 'index.html' => '<!doctype html><html><head><title>Blue Lamp</title>' . $schema . '<style>.row{display:flex}.step{width:44px}form>button{display:block}</style></head><body><main><h1>Blue Lamp</h1><p>$20.00</p><form method="post" action="/cart/add"><div class="row">' . $row . '</div><button type="submit">Add to cart</button></form></main></body></html>' ),
     ))->toArray();
     foreach ( $result['fallbacks'] ?? array() as $fallback ) {
         if ( 'commerce_add_to_cart' === ($fallback['form_intent'] ?? '') && isset($fallback['presentation_graph']) ) {
@@ -56,6 +56,13 @@ $graph = $purchaseForm($cases['icon links without an address'][0])['presentation
 $members = array_column($graph['control_rows'][0]['members'] ?? array(), 'index');
 if ( array( 0, 1, 2 ) !== $members || '44px' !== ($graph['controls'][0]['control']['styles']['width'] ?? null) ) {
     fwrite(STDERR, 'FAIL stepper row: ' . json_encode($graph['control_rows'] ?? null) . "\n");
+    exit(1);
+}
+
+// The form still puts that row above its button.
+$stacked = array_values(array_filter($graph['control_rows'], static fn (array $row): bool => 'stacked' === ($row['flow'] ?? null)));
+if ( 1 !== count($stacked) || array( 0, 1, 2, 3 ) !== array_column($stacked[0]['members'], 'index') ) {
+    fwrite(STDERR, 'FAIL stacked button: ' . json_encode($graph['control_rows']) . "\n");
     exit(1);
 }
 
