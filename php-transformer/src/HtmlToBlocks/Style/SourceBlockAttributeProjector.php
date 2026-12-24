@@ -1308,15 +1308,18 @@ final class SourceBlockAttributeProjector
         // `.card .btn{width:100%}`) is projected under that condition. The
         // control rests shrink-to-fit, but through a default that projected
         // rule can outrank (see EngineSupportCss).
-        $conditional = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'height', 'display' ));
+        $conditional = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'height', 'inline-size', 'block-size', 'display' ));
         // The same holds for a display stated only under a condition: the link
         // rests inline, as the source does outside that condition.
         if ( '' === $display && array() !== array_filter($conditional['display'] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'inline' ), true)) ) {
             $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-display';
         }
-        foreach ( array( 'width', 'height' ) as $property ) {
+        // `inline-size`/`block-size` size the same axes in horizontal writing.
+        // Resting presentation does not resolve them, so their own rule sizes
+        // the link over the same outrankable default.
+        foreach ( array( 'width' => 'inline-size', 'height' => 'block-size' ) as $property => $logical ) {
             $modifier = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-' . $property;
-            $stated = array_filter($conditional[$property] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'auto' ), true));
+            $stated = array_filter(array_merge($conditional[$property] ?? array(), $conditional[$logical] ?? array()), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'auto' ), true));
             if ( array() !== $stated && ! in_array($modifier, $classes, true) ) {
                 $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-' . $property;
             }
