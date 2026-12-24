@@ -108,6 +108,9 @@ final class WrapperDecision
 
     public const STAGES = array(self::STAGE_GEOMETRY, self::STAGE_IDENTITY, self::STAGE_RESTATEMENT);
 
+    /** An author rule could read other siblings once the child takes the wrapper's place. */
+    public const NEIGHBOUR_RULE_CHANGED = 'neighbour_rule_changed';
+
     /**
      * The decision paths a single-child wrapper can fold through. Each
      * refusal on one of them is recorded in the {@see WrapperRefusalLedger}
@@ -144,8 +147,28 @@ final class WrapperDecision
      */
     public function decide(DOMElement $wrapper, array $childBlock): WrapperDisposition
     {
-        return $this->preflight($wrapper, $childBlock)
+        return $this->neighbourRules($wrapper, $childBlock)
+            ?? $this->preflight($wrapper, $childBlock)
             ?? $this->resolve($wrapper, $childBlock)['disposition'];
+    }
+
+    /**
+     * Keeps the wrapper when an author rule could read other neighbours once
+     * its child takes its place, whichever path would fold it (#9254):
+     * `.inner + .note` would start to match, `.inner:only-child` would stop.
+     * `detail` names the selector.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function neighbourRules(DOMElement $wrapper, array $childBlock): ?WrapperDisposition
+    {
+        $selector = $this->signals->neighbourRuleChangedByFold($wrapper, $childBlock);
+
+        return null === $selector ? null : $this->refuse(
+            self::PATH_SINGLE_CHILD_COALESCING,
+            $wrapper,
+            WrapperDisposition::preserve(self::NEIGHBOUR_RULE_CHANGED, self::STAGE_RESTATEMENT)->withDetail($selector)
+        );
     }
 
     /**

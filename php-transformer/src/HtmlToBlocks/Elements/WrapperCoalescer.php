@@ -679,6 +679,7 @@ final class WrapperCoalescer
     /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
     private function foldedSingleChildWrapper(DOMElement $element, array $childBlock): ?array
     {
+        if (null !== $this->decision()->neighbourRules($element, $childBlock)) return null;
         // A frame around a background ratio box folds into the box's figure
         // before the generic guards, which keep any wrapper whose geometry
         // differs from its child's (#4397).
@@ -739,7 +740,7 @@ final class WrapperCoalescer
      */
     public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
     {
-        $folded = null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+        $folded = null === $this->decision()->neighbourRules($element, $childBlock) && null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
         return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextColor($element, $childBlock, $folded));
     }
 
@@ -1388,6 +1389,19 @@ final class WrapperCoalescer
             $folded[] = $node;
         }
         return null;
+    }
+
+    /**
+     * The author selector that would read other siblings once the child block
+     * takes the wrapper's place, with every box already folded into it.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function neighbourRuleChangedByFold(DOMElement $element, array $childBlock): ?string
+    {
+        $found = $this->foldedChainSourceChild($element, $childBlock);
+        $folded = null === $found ? array_filter(array(($this->soleElementChild)($element))) : array(...$found[1], $found[0]);
+        return $this->session->authorStyleAnalysis()->neighbourRuleChangedByFold($element, array_values($folded));
     }
 
     /** @param array<string, mixed> $block */
