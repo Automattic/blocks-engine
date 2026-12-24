@@ -28,7 +28,7 @@ $layout = static function (array $templates): array {
     }
     return array('members' => $members, 'factored' => array('pages' => $pages, 'single' => reset($templates), 'post_templates' => $templates), 'scope' => '', 'identity' => (string) array_key_first($templates), 'merge_only' => false);
 };
-$merge = static fn(array $layouts): array => (new ReflectionMethod(PostChrome::class, 'mergeSectionDesigns'))->invoke(null, $layouts);
+$merge = static fn(array $layouts): array => (new ReflectionMethod(PostChrome::class, 'mergeSectionDesigns'))->invoke(null, $layouts, array());
 $check = static function (array $merged, array $sizes, string $case) use ($assert): void {
     $actual = array_map(static fn(array $layout): int => count($layout['members']), $merged);
     $assert($sizes === $actual, $case . ': layouts of ' . json_encode($actual));

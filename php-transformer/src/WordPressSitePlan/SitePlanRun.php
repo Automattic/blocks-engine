@@ -200,6 +200,21 @@ final class SitePlanRun
         return (self::proseColumn($entry) ?? array()) + array('separate' => !$lone);
     }
 
+    /**
+     * The size of each image file the source shows at its own width.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<string,array{width:int,height:int}> Keyed by asset token.
+     */
+    private function intrinsicImages(array $assets): array
+    {
+        $sizes = array();
+        foreach ($this->initialDocuments as $document) $sizes += ArrayField::array(ArrayField::array($document, 'design_usage'), 'intrinsic_images');
+        $byToken = array();
+        foreach ($assets as $asset) if (isset($sizes[$asset['source_path'] ?? ''])) $byToken[$asset['token']] = $sizes[$asset['source_path']];
+        return $byToken;
+    }
+
     /** @param array<string,mixed> $document @return array<string,mixed>|null */
     private static function proseColumn(array $document): ?array
     {
@@ -484,7 +499,7 @@ final class SitePlanRun
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
         $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
-        $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities']);
+        $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities'], $this->intrinsicImages($assets));
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
         // Templates that now render an article's own captured chrome.
@@ -529,6 +544,7 @@ final class SitePlanRun
         // Markup is final: a source link class a dynamic post block renders
         // on its wrapper reaches the bare link core generates inside it.
         $assets = DynamicLinkWrapperSelectors::project($assets, $navigationMarkup);
+        $assets = IntrinsicFeaturedImage::project($assets, $navigationMarkup);
         // Markup is final: an arm requiring a carrier no route has is dead.
         $assets = AbsentCarrierSelectors::prune($assets, $navigationMarkup . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Delivery is final too: an arm requiring a root class no document

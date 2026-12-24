@@ -284,6 +284,7 @@ final class ArtifactPageCompiler
         if (!$blockCompilationOutput instanceof BlockCompilationOutput) {
             throw new \LogicException('HTML compilation must provide BlockCompilationOutput.');
         }
+        $intrinsicImages = $this->assets->intrinsicWidthImages($html, $sourcePath, $files);
 
         return array(
             'step_timings'      => $result->metrics['step_timings'] ?? array(),
@@ -315,7 +316,7 @@ final class ArtifactPageCompiler
             'runtime_script_projections' => $blockCompilationOutput->runtimeScriptProjections,
             'shell_artifacts' => $blockCompilationOutput->shellArtifacts,
             'document_root_markers' => $blockCompilationOutput->documentRootMarkers,
-            'design_usage' => $blockCompilationOutput->designUsage,
+            'design_usage' => $blockCompilationOutput->designUsage + (array() === $intrinsicImages ? array() : array('intrinsic_images' => $intrinsicImages)),
         );
     }
 
