@@ -520,10 +520,17 @@ final class ProjectedNavigationConverter implements ElementConverter
         if ( null !== $wrapperSlot ) {
             $slotDeclarations = array_merge($slotDeclarations, $wrapperSlot['host']);
         }
+        // A navigation projected into the toggle's own slot is in place already.
+        $rowOrder = $always || null !== $wrapperSlot || $this->navigationToggleSuppressor->isMirrorControl($toggle)
+            || $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle) instanceof DOMElement
+            ? null : (new NavigationToggleRowOrder($this->styleResolver, $this->navigationToggleSuppressor))->resolve($toggle, $navigation);
+        if ( null !== $rowOrder ) {
+            $slotDeclarations = array_values(array_filter($slotDeclarations, static fn (string $declaration): bool => ! str_starts_with($declaration, 'order:')));
+        }
         $buttonPresentation = 'button' === strtolower($toggle->tagName)
             ? $this->styleResolver->conditionalStyle()->authoredControlPresentation($toggle, array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'background', 'background-color'))
             : array();
-        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove )), 0, 12);
+        $marker = 'blocks-engine-native-navigation-toggle-' . substr(hash('sha256', (array() === $buttonPresentation ? '' : serialize($buttonPresentation)) . implode(';', $openDeclarations) . implode(';', $slotDeclarations) . ( null === $wrapperSlot ? '' : ';wrapper' ) . ( null === $rowOrder ? '' : ';row:' . serialize($rowOrder) ) . $extra . (array() === $fontGlyph ? '' : serialize($fontGlyph)) . (null === $source ? '' : serialize($source)) . ( '' === $collapseBoundary ? '' : ';collapse:' . $collapseBoundary ) . ( '' === $absentAbove ? '' : ';absent:' . $absentAbove )), 0, 12);
         $host = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation.' . $marker;
         $hostDeclarations = $this->nativeNavigationToggleHostDeclarations($always, $display, $sourceDeclarations, array() !== $placement);
         $drawer = $this->collapsedContainingBlock($toggle);
@@ -545,6 +552,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             // from the host keeps the rule independent of where the header
             // sits in each page, so shared chrome stays identical.
             $hostRule .= $host . '~:last-child{margin-inline-start:auto!important}';
+        }
+        if ( null !== $rowOrder ) {
+            $hostRule .= NavigationToggleRowOrder::css($host, $rowOrder);
         }
         // Core repeats source list classes on its inner container. Neither
         // that list nor the replacement toggle host is the source drawer:
