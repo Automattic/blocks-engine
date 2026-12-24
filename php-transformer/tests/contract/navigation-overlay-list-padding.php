@@ -17,7 +17,7 @@ $page = static function (string $css, string $direction = 'ltr', int $current = 
         $items .= '<li' . ($index === $current ? ' class="active"' : '') . '><a href="/' . strtolower($label) . '/"' . ($index === $current ? ' aria-current="page"' : '') . '>' . $label . '</a></li>';
     }
     return '<!doctype html><html dir="' . $direction . '"><head><style>.burger{display:none}.items{display:flex;list-style:none;margin:0;padding:0}.items a{display:block;padding:10px}'
-        . '@media (max-width:991px){.burger{display:block}.items{display:block;padding:0;margin:0}.panel{position:fixed;inset:80px 0 0;visibility:hidden}.panel.is-open{visibility:visible}}' . $css . '</style></head><body><header><a href="/">Brand</a>'
+        . '@media (max-width:991px){.burger{display:block}.items{display:block;padding:0;margin:0}.panel{position:fixed;inset:0;visibility:hidden}.panel.is-open{visibility:visible}}' . $css . '</style></head><body><header><a href="/">Brand</a>'
         . '<button class="burger" aria-controls="menu" aria-expanded="false" aria-label="Menu"><i></i></button><nav class="panel" id="menu"><ul class="items"' . $list . '>' . $items . '</ul></nav></header><main><p>Body.</p></main></body></html>';
 };
 $compile = static function (array $pages): array {
