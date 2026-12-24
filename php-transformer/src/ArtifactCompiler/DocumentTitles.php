@@ -299,6 +299,14 @@ final class DocumentTitles
             if ( '' !== $documentTitle && in_array(mb_strtolower($documentTitle), array_map('mb_strtolower', $this->inboundPageLabels($files, $path)), true) ) {
                 return $documentTitle;
             }
+            // A route titled like the front page carries only the site name.
+            // The site's own menu says what it calls that route.
+            if ( '' !== $documentTitle && $documentTitle === $normalize($entryDocumentTitle) ) {
+                $label = $this->navigationPageLabels($files, $entryPath)[ArtifactPath::routePath(rawurldecode($path))] ?? '';
+                if ( '' !== $label ) {
+                    return $label;
+                }
+            }
             $html = $visibleHtml;
             if ( preg_match('/<main\b[^>]*>(.*?)<\/main\s*>/is', $html, $mainMatch) ) {
                 $main = $mainMatch[1];
@@ -632,6 +640,53 @@ final class DocumentTitles
         return $labels;
     }
 
+    /** @var array<string, array<string, string>> Menu labels by route, by site hash. */
+    private array $navigationPageLabels = array();
+
+    /**
+     * The first label the site's navigation gives each route it links to, read
+     * once per site. A fragment link names a section, not the page.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, string>
+     */
+    private function navigationPageLabels(array $files, string $entryPath): array
+    {
+        $site = self::siteKey($files);
+        if ( isset($this->navigationPageLabels[$site]) ) {
+            return $this->navigationPageLabels[$site];
+        }
+        $labels = array();
+        $read = array();
+        foreach ( $files as $file ) {
+            if ( 'html' !== ($file['kind'] ?? '') ) {
+                continue;
+            }
+            $sourcePath = (string) ($file['path'] ?? '');
+            foreach ( $this->navigationAnchors((string) ($file['content'] ?? '')) as $anchor ) {
+                $href = html_entity_decode($anchor['href'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $link = ArtifactPath::directory($sourcePath) . "\0" . $href;
+                if ( isset($read[$link]) || preg_match('#^(?:[a-z][a-z0-9+.-]*:|//|\#)#i', $href) || null !== parse_url($href, PHP_URL_FRAGMENT) ) {
+                    continue;
+                }
+                $read[$link] = true;
+                // A root-relative link starts at the front page's directory.
+                $target = ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : $sourcePath);
+                $labels[ArtifactPath::routePath($target)] ??= $anchor['label'];
+            }
+        }
+        if ( count($this->navigationPageLabels) >= 16 ) {
+            $this->navigationPageLabels = array();
+        }
+        return $this->navigationPageLabels[$site] = $labels;
+    }
+
+    /** @param array<int, array<string, mixed>> $files */
+    private static function siteKey(array $files): string
+    {
+        return hash('xxh128', implode("\0", array_map(static fn (array $file): string => (string) ($file['path'] ?? '') . ':' . strlen((string) ($file['content'] ?? '')), $files)));
+    }
+
     /** @var array<string, array<string, true>> Internal link labels by site hash. */
     private array $siteLinkLabels = array();
 
@@ -644,7 +699,7 @@ final class DocumentTitles
      */
     private function siteLinkLabels(array $files): array
     {
-        $key = hash('xxh128', implode("\0", array_map(static fn (array $file): string => (string) ($file['path'] ?? '') . ':' . strlen((string) ($file['content'] ?? '')), $files)));
+        $key = self::siteKey($files);
         if ( isset($this->siteLinkLabels[$key]) ) {
             return $this->siteLinkLabels[$key];
         }
