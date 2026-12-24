@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -25,6 +26,7 @@ final class FormLayoutGraphBuilder
     private const MAX_CONDITION_DEPTH = 8;
     private const MAX_VARIANTS = 256;
     private const MAX_PROVENANCE = 16;
+    private const FOREIGN_CONTENT = array( 'copy', 'label', 'link', 'button', 'select' );
     private const SOURCE_BOX_PROPERTIES = array('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'position', 'top', 'right', 'bottom', 'left', 'place-self');
     // Shorthands read from source and expanded into their longhands before the
     // cascade; they never appear as graph keys themselves.
@@ -350,8 +352,10 @@ final class FormLayoutGraphBuilder
             }
         }
 
+        $foreignContent = self::foreignContent($form);
         foreach ( $entries as $entry ) {
             if ( isset($nodes[$entry['id']]) && 'container' === $entry['kind'] ) {
+                $nodes[$entry['id']]['foreign_content'] = array_values(array_intersect(self::FOREIGN_CONTENT, array_keys($foreignContent[$entry['element']->getNodePath()] ?? array())));
                 $nodes[$entry['id']]['in_flow_children'] = $this->inFlowChildren($entry['element'], $analysis['rules'], $customPropertyAnalysis['rules'], $nonRendered);
                 // Last, so every pass above measured the resolved height.
                 $height = 'form' === $entry['id'] || ! isset($nodes[$entry['id']]['layout']['height']) ? null
@@ -393,6 +397,35 @@ final class FormLayoutGraphBuilder
         // A media condition that changes the value is already a variant of it.
         return null === $value || array() !== $this->customProperties->conditionsChanging($value, $element, $customPropertyRules) ? null
             : $this->customProperties->deviceReference($value, $element, $customPropertyRules);
+    }
+
+    /**
+     * What each element of the form holds besides data-entry controls, by node
+     * path: visible copy, labels, links, buttons and selects, at any depth. Text
+     * inside one of those counts as that element, not as copy. A control's
+     * captured option list that rests hidden is part of the control.
+     *
+     * @return array<string, array<string, true>>
+     */
+    private static function foreignContent(DOMElement $form): array
+    {
+        $outside = 'not(ancestor-or-self::*[@hidden and @' . CaptureEvidence::LISTBOX_PANEL . '])';
+        $found = $form->ownerDocument instanceof \DOMDocument ? ( new \DOMXPath($form->ownerDocument) )->query(
+            './/*[self::label or self::a or self::button or self::select][' . $outside . ']'
+            . '|.//text()[translate(normalize-space(.), "' . "\u{a0}\u{200b}" . ' ", "") != ""][' . $outside . '][not(ancestor::label or ancestor::a or ancestor::button or ancestor::select or ancestor::textarea or ancestor::svg or ancestor::style or ancestor::script or ancestor::template)]',
+            $form
+        ) : false;
+        $content = array();
+        foreach ( false === $found ? array() : $found as $node ) {
+            $kind = $node instanceof DOMElement ? ( 'a' === strtolower($node->tagName) ? 'link' : strtolower($node->tagName) ) : 'copy';
+            for ( $holder = $node->parentNode; $holder instanceof DOMElement; $holder = $holder->parentNode ) {
+                $path = $holder->getNodePath();
+                if ( isset($content[$path][$kind]) ) break;
+                $content[$path][$kind] = true;
+                if ( $holder->isSameNode($form) ) break;
+            }
+        }
+        return $content;
     }
 
     /** Count direct element boxes and non-whitespace anonymous text items using the base cascade. */
@@ -549,7 +582,7 @@ final class FormLayoutGraphBuilder
     private static function assertNodeIdentity(array $node, int $classLimit, bool $v3): void
     {
         $nodeKeys = array( 'id', 'kind', 'parent', 'order', 'source', 'layout', 'provenance', 'sizing' );
-        if ( $v3 ) array_push($nodeKeys, 'presentation', 'important', 'in_flow_children', 'content', 'for_control');
+        if ( $v3 ) array_push($nodeKeys, 'presentation', 'important', 'in_flow_children', 'foreign_content', 'content', 'for_control');
         $validContent = 'spacer' === ($node['kind'] ?? null) ? 'whitespace_only' === ($node['content'] ?? null) : ! array_key_exists('content', $node);
         if ( array_key_exists('for_control', $node) && ( 'label' !== ($node['kind'] ?? null) || ! is_string($node['for_control']) ) ) {
             throw new InvalidArgumentException('Form layout graph label reference owner is invalid.');
@@ -559,6 +592,9 @@ final class FormLayoutGraphBuilder
         }
         if ( array_key_exists('in_flow_children', $node) && ( 'container' !== ($node['kind'] ?? null) || ! is_int($node['in_flow_children']) || $node['in_flow_children'] < 0 ) ) {
             throw new InvalidArgumentException('Form layout graph in-flow child count is invalid.');
+        }
+        if ( array_key_exists('foreign_content', $node) && ( 'container' !== ($node['kind'] ?? null) || ! is_array($node['foreign_content']) || ! array_is_list($node['foreign_content']) || array_diff_key($node['foreign_content'], array_unique($node['foreign_content'], SORT_REGULAR)) || array_filter($node['foreign_content'], static fn (mixed $kind): bool => ! in_array($kind, self::FOREIGN_CONTENT, true)) ) ) {
+            throw new InvalidArgumentException('Form layout graph foreign content is invalid.');
         }
         $id = $node['id'] ?? null;
         if ( ! $validContent || array_diff(array_keys($node), $nodeKeys) || ! is_string($id) || 1 !== preg_match($v3 ? '/^(?:form|wrapper-[0-9]+|control-[0-9]+|context-[0-9]+|spacer-[0-9]+|label-[0-9]+)$/D' : '/^(?:form|wrapper-[0-9]+|control-[0-9]+)$/D', $id) || (str_starts_with($id, 'spacer-') !== ('spacer' === ($node['kind'] ?? null))) || (str_starts_with($id, 'context-') && 'container' !== ($node['kind'] ?? null)) || ! is_int($node['order'] ?? null) || $node['order'] < 0 ) {
