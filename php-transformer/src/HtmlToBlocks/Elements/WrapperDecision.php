@@ -1002,9 +1002,10 @@ final class WrapperDecision
      *
      * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
+     * @param bool $linkRestated The wrapper is a link whose destination the child's content already carries: only its box is left.
      * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, restates_nothing: bool}
      */
-    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge): array
+    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
     {
         $sourceChild = null;
         $attrs = array();
@@ -1047,13 +1048,13 @@ final class WrapperDecision
             return $child instanceof DOMElement && array('inline') === array_values(array_unique($evidence->usedValues($wrapper, 'display') ?? array()))
                 && $evidence->isTransparent($wrapper, $child);
         };
-        $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, &$carriesNothing): bool {
+        $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, $linkRestated, &$carriesNothing): bool {
             if (null !== $carriesNothing) return $carriesNothing;
             if ('' !== $wrapperId || array() !== SourceDom::classNames($wrapper)) return $carriesNothing = false;
             foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                 $name = strtolower($attribute->nodeName);
                 if (in_array($name, array('class', 'id'), true)) continue;
-                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false)[0]) return $carriesNothing = false;
+                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false, $linkRestated)[0]) return $carriesNothing = false;
             }
             return $carriesNothing = true;
         };
@@ -1062,7 +1063,7 @@ final class WrapperDecision
             // A span takes part when it is an inline box around one block: the group
             // it would become is a box its source never had. So does an element
             // name HTML does not define: it means and renders nothing by itself.
-            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
+            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! $linkRestated && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
             // Any child block whose saved root takes a class can carry the wrapper's.
             array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;
@@ -1082,11 +1083,11 @@ final class WrapperDecision
             // Besides the class and the id, an inert attribute is dropped, a
             // read one moves, and one only author CSS reads is projected to
             // an engine-owned class; any other keeps the wrapper.
-            array(self::STAGE_IDENTITY, 'unrestatable_wrapper_attribute', static function () use ($wrapper, $identity, &$movedAttributes, &$projectedAttributes, &$detail): bool {
+            array(self::STAGE_IDENTITY, 'unrestatable_wrapper_attribute', static function () use ($wrapper, $identity, $linkRestated, &$movedAttributes, &$projectedAttributes, &$detail): bool {
                 foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                     $name = strtolower($attribute->nodeName);
                     if (in_array($name, array('class', 'id'), true)) continue;
-                    [$use, $useDetail] = $identity->attributeUse($wrapper, $name);
+                    [$use, $useDetail] = $identity->attributeUse($wrapper, $name, true, $linkRestated);
                     if (RestatedWrapperIdentity::DROP === $use) continue;
                     if (RestatedWrapperIdentity::PROJECT === $use) {
                         $projectedAttributes[$name] = (string) $attribute->nodeValue;

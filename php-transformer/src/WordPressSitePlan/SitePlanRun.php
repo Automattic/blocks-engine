@@ -345,11 +345,14 @@ final class SitePlanRun
         $runtimeDeclarations = $this->initialRuntimeDeclarations;
         $runtimeRecords = $this->initialRuntimeRecords;
         $taxonomyProjection = $this->initialTaxonomyProjection;
+        $routeBySource = array_column($this->routeMap, 'target_path', 'source_path');
+        $runtimeEntityRecords = $this->compiled['runtime_entity_records'] ?? array();
+        // Chrome is compared with the language switch's shared link; pages get their own back once it is extracted.
+        ['documents' => $documents, 'declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = AlternateLanguageLinks::share($documents, $this->links, $routeBySource, $runtimeDeclarations, $runtimeEntityRecords);
         $pages = $this->documents($documents, false, $tokens, $this->references);
         // Probe presentation with the final plan's canonical listing projection.
         // Entity ownership is already proven independently and must survive a
         // declined presentation, including ownership of numbered captures.
-        $routeBySource = array_column($this->routeMap, 'target_path', 'source_path');
         $pages = $this->routedPages($pages, $routeBySource);
         $preflightPages = (new ListingQueryLoops($this->sourceOrigin, $this->chromeIdentityKey(...)))->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities']);
         $paginationOwnerBySource = TaxonomyProjection::paginationOwners($taxonomyProjection);
@@ -373,7 +376,6 @@ final class SitePlanRun
         $pages = array_values(array_filter($pages, static fn(array $page): bool => !isset($paginationSources[$page['source_path']])));
         $documents = array_values(array_filter($documents, static fn(array $document): bool => !isset($paginationSources[$document['source_path']])));
         $assets = array_values(array_filter($assets, static fn(array $asset): bool => 'page' !== ($asset['compilation']['scope'] ?? null) || !isset($paginationSources[$asset['compilation']['id'] ?? ''])));
-        $runtimeEntityRecords = $this->compiled['runtime_entity_records'] ?? array();
         $eventDiagnostics = array();
         $runtimeDeclarations = EventDeclarations::add($documents, $this->routeMap, $runtimeDeclarations, $runtimeEntityRecords, $eventDiagnostics);
         $assets = PageStylesheets::instances($assets, $pages);
@@ -426,6 +428,7 @@ final class SitePlanRun
         // Read before the header and footer leave the wrappers they end.
         $wholePageWrappers = (new WholePageWrappers($assets))->find($pages);
         ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'shell_frames' => $shellFrames, 'document_chrome' => $documentChrome, 'runtime_declarations' => $shellDeclarations, 'runtime_entity_records' => $runtimeEntityRecords, 'diagnostics' => $shellDiagnostics] = $this->extractedShells($pages, $compiledParts, $tokens, $runtimeDeclarations, $runtimeEntityRecords, $assets);
+        ['pages' => $pages, 'declarations' => $shellDeclarations, 'records' => $runtimeEntityRecords] = AlternateLanguageLinks::restored($pages, $shellDeclarations, $runtimeEntityRecords);
         // Routes whose frames now share one container identity keep their own rules.
         $assets = RouteFrameIdentities::stylesheets($assets, $shellFrames['route_aliases'] ?? array());
         if (null !== $this->presetBinding) foreach ($parts as &$part) {

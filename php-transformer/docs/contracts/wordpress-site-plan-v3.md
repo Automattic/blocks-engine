@@ -384,7 +384,7 @@ Every asset row carries `consumers`, `destination` and `theme_write_reasons`, de
 
 `WordPressSitePlanResolver::resolve()` accepts `attachment_resolutions` (`token => {id, url}`, positive integer id, absolute http(s) URL) for `media_library` assets only. A resolved asset loses its theme write; every reference, including stylesheets, resolves to the attachment URL; and image blocks carry core attachment attributes: `id` + `url` (core/image, plus the `wp-image-<id>` class) and core/cover, `mediaId` + `mediaUrl` (core/media-text), and `style.background.backgroundImage` `{id, url, source: "file"}`. The resolved plan records the map under `resolution.attachment_resolutions`. Without attachment resolutions the output is byte-identical to theme-URL resolution.
 
-Meta rows preserve `charset`, `name`, `property`, `http_equiv`, and `content`. Link rows preserve `rel`, `type`, `media`, `integrity`, `crossorigin`, `referrerpolicy`, `as`, `fetchpriority`, and `sizes`. Script rows preserve `type`, `integrity`, `crossorigin`, `referrerpolicy`, and `fetchpriority`, plus independent booleans for `async`, `defer`, `module`, and `nomodule`. Explicitly present empty values are retained as `''` so consumers can distinguish them from absent attributes, except `crossorigin`: its empty or boolean HTML state is normalized to `anonymous`, matching browser CORS semantics. `effective_loading` records browser loading semantics: `async` wins over `defer`; non-async module scripts are `defer`; other scripts are `blocking`. Inline scripts carry `source_kind: inline` and `body_hash`, not their source body.
+Meta rows preserve `charset`, `name`, `property`, `http_equiv`, and `content`. Link rows preserve `rel`, `type`, `media`, `integrity`, `crossorigin`, `referrerpolicy`, `as`, `fetchpriority`, `sizes`, and `hreflang`. Script rows preserve `type`, `integrity`, `crossorigin`, `referrerpolicy`, and `fetchpriority`, plus independent booleans for `async`, `defer`, `module`, and `nomodule`. Explicitly present empty values are retained as `''` so consumers can distinguish them from absent attributes, except `crossorigin`: its empty or boolean HTML state is normalized to `anonymous`, matching browser CORS semantics. `effective_loading` records browser loading semantics: `async` wins over `defer`; non-async module scripts are `defer`; other scripts are `blocking`. Inline scripts carry `source_kind: inline` and `body_hash`, not their source body.
 
 URL-bearing link and external-script declarations contain either an explicit absolute or protocol-relative `url`, or an `asset_reference` token. Local artifact URLs must use `asset_reference`; undeclared local URLs are invalid. Resolver output adds `resolved_url` for each `asset_reference`. That URL is exactly the URL of a declared resolved theme-asset write. Explicit external URLs remain unchanged.
 
@@ -494,6 +494,17 @@ A new post that is not in the list sees the full union. Different item content,
 unrelated omissions, or an order the captures cannot establish are not evidence
 for merging lists. Lists inside the post's own `<article>` (related posts) are
 not candidates; they stay with related-query recognition.
+
+A language switch links to the served page's own translation. Header and footer
+copies whose link differs only that way share one part when each varying target
+is its document's own `rel="alternate" hreflang` route. The part or menu keeps
+the link used by pages without a translation, and the link's block records it in
+`metadata.blocksEngineAlternateLinks` as `{hreflang, fallback}` rows. Each
+translated page records its targets in `metadata.alternate_links`
+(`hreflang => route`). The generated theme links a served page to its own
+target while the block still links to the recorded fallback; an edited URL
+renders as saved. Varying links that no document declares are not evidence for
+sharing.
 
 Synced patterns follow the same token-and-entity model. `core/tabs` admits only a
 tab list and its panels, so content a captured selectable set leaves unchanged is

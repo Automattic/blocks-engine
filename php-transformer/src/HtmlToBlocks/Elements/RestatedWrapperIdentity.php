@@ -51,6 +51,9 @@ final class RestatedWrapperIdentity
         'core/tabs',
     );
 
+    /** What an `<a>` states about its destination; its content's own link carries what applies there. */
+    private const LINK_ATTRIBUTES = array('href', 'target', 'rel', 'download');
+
     /** Attributes whose value names other elements' ids (IDREF or IDREFS). */
     private const IDREF_ATTRIBUTES = array(
         'for', 'form', 'list', 'headers', 'popovertarget', 'commandfor', 'anchor', 'itemref', 'contextmenu',
@@ -91,13 +94,16 @@ final class RestatedWrapperIdentity
      * read keeps the wrapper. `dir` moves. Anything else keeps the wrapper.
      * An inline style that only sets custom properties is dropped only when
      * `$childTakesClass`: its values reach the child on the presentation
-     * carrier the child takes with the wrapper's classes.
+     * carrier the child takes with the wrapper's classes. With
+     * `$linkRestated` the wrapper's content already carries its link, so the
+     * attributes naming the destination are dropped.
      *
      * @return array{0: string, 1: string}
      */
-    public function attributeUse(DOMElement $wrapper, string $name, bool $childTakesClass = true): array
+    public function attributeUse(DOMElement $wrapper, string $name, bool $childTakesClass = true, bool $linkRestated = false): array
     {
         $name = strtolower($name);
+        if ($linkRestated && in_array($name, self::LINK_ATTRIBUTES, true)) return array(self::DROP, $name);
         if ('dir' === $name) return array(self::MOVE, $name);
         // A viewport entrance plays on the box the runtime observes, which the
         // geometry proof showed the child shares; the state attributes it sets
