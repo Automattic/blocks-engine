@@ -285,8 +285,15 @@ $assert(
 );
 $divCarriers = $selectorsDeclaring($divRules, 'display:inline-flex');
 $assert(
-    array() !== $divCarriers && array() === array_filter($divCarriers, static fn (string $selector): bool => ! str_contains($selector, ':nth-child(') || ! str_ends_with($selector, ':not(:last-child)')),
+    array() !== $divCarriers && array() === array_filter($divCarriers, static fn (string $selector): bool => ! ( str_contains($selector, ':nth-child(') || str_contains($selector, '.wp-block-navigation-submenu') ) || ! str_ends_with($selector, ':not(:last-child)')),
     'the inline display arms the authored rule landed on keep the space beside their block links',
+    json_encode($divCarriers)
+);
+
+$submenuCarriers = array_filter($divCarriers, static fn (string $selector): bool => str_ends_with($selector, '.wp-block-navigation-submenu:not(:last-child)'));
+$assert(
+    1 === count($submenuCarriers) && ! str_contains(implode('', $submenuCarriers), '.wp-block-navigation-item'),
+    'a submenu parent keeps its space beside a block label instead of on a second line',
     json_encode($divCarriers)
 );
 

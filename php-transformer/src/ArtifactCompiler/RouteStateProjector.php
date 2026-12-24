@@ -245,7 +245,10 @@ final class RouteStateProjector
                 $menus[$menu][$index]['self'] = ($menus[$menu][$index]['self'] ?? 0) + (int) $self;
                 $menus[$menu][$index]['explicit'] = ($menus[$menu][$index]['explicit'] ?? false) || $current;
                 $key = $menu . ':' . $target . ':' . implode('/', $shape) . ':' . trim($label->textContent);
-                $groups[$key][] = array('index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName), 'landmark' => $landmark);
+                // A menu in the page's own content is saved per page, so it
+                // keeps the state its own route painted; chrome is shared.
+                $content = $xpath->query('ancestor::main[1]', $navigation)?->item(0) instanceof DOMElement && 'body' === substr(self::navigationRegion($xpath, $navigation), -4);
+                $groups[$key][] = array('content' => $content, 'index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName), 'landmark' => $landmark);
             }
         }
         $changed = array();
@@ -354,7 +357,7 @@ final class RouteStateProjector
                     }
                     ksort($binding['routes'], SORT_STRING);
                 }
-                if (array() !== $restingItem['rest']) {
+                if (array() !== $restingItem['rest'] && array() !== array_filter($rows, static fn(array $row): bool => !$row['content'])) {
                     // Native navigation re-derives the served item itself, so
                     // the evidence only rests a menu kept as markup.
                     foreach ($rows as $row) {

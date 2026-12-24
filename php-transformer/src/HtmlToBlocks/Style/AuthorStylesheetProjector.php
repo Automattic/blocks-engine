@@ -4446,8 +4446,9 @@ final class AuthorStylesheetProjector
      * Items of one source list whose rule is not keyed by the list item type
      * (`nav > div`) reach their rendered items through each item's recorded
      * native subject, an arm of the rewritten prelude. Those arms carry the
-     * inline display; an item core renders without a subject (a submenu
-     * parent) keeps core's flex item box. The space follows every rendered
+     * inline display. An item core renders without a subject (a submenu
+     * parent) takes that display from the prelude's other arms, so its
+     * carrier is those arms on core's submenu class. The space follows every rendered
      * item of the list's container but the last, as on the source line.
      *
      * @param non-empty-list<DOMElement> $items Matched items sharing one source list.
@@ -4461,10 +4462,13 @@ final class AuthorStylesheetProjector
             return null;
         }
         $subjects = array();
+        $submenus = false;
         foreach ( $items as $match ) {
             $subject = $context->selectorProjections->navigationSubject($match->getNodePath() ?? '');
             if ( '' !== $subject ) {
                 $subjects[$subject] = true;
+            } else {
+                $submenus = true;
             }
         }
         $display = array();
@@ -4473,6 +4477,8 @@ final class AuthorStylesheetProjector
             if ( array() !== $landed ) {
                 $display[] = trim($arm);
                 $subjects = array_diff_key($subjects, array_flip($landed));
+            } elseif ( $submenus && ! str_contains($arm, '.wp-block-navigation') ) {
+                $display[] = trim($arm) . '.wp-block-navigation-submenu';
             }
         }
         // Every subject has to be an arm the authored rule landed on.
