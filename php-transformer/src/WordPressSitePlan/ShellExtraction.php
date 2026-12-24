@@ -201,11 +201,11 @@ final class ShellExtraction
             $donor = $pages[$byPath[$placement['evidence_source_path'] ?? ''] ?? -1] ?? null;
             if (null === $donor || empty($placement['resting_source_paths'])) continue;
             $area = (string) $artifact['area'];
-            $opened = self::soleShellCandidate($donor, $area);
+            $opened = $this->soleShellCandidate($donor, $area);
             if (null === $opened || array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $donor, array($opened))['refs']) continue;
             foreach ($placement['resting_source_paths'] as $path) {
                 $index = $byPath[$path] ?? null;
-                $resting = null === $index ? null : self::soleShellCandidate($pages[$index], $area);
+                $resting = null === $index ? null : $this->soleShellCandidate($pages[$index], $area);
                 if (null === $resting) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($resting));
                 if ($bindings['blocked'] || array() !== $bindings['refs']) continue;
@@ -221,12 +221,22 @@ final class ShellExtraction
         return $pages;
     }
 
-    /** @param array<string,mixed> $page @return array<string,mixed>|null The page's one shell of an area, when its recorded range is its markup. */
-    private static function soleShellCandidate(array $page, string $area): ?array
+    /**
+     * The page's one shell of an area, at its current range. A later pass can
+     * change the page and the candidate together and leave the recorded range
+     * behind, so the range is read from the page again.
+     *
+     * @param array<string,mixed> $page
+     * @return array<string,mixed>|null
+     */
+    private function soleShellCandidate(array $page, string $area): ?array
     {
         $rows = array_values(array_filter($page['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === $candidate['area']));
         if (1 !== count($rows) || !isset($rows[0]['offset'], $rows[0]['length']) || isset($rows[0]['legacy_content_markup']) || array() !== ($rows[0]['additional_ranges'] ?? array())) return null;
-        return $rows[0]['markup'] === substr($page['canonical_block_markup'], $rows[0]['offset'], $rows[0]['length']) ? $rows[0] : null;
+        $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']);
+        $range = $this->discovery->topLevelShellRange($index, $area, $rows[0]['markup'], $rows[0]['offset']);
+        if (null === $range || $rows[0]['markup'] !== substr($index->markup, $range['offset'], $range['length'])) return null;
+        return array_merge($rows[0], $range);
     }
 
     /** @return array<int,string> Visible text runs of block markup. */
