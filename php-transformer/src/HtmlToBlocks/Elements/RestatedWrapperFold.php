@@ -104,6 +104,13 @@ final class RestatedWrapperFold
         'inline-size', 'block-size', 'min-inline-size', 'max-inline-size', 'min-block-size', 'max-block-size',
     );
 
+    private const ZERO_INSET = '/^(?:0(?:[a-z]+|%)?\s*){1,4}$/';
+
+    private const INSET_PROPERTIES = array(
+        'top', 'right', 'bottom', 'left', 'inset', 'inset-block', 'inset-inline',
+        'inset-block-start', 'inset-block-end', 'inset-inline-start', 'inset-inline-end',
+    );
+
     /** The wrapper's own placement in its parent's layout, which the child takes over. */
     private const ITEM_PROPERTIES = array(
         'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'justify-self', 'place-self', 'order',
@@ -156,7 +163,7 @@ final class RestatedWrapperFold
 
     private static function statePattern(): string
     {
-        return '/(?<!:):(hover|focus-visible|focus-within|focus|visited|active|-moz-placeholder|-ms-input-placeholder)(?![\w-])/i';
+        return '/(?<!:):(hover|focus-visible|focus-within|focus|visited|active-view-transition|active|-moz-placeholder|-ms-input-placeholder)(?![\w-])/i';
     }
 
     /**
@@ -1431,6 +1438,20 @@ final class RestatedWrapperFold
         // fills its parent's content box, as the child fills it.
         // A child that is already relative already holds every containing block below it.
         if ('position' === $property && 'relative' === $value) return $evidence->positionTransfersTo($wrapper, $child) || $evidence->positionContainsNothing($wrapper, $child) || self::observedEverywhere($evidence, $child, 'position', array('relative'));
+        // A zero offset moves nothing in the flow, unless it beats an offset
+        // some rule of the child, one it shares with the wrapper included, sets.
+        if (in_array($property, self::INSET_PROPERTIES, true) && 1 === preg_match(self::ZERO_INSET, $value)) {
+            if (! self::observedEverywhere($evidence, $child, 'position', array('static', 'relative'))
+                || array() !== array_diff(array_column($this->declared($child, 'position'), 0), array('static', 'relative'))) return false;
+            foreach (self::INSET_PROPERTIES as $inset) {
+                foreach ($this->declared($child, $inset) as [$declared]) {
+                    if ('auto' !== $declared && 1 !== preg_match(self::ZERO_INSET, $declared)) return false;
+                }
+            }
+            return true;
+        }
+        // A view transition captures the box it names, which the child shares.
+        if ('view-transition-name' === $property) return $evidence->clipTransfersTo($wrapper, $child);
         // A plain colour behind a child that paints nothing itself fills the same box.
         if (in_array($property, array('background', 'background-color'), true) && 1 !== preg_match('/url\(|gradient\(|image/i', $value) && $evidence->backgroundColorTransfersTo($wrapper, $child)) return true;
         // The origin of a transform nothing makes: neither the evidence nor
