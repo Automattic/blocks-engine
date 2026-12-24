@@ -459,6 +459,21 @@ final class NavigationPatternContext
     public const NO_SUBMENU_ICON_CLASS = 'blocks-engine-no-submenu-icon';
 
     /**
+     * Marks a navigation whose open overlay keeps each submenu closed behind
+     * its own toggle, as the source's phone menu does. The generated theme
+     * reads it to stop core from expanding every submenu there. These markers
+     * share the navigation prefix so that SharedNavigationRouteGates delivers
+     * their rules to every route that adopts the menu.
+     */
+    public const OVERLAY_SUBMENU_TOGGLES_CLASS = 'blocks-engine-navigation-overlay-submenu-toggles';
+
+    /** Starts the class that carries one source toggle's box and paint. */
+    public const OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX = 'blocks-engine-navigation-overlay-submenu-toggle-';
+
+    /** Marks such a navigation whose source shows no toggle beside the menu laid out in the page. */
+    public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-navigation-overlay-only-submenu-icon';
+
+    /**
      * Whether a block-level element inside a navigation link declares its own
      * text presentation. Such an element (a logo heading) is what paints the
      * label, so it must survive the label's inline reduction.
@@ -918,6 +933,72 @@ final class NavigationPatternContext
     public function recordSubmenuParent(DOMElement $label): void
     {
         $this->submenuParentLabels[$label->getNodePath() ?? ''] = false;
+    }
+
+    /** @var array<string, array{item: DOMElement, submenu: ?DOMElement, toggle: ?DOMElement, current: bool}> Source submenu parents by path. */
+    private array $submenuDisclosures = array();
+
+    /** Record a submenu parent with the separate control (if any) that opens its submenu beside a link label. */
+    public function recordSubmenuDisclosure(DOMElement $item, ?DOMElement $submenu, ?DOMElement $toggle, bool $current): void
+    {
+        $this->submenuDisclosures[$item->getNodePath() ?? ''] = array( 'item' => $item, 'submenu' => $submenu, 'toggle' => $toggle, 'current' => $current );
+    }
+
+    /**
+     * The control that represents the submenu toggles under this source
+     * element, or null unless the source provably keeps its submenus closed
+     * behind them at every given width: each parent shows its own toggle, and
+     * each submenu is hidden. A submenu its toggle reports as open (a page that
+     * opens its own section) does not count against the others, so pages
+     * sharing the header agree.
+     *
+     * @param list<float> $widths
+     */
+    public function closedSubmenuToggleWithin(DOMElement $source, array $widths): ?DOMElement
+    {
+        $root = $source->getNodePath() ?? '';
+        $closed = array();
+        foreach ( $this->submenuDisclosures as $path => $parent ) {
+            if ( '' === $root || ( $path !== $root && ! str_starts_with((string) $path, $root . '/') ) ) continue;
+            [ 'item' => $item, 'submenu' => $submenu, 'toggle' => $toggle ] = $parent;
+            if ( null === $submenu || null === $toggle ) return null;
+            $isClosed = true;
+            foreach ( $widths as $width ) {
+                if ( $this->hiddenWithinItemAtWidth($toggle, $item, $width) ) return null;
+                $isClosed = $isClosed && $this->hiddenWithinItemAtWidth($submenu, $item, $width);
+            }
+            if ( $isClosed ) {
+                $closed[$path] = $parent;
+            } elseif ( 'true' !== strtolower(trim($toggle->getAttribute('aria-expanded'))) ) {
+                return null;
+            }
+        }
+        // The current item's toggle can be painted differently on each page,
+        // and a nested one differently from the menu's own.
+        uksort($closed, static fn (string $left, string $right): int => array( $closed[$left]['current'], substr_count($left, '/') ) <=> array( $closed[$right]['current'], substr_count($right, '/') ));
+
+        return array() === $closed ? null : $closed[array_key_first($closed)]['toggle'];
+    }
+
+    /** Whether the author hides the element, or a box between it and its menu item, at a viewport width. */
+    private function hiddenWithinItemAtWidth(DOMElement $element, DOMElement $item, float $width): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement && ! $node->isSameNode($item); $node = $node->parentNode ) {
+            if ( $node->hasAttribute('hidden') ) return true;
+            $values = array();
+            foreach ( $this->styleResolver->authorViewport->atViewport($node, array( 'display', 'visibility', 'opacity', 'height', 'max-height', 'width', 'overflow', 'overflow-y', 'position', 'clip', 'clip-path' ), $width) as $property => $value ) {
+                $values[$property] = CssValueInspector::comparable($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $node, $width));
+            }
+            if ( 'none' === ( $values['display'] ?? '' )
+                || in_array($values['visibility'] ?? '', array( 'hidden', 'collapse' ), true)
+                || 1 === preg_match('/^0(?:\.0+)?%?$/D', $values['opacity'] ?? '')
+                || 1 === preg_match('/^(?:rect\((?:0(?:px)?[\s,]*){4}\)|inset\((?:50|100)%\))$/D', $values['clip-path'] ?? $values['clip'] ?? '')
+                || CssValueInspector::isVisuallyClippedBox($values) ) return true;
+            $flat = CssValueInspector::isZeroLength($values['height'] ?? '') || CssValueInspector::isZeroLength($values['max-height'] ?? '');
+            if ( $flat && 1 === preg_match('/(?:hidden|clip)/', ( $values['overflow'] ?? '' ) . ' ' . ( $values['overflow-y'] ?? '' )) ) return true;
+        }
+
+        return false;
     }
 
     /**

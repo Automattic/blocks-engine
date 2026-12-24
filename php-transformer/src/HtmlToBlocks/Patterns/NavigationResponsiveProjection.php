@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScopin
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedSupportStylesheetState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -1213,12 +1214,45 @@ final class NavigationResponsiveProjection
             $attrs['openSubmenusOnClick'] = true;
             return $this->withClassName($attrs, NavigationPatternContext::LABEL_TOGGLE_SUBMENUS_CLASS);
         }
-        if ( ( $navigationContext->hasSubmenuToggleIndicatorWithin($source)
-                || $navigationContext->hasUnindicatedSubmenuParentWithin($source) ) ) {
+        $drawsNoIcon = $navigationContext->hasSubmenuToggleIndicatorWithin($source)
+            || $navigationContext->hasUnindicatedSubmenuParentWithin($source);
+        $toggleMarker = $this->overlaySubmenuToggleMarker($attrs, $source, $navigationContext);
+        if ( '' !== $toggleMarker ) {
+            // The overlay needs core's toggle; elsewhere the source's choice
+            // to draw no icon is restated by the stylesheet.
+            $attrs['showSubmenuIcon'] = true;
+            return $this->withClassName($attrs, $toggleMarker . ( $drawsNoIcon ? ' ' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS : '' ));
+        }
+        if ( $drawsNoIcon ) {
             $attrs['showSubmenuIcon'] = false;
             return $this->withClassName($attrs, NavigationPatternContext::NO_SUBMENU_ICON_CLASS);
         }
         return $attrs;
+    }
+
+    /**
+     * The markers for a navigation whose source keeps its submenus closed
+     * behind separate toggles wherever core shows its overlay, or ''. Core's
+     * click mode is no substitute: it would replace the parent links.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    private function overlaySubmenuToggleMarker(array $attrs, DOMElement $source, NavigationPatternContext $navigationContext): string
+    {
+        $overlay = $attrs['overlayMenu'] ?? 'never';
+        if ( ! in_array($overlay, array( 'mobile', 'always' ), true) || true === ( $attrs['openSubmenusOnClick'] ?? false ) ) {
+            return '';
+        }
+        $boundary = $navigationContext->session()->navigationProjectionState()->currentCollapseBreakpoint($source);
+        $widths = array( StyleResolver::MOBILE_REFERENCE_WIDTH );
+        if ( 'always' === $overlay ) {
+            $widths[] = StyleResolver::DESKTOP_REFERENCE_WIDTH;
+        } elseif ( null !== $boundary && $boundary > StyleResolver::MOBILE_REFERENCE_WIDTH ) {
+            $widths[] = $boundary;
+        }
+        $toggle = $navigationContext->closedSubmenuToggleWithin($source, $widths);
+
+        return null === $toggle ? '' : ( $navigationContext->projectedNavigation()?->overlaySubmenuToggleMarker($toggle) ?? '' );
     }
 
     public function projectBlockListDisplay(DOMElement $listSource, NavigationPatternContext $navigationContext, bool $preserveSemanticBlockStack = false): void

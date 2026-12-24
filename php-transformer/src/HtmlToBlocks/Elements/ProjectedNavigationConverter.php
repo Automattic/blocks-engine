@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -821,6 +822,92 @@ final class ProjectedNavigationConverter implements ElementConverter
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return trim($marker . ' ' . $alignmentMarker);
+    }
+
+    /**
+     * Show core's submenu toggle inside the open overlay, painted like the
+     * source's own, and keep a submenu closed until its toggle opens it.
+     *
+     * Everything hangs off `aria-expanded`, which core's script owns: where
+     * core still reports every overlay submenu as expanded, all links show.
+     */
+    public function overlaySubmenuToggleMarker(DOMElement $toggle): string
+    {
+        $toggles = NavigationPatternContext::OVERLAY_SUBMENU_TOGGLES_CLASS;
+        $host = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $toggles;
+        $open = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
+        $button = '.wp-block-navigation__submenu-icon.wp-block-navigation-submenu__toggle';
+        $submenu = '.wp-block-navigation__submenu-container';
+        // Only core's rendered toggle: the editor draws an inert span instead.
+        $item = $open . ' .wp-block-navigation-item.has-child:has(>' . $button . ')';
+        $resting = $host . '.' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS . ' .wp-block-navigation-item:not(.is-menu-open *)';
+        // Rows span the panel, so toggles line up at its inline end.
+        $rule = $open . ' .wp-block-navigation__container:has(' . $button . '){align-self:stretch!important;align-items:stretch!important;box-sizing:border-box!important;width:100%!important}'
+            . $item . '{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;box-sizing:border-box!important;width:100%!important}'
+            . $item . '>:not(' . $button . ',' . $submenu . '){grid-column:1!important;align-self:center!important}'
+            . $item . '>' . $submenu . '{grid-column:1/-1!important;align-self:stretch!important}'
+            . $item . '>' . $button . '{display:inline-flex!important;position:static!important;grid-column:2!important;grid-row:1!important;align-self:center!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;min-width:0!important;margin:0!important;padding:0!important;cursor:pointer;transform:none!important}'
+            . $item . '>' . $button . '>svg{width:12px!important;height:12px!important;margin:0!important}'
+            . $item . '>' . $button . '[aria-expanded="false"]~' . $submenu . '{display:none!important}'
+            . $resting . '>.wp-block-navigation__submenu-icon{display:none!important}'
+            // With its icon on, core leaves keyboard opening to the toggle.
+            // Where the source shows none, focus opens the submenu again.
+            . '.wp-block-navigation:where(.' . $toggles . '.' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS . ') .wp-block-navigation-item:where(:not(.is-menu-open *)):focus-within>' . $submenu . '{visibility:visible;overflow:visible;opacity:1;width:auto;height:auto;min-width:200px}';
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($toggles, $rule);
+
+        $paint = implode(';', $this->overlaySubmenuTogglePaint($toggle));
+        $marker = NavigationPatternContext::OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX . substr(hash('sha256', $paint), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, str_replace($host, $host . '.' . $marker, $item) . '>' . $button . '{' . $paint . '}');
+
+        return $toggles . ' ' . $marker;
+    }
+
+    /** @return list<string> The source toggle's box and paint at the collapsed viewport, plain where the source states none. */
+    private function overlaySubmenuTogglePaint(DOMElement $toggle): array
+    {
+        $values = $this->portableCollapsedPlacement($toggle, array( 'width', 'height', 'min-width', 'min-height', 'border-radius', 'background', 'background-color' ));
+        $paint = array();
+        foreach ( array( 'width', 'height' ) as $dimension ) {
+            $size = '';
+            foreach ( array( $dimension, 'min-' . $dimension ) as $property ) {
+                if ( '' === $size && 1 === preg_match('/^(?:[0-9]*\.)?[0-9]+(?:px|r?em)$/D', $values[$property] ?? '') && ! CssValueInspector::isZeroLength($values[$property]) ) $size = $values[$property];
+            }
+            $paint[] = $dimension . ':' . ( '' === $size ? '44px' : $size ) . '!important';
+        }
+        // Whichever background property the cascade let win comes last.
+        $background = '';
+        foreach ( $values as $property => $value ) {
+            if ( str_starts_with($property, 'background') ) $background = $this->backgroundColorLayer($toggle, $value);
+        }
+        $background = $this->portableCollapsedPaint($toggle, $background);
+        $paint[] = 'background:' . ( '' === $background ? 'transparent' : $background ) . '!important';
+        $paint[] = 'border-radius:' . ( $values['border-radius'] ?? '0' ) . '!important';
+        $color = $this->overlaySubmenuToggleColor($toggle);
+        $paint[] = 'color:' . ( '' === $color ? 'inherit' : $color ) . '!important';
+
+        return $paint;
+    }
+
+    /** The colour that draws the source toggle's glyph: its SVG, a caret made of borders, or its text. */
+    private function overlaySubmenuToggleColor(DOMElement $toggle): string
+    {
+        $color = $this->sourceGlyphColor($toggle);
+        if ( '' !== $color ) return $color;
+        foreach ( array_merge(array( $toggle ), iterator_to_array($toggle->getElementsByTagName('*'), false)) as $node ) {
+            foreach ( $node->isSameNode($toggle) ? array( 'before', 'after' ) : array( '', 'before', 'after' ) as $pseudo ) {
+                $borders = $this->styleResolver->authorViewport->atViewport($node, array( 'border', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left' ), StyleResolver::MOBILE_REFERENCE_WIDTH, pseudoElement: $pseudo);
+                foreach ( $borders as $value ) {
+                    $resolved = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($value), $node);
+                    foreach ( CssValueSplitter::splitTopLevelWhitespace(trim($resolved)) as $token ) {
+                        if ( null !== CssColor::parse($token) && ! CssValueInspector::isTransparentColor($token) ) return $token;
+                    }
+                }
+            }
+        }
+        $inherited = $this->collapsedInheritedValue($toggle, 'color');
+
+        // A button does not take its menu's colour unless the author says so.
+        return null !== CssColor::parse($inherited) && isset($this->portableCollapsedPlacement($toggle, array( 'color' ))['color']) ? $inherited : '';
     }
 
     /** Script-owned panel padding follows the live header, never its capture-time pixels. */

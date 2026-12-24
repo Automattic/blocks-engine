@@ -5,6 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\SharedNavigationRouteGates;
 
 $assert = static function (mixed $expected, mixed $actual, string $message): void {
@@ -78,5 +79,14 @@ foreach ($placements as $kind => $placement) {
     $assert(null, $gates->copyExclusion(".{$marker} a", array_values($names)), $kind . ': routes loading the stylesheet need no copy.');
     $excluded = $gates->copyExclusion(".{$marker} a", array('be-r-0000000a', 'be-r-0000000b', 'be-r-0000000c'));
     $assert(array('a', 'b', 'c', 'e', 'own', 'own2'), array_column(array_filter($gates->documents($pages), static fn(array $page): bool => str_contains($page['document_metadata']['root_attributes']['class'], (string) $excluded)), 'source_path'), $kind . ': the copy reaches only the adopting route without the stylesheet.');
+}
+// The overlay submenu markers follow an adopted menu like its other markers:
+// without their rules the menu's toggles stay hidden on the adopting route.
+foreach (array(NavigationPatternContext::OVERLAY_SUBMENU_TOGGLES_CLASS, NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS, NavigationPatternContext::OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX . 'aaaaaaaaaaaa') as $overlay) {
+    $routes = array('capture' => $menu($overlay), 'adopter' => $menu('menu'));
+    $documents = array();
+    foreach (array_keys($routes) as $index => $source) $documents[] = array('source_path' => $source, 'canonical_block_markup' => '', '_projected_source_block_markup' => $routes[$source], 'document_metadata' => array('root_attributes' => array('class' => 'be-r be-r-0000000' . $index)));
+    $gates = new SharedNavigationRouteGates(array(array('slug' => 'header', 'canonical_block_markup' => $menu($overlay), 'placement' => array('kind' => 'shared_shell'), 'provenance' => array('sources' => array_fill_keys(array_keys($routes), 'hash')))), $documents);
+    $assert(true, null !== $gates->copyExclusion(".wp-block-navigation.{$overlay} button", array('be-r-00000000')), $overlay . ': an adopting route gets the overlay submenu rules.');
 }
 echo "Shared navigation route gates passed.\n";
