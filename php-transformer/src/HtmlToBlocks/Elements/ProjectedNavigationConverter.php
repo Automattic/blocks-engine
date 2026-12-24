@@ -856,7 +856,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($toggles, $rule);
 
         $paint = implode(';', $this->overlaySubmenuTogglePaint($toggle));
-        $marker = 'blocks-engine-overlay-submenu-toggle-' . substr(hash('sha256', $paint), 0, 12);
+        $marker = NavigationPatternContext::OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX . substr(hash('sha256', $paint), 0, 12);
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, str_replace($host, $host . '.' . $marker, $item) . '>' . $button . '{' . $paint . '}');
 
         return $toggles . ' ' . $marker;

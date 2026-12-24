@@ -6,8 +6,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\NavigationOverlaySubmenuRuntime;
 
-const OVERLAY_TOGGLES = 'blocks-engine-overlay-submenu-toggles';
-const OVERLAY_ONLY_ICON = 'blocks-engine-overlay-only-submenu-icon';
+const OVERLAY_TOGGLES = 'blocks-engine-navigation-overlay-submenu-toggles';
+const OVERLAY_ONLY_ICON = 'blocks-engine-navigation-overlay-only-submenu-icon';
 
 $assert = static function (bool $condition, string $message): void {
     if (! $condition) throw new RuntimeException($message);
@@ -84,7 +84,7 @@ $current = $services . $item('Languages', $toggle, $link('Arabic'), ' current');
 $paint = '.current>.submenu-toggle{background:#f00}';
 $site = $compile(array('index.html' => $page($closed, $paint), 'languages/index.html' => $page($current, $paint)));
 $json = (string) json_encode($site['result'], JSON_UNESCAPED_SLASHES);
-preg_match_all('/blocks-engine-overlay-submenu-toggle-[a-f0-9]{12}/', $json, $markers);
+preg_match_all('/blocks-engine-navigation-overlay-submenu-toggle-[a-f0-9]{12}/', $json, $markers);
 $assert(1 === count(array_unique($markers[0])), 'Every page gives the shared header the same toggle marker.');
 
 // The generated theme installs the filter only for a marked navigation.

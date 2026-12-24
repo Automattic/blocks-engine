@@ -13,14 +13,14 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
  */
 final class NavigationOverlaySubmenuRuntime
 {
-    public const MARKER = 'blocks-engine-overlay-submenu-toggles';
+    public const MARKER = 'blocks-engine-navigation-overlay-submenu-toggles';
 
     public static function source(): string
     {
         return <<<'PHP'
 add_filter( 'render_block_core/navigation', static function ( string $content ): string {
     $processor = new WP_HTML_Tag_Processor( $content );
-    if ( ! $processor->next_tag( array( 'tag_name' => 'NAV', 'class_name' => 'blocks-engine-overlay-submenu-toggles' ) ) ) return $content;
+    if ( ! $processor->next_tag( array( 'tag_name' => 'NAV', 'class_name' => 'blocks-engine-navigation-overlay-submenu-toggles' ) ) ) return $content;
     $context = $processor->get_attribute( 'data-wp-context' );
     $context = is_string( $context ) ? json_decode( $context, true ) : null;
     if ( ! is_array( $context ) || ! isset( $context['overlayOpenedBy'] ) ) return $content;
@@ -33,7 +33,7 @@ add_filter( 'render_block_core/navigation', static function ( string $content ):
         $printed = true;
         add_action( 'wp_footer', static function (): void {
             wp_print_inline_script_tag( "document.addEventListener( 'focusout', ( event ) => {
-    const overlay = event.target.closest?.( '.blocks-engine-overlay-submenu-toggles .is-menu-open' );
+    const overlay = event.target.closest?.( '.blocks-engine-navigation-overlay-submenu-toggles .is-menu-open' );
     if ( overlay && event.relatedTarget && overlay.contains( event.relatedTarget ) ) event.stopPropagation();
 }, true );" );
         } );

@@ -461,12 +461,17 @@ final class NavigationPatternContext
     /**
      * Marks a navigation whose open overlay keeps each submenu closed behind
      * its own toggle, as the source's phone menu does. The generated theme
-     * reads it to stop core from expanding every submenu there.
+     * reads it to stop core from expanding every submenu there. These markers
+     * share the navigation prefix so that SharedNavigationRouteGates delivers
+     * their rules to every route that adopts the menu.
      */
-    public const OVERLAY_SUBMENU_TOGGLES_CLASS = 'blocks-engine-overlay-submenu-toggles';
+    public const OVERLAY_SUBMENU_TOGGLES_CLASS = 'blocks-engine-navigation-overlay-submenu-toggles';
+
+    /** Starts the class that carries one source toggle's box and paint. */
+    public const OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX = 'blocks-engine-navigation-overlay-submenu-toggle-';
 
     /** Marks such a navigation whose source shows no toggle beside the menu laid out in the page. */
-    public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-overlay-only-submenu-icon';
+    public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-navigation-overlay-only-submenu-icon';
 
     /**
      * Whether a block-level element inside a navigation link declares its own
