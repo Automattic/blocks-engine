@@ -338,6 +338,8 @@ final class NavigationPattern implements PatternRecognizerInterface
             );
         }
 
+        $navigationAttrs = $this->responsive->withSourcePanelListDisplay($navigationAttrs, $element, $listSource, $navigationContext);
+
         // Declare responsive-overlay intent explicitly so the saved block carries
         // its interactive behavior in the content itself rather than relying on
         // WordPress applying the block.json `overlayMenu` default at render time.
@@ -898,6 +900,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             $this->responsive->projectBlockListDisplay($listSource, $navigationContext, $splitLandmarkOwnership);
         }
         $navigationAttrs['overlayMenu'] = $this->responsive->overlayMenu($element, $navigationContext);
+        $navigationAttrs = $this->responsive->withSourcePanelListDisplay($navigationAttrs, $element, $listSource, $navigationContext);
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, 'blocks-engine-native-responsive-navigation');
         }
