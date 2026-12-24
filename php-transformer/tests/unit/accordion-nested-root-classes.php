@@ -58,4 +58,18 @@ foreach (array('.faq-wrap{display:flex}', 'main{display:flex}.faq-wrap{display:i
     if (1 !== preg_match('/<!-- wp:accordion (\{.*?\}) -->/', $markup, $match) || str_contains($match[1], 'faq-wrap') || ! str_contains($match[1], 'faq-root')) $fail("a flex wrapper stays apart from the accordion: {$css}");
 }
 
+// One block has one padding per side. A padded column around a padded root
+// stays its own block, or the accordion loses one of the two insets.
+foreach (array(
+    array('.faq-wrap{padding-right:15px;padding-left:15px}', '.faq-root{padding-right:30px!important;padding-left:30px!important}', false),
+    array('.faq-wrap{padding:0 15px}', '@media(min-width:900px){.faq-root{padding-inline-start:30px}}', false),
+    array('.faq-wrap{padding:15px 0}', '.faq-root{padding:0 30px}', true),
+    array('.faq-wrap{padding:0 15px}', '.faq-root{padding:0}', true),
+) as [$wrapCss, $rootCss, $folds]) {
+    $markup = (string) (new HtmlTransformer())->transform(str_replace('</style>', $wrapCss . $rootCss . '</style>', $html))->toArray()['serialized_blocks'];
+    if (1 !== preg_match('/<!-- wp:accordion (\{.*?\}) -->/', $markup, $match) || ! str_contains($match[1], 'faq-root')) $fail("the accordion keeps its root classes: {$wrapCss}{$rootCss}");
+    if ($folds !== str_contains($match[1], 'faq-wrap')) $fail(($folds ? 'padding on different sides still folds' : 'padding on the same side keeps two blocks') . ": {$wrapCss}{$rootCss}");
+    if (! $folds && 1 !== preg_match('/<!-- wp:group \{[^\n]*?"className":"[^"]*faq-wrap/', $markup)) $fail("the padded wrapper stays a group: {$wrapCss}{$rootCss}");
+}
+
 fwrite(STDOUT, "accordion nested root classes tests: passed\n");

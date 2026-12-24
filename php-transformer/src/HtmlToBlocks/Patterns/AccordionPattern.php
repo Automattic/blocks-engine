@@ -40,10 +40,12 @@ final class AccordionPattern implements PatternRecognizerInterface
 
         // A flex or grid wrapper lays the item container out as one item. Folding
         // the two would lay out the rows instead, so the container converts alone.
+        // Neither can one block hold the padding of both on the same side.
         $container = $itemElements[0]->parentNode;
         if ( $container instanceof DOMElement
             && $element->isSameNode($container->parentNode)
-            && $this->isFlexOrGridItem($container, $context)
+            && ( $this->isFlexOrGridItem($container, $context)
+                || array() !== array_intersect_key($this->paddedSides($element, $context), $this->paddedSides($container, $context)) )
             && array() !== $this->accordionItemElements($container)
         ) {
             return null;
@@ -115,6 +117,45 @@ final class AccordionPattern implements PatternRecognizerInterface
             $createBlock('core/group', $withRootClasses($presentationAttributes($element)), $blocks, $element),
             $fallbacks
         );
+    }
+
+    /**
+     * The sides the source pads at any viewport, keyed as in
+     * CssValueInspector::expandBoxShorthand().
+     *
+     * @return array<int, true>
+     */
+    private function paddedSides(DOMElement $element, PatternContext $context): array
+    {
+        $sidesOf = array(
+            'padding'              => array(0, 1, 2, 3),
+            'padding-block'        => array(0, 2),
+            'padding-inline'       => array(1, 3),
+            'padding-top'          => array(0),
+            'padding-block-start'  => array(0),
+            'padding-right'        => array(1),
+            'padding-inline-end'   => array(1),
+            'padding-bottom'       => array(2),
+            'padding-block-end'    => array(2),
+            'padding-left'         => array(3),
+            'padding-inline-start' => array(3),
+        );
+        $padded = array();
+        foreach ( array_intersect_key($context->spacerAuthoredValues($element), $sidesOf) as $property => $values ) {
+            foreach ( $values as $value ) {
+                $value = trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value));
+                $sizes = 'padding' === $property && CssValueInspector::hasPositionalSides($value)
+                    ? CssValueInspector::expandBoxShorthand($value)
+                    : array_fill_keys($sidesOf[$property], $value);
+                foreach ( $sizes as $side => $size ) {
+                    if ( CssValueInspector::isNonZero($size) ) {
+                        $padded[$side] = true;
+                    }
+                }
+            }
+        }
+
+        return $padded;
     }
 
     /** Follows `display:inherit` up, which makes a wrapper the flex or grid its own parent is. */
