@@ -639,6 +639,7 @@ final class AuthorSelectorProjector
             }
         }
         if ( array() === $matches ) {
+            array_push($arms, ...$this->projectDeviceStateNavigation($selector, $context));
             $hostChildGuard = $this->innerHostChildGuard($hostChildArms, $context);
             $dormantControls = $this->projectDormantAncestorControlSelector($selector, $parsed, $context, $controlWrapper, $subjectArms, $hostChildGuard);
             if ( array() !== $dormantControls ) {
@@ -1081,6 +1082,34 @@ final class AuthorSelectorProjector
             $navigationSubjects[$navigationProjection] = true;
         }
         return array(array_keys($navigationSubjects), $otherSubjects);
+    }
+
+    /**
+     * Arms for a rule gated by a body class only one device's document wears
+     * (`:where([…-device-document="desktop"]).phone .menu a`).
+     *
+     * The capture's device runtime puts that class on the document's scope
+     * element after load, so the whole selector matches nothing here and its
+     * authored spelling stays live. A menu link's other rules move to Core's
+     * link through {@see projectNavigationSubjects()}, whose carrier baseline
+     * outranks any authored spelling. This rule has to follow them there, or
+     * the device state it describes never shows. The state stays a live
+     * predicate with its own weight.
+     *
+     * @return list<string>
+     */
+    private function projectDeviceStateNavigation(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        $attribute = '(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . ')';
+        if (1 !== preg_match('/^\s*(:where\(\[' . $attribute . '="[a-z]+"\]\))((?:\.-?[_a-zA-Z][\w-]*)+)\s+(?![>+~])(.+)$/sD', $selector, $gate)) return array();
+        $state = $context->sourceStyles->parsedSelector($gate[1] . $gate[2]);
+        $resting = $gate[1] . ' ' . $gate[3];
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if (! $state['supported'] || ! $parsed['supported']
+            || array() !== $this->matchingSourceElements($gate[1] . $gate[2], $state, $context)) return array();
+        [$arms] = $this->projectNavigationSubjects($resting, $parsed, $this->matchingSourceElements($resting, $parsed, $context), $context);
+
+        return array_map(static fn (string $arm): string => ':root ' . $gate[1] . $gate[2] . substr($arm, strlen(':root')), $arms);
     }
 
     /**
