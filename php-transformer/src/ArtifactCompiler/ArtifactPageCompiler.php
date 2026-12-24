@@ -661,6 +661,7 @@ final class ArtifactPageCompiler
      */
     public function compileSharedInlineShells(array $files, string $entryPath, string $generatedBlockNamespace): array
     {
+        $stylesheets = array_values(array_filter(array_map(static fn(array $file): ?string => 'css' === ($file['kind'] ?? null) && is_string($file['content'] ?? null) ? $file['content'] : null, $files)));
         $documents = array();
         foreach ($files as $file) {
             if ('html' !== ($file['kind'] ?? null) || HtmlFragmentIncludes::isTemplatePartFile($file) || !is_string($file['content'] ?? null) || '' === trim($file['content'])) continue;
@@ -683,6 +684,7 @@ final class ArtifactPageCompiler
             };
             $walk($body);
             foreach ($rows as &$areaRows) foreach ($areaRows as &$row) {
+                $row['identity'] = SourceShells::withoutCountedFormIds($row['identity'], (string) $file['content'], $stylesheets);
                 $row['source_identity'] = 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($row['identity']));
                 $row['resting_identities'] = \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::memo('resting-dialog-identities', $row['markup'], static function () use ($row): array {
                     $resting = array();

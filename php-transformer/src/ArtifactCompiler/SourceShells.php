@@ -503,6 +503,25 @@ final class SourceShells
     }
 
     /**
+     * The identity with each form id a server only counted (`form1` on one
+     * route, `form3` on a route with more forms above it) read as its stem.
+     * The number says how many forms the page holds, not what this form is.
+     * An id that the document or a stylesheet names keeps its number.
+     *
+     * @param list<string> $stylesheets
+     */
+    public static function withoutCountedFormIds(string $identity, string $document, array $stylesheets): string
+    {
+        return preg_replace_callback('/(<form\b[^>]*?\sid=")([a-z_-]+)[0-9]+(?=")/i', static function (array $match) use ($document, $stylesheets): string {
+            $id = substr($match[0], strlen($match[1]));
+            $named = '/(?<![\w-])' . preg_quote($id, '/') . '(?![\w-])/';
+            if (1 !== preg_match_all($named, $document)) return $match[0];
+            foreach ($stylesheets as $stylesheet) if (1 === preg_match($named, $stylesheet)) return $match[0];
+            return $match[1] . $match[2];
+        }, $identity) ?? $identity;
+    }
+
+    /**
      * A captured dialog panel is a snapshot of the opened state, and the
      * runtime renders it with instance ids it mints on each visit
      * (`comp-a1_r_menu` on one route, `comp-b2_r_menu` on another). An id
