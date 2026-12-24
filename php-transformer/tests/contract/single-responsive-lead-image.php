@@ -20,6 +20,7 @@ WordPressSitePlan::assertValid($plan);
 $single = '';
 foreach ($plan['templates'] as $template) if ('single' === $template['slug']) $single = $template['canonical_block_markup'];
 $assert(str_contains($single, '<!-- wp:post-featured-image'), 'The single template must bind the responsive lead image, not freeze it as chrome.');
+$assert(str_contains($single, '<!-- wp:post-featured-image {"isLink":false'), 'An image the source does not link gains no link.');
 $assert(!preg_match('/<(?:img|picture)\b/i', $single), 'The single template contains no literal post image.');
 $assert(str_contains($single, 'wp:post-title') && str_contains($single, 'wp:post-date'), 'Title and wrapper-class date still lift.');
 $posts = array_values(array_filter($plan['pages'], static fn(array $page): bool => 'post' === $page['post_type']));
