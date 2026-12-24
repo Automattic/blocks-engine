@@ -101,7 +101,7 @@ assertSame(strlen($result['serialized_blocks']), $result['metrics']['output_byte
 assertSame(7, $result['metrics']['block_count'], 'HTML metrics should count nested blocks and the typed canvas.');
 assertSame(0, $result['metrics']['fallback_count'], 'HTML metrics should not count non-runtime canvas as a runtime fallback.');
 assertSame(count($result['diagnostics']), $result['metrics']['diagnostic_count'], 'HTML metrics should expose diagnostic count.');
-$assert(is_float($result['metrics']['transform_duration_ms'] ?? null), 'HTML metrics expose transform duration');
+$assert(is_float($result['metrics']['transform_duration_ms'] ?? null), 'HTML metrics expose transform duration', get_debug_type($result['metrics']['transform_duration_ms'] ?? null) . ' ' . var_export($result['metrics']['transform_duration_ms'] ?? null, true));
 
 if ( ! str_contains($result['serialized_blocks'], '<!-- wp:heading {"level":1} -->') ) {
     fwrite(STDERR, "Serialized blocks did not include the expected heading block.\n");

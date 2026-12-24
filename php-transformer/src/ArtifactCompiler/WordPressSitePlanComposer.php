@@ -93,7 +93,7 @@ final class WordPressSitePlanComposer
 
         $metrics['diagnostic_count'] = count($diagnostics);
         if ( null !== $startedAt ) {
-            $metrics['transform_duration_ms'] = (hrtime(true) - $startedAt) / 1000000;
+            $metrics['transform_duration_ms'] = (hrtime(true) - $startedAt) / 1e6;
         }
         $reportSourceReports = $sourceReports;
         if ( null !== $wordpressSitePlan ) {
