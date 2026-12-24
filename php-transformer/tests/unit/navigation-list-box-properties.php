@@ -9,6 +9,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
+function add_filter(string $hook, callable $callback, int $priority = 10, int $args = 1): void { $GLOBALS['scroll_controls_filter'] = $callback; }
+function add_action(string $hook, callable $callback): void {}
+function wp_kses(string $html, array $allowed): string { return $html; }
+
 $failures = 0;
 $assert = static function(bool $ok, string $message) use (&$failures): void {
     if (!$ok) { ++$failures; fwrite(STDERR, "FAIL: $message\n"); }
@@ -58,6 +62,18 @@ foreach (require dirname(__DIR__) . '/fixtures/navigation-list-box-properties.ph
     } elseif ('columns' === $name) {
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'column-count' === $f[0] && '3' === $f[1] && array() === $f[2]), 'multi-column rendering box receives column-count');
         $assert((bool) array_filter($facts, static fn(array $f): bool => 'display' === $f[0] && 'block' === $f[1] && array() === $f[2]), 'multi-column list stays a block, the box columns apply to');
+    } elseif ('scroll-controls' === $name) {
+        $css = implode("\n", array_column($result['assets'], 'content'));
+        $controls = $navs[0]['attrs']['metadata']['blocksEngineNavigationScrollControls'] ?? array();
+        $assert(array('back', 'forward') === array_keys($controls) && str_contains($controls['forward'], 'M6 6L0 0z'), 'the menu block records the source artwork of both scroll controls');
+        $assert(20 === count($navs[0]['innerBlocks']) && !array_filter($flatten($result['blocks']), static fn(array $b): bool => 'core/html' === $b['blockName']), 'the menu stays one native navigation without raw HTML');
+        foreach (array('background:#123456', 'padding:0 10px', 'fill:#eeddcc', 'width:16px', 'transform:scaleX(-1)') as $declaration) $assert(1 === preg_match('/blocks-engine-navigation-scroll-control[^{}]*\{[^}]*' . preg_quote($declaration, '/') . '/', $css), "a scroll control keeps $declaration");
+        $assert(0 === preg_match('/blocks-engine-navigation-scroll-control[^{}]*\{[^}]*opacity:0/', $css), 'the captured resting state does not hide a control the menu needs');
+        // Rendered beside the menu, hidden until the script measures overflow.
+        eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\NavigationScrollControlsRuntime::source());
+        $rendered = $GLOBALS['scroll_controls_filter']('<nav class="wp-block-navigation"><ul></ul></nav>', array('attrs' => $navs[0]['attrs']));
+        $assert(2 === preg_match_all('/<span class="blocks-engine-navigation-scroll-control is-(?:back|forward)" data-direction="-?1" aria-hidden="true" hidden><button type="button" tabindex="-1"><svg /', $rendered) && str_ends_with($rendered, '</span></nav>'), 'both controls render as buttons inside the menu: ' . $rendered);
+        $assert('<nav></nav>' === $GLOBALS['scroll_controls_filter']('<nav></nav>', array('attrs' => array())), 'a menu without scroll controls is untouched');
     } elseif (str_starts_with($name, 'scrolling-landmark')) {
         $unclipped = 'scrolling-landmark' === $name;
         $landmark = array_values(array_filter($flatten($result['blocks']), static fn(array $b): bool => 'nav' === ($b['attrs']['tagName'] ?? '')));

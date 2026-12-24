@@ -794,6 +794,10 @@ PHP, array(
             $lines[] = NavigationOpenerRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_opener');
+        if (self::markupContains($documents, 'blocksEngineNavigationScrollControls')) {
+            $lines[] = NavigationScrollControlsRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_scroll_controls');
         foreach ($documentsWithMenus as $document) {
             $markup = (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? '');
             // Require the navigation container alongside a link, not merely the

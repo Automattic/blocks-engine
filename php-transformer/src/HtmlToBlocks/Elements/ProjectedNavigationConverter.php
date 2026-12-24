@@ -676,6 +676,48 @@ final class ProjectedNavigationConverter implements ElementConverter
     }
 
     /**
+     * Record the controls that scroll a menu sideways, so the theme can render
+     * them inside the native menu. Only a complete pair is carried.
+     *
+     * @param array<string,mixed> $attrs
+     * @return array<string,mixed>
+     */
+    public function withScrollControls(array $attrs, DOMElement $navigation): array
+    {
+        $presentation = new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup);
+        $host = '.wp-block-navigation>.blocks-engine-navigation-scroll-control';
+        $artwork = array();
+        $rules = array();
+        foreach ($navigation->getElementsByTagName('*') as $control) {
+            $name = array('-1' => 'back', '1' => 'forward')[SourceDom::attr($control, CaptureEvidence::SCROLL_DIRECTION)] ?? null;
+            if (null === $name || isset($artwork[$name])) continue;
+            $source = $presentation->source($control);
+            if (null === $source || '' === $source['artwork']) return $attrs;
+            $artwork[$name] = $source['artwork'];
+            $rules[] = array('.is-' . $name . '>button', $source['button'], $control);
+            $rules[] = array('.is-' . $name . '>button>svg', $source['icon'], $control);
+        }
+        if (2 !== count($artwork)) return $attrs;
+        ksort($artwork);
+        $css = static function (string $scope) use ($rules, $presentation, $host): string {
+            // A zero-width sticky holder stays at the visible edge of the row
+            // it scrolls with, and lets the control hang over the links.
+            $css = $scope . $host . '{position:sticky;z-index:2;display:flex;flex:none;align-self:stretch;width:0;direction:ltr}'
+                . $scope . $host . '[hidden]{display:none}'
+                . $scope . $host . '.is-back{left:0}'
+                . $scope . $host . '.is-forward{right:0;justify-content:flex-end}'
+                . $scope . $host . '>button{flex:none;display:flex;align-items:center;margin:0;border:0;border-radius:0;cursor:pointer}';
+            foreach ($rules as [$selector, $declarations, $control]) $css .= $presentation->css($scope . $host . $selector, $declarations, $control);
+            return $css;
+        };
+        $marker = 'blocks-engine-navigation-scroll-controls-' . substr(hash('sha256', $css('')), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $css('.' . $marker));
+        $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . $marker);
+        $attrs['metadata']['blocksEngineNavigationScrollControls'] = $artwork;
+        return $attrs;
+    }
+
+    /**
      * Core supports for the source's mobile panel. Only portable paint and
      * horizontal packing belong here; Core owns the overlay's vertical stack.
      *
