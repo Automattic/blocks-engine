@@ -8,14 +8,12 @@ use DOMElement;
 use DOMText;
 use DOMComment;
 
-/** Recognizes the core comment endpoint, not arbitrary contact forms. */
+/** Recognizes Core's comment form by its endpoint or its own field contract, not arbitrary contact forms. */
 final class WordPressCommentForm
 {
     public static function matches(DOMElement $element): bool
     {
         if ('form' !== strtolower($element->tagName)) return false;
-        $path = parse_url($element->getAttribute('action'), PHP_URL_PATH);
-        if (!is_string($path) || !preg_match('~(?:^|/)wp-comments-post\.php$~', $path)) return false;
         if ('commentform' !== $element->getAttribute('id') && !SourceDom::hasClass($element, 'comment-form')) return false;
         $fields = array();
         foreach ($element->getElementsByTagName('*') as $control) {
@@ -23,7 +21,12 @@ final class WordPressCommentForm
         }
         // Logged-in forms omit author/email/url. The comment and destination
         // fields are always present; none of their captured values are reused.
-        return isset($fields['comment'], $fields['comment_post_ID']);
+        if (!isset($fields['comment'], $fields['comment_post_ID'])) return false;
+        $path = parse_url($element->getAttribute('action'), PHP_URL_PATH);
+        if (is_string($path) && preg_match('~(?:^|/)wp-comments-post\.php$~', $path)) return true;
+        // Security plugins rename the endpoint. Core's form id and its reply
+        // field together still name the form.
+        return 'commentform' === $element->getAttribute('id') && isset($fields['comment_parent']);
     }
 
     public static function isReplyHeading(DOMElement $element): bool

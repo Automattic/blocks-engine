@@ -47,10 +47,12 @@ final class PostBylineDates
     {
         $text = ListingExcerptProjection::text($slice);
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
-            if ('time' === ($node['name'] ?? null) && isset($node['inner_offset'])) {
-                $text = HtmlMarkupParser::innerText($slice, 'time', $node['inner_offset']);
-                break;
-            }
+            $name = (string) ($node['name'] ?? '');
+            if (!isset($node['inner_offset']) || ('time' !== $name && !PublicationDate::isVisibleElement($name, $node['attributes'] ?? array()))) continue;
+            $visible = HtmlMarkupParser::innerText($slice, $name, $node['inner_offset']);
+            if ('time' !== $name && null === PublicationDate::fromVisibleText($visible)) continue;
+            $text = $visible;
+            break;
         }
         $format = PublicationDate::visibleFormat($text);
         $timestamp = PublicationDate::fromVisibleText($text);

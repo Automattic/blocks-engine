@@ -267,7 +267,7 @@ final class PostChrome
                 if (array() !== $templateIndex->children($range)) continue;
                 $kind = $this->classifyBlock($slice, $post, (string) ($post['route']['path'] ?? ''), $markupIndex);
                 if (preg_match('/<time\b[^>]*datetime=/i', $slice)) $kind = 'date';
-                if ('title' === $kind || 'date' === $kind) $replacements[] = $range + array('markup' => 'title' === $kind ? PostBlocks::title($slice) : $this->bylineDate($slice));
+                if ('title' === $kind || 'date' === $kind) $replacements[] = $range + array('markup' => 'title' === $kind ? PostBlocks::title($slice) : $this->bylineDate($slice, $post));
             }
             usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
             foreach ($replacements as $replacement) $template = substr_replace($template, $replacement['markup'], $replacement['offset'], $replacement['length']);
@@ -1230,7 +1230,7 @@ final class PostChrome
                 $edits[] = $range + array('markup' => $authors[$offset]);
                 $date = $date || str_contains($authors[$offset], '<!-- wp:post-date ');
             } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
-                $edits[] = $range + array('markup' => $this->bylineDate($slice, str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
+                $edits[] = $range + array('markup' => $this->bylineDate($slice, $post, str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
                 $date = true;
             } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && !isset($common[self::anchoredLeafKey($slice)])
                 && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
@@ -1587,6 +1587,14 @@ final class PostChrome
                 $attrs = json_decode($match[2], true);
                 if (!is_array($attrs)) return $match[0];
                 foreach ($posts as $peer) if (($attrs['metadata']['name'] ?? null) === ($peer['title'] ?? null)) unset($attrs['metadata']['name']);
+                // A trail ending at the viewed post is recorded on that post and
+                // rebuilt from it. One post's crumbs (its category) are not
+                // the template's, and would split posts by category.
+                $trail = $attrs['metadata']['blocksEngineBreadcrumbTrail'] ?? array();
+                if ('breadcrumbs' === $match[1] && empty($attrs['metadata']['blocksEngineCommerceBreadcrumb']) && array() !== $trail && '' === ($trail[array_key_last($trail)]['label'] ?? null)) {
+                    unset($attrs['metadata']['blocksEngineBreadcrumbTrail']);
+                    if (array() === $attrs['metadata']) unset($attrs['metadata']);
+                }
                 return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ($match[3] ?? '') . '-->';
             }, $this->listings->replaceArchives($transformed['template'], $posts)) ?? $transformed['template'];
             if (null === $single || (!$singleHasTitle && $transformed['title'])) {
@@ -1951,7 +1959,7 @@ final class PostChrome
             // A date linked to its own post (Blogger's timestamp permalink)
             // varies only by that post's URL and date: post-date renders both.
             if ('date' === $this->classifyBlock($slice, $post, $route, $index) && $this->listings->linksOnlyToRoute($slice, $route)) {
-                $slots[$leaf['offset']] = $this->bylineDate($slice);
+                $slots[$leaf['offset']] = $this->bylineDate($slice, $post);
                 continue;
             }
             if ('paragraph' === PostBlocks::sourceBlockName($slice)) {
@@ -1972,7 +1980,7 @@ final class PostChrome
             // A varying lead image ahead of the body is the post's featured image.
             if ($leaf['offset'] < $best['offset'] && null === $featured && 'image' === PostBlocks::sourceBlockName($slice) && null !== ($image = PostBlocks::leadImage($slice))) {
                 $featured = $image;
-                $slots[$leaf['offset']] = PostBlocks::featuredImage($slice);
+                $slots[$leaf['offset']] = PostBlocks::featuredImage($slice, 1 === preg_match('/<a\b/i', $slice));
                 continue;
             }
             $this->orderRetained[$post['source_path']] = array('code' => 'wordpress_site_plan_post_chrome_order_retained', 'source_path' => $post['source_path'], 'message' => 'Outside body variation has no native slot; retained original post-content placement to avoid dropping content.');
@@ -2071,7 +2079,7 @@ final class PostChrome
                 if ('title' === $kind || $this->listings->isLinkedCardTitle($cardMarkup, $card, $range['offset'])) continue;
                 // Each related post's own date renders through post-date.
                 if ('date' === $kind) {
-                    $bound[$range['offset']] = PostBlocks::date($slice, format: $cardDates->format($slice));
+                    $bound[$range['offset']] = PostBlocks::date($slice, format: $cardDates->format($slice), post: $card['post']);
                     continue;
                 }
                 $key = 'blocks_engine_post_field_' . substr(hash('sha256', $heading . ':' . $ordinal++), 0, 12);
@@ -2274,15 +2282,14 @@ final class PostChrome
         $children = $index->children($range);
         if (array() === $children) {
             $kind = $this->classifyBlock($slice, $post, $route, $postIndex);
-            if ($dateContext && is_string($post['publication_timestamp'] ?? null)
-                && PublicationDate::fromVisibleText(ListingExcerptProjection::text($slice)) === $post['publication_timestamp']) {
+            if ($dateContext && PublicationDate::isPublication(ListingExcerptProjection::text($slice), $post)) {
                 $kind = 'date';
             }
             if ('title' === $kind) {
                 return array('template' => PostBlocks::title($slice), 'body' => '', 'title' => true, 'date' => false, 'shared' => false, 'content' => false, 'retained' => array());
             }
             if ('date' === $kind) {
-                return array('template' => $this->bylineDate($slice), 'body' => '', 'title' => false, 'date' => true, 'shared' => false, 'content' => false, 'retained' => array());
+                return array('template' => $this->bylineDate($slice, $post), 'body' => '', 'title' => false, 'date' => true, 'shared' => false, 'content' => false, 'retained' => array());
             }
             if (!$varyingUrls && ('comments' === $kind || 'chrome' === $kind || 'share' === $kind || 'skip' === $kind)) {
                 return $empty;
@@ -2369,9 +2376,10 @@ final class PostChrome
         }
     }
 
-    private function bylineDate(string $slice, bool $linkToPost = false): string
+    /** @param array<string,mixed> $post */
+    private function bylineDate(string $slice, array $post, bool $linkToPost = false): string
     {
-        return PostBlocks::date($slice, linkToPost: $linkToPost, format: $this->bylineDates->format($slice));
+        return PostBlocks::date($slice, linkToPost: $linkToPost, format: $this->bylineDates->format($slice), post: $post);
     }
 
     /** @param array<string,mixed> $post */
