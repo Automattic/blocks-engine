@@ -169,6 +169,12 @@ final class CssSelectorCompoundInspector
         return $conditions;
     }
 
+    /** A native navigation item addressed by its position rather than its source class. */
+    public static function targetsPositionalNavigationItem(string $selector): bool
+    {
+        return str_contains($selector, '.wp-block-navigation-item:nth-child(');
+    }
+
     /** The selector with every `:not(...)` removed: what it targets, not what it excludes. */
     public static function positiveSelector(string $selector): string
     {

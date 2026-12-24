@@ -1854,6 +1854,7 @@ final class CssStylesheetTransformer
         $guard = ':where(' . $root . ',' . $root . ' *)';
         foreach ($arms as &$arm) {
             $tokens = CssSelectorTokenizer::tokenize($arm);
+            if (!$tokens['supported']) continue;
             $first = $tokens['compounds'][0];
             // Definite root anchors can merge the scope (including inside a
             // functional root arm); definite non-root types use an ancestor.
@@ -1879,6 +1880,14 @@ final class CssStylesheetTransformer
         }
         unset($arm);
         return $arms;
+    }
+
+    /** Constrain a selector to a route without changing its specificity. */
+    public static function withRouteScope(string $selector, string $scope): string
+    {
+        $reason = null;
+        $parsed = array();
+        return implode(',', self::scopeRouteSubjects(array($selector), $scope, $reason, $parsed));
     }
 
     /** @param array<string,true>|null $rootTokens Classes and ids any document root can carry; null when unknown. */
