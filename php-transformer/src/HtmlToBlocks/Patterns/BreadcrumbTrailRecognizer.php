@@ -418,7 +418,11 @@ final class BreadcrumbTrailRecognizer
             $label = $item->getElementsByTagName('a')->item(0) ?? ( $index === $last ? $item->firstElementChild : null );
             if ( $label instanceof DOMElement ) {
                 // Core never links the current item.
-                $projections->installInnerSubject($label->getNodePath() ?? '', $target . '>' . ( $index === $last ? 'span' : 'a' ));
+                if ( $index === $last ) {
+                    $projections->installInnerSubject($label->getNodePath() ?? '', $target . '>span');
+                } else {
+                    $projections->installInnerTextLink($label->getNodePath() ?? '', $target . '>a');
+                }
             }
         }
 

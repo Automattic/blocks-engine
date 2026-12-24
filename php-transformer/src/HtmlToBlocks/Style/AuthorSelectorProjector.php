@@ -379,7 +379,8 @@ final class AuthorSelectorProjector
     }
 
     /**
-     * {@see projectSelectorArms()}, once per context, selector and flags. The
+     * {@see projectSelectorArms()}, once per context, selector and flags,
+     * with a colour-only rule apart where its arms differ. The
      * projection reads only the context's settled source analysis, so a
      * repeat yields the same arms. One that recorded a conversion diagnostic
      * is not reused: its repeat records the diagnostic again.
@@ -388,7 +389,7 @@ final class AuthorSelectorProjector
      */
     private function rememberedSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
-        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . $selector;
+        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . ($context->selectorProjections->sparesInnerLinkColors() ? '1' : '0') . $selector;
         $remembered = $this->projectedArms[$context] ?? array();
         if ( isset($remembered[$key]) ) {
             ++$this->selectorArmProjectionHits;
@@ -1205,7 +1206,13 @@ final class AuthorSelectorProjector
             $baseline = $inner['author_precedence']
                 ? str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 4)
                 : '';
-            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $suffix . $inner['pseudo_element'];
+            // The part's own selector outranks core's link control even when
+            // the source rule does not (`a{color}`), and drops a spare the
+            // source selector carries.
+            $spare = '' === $suffix && $context->selectorProjections->sparesInnerLinkColor($element->getNodePath() ?? '')
+                ? AuthorStylesheetProjector::BLOCK_LINK_COLOR_SPARE
+                : '';
+            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $spare . $suffix . $inner['pseudo_element'];
         }
         return array($innerArms, $remainingSubjects);
     }

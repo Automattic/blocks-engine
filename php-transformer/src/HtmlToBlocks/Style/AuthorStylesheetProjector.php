@@ -27,7 +27,7 @@ use DOMElement;
 final class AuthorStylesheetProjector
 {
     /** Leaves out links of a block with its own link colour, at no specificity. */
-    private const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
+    public const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
 
     public const INLINE_LAYOUT_CARRIER_CLASS = 'blocks-engine-inline-layout-carrier';
 
@@ -643,7 +643,8 @@ final class AuthorStylesheetProjector
         $this->contentBoxRestated = false;
         $this->contentBoxOrder = null;
         $this->contentBoxOverrides = array();
-        $css = $this->emitProjectedStyleRule($lifted['prelude'], $body, $context, $inConditional, array( ...$outerConditions, ...$ancestors ));
+        $emit = fn (): string => $this->emitProjectedStyleRule($lifted['prelude'], $body, $context, $inConditional, array( ...$outerConditions, ...$ancestors ));
+        $css = self::declaresOnlyRestingColor($body) ? $context->selectorProjections->projectingRestingColor($emit) : $emit();
         $css = ColorSchemeVariant::wrap($css, $lifted['scheme'], $ancestors);
         if ( ! $this->contentBoxRestated ) {
             return $css;
@@ -795,7 +796,10 @@ final class AuthorStylesheetProjector
      * shows whatever the author selector's specificity. The spare adds none
      * itself. Only a selector that would outrank core's link control needs it,
      * and only one whose every subject is a text link: a button, menu or social
-     * link takes its colour from another control. Null when no selector needs it.
+     * link takes its colour from another control. A text link the block renders
+     * afresh, such as a breadcrumb, gets the spare on its own arm
+     * ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}), so its
+     * colour only has to stand in a rule of its own. Null when nothing splits.
      *
      * @return list<array{0: string, 1: string}>|null
      */
@@ -807,10 +811,10 @@ final class AuthorStylesheetProjector
         }
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
         $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
-        if ( $arms === $selectors ) {
+        list( $kept, $colors ) = self::withoutColor($body);
+        if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerTextLink($selectors, $context) ) ) {
             return null;
         }
-        list( $kept, $colors ) = self::withoutColor($body);
         $rules = '' === $kept ? array() : array( array( $prelude, $kept ) );
         $rules[] = array( implode(',', $arms), $colors );
 
@@ -834,12 +838,36 @@ final class AuthorStylesheetProjector
         $subjects = $this->selectors->matchingSourceElements($selector, $parsed, $context);
         foreach ( $subjects as $element ) {
             $path = $element->getNodePath() ?? '';
+            if ( $context->selectorProjections->isInnerTextLink($path) ) {
+                continue;
+            }
             if ( 'a' !== strtolower($element->tagName) || str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
                 return false;
             }
         }
 
         return array() !== $subjects;
+    }
+
+    /** @param array<int, string> $selectors */
+    private function paintsInnerTextLink(array $selectors, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( $selectors as $selector ) {
+            foreach ( $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context) as $element ) {
+                if ( $context->selectorProjections->isInnerTextLink($element->getNodePath() ?? '') ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static function declaresOnlyRestingColor(string $body): bool
+    {
+        $declarations = str_contains($body, '{') ? array() : SourceDeclarations::verbatim($body);
+
+        return array( 'color' ) === array_keys($declarations) && ! CssValueInspector::isImportant((string) $declarations['color']);
     }
 
     /** @return array{0: string, 1: string} The body's other declarations, and its colour. */
