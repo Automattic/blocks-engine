@@ -904,8 +904,7 @@ final class NavigationPatternContext
 
     /**
      * Whether every submenu under this source element is opened by its own
-     * indicator-free label button and revealed on its item's hover. Core's
-     * click mode renders exactly that label: a focusable toggle button.
+     * indicator-free label button. Core's click mode renders exactly that label: a focusable toggle button.
      */
     public function labelTogglesEverySubmenuWithin(DOMElement $source): bool
     {

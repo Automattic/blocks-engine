@@ -30,8 +30,8 @@ $assert(str_contains($markup, '/info/dogs/'), 'The submenu destinations survive.
 // its submenu on the item's hover/focus. A label that is itself the toggle
 // (a button, or a link declared one) lowers to core's click mode: the label
 // renders as a focusable toggle button, core's icon is hidden and the hover
-// reveal restated. A toggle label the source opens only on click keeps
-// core's indicator in hover mode.
+// reveal restated. So does a toggle label only a script opens, unless it
+// draws a glyph of its own: core's icon stands in for that one.
 $folderPage = static fn (string $label, string $reveal): string => '<!doctype html><html><head><style>'
     . '#top nav ul li.folder .subnav{position:absolute;height:0;overflow:hidden}' . $reveal
     . '</style></head><body><header><div id="top"><nav class="main-nav"><ul>'
@@ -43,7 +43,9 @@ $cases = array(
     'hover-revealed link label' => array( '<a aria-haspopup="true" href="#">How we go</a>', $hover, 'no-icon' ),
     'button-role link label' => array( '<a aria-haspopup="true" role="button" href="#">How we go</a>', $hover, 'click' ),
     'button label' => array( '<button aria-expanded="false" aria-controls="sub">How we go</button>', $hover, 'click' ),
-    'click-only button label' => array( '<button aria-expanded="false" aria-controls="sub">How we go</button>', '', 'icon' ),
+    'click-only button label' => array( '<button aria-expanded="false" aria-controls="sub">How we go</button>', '', 'click' ),
+    'script-opened div label' => array( '<div role="button" tabindex="0" aria-haspopup="menu"><p>How we go</p></div>', '', 'click' ),
+    'click-only button label with a glyph' => array( '<button aria-expanded="false" aria-controls="sub">How we go <svg width="10" height="6" viewBox="0 0 10 6"><path d="M0 0l5 6 5-6z"/></svg></button>', '', 'icon' ),
 );
 foreach ( $cases as $case => [$label, $reveal, $mode] ) {
     $folderMarkup = (string) ((new HtmlTransformer())->transform($folderPage($label, $reveal))->toArray()['serialized_blocks'] ?? '');
