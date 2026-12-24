@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
@@ -291,7 +292,7 @@ trait StagedTransport
         if (is_array($selectorEvidence) && '' !== ($sharedPlan['analysis']['sidecar_selector_evidence'] ?? '')) $selectorEvidence[] = $sharedPlan['analysis']['sidecar_selector_evidence'];
         $stageCompiler->stylesheets->resetSiteSelectorPruner(null === $selectorEvidence ? null : static fn () => $analysis->selectorPruner($selectorEvidence, $pageArtifact['files']));
         $localTrees = new BoxTreeIndex($pageArtifact['files']);
-        $stageCompiler->pages->usePreparedSourceEvidence($analysis->boxTrees(), $localTrees, static fn (): bool => $analysis->purchaseAffordance($pageArtifact['files'], $files, $localTrees));
+        $stageCompiler->pages->usePreparedSourceEvidence($analysis->boxTrees(), $localTrees, static fn (): bool => $sharedPlan['analysis']['purchase_affordance'] ?? $analysis->purchaseAffordance($pageArtifact['files'], $files, $localTrees));
 
         $compiledDocuments = array();
         $stepTimings = array();
@@ -1350,6 +1351,8 @@ trait StagedTransport
     /** Shared-plan analysis: the normalized shared analysis plus the partition's entry and canonical facts. */
     private function sharedPlanAnalysis(array $normalized, array $partition, string $entryPath, array $artifact): array
     {
+        $files = array_merge($normalized['files'], ...array_values($partition['pages']));
+        $boxTrees = new BoxTreeIndex($files);
         return array_merge($this->sharedAnalysis($normalized, array_keys($partition['pages'])), array(
             'site_selector_evidence' => self::selectorEvidenceFileReferences($partition['site_selector_evidence'], $normalized['files']),
             'sidecar_selector_evidence' => $partition['sidecar_selector_evidence'],
@@ -1360,6 +1363,9 @@ trait StagedTransport
             'source_paths' => $partition['source_paths'],
             'repeated_subtrees' => RepeatedSubtrees::selectors(array_merge(...array_values($partition['pages']))),
             'shared_page_frame' => ArtifactPageCompiler::sharedPageFrame(array_merge(...array_values($partition['pages']))),
+            // A listing page often sells nothing itself: its cards link to the
+            // product pages that do, which a page worker does not receive.
+            'purchase_affordance' => CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, static fn (string $path): array => $boxTrees->forSource($files, $path)),
             // Preserve whole-artifact semantics before synthetic stylesheet
             // occurrence records are introduced by page workers.
             'canonical_source_hash' => $partition['canonical_source_hash'],
