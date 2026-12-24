@@ -31,6 +31,9 @@ final class FormCustomPropertyResolver
     /** @var array<string, array<string, array{node: DOMElement, rules: list<int|string>}>> Rule set key, then node path. */
     private array $matchingRules = array();
 
+    /** @var array<string, array<string, array{node: DOMElement, conditions: array<string, array<string, mixed>>}>> Rule set key, then node path. */
+    private array $matchingConditions = array();
+
     /** @var list<array{0: list<array<string, mixed>>, 1: string}> Rule lists already keyed, oldest first. */
     private array $ruleSetKeys = array();
 
@@ -67,9 +70,33 @@ final class FormCustomPropertyResolver
             return array();
         }
         $base = $this->resolve($value, $element, null, $rules, $unconditionalBase);
-        // Rules that match the element or one of its ancestors, from the
-        // per-node match lists propertiesAt() already keeps.
+        $conditions = array();
+        foreach ( $this->conditionsMatching($element, $rules) as $key => $condition ) {
+            if ( $this->resolve($value, $element, $condition, $rules) !== $base ) {
+                $conditions[$key] = $condition;
+            }
+        }
+        return array_values($conditions);
+    }
+
+    /**
+     * The distinct conditions of the rules that match the element or one of
+     * its ancestors, in rule order. They do not depend on the value being
+     * resolved, so the ancestors are walked once per element and rule set
+     * instead of once per value.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return array<string, array<string, mixed>> Encoded condition to condition.
+     */
+    private function conditionsMatching(DOMElement $element, array $rules): array
+    {
         $ruleSet = $this->ruleSetKey($rules);
+        $path = (string) $element->getNodePath();
+        $known = $this->matchingConditions[$ruleSet][$path] ?? null;
+        if ( null !== $known && $known['node']->isSameNode($element) ) {
+            return $known['conditions'];
+        }
+        // From the per-node match lists propertiesAt() already keeps.
         $matchedRules = array();
         for ( $ancestor = $element; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode instanceof DOMElement ? $ancestor->parentNode : null ) {
             foreach ( $this->rulesMatching($ancestor, $rules, $ruleSet) as $index ) {
@@ -77,24 +104,14 @@ final class FormCustomPropertyResolver
             }
         }
         $conditions = array();
-        $resolved = array();
         foreach ( $rules as $index => $rule ) {
             $condition = $rule['condition'] ?? null;
-            if ( null === $condition || ! isset($matchedRules[$index]) ) {
-                continue;
-            }
-            // A condition resolves the same value whichever of its rules
-            // brought it here, so each is resolved once.
-            $key = json_encode($condition);
-            if ( isset($resolved[$key]) ) {
-                continue;
-            }
-            $resolved[$key] = true;
-            if ( $this->resolve($value, $element, $condition, $rules) !== $base ) {
-                $conditions[$key] = $condition;
+            if ( null !== $condition && isset($matchedRules[$index]) ) {
+                $conditions[json_encode($condition)] ??= $condition;
             }
         }
-        return array_values($conditions);
+        $this->matchingConditions[$ruleSet][$path] = array( 'node' => $element, 'conditions' => $conditions );
+        return $conditions;
     }
 
     /**

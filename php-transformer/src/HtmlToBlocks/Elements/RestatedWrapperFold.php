@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
@@ -429,7 +430,8 @@ final class RestatedWrapperFold
         // Only a rule the fold can reach may match a descendant or a sibling
         // differently after it. A descendant keeps its own attributes, so it
         // has the same candidates in both documents.
-        $descendantEntries = array_map(fn (DOMElement $node): array => $this->reachableEntries($node, $before, $tokenEntries), $descendants);
+        $tokenIndex = $this->subjectIndex($tokenEntries);
+        $descendantEntries = array_map(fn (DOMElement $node): array => $this->reachableEntries($node, $before, $tokenEntries, $tokenIndex), $descendants);
         $descendantsBefore = array_map(fn (DOMElement $node, array $entries): array => $this->matching($node, $before, $entries), $descendants, $descendantEntries);
         // A sibling's ancestors are the same before and after.
         $outsideEntries = array() === $outside ? array() : array_filter($tokenEntries, fn (array $entry): bool => isset($variants[$entry['key']]) || ! CssSelectorMatcher::dependsOnlyOnAncestors($this->matchable($entry)[1] ?? array()));
@@ -2091,18 +2093,42 @@ final class RestatedWrapperFold
 
     /**
      * The rules {@see self::matched()} would read for a descendant of the
-     * child, without those the fold cannot reach.
+     * child, without those the fold cannot reach and those naming a moved
+     * token whose subject it cannot be.
      *
      * @param array<string, array<string, mixed>> $tokenEntries
+     * @param array<string, mixed> $tokenIndex {@see self::subjectIndex()} of those entries.
      * @return list<array<string, mixed>>
      */
-    private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenEntries): array
+    private function reachableEntries(DOMElement $node, CssSelectorMatchCache $cache, array $tokenEntries, array $tokenIndex): array
     {
         $entries = array();
         foreach ($this->session->authorStyleRuleCandidates($node, $cache) as $entry) {
             if (isset($tokenEntries[$entry['key']]) || $this->foldReaches($entry)) $entries[] = $entry;
         }
-        return array_merge($entries, array_values($tokenEntries));
+        return array_merge($entries, array_column(CssSubjectIndex::entries($node, $tokenIndex, $cache), 'rule'));
+    }
+
+    /**
+     * The entries by what their subject must carry, in their own form or
+     * their projected one. A consumed attribute can be named by hundreds of
+     * rules, and few of them can match any one descendant.
+     *
+     * @param array<string, array<string, mixed>> $entries
+     * @return array<string, mixed>
+     */
+    private function subjectIndex(array $entries): array
+    {
+        $index = CssSubjectIndex::build(array());
+        foreach (array_values($entries) as $order => $entry) {
+            $matchable = $this->matchable($entry);
+            if (null === $matchable) continue;
+            $buckets = CssSubjectIndex::buckets($matchable[1], true);
+            $variant = $this->variants[(string) $entry['key']] ?? null;
+            if (null !== $variant) array_push($buckets, ...CssSubjectIndex::buckets($variant[1], true));
+            CssSubjectIndex::insert($index, $buckets, array('order' => $order, 'rule' => $entry));
+        }
+        return $index;
     }
 
     /**
