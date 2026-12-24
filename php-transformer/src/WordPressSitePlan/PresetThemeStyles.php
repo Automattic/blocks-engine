@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
@@ -199,8 +200,9 @@ final class PresetThemeStyles
             $value = str_contains($body, '{') ? null : (null === $shorthand ? $font : (null === $font ? self::shorthandFamily($body) : null));
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                 // Unconditional element defaults yield in bindStylesheet().
-                if (array() === $ancestors && preg_match('/^(?:body|h[1-6])$/i', trim($selector))) {
-                    if (!$inherits) $this->elementFonts[strtolower(trim($selector))][] = $value;
+                $element = strtolower(self::withoutSyntheticHeadingGuard(trim($selector)));
+                if (array() === $ancestors && preg_match('/^(?:body|h[1-6])$/', $element)) {
+                    if (!$inherits) $this->elementFonts[$element][] = $value;
                     continue;
                 }
                 $this->fontRules[] = array('selector' => $selector, 'value' => $value, 'inherits' => $inherits, 'unconditional' => $unconditional);
@@ -313,7 +315,7 @@ final class PresetThemeStyles
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                 $selector = trim($selector);
-                $tag = strtolower($selector);
+                $tag = strtolower(self::withoutSyntheticHeadingGuard($selector));
                 // Captured-body box materialization uses :root body. It is
                 // still the document body, not a component font override.
                 if (1 === preg_match('/^(?::root\s+)?body(?:\.editor-styles-wrapper)?$/', $tag)) $tag = 'body';
@@ -375,7 +377,7 @@ final class PresetThemeStyles
                 // A raised document's own canvas font differs from the default.
                 if (isset($this->fontDefaults[$tag]) && !('body' === $tag && array() === $ancestors && isset($raised['body']['font-family']))) {
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($this->expandDefaultFontShorthand($tag, $kept)), static fn(array $pair): bool => 'font-family' !== $pair[0])));
-                } elseif (1 === preg_match('/^h[1-6]$/i', $subjectTag = PresetCascade::subjectCompound($selector)) && $this->rendersDefaultFont(strtolower($subjectTag), $rawValue) && !$this->hasCompetingFont(strtolower($subjectTag))) {
+                } elseif (1 === preg_match('/^h[1-6]$/i', $subjectTag = self::withoutSyntheticHeadingGuard(PresetCascade::subjectCompound($selector))) && $this->rendersDefaultFont(strtolower($subjectTag), $rawValue) && !$this->hasCompetingFont(strtolower($subjectTag))) {
                     // A descendant heading rule (`.hero h1`) restating the
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
@@ -699,8 +701,19 @@ final class PresetThemeStyles
     /** The level a bare heading arm selects, read through its route gate, or an empty string. */
     private static function headingArm(string $selector): string
     {
-        $selector = strtolower(trim(DocumentRootContext::routeGate($selector)['selector'] ?? $selector));
+        $selector = strtolower(self::withoutSyntheticHeadingGuard(trim(DocumentRootContext::routeGate($selector)['selector'] ?? $selector)));
         return 1 === preg_match('/^h[1-6]$/', $selector) ? $selector : '';
+    }
+
+    /**
+     * A heading selector without the zero-weight guard AuthorSelectorProjector
+     * adds when a page holds a heading the source did not have (a summary
+     * turned accordion heading). It still selects every source heading, so
+     * Global Styles owns its font and colour as it does for a plain `h2`.
+     */
+    private static function withoutSyntheticHeadingGuard(string $selector): string
+    {
+        return str_replace(':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))', '', $selector);
     }
 
     /**
