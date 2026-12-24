@@ -977,7 +977,9 @@ final class NavigationPatternContext
      * behind them at every given width: each parent shows its own toggle, and
      * each submenu is hidden. A submenu its toggle reports as open (a page that
      * opens its own section) does not count against the others, so pages
-     * sharing the header agree.
+     * sharing the header agree. Where every submenu is open, one that holds
+     * the current page still shows its toggle: the menu's other pages keep it
+     * closed.
      *
      * @param list<float> $widths
      */
@@ -985,6 +987,7 @@ final class NavigationPatternContext
     {
         $root = $source->getNodePath() ?? '';
         $closed = array();
+        $ownSection = array();
         foreach ( $this->submenuDisclosures as $path => $parent ) {
             if ( '' === $root || ( $path !== $root && ! str_starts_with((string) $path, $root . '/') ) ) continue;
             [ 'item' => $item, 'submenu' => $submenu, 'toggle' => $toggle ] = $parent;
@@ -998,13 +1001,26 @@ final class NavigationPatternContext
                 $closed[$path] = $parent;
             } elseif ( 'true' !== strtolower(trim($toggle->getAttribute('aria-expanded'))) ) {
                 return null;
+            } elseif ( $this->holdsCurrentPage($submenu) ) {
+                $ownSection[$path] = $parent;
             }
         }
+        if ( array() === $closed ) $closed = $ownSection;
         // The current item's toggle can be painted differently on each page,
         // and a nested one differently from the menu's own.
         uksort($closed, static fn (string $left, string $right): int => array( $closed[$left]['current'], substr_count($left, '/') ) <=> array( $closed[$right]['current'], substr_count($right, '/') ));
 
         return array() === $closed ? null : $closed[array_key_first($closed)]['toggle'];
+    }
+
+    /** Whether the author marks an element in this submenu as the current page. */
+    private function holdsCurrentPage(DOMElement $submenu): bool
+    {
+        foreach ( $submenu->getElementsByTagName('*') as $node ) {
+            if ( in_array(strtolower(trim($node->getAttribute('aria-current'))), array( 'page', 'true' ), true) ) return true;
+        }
+
+        return false;
     }
 
     /** Whether the author hides the element, or a box between it and its menu item, at a viewport width. */
