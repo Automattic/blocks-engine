@@ -300,6 +300,9 @@ final class StyleResolver implements ElementPresentationResolver
             $this->resolvedAuthorPaintDeclarations($element, $declarations),
             fn (string $value): string => $this->customProperties->resolve($value, $element)
         );
+        if ( ! isset($mapped['style']['border']['width']) && $this->inlineStyleClearsAuthorBorder($element) ) {
+            $mapped['style']['border']['width'] = '0px';
+        }
         $forcedGeometryDeclarations = array() === $forcedGeometryProperties
             ? array()
             : SourceDeclarations::parse((string) ($this->styleAttributeMapper()->serialize($mapped['style'] ?? array())['style'] ?? ''));
@@ -2847,6 +2850,37 @@ final class StyleResolver implements ElementPresentationResolver
     {
         return array() !== array_intersect_key($declarations, $runtimeProperties)
             || 'none' === CssValueInspector::declared($declarations, 'display');
+    }
+
+    /**
+     * Whether the element's own inline style removes a border its stylesheet
+     * rules paint. The mapper omits a border that paints nothing, and those
+     * rules still reach the block, so the reset has to be stated.
+     */
+    private function inlineStyleClearsAuthorBorder(DOMElement $element): bool
+    {
+        if ( ! str_contains(strtolower(SourceDom::attr($element, 'style')), 'border') ) {
+            return false;
+        }
+        $paints = fn (array $declarations): bool => array() !== array_diff_key($this->styleAttributeMapper()->paintedBorder($declarations), array( 'radius' => true ));
+        if ( $paints($this->presentationDeclarations($element)) ) {
+            return false;
+        }
+        foreach ( array( 'static', 'static-conditional' ) as $collection ) {
+            $declarations = array();
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, $collection) as $rule ) {
+                foreach ( $rule['declarations'] as $property => $value ) {
+                    // A later declaration also moves behind the ones it follows.
+                    unset($declarations[ $property ]);
+                    $declarations[ $property ] = $value;
+                }
+            }
+            if ( $paints($declarations) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function hasAuthorClassSelector(string $className): bool
