@@ -56,6 +56,9 @@ final class PostChrome
      */
     private array $relatedTermScopes = array();
 
+    /** @var array<string,array<string,array<int,string>>> Author blocks by leaf offset, per post source and markup. */
+    private array $authorBylines = array();
+
     /** @var array<string,bool> Whether each related section leaves out the post it is shown on. */
     private array $omitsCurrentPost = array();
 
@@ -319,13 +322,14 @@ final class PostChrome
      * @param array<int,array<string,mixed>> $runtimeEntityRecords
      * @return array{pages:array<int,array<string,mixed>>,single:?string}
      */
-    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array()): array
+    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array(), array $intrinsicImages = array()): array
     {
         $this->allPosts = array_values(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null) && empty($page['synthetic'])));
         $this->projectedFields = array();
         $this->projectedFeaturedImages = array();
         $this->orderRetained = array();
         $this->taxonomyEntities = $taxonomyEntities;
+        $this->authorBylines = array();
         $this->labelRows = new PostLabelRows($taxonomyEntities);
         $this->collectBylineDates($pages);
         $this->relatedTermScopes = array();
@@ -516,7 +520,7 @@ final class PostChrome
                     if (null !== $layout['factored']['single'] && !isset($layout['factored']['split'])) $collected[] = $layout;
                 }
             }
-            foreach (self::mergeSectionDesigns($collected) as $layout) {
+            foreach (self::mergeSectionDesigns($collected, $intrinsicImages) as $layout) {
                 $identity = $layout['identity'];
                 $factored = $layout['factored'];
                 // A partial group cannot change the template used by the other
@@ -738,9 +742,10 @@ final class PostChrome
      * templates are identical share one layout.
      *
      * @param list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}> $layouts
+     * @param array<string,array{width:int,height:int}> $intrinsicImages Asset token => file size.
      * @return list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}>
      */
-    private static function mergeSectionDesigns(array $layouts): array
+    private static function mergeSectionDesigns(array $layouts, array $intrinsicImages): array
     {
         $sections = array();
         $result = array();
@@ -760,29 +765,40 @@ final class PostChrome
         }
         $merged = array();
         foreach ($sections as $section) {
+            $section = self::withIntrinsicLeads($section, $intrinsicImages);
             usort($section, static fn(array $a, array $b): int => count($b['members']) <=> count($a['members']));
             // One layout merges too when its members' own templates differ
             // (a per-post hero image), so each post keeps its own values.
             $varies = static fn(array $layout): bool => count(array_unique(array_map(self::markerNeutral(...), $layout['factored']['post_templates'] ?? array()))) > 1;
+            // A few members that render the same layout differently would move
+            // post fields into every member's content. Split those layouts.
+            $agreed = array();
+            foreach ($section as $layout) array_push($agreed, ...($varies($layout) ? self::splitDissenters($layout) : array($layout)));
+            $section = $agreed;
+            usort($section, static fn(array $a, array $b): int => count($b['members']) <=> count($a['members']));
             $design = count($section) > 1 || $varies($section[0]) ? self::mergeDesign($section) : null;
             // A design with no chrome left shares nothing: one outlier layout
-            // would strip every other post's template. Merge the layouts that
-            // do share chrome with the largest; the others stay their own.
-            if (null !== $design && count($section) > 1 && self::isBareSlot($design)) {
+            // would strip every other post's template. Neither does one that
+            // moves a post field (title, date, featured image) a layout of
+            // several posts renders into each post's content. Merge the layouts that do share chrome with the
+            // largest; the others stay their own.
+            $fields = count($section[0]['members']) > 1 ? $section[0]['factored']['single'] : '';
+            $stripped = static fn(array $layout): bool => self::isBareSlot($layout) || !self::keepsPostFields($layout['factored']['single'], $fields);
+            if (null !== $design && count($section) > 1 && $stripped($design)) {
                 $own = static fn(array $layout): array => ($varies($layout) ? self::mergeDesign(array($layout)) : null) ?? $layout;
                 $kept = array($section[0]);
                 $rest = array();
                 $shared = $own($section[0]);
                 foreach (array_slice($section, 1) as $layout) {
                     $trial = self::mergeDesign(array(...$kept, $layout));
-                    if (null === $trial || self::isBareSlot($trial)) {
+                    if (null === $trial || $stripped($trial)) {
                         $rest[] = $own($layout);
                         continue;
                     }
                     $kept[] = $layout;
                     $shared = $trial;
                 }
-                if (!self::isBareSlot($shared)) {
+                if (!$stripped($shared)) {
                     $section = array($shared, ...$rest);
                     $design = null;
                 }
@@ -801,8 +817,98 @@ final class PostChrome
         return array_merge(array_values($merged), $result);
     }
 
+    /**
+     * Lead images shown at their files' own, differing widths are one design:
+     * their slot states no size, and each post's image keeps its own. A post
+     * whose lead image is not proven to do so keeps its slot's explicit size.
+     *
+     * @param array<int,array<string,mixed>> $section
+     * @param array<string,array{width:int,height:int}> $intrinsicImages Asset token => file size.
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withIntrinsicLeads(array $section, array $intrinsicImages): array
+    {
+        $widths = $proven = $fixed = array();
+        foreach ($section as $position => $layout) foreach ($layout['factored']['leads'] ?? array() as $index => $lead) {
+            $image = $layout['factored']['pages'][$index]['metadata']['featured_image'] ?? array();
+            $size = $intrinsicImages[$image['asset_token'] ?? ''] ?? PostBlocks::remoteFileSize((string) ($image['source_url'] ?? ''));
+            if (null === $size || $size['width'] . 'px' !== ($lead['width'] ?? null) || isset($lead['aspectRatio']) || $size['height'] . 'px' !== ($lead['height'] ?? $size['height'] . 'px')) {
+                $fixed[$position][$index] = true;
+                continue;
+            }
+            $proven[$position][$index] = true;
+            $widths[$size['width']] = true;
+        }
+        // Splitting the design pays only when most posts share the free slot.
+        if (count($widths) < 2 || array_sum(array_map('count', $fixed)) >= array_sum(array_map('count', $proven))) return $section;
+        foreach ($proven as $position => $indexes) {
+            $factored = &$section[$position]['factored'];
+            foreach (array_keys($indexes) as $index) $factored['post_templates'][$index] = PostBlocks::withIntrinsicLead($factored['post_templates'][$index]);
+            if (!isset($fixed[$position])) $factored['single'] = PostBlocks::withIntrinsicLead($factored['single']);
+            unset($factored);
+        }
+        return $section;
+    }
+
+    /**
+     * The layout, or its members in groups that each merge without dropping a
+     * post field from the template, largest first.
+     *
+     * @param array{members:array,factored:array,scope:string,identity:string,merge_only:bool} $layout
+     * @return non-empty-list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}>
+     */
+    private static function splitDissenters(array $layout): array
+    {
+        $own = self::mergeDesign(array($layout));
+        if (null !== $own && self::keepsPostFields($own['factored']['single'], $layout['factored']['single'])) return array($layout);
+        $variants = array();
+        foreach ($layout['factored']['post_templates'] as $index => $template) $variants[self::markerNeutral($template)][$index] = $template;
+        // Templates that are mostly per-post leave no design to share.
+        if (count($variants) * 2 > count($layout['factored']['post_templates']) + 1) return array($layout);
+        usort($variants, static fn(array $a, array $b): int => count($b) <=> count($a));
+        $part = static function (array $templates) use ($layout): array {
+            $layout['members'] = array_intersect_key($layout['members'], $templates);
+            $layout['factored']['pages'] = array_intersect_key($layout['factored']['pages'], $templates);
+            $layout['factored']['post_templates'] = $templates;
+            $layout['factored']['single'] = reset($templates);
+            return $layout;
+        };
+        // Each variant joins the first group it merges with; one post stands
+        // for each variant in the trials.
+        $groups = array();
+        foreach ($variants as $variant) {
+            $sample = array_slice($variant, 0, 1, true);
+            foreach ($groups as &$group) {
+                $trial = self::mergeDesign(array($part($group['samples'] + $sample)));
+                if (null === $trial || !self::keepsPostFields($trial['factored']['single'], reset($group['samples']))) continue;
+                $group['samples'] += $sample;
+                $group['templates'] += $variant;
+                continue 2;
+            }
+            unset($group);
+            $groups[] = array('samples' => $sample, 'templates' => $variant);
+        }
+        unset($group);
+        $parts = array();
+        foreach ($groups as $position => $group) {
+            $parts[$position] = $part($group['templates']);
+            // The identity names the template file: each part needs its own.
+            if ($position > 0) $parts[$position]['identity'] .= "\0" . $parts[$position]['factored']['single'];
+        }
+        return $parts;
+    }
+
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
     private const DIALOG_ID = '/(blocks-engine-dialog-(?:trigger-|close-)?)([a-f0-9]{16})\b/';
+
+    /** Whether a template still renders every post field (title, date, featured image) another one does. */
+    private static function keepsPostFields(string $template, string $from): bool
+    {
+        $fields = static fn(string $markup): array => preg_match_all('/<!-- wp:post-(?:title|date|featured-image)\b/', $markup, $match) ? array_count_values($match[0]) : array();
+        $kept = $fields($template);
+        foreach ($fields($from) as $field => $count) if (($kept[$field] ?? 0) < $count) return false;
+        return true;
+    }
 
     /** Whether a layout's template renders nothing but its content slot and wrappers. */
     private static function isBareSlot(array $layout): bool
@@ -1092,6 +1198,7 @@ final class PostChrome
         $featured = null;
         $ownImage = PostBlocks::imageIdentity($post['metadata']['featured_image'] ?? null);
         $labelSlots = $this->labelRows->slots($local, $post);
+        $authors = $this->authorBylines($local, $post);
         foreach ($local->ranges() as $range) {
             $offset = $range['offset'];
             if ($offset < $itemEnd || ($offset >= $start && $offset < $start + $length)) continue;
@@ -1116,14 +1223,15 @@ final class PostChrome
                 continue;
             }
             if (array() !== $local->children($range)) continue;
-            if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
+            if ($offset < $start && !$title && self::headingMatchesPostTitle($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::title($slice));
                 $title = true;
+            } elseif (isset($authors[$offset])) {
+                $edits[] = $range + array('markup' => $authors[$offset]);
+                $date = $date || str_contains($authors[$offset], '<!-- wp:post-date ');
             } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
                 $edits[] = $range + array('markup' => $this->bylineDate($slice, $post, str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
                 $date = true;
-            } elseif ($this->bylineNamesAuthor($slice, $post)) {
-                $edits[] = $range + array('markup' => PostBlocks::author($slice));
             } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && !isset($common[self::anchoredLeafKey($slice)])
                 && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
                 && !ListingQueryLoops::isShareTrigger($slice, $local, $range)) {
@@ -1529,10 +1637,11 @@ final class PostChrome
             unset($attrs['metadata']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
         }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup);
+        $leads = array_filter(array_map(static fn(string $template): ?array => PostBlocks::leadSlot($template)['attrs'] ?? null, $postTemplates), is_array(...));
         foreach ($postTemplates as $index => $template) {
             if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
         }
-        return array('pages' => $pages, 'single' => $single, 'post_templates' => $postTemplates);
+        return array('pages' => $pages, 'single' => $single, 'post_templates' => $postTemplates, 'leads' => $leads);
     }
 
     /**
@@ -1627,7 +1736,7 @@ final class PostChrome
             $identities = array();
             foreach ($indexes[$key]->ranges() as $range) {
                 $slice = substr($post['canonical_block_markup'], $range['offset'], $range['length']);
-                if ('heading' === PostBlocks::sourceBlockName($slice) && !$this->headingMatchesPostTitle($slice, $post)) $headings[($this->chromeIdentity)($slice)][$key] = true;
+                if ('heading' === PostBlocks::sourceBlockName($slice) && !self::headingMatchesPostTitle($slice, $post)) $headings[($this->chromeIdentity)($slice)][$key] = true;
                 if (!isset($texts[self::chromeTextKey($slice)])) continue;
                 $identity = ($this->chromeIdentity)($slice);
                 if ('' !== $identity) {
@@ -1686,7 +1795,7 @@ final class PostChrome
             // cards as body variation before their section is projected.
             // Listing self-links can also classify as titles; only the first
             // matching heading anchors a titled post's body.
-            if ((null === $titleEnd && $this->headingMatchesPostTitle($slice, $post)) || (0 === $titleEnd && 'date' === $kind && $this->hasDeclaredEmptyTitle($post))) $titleEnd = $range['offset'] + $range['length'];
+            if ((null === $titleEnd && self::headingMatchesPostTitle($slice, $post)) || (0 === $titleEnd && 'date' === $kind && $this->hasDeclaredEmptyTitle($post))) $titleEnd = $range['offset'] + $range['length'];
             if ($range['offset'] === $featuredOffset) continue;
             if (isset($shared[($this->chromeIdentity)($slice)]) || (!$this->hasVaryingUrlAttributes($slice, $shared) && in_array($kind, array('title', 'date', 'comments', 'chrome', 'share', 'skip'), true))) continue;
             $varying[] = $range;
@@ -1843,8 +1952,8 @@ final class PostChrome
                     }
                 }
             }
-            if ('author' === $this->classifyBlock($slice, $post, $route, $index)) {
-                $slots[$leaf['offset']] = PostBlocks::author($slice);
+            if (null !== ($author = $this->authorBylines($index, $post)[$leaf['offset']] ?? null)) {
+                $slots[$leaf['offset']] = $author;
                 continue;
             }
             // A date linked to its own post (Blogger's timestamp permalink)
@@ -2053,7 +2162,7 @@ final class PostChrome
             $hasTitle = false;
             foreach ($index->ranges() as $descendant) {
                 if ($descendant['offset'] < $candidate['offset'] || $descendant['offset'] + $descendant['length'] > $candidate['offset'] + $candidate['length']) continue;
-                if ($this->headingMatchesPostTitle(substr($markup, $descendant['offset'], $descendant['length']), $post)) { $hasTitle = true; break; }
+                if (self::headingMatchesPostTitle(substr($markup, $descendant['offset'], $descendant['length']), $post)) { $hasTitle = true; break; }
             }
             if ($hasTitle) continue;
             if (null !== $contentRange) { $contentRange = null; break; }
@@ -2121,6 +2230,11 @@ final class PostChrome
         $markup = $index->markup;
         $slice = substr($markup, $range['offset'], $range['length']);
         $empty = array('template' => $slice, 'body' => '', 'title' => false, 'date' => false, 'shared' => false, 'content' => false, 'retained' => array());
+        // A byline is shared by every post of one author, yet renders each
+        // post's own author.
+        if (null !== ($author = $this->authorBylines($index, $post)[$range['offset']] ?? null)) {
+            return array_replace($empty, array('template' => $author, 'date' => str_contains($author, '<!-- wp:post-date ')));
+        }
         if (isset($slots[$range['offset']])) {
             $empty['template'] = $slots[$range['offset']];
             return $empty;
@@ -2139,12 +2253,6 @@ final class PostChrome
         }
         if ($range['offset'] === $featuredOffset) {
             $empty['template'] = PostBlocks::featuredImage($slice);
-            return $empty;
-        }
-        // A byline is shared by every post of one author, yet renders each
-        // post's own author.
-        if (array() === $index->children($range) && $this->bylineNamesAuthor($slice, $post)) {
-            $empty['template'] = PostBlocks::author($slice);
             return $empty;
         }
         $attrs = PostBlocks::sourceAttributes($slice);
@@ -2277,43 +2385,71 @@ final class PostChrome
     /** @param array<string,mixed> $post */
     private function classifyBlock(string $slice, array $post, string $route, \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): string
     {
-        if ($this->headingMatchesPostTitle($slice, $post)) {
+        if (self::headingMatchesPostTitle($slice, $post)) {
             return 'title';
         }
         if (self::isCommentFormChrome($slice)) {
             return 'comments';
         }
-        if ($this->bylineNamesAuthor($slice, $post)) {
-            return 'author';
-        }
         $kind = $this->listings->classifyCardBlock($slice, $post, $route, $postIndex);
         return 'skip' === $kind ? 'share' : $kind;
     }
 
-    /** A leaf whose one `rel="author"` link names the post's proven author. */
     /** @param array{offset:int,length:int} $range */
     private function holdsAuthorByline(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $range, array $post): bool
     {
-        if (!preg_match('/\brel="[^"]*\bauthor\b/i', substr($index->markup, $range['offset'], $range['length']))) return false;
-        foreach ($index->ranges() as $leaf) {
-            if ($leaf['offset'] < $range['offset'] || $leaf['offset'] + $leaf['length'] > $range['offset'] + $range['length'] || array() !== $index->children($leaf)) continue;
-            if ($this->bylineNamesAuthor(substr($index->markup, $leaf['offset'], $leaf['length']), $post)) return true;
-        }
+        foreach (array_keys($this->authorBylines($index, $post)) as $offset) if ($offset >= $range['offset'] && $offset < $range['offset'] + $range['length']) return true;
         return false;
     }
 
-    private function bylineNamesAuthor(string $slice, array $post): bool
+    /**
+     * The document's leaves that name the post's proven author, as the blocks
+     * that render each post's own.
+     *
+     * @return array<int,string> Block markup by leaf offset.
+     */
+    private function authorBylines(BlockMarkupIndex $index, array $post): array
     {
-        if (!preg_match('/\brel="[^"]*\bauthor\b/i', $slice)) return false;
+        $source = (string) ($post['source_path'] ?? '');
+        if (isset($this->authorBylines[$source][$index->markup])) return $this->authorBylines[$source][$index->markup];
+        $bylines = array();
         foreach ($this->taxonomyEntities as $entity) {
-            if ('author' !== ($entity['kind'] ?? null) || !in_array($post['source_path'] ?? null, $entity['membership_source_paths'] ?? array(), true)) continue;
-            return PostBlocks::author($slice) !== $slice && str_contains(ListingExcerptProjection::text($slice), (string) $entity['name']);
+            if ('author' !== ($entity['kind'] ?? null) || !in_array($source, $entity['membership_source_paths'] ?? array(), true)) continue;
+            $name = (string) $entity['name'];
+            if (preg_match('/\brel="[^"]*\bauthor\b/i', $index->markup)) foreach ($index->ranges() as $range) {
+                $slice = substr($index->markup, $range['offset'], $range['length']);
+                if (array() !== $index->children($range) || !preg_match('/\brel="[^"]*\bauthor\b/i', $slice) || !str_contains(ListingExcerptProjection::text($slice), $name)) continue;
+                if ($slice !== ($author = PostBlocks::author($slice))) $bylines[$range['offset']] = $author;
+            }
+            $bylines += self::unlinkedBylines($index, $post, $name);
+            break;
         }
-        return false;
+        return $this->authorBylines[$source][$index->markup] = $bylines;
+    }
+
+    /**
+     * The post's own byline is the first to follow its title with no other
+     * heading between: a later one belongs to a card or another section.
+     *
+     * @param array<string,mixed> $post
+     * @return array<int,string> Block markup by leaf offset.
+     */
+    public static function unlinkedBylines(BlockMarkupIndex $index, array $post, string $name): array
+    {
+        $bylines = array();
+        $open = false;
+        foreach ($index->ranges() as $range) {
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if (in_array(PostBlocks::sourceBlockName($slice), array('heading', 'post-title'), true)) $open = self::headingMatchesPostTitle($slice, $post);
+            if (!$open || array() !== $index->children($range) || null === ($author = PostBlocks::unlinkedAuthor($slice, $name, $post))) continue;
+            $bylines[$range['offset']] = $author;
+            $open = false;
+        }
+        return $bylines;
     }
 
     /** @param array<string,mixed> $post */
-    private function headingMatchesPostTitle(string $slice, array $post): bool
+    private static function headingMatchesPostTitle(string $slice, array $post): bool
     {
         $title = trim((string) ($post['title'] ?? ''));
         if ('' === $title || !in_array(PostBlocks::sourceBlockName($slice), array('heading', 'post-title'), true)) {

@@ -200,6 +200,21 @@ final class SitePlanRun
         return (self::proseColumn($entry) ?? array()) + array('separate' => !$lone);
     }
 
+    /**
+     * The size of each image file the source shows at its own width.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<string,array{width:int,height:int}> Keyed by asset token.
+     */
+    private function intrinsicImages(array $assets): array
+    {
+        $sizes = array();
+        foreach ($this->initialDocuments as $document) $sizes += ArrayField::array(ArrayField::array($document, 'design_usage'), 'intrinsic_images');
+        $byToken = array();
+        foreach ($assets as $asset) if (isset($sizes[$asset['source_path'] ?? ''])) $byToken[$asset['token']] = $sizes[$asset['source_path']];
+        return $byToken;
+    }
+
     /** @param array<string,mixed> $document @return array<string,mixed>|null */
     private static function proseColumn(array $document): ?array
     {
@@ -301,6 +316,27 @@ final class SitePlanRun
      * @return array<string,mixed>
      */
     public function plan(): array
+    {
+        // The finishing passes scan and rewrite the whole plan. Assembly's working
+        // copies are released when it returns, so they do not add to that peak.
+        $plan = $this->assembled();
+        $this->timer?->start('compose.site_plan.asset_consumers');
+        $plan = AssetConsumers::assign($plan);
+        $plan['quality']['metrics'] += UnreferencedEngineClasses::metrics($plan);
+        $plan = ContentConservation::check($plan, $this->compiled['pages']);
+        // Everything that ships is final: engine classes take the theme's names.
+        if (is_string($this->compiled['class_namespace'] ?? null)) {
+            $this->timer?->progress('compose.site_plan.class_publisher', 0, 1);
+            $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
+            $this->timer?->progress('compose.site_plan.class_publisher', 1, 1);
+        }
+        $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
+        WordPressSitePlan::assertValid($plan);
+        return $plan;
+    }
+
+    /** @return array<string,mixed> The complete plan in internal names, before consumers, publishing and identity. */
+    private function assembled(): array
     {
         $data = $this->data;
         $documents = $this->initialDocuments;
@@ -484,7 +520,7 @@ final class SitePlanRun
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
         $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
-        $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities']);
+        $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities'], $this->intrinsicImages($assets));
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
         // Templates that now render an article's own captured chrome.
@@ -529,6 +565,7 @@ final class SitePlanRun
         // Markup is final: a source link class a dynamic post block renders
         // on its wrapper reaches the bare link core generates inside it.
         $assets = DynamicLinkWrapperSelectors::project($assets, $navigationMarkup);
+        $assets = IntrinsicFeaturedImage::project($assets, $navigationMarkup);
         // Markup is final: an arm requiring a carrier no route has is dead.
         $assets = AbsentCarrierSelectors::prune($assets, $navigationMarkup . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Delivery is final too: an arm requiring a root class no document
@@ -706,18 +743,6 @@ final class SitePlanRun
             $plan['synced_patterns'] = $syncedPatterns;
             $plan['reference_semantics']['synced_patterns'] = SyncedPatternProjection::REFERENCE_CONTRACT;
         }
-        $this->timer?->start('compose.site_plan.asset_consumers');
-        $plan = AssetConsumers::assign($plan);
-        $plan['quality']['metrics'] += UnreferencedEngineClasses::metrics($plan);
-        $plan = ContentConservation::check($plan, $this->compiled['pages']);
-        // Everything that ships is final: engine classes take the theme's names.
-        if (is_string($this->compiled['class_namespace'] ?? null)) {
-            $this->timer?->progress('compose.site_plan.class_publisher', 0, 1);
-            $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
-            $this->timer?->progress('compose.site_plan.class_publisher', 1, 1);
-        }
-        $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
-        WordPressSitePlan::assertValid($plan);
         return $plan;
     }
     /**
@@ -767,12 +792,21 @@ final class SitePlanRun
         // Shell extraction needed the archive documents, but route overrides
         // belong only to documents that actually materialize in WordPress.
         foreach (TaxonomyProjection::sections($pages, $taxonomyProjection['entities'], $this->sourceOrigin) as $entity) if (!isset($entity['archive'])) $taxonomyProjection['entities'][] = $entity;
-        // Declared terms without a captured archive keep only surviving posts.
+        // Terms without a captured archive keep only surviving posts. Linked
+        // tags are unbounded in the source, so they fill what the plan can hold.
+        $termCount = count(array_filter($taxonomyProjection['entities'], static fn(array $entity): bool => 'taxonomy_term' === $entity['kind']));
+        $omitted = 0;
         $postSources = array_fill_keys(array_column(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null)), 'source_path'), true);
         foreach ($taxonomyProjection['declared_entities'] ?? array() as $entity) {
             $entity['membership_source_paths'] = array_values(array_filter($entity['membership_source_paths'], static fn(string $source): bool => isset($postSources[$source])));
-            if (array() !== $entity['membership_source_paths']) $taxonomyProjection['entities'][] = $entity;
+            if (array() === $entity['membership_source_paths']) continue;
+            if (++$termCount > ArchiveEntities::MAX_TERMS && TaxonomyProjection::LINK_PROVENANCE === $entity['provenance']) {
+                ++$omitted;
+                continue;
+            }
+            $taxonomyProjection['entities'][] = $entity;
         }
+        if ($omitted > 0) $taxonomyProjection['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_linked_terms_exceed_bound', 'severity' => 'warning', 'message' => $omitted . ' tags proven by post links exceed the plan\'s ' . ArchiveEntities::MAX_TERMS . '-term bound and are not imported.');
         // Authors keep only surviving posts and pages: a byline-named listing
         // or archive folds away. Archive templates are built from these
         // entities afterwards, so a dropped author leaves no template behind.

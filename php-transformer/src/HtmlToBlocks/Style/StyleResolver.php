@@ -580,6 +580,36 @@ final class StyleResolver implements ElementPresentationResolver
         // as markup; the served route restores its current item.
         $this->session->reusableComponentState()->withRestingNavigationEvidence($element, $clone);
         RouteStateProjector::withRestingNavigation($clone);
+        if ( $carrySemanticClasses ) {
+            $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
+            foreach (array_merge(array($element), iterator_to_array($element->getElementsByTagName('*'))) as $index => $source) {
+                if ( 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
+                    // Copy identity only: materializing these descendants would drop
+                    // decorative wrappers and could freeze class-owned CSS inline.
+                    $projections = $this->session->authorSelectorProjectionState();
+                    $path = SourceDom::sourceElementIdentity($source);
+                    $semantic = $projections->semanticMarker($path);
+                    if ( '' !== $semantic ) {
+                        $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
+                            SourceDom::attr($targets[$index], 'class'),
+                            implode(' ', $projections->semanticCarrierClasses($semantic, $path))
+                        ));
+                    }
+                }
+            }
+        }
+        $this->collapseUnpaintedWhitespace($element, $clone);
+        return $clone;
+    }
+
+    /**
+     * Give a RichText value's clone the white space its source paints.
+     *
+     * RichText stores a literal line ending as a line break, so one that
+     * follows a `<br>` would show the author a second break.
+     */
+    public function collapseUnpaintedWhitespace(DOMElement $element, DOMElement $clone): void
+    {
         // RichText parses literal line endings as spaces. Canonicalize collapsed
         // text before saving too, so the initial frontend and editable value
         // agree. Resolve against source ancestry, not the detached clone; pre
@@ -588,19 +618,6 @@ final class StyleResolver implements ElementPresentationResolver
         $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
         $paintsSpaces = new \SplObjectStorage();
         foreach ($sources as $index => $source) {
-            if ( $carrySemanticClasses && 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
-                // Copy identity only: materializing these descendants would drop
-                // decorative wrappers and could freeze class-owned CSS inline.
-                $projections = $this->session->authorSelectorProjectionState();
-                $path = SourceDom::sourceElementIdentity($source);
-                $semantic = $projections->semanticMarker($path);
-                if ( '' !== $semantic ) {
-                    $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
-                        SourceDom::attr($targets[$index], 'class'),
-                        implode(' ', $projections->semanticCarrierClasses($semantic, $path))
-                    ));
-                }
-            }
             $collapse = '';
             for ($ancestor = $source; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $declarations = $this->authorViewport->reference($ancestor, array('white-space', 'white-space-collapse'));
@@ -630,7 +647,6 @@ final class StyleResolver implements ElementPresentationResolver
             self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
             self::keepPaintedBlankLine($clone, $paintsSpaces);
         }
-        return $clone;
     }
 
     /**

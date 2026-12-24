@@ -655,7 +655,7 @@ $richList = static fn (string $marker): string => ':where(mark[style*="--blocks-
 $richPages = array('one' => array($richList($richOne) . '{color:red}'), 'two' => array($richList($richTwo) . '{color:red}'));
 $richMarkup = array('one' => '<mark style="--blocks-engine-richtext-marker:' . $richOne . ';">One</mark>', 'two' => '<span data-blocks-engine-richtext-marker="' . $richTwo . '">Two</span>');
 $privateRich = $transformer->scopeRouteVariants($richPages['one'], $richPages, array(), null, $richMarkup);
-$assert(str_contains($privateRich['stylesheet'], ':root:is('), 'variant-only private richtext excludes non-plan pages');
+$assert(str_contains($privateRich['stylesheet'], ':where(:root.be-r) '), 'variant-only private richtext excludes non-plan pages');
 $unknownRich = $transformer->scopeRouteVariants($richPages['one'], $richPages);
 $assert(str_contains($unknownRich['stylesheet'], 'be-r-'), 'missing carrier evidence never proves richtext arms inert');
 $negated = ':not(:where(.blocks-engine-control-aaaaaaaaaaaa-0)){color:red}';
@@ -762,8 +762,9 @@ foreach (array(':not(.blocks-engine-control-aaaaaaaaaaaa-0)', ':is(.blocks-engin
     $assert(str_contains($result['stylesheet'], ':root.be-r'), 'optional or quoted markers do not prove base inertness: ' . $arm);
 }
 
-// Route state is restored after compilation. Neither DOM non-matches nor
-// private marker carriers can prove these arms inert on another route.
+// Route state is restored after compilation, so DOM non-matches cannot prove
+// these arms inert on another route. A missing private marker can: no state
+// brings it back.
 $navMarkup = '<nav class="wp-block-navigation"><li class="wp-block-navigation-item"><a class="wp-block-navigation-item__content">Current</a></li></nav>';
 $navDocuments = array();
 foreach (array('kept', 'outside') as $owner) {
@@ -789,8 +790,10 @@ foreach (array('current-menu-item', 'current_page_item', 'current-menu-parent', 
 }
 $stateMarker = 'blocks-engine-control-0123456789ab-99';
 $stateRule = ':where(.' . $stateMarker . ') [aria-current="page"]{color:red}';
-$stateResult = $transformer->scopeRouteVariants(array($stateRule), array('kept' => array($stateRule), 'outside' => array('')), array(), null, array('kept' => '<div class="' . $stateMarker . '"></div>', 'outside' => $navMarkup), $navIndex);
-$assert(str_contains($stateResult['stylesheet'], 'be-r-'), 'marker shortcut cannot bypass render-time route state');
+foreach (array('without the marker' => $navMarkup, 'with the marker' => '<div class="' . $stateMarker . '">' . $navMarkup . '</div>') as $case => $outsideMarkup) {
+    $stateResult = $transformer->scopeRouteVariants(array($stateRule), array('kept' => array($stateRule), 'outside' => array('')), array(), null, array('kept' => '<div class="' . $stateMarker . '"></div>', 'outside' => $outsideMarkup), $navIndex);
+    $assert(('with the marker' === $case) === str_contains($stateResult['stylesheet'], 'be-r-'), 'a state arm is scoped away only from routes that carry its marker: ' . $case);
+}
 
 // A non-plan page has no route hook: its projection is the shared base, not
 // the union of page variants. A base arm must use exclusions even when a

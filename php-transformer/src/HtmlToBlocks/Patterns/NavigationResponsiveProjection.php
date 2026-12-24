@@ -1012,10 +1012,14 @@ final class NavigationResponsiveProjection
                 return $attrs;
             }
             $isNested = array() !== array_filter($listItems, static fn (DOMElement $other): bool => ! $other->isSameNode($item) && str_starts_with($item->getNodePath() ?? '', ($other->getNodePath() ?? '') . '/'));
-            if ( $isNested ) {
-                $nested[] = $anchor;
-            } else {
+            if ( ! $isNested ) {
                 $top[] = array( $item, $anchor );
+                // A submenu may hold its links in list items or directly.
+                foreach ( $item->getElementsByTagName('a') as $descendant ) {
+                    if ( ! $descendant->isSameNode($anchor) ) {
+                        $nested[] = $descendant;
+                    }
+                }
             }
         }
         // Every rendered item must be one of these links, or a value could

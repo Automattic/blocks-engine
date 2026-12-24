@@ -539,6 +539,29 @@ final class ArtifactAssets
     }
 
     /**
+     * Files the page's images show at their own pixel width: the width each
+     * `<img>` states is the width of its file. Images under 100px are icons,
+     * whose files are not opened here.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, array{width: int, height: int}> Artifact path => file size.
+     */
+    public function intrinsicWidthImages(string $html, string $sourcePath, array $files): array
+    {
+        $sizes = array();
+        foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
+            $attributes = HtmlTagScanner::attributes($image['tag']);
+            $width = trim($attributes['width'] ?? '');
+            if ( 1 !== preg_match('/^[1-9]\d{2,5}$/D', $width) ) continue;
+            $file = $this->fileIndex->findAssetByHtmlReference($attributes['src'] ?? '', $sourcePath, $files);
+            if ( ! is_string($file['path'] ?? null) || isset($sizes[$file['path']]) ) continue;
+            $size = $this->imageDimensions($file);
+            if ( (int) $width === ($size['width'] ?? null) ) $sizes[$file['path']] = $size;
+        }
+        return $sizes;
+    }
+
+    /**
      * @param array<string, mixed> $file
      * @return array{width: int, height: int}|null
      */

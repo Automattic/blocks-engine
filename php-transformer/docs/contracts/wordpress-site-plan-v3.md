@@ -58,6 +58,15 @@ Consumers attach that file and set it as the post thumbnail. The card's image
 slot is then a native `core/post-featured-image` carrying the source width,
 height, scale and class, so each post renders its own image.
 
+Lead images of one post design that differ only in width, each shown at its
+file's own pixel width, share one slot that states no width or height. It is
+marked `blocks-engine-intrinsic-featured-image`, and the theme shows each post's
+image at its attachment's width, within the author's rules. The proof is
+`design_usage.intrinsic_images`: the files a document's `<img width>` shows at
+their own width, or, for a remote image, the size WordPress puts in its file
+name (`photo-800x392.jpg`). Any other lead image keeps its explicit size, and so
+do all of them unless most of the design's lead images are proven.
+
 A single image whose source is an absolute `http(s)` URL, such as media a
 capture deferred, is handed off in a second form:
 `{ "source_url": "<exact URL>", "alt": "..." }`, without `asset_token` or
@@ -195,6 +204,15 @@ Link resolution, source-file aliases, same-origin restrictions and heading
 extraction are shared with taxonomy proof. Matching numbered archive captures
 can contribute reciprocal members; pagination captures remain suppressed views.
 
+A post's own byline proves its author without an archive, and such an entity has
+no `archive`. The byline names the author through a `rel="author"` link, or, when
+unlinked, prints the name that the article's JSON-LD `author` or the page's
+`<meta name="author">` gives. An unlinked byline is the first one after the post
+title and holds only a short label, the name, separators and the post's own date.
+It becomes an unlinked `core/post-author-name` with the source's text styling;
+its label and separators stay. A name the page metadata does not confirm, or one
+that derives no nicename, stays literal.
+
 Duplicate slug claims produce `wordpress_site_plan_author_archive_ambiguous_slug`;
 a post claimed by multiple proven authors produces
 `wordpress_site_plan_author_membership_ambiguous`. Conflicting authors are
@@ -251,6 +269,19 @@ count. When the proven members cannot fill a captured numbered page at the
 first page's entry count, the warning
 `wordpress_site_plan_taxonomy_archive_pagination_shortfall` names those pages,
 which WordPress will not serve.
+
+A `post_tag` whose archive was not captured is proven by posts' own
+`rel="tag"` links to a same-origin `/tag/<slug>` route. The slug comes from the
+link and the name from its text. The entity has no `archive`, its `evidence` is
+`{ membership: true, name: true }`, and its `provenance` is `link:rel-tag`
+(`metadata:content_index` when a content record declares the term). The link
+must sit in the article that holds the post's title, outside `aside`, `nav`
+and any card titled by a link to another post. Without an article element, a
+slot that lists posts and a link every post repeats are chrome. Captured
+archives and declared terms take precedence. Two names for one slug report
+`wordpress_site_plan_taxonomy_declared_term_ambiguous`. Tags beyond the plan's
+256-term bound are omitted with the warning
+`wordpress_site_plan_taxonomy_linked_terms_exceed_bound`.
 
 Hierarchical routes (`/category/parent/child`, at any depth) use the leaf as
 `slug` and carry an optional `parent` string naming the immediate parent's slug

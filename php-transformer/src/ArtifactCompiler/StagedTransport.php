@@ -380,7 +380,7 @@ trait StagedTransport
             'html_document_transform_count' => $stageCompiler->pages->htmlDocumentTransformCount - $initialTransformCount,
             'normalization_count' => 0,
             'analysis_count' => 3,
-            'compile_duration_ms' => (hrtime(true) - $startedAt) / 1000000,
+            'compile_duration_ms' => (hrtime(true) - $startedAt) / 1e6,
             'step_timings' => $stepTimings,
         );
         $pagePlan['digest'] = $this->planDigest($this->pagePlanDigestInput($pagePlan));
