@@ -63,10 +63,36 @@ foreach ($posts as $post => $page) {
     'two' => array(''),
     'three' => array($box($row($label, $tag($slug, $name), $tag('plain', 'Plain')))),
 ));
-foreach (array('one', 'three') as $post) $assert(1 === substr_count($posts[$post]['template'] . $posts[$post]['content'], '<!-- wp:post-terms '), 'The row of ' . $post . ' renders the tags once.');
-$assert(array('single') === array_values(array_unique(array_column($posts, 'slug'))), 'A post without the row shares single: ' . json_encode(array_column($posts, 'slug')));
+foreach (array('one', 'three') as $post) $assert('single' === $posts[$post]['slug'] && 1 === substr_count($posts[$post]['template'], '<!-- wp:post-terms ') && !str_contains($posts[$post]['content'], 'wp:post-terms'), 'The template of ' . $post . ' renders the tags once: ' . json_encode(array_column($posts, 'slug')));
 $unboxed = preg_replace('/<!-- wp:post-terms .*?\/-->/s', '', $posts['two']['template']) ?? '';
 $assert(!str_contains($unboxed . $posts['two']['content'], 'row-outer'), 'An untagged post shows no box its source does not print: ' . $unboxed);
+
+// Layouts that differ around the article merge into one design. A row that
+// renders nothing for the untagged layout is not one of their differences.
+$aside = '<aside class="promo"><h2>Offer</h2><p>Call us today.</p><p>Open every day.</p></aside>';
+[$posts] = $compile(array(
+    'one' => array($box($row($label, $tag('plain', 'Plain')))),
+    'two' => array($box($row($label, $tag($slug, $name), $tag('plain', 'Plain')))),
+    'three' => array($box($row($label, $tag($slug, $name)))),
+    'four' => array($box('') . $aside),
+    'five' => array($box('') . $aside),
+));
+$assert(array('single') === array_values(array_unique(array_column($posts, 'slug'))), 'The layouts share single: ' . json_encode(array_column($posts, 'slug')));
+$assert(1 === substr_count($posts['one']['template'], '<!-- wp:post-terms '), 'The merged template renders the tags: ' . $posts['one']['template']);
+foreach ($posts as $post => $page) $assert(!str_contains($page['content'], 'wp:post-terms'), $post . ' stores no tag row in its content: ' . $page['content']);
+$assert(str_contains($posts['four']['content'], 'Call us today.') && !str_contains($posts['one']['template'], 'Call us today.'), 'The differing section stays with its posts.');
+
+// A layout that must not show the row's box keeps its own template, rather
+// than move the row into every tagged post's content.
+[$posts] = $compile(array(
+    'one' => array($box($row($label, $tag('plain', 'Plain')))),
+    'two' => array($box($row($label, $tag($slug, $name), $tag('plain', 'Plain')))),
+    'three' => array($box($row($label, $tag($slug, $name)))),
+    'four' => array($aside),
+    'five' => array($aside),
+));
+foreach (array('one', 'two', 'three') as $post) $assert(1 === substr_count($posts[$post]['template'], '<!-- wp:post-terms ') && !str_contains($posts[$post]['content'], 'wp:post-terms'), 'The template of ' . $post . ' renders its tags: ' . $posts[$post]['content']);
+foreach (array('four', 'five') as $post) $assert(!str_contains($posts[$post]['template'] . $posts[$post]['content'], 'row-outer'), $post . ' shows no box its source does not print.');
 
 // Links that are not exactly the post's tags stay literal.
 $literal = static fn(array $page): string => $page['template'] . $page['content'] . $page['meta'];

@@ -539,6 +539,9 @@ final class PostChrome
                     if (null !== $layout['factored']['single'] && !isset($layout['factored']['split'])) $collected[] = $layout;
                 }
             }
+            // Layouts whose every post renders the shared tag row, or nothing for it.
+            foreach ($collected as &$layout) $layout['label_boxes'] = array() === array_intersect_key($layout['members'], $unlabelled) ? $labelBoxes : array();
+            unset($layout);
             foreach (self::mergeSectionDesigns($collected, $intrinsicImages) as $layout) {
                 $identity = $layout['identity'];
                 $factored = $layout['factored'];
@@ -920,10 +923,10 @@ final class PostChrome
     /** A captured dialog's generated id, its trigger's or its close control's: the hash is per document. */
     private const DIALOG_ID = '/(blocks-engine-dialog-(?:trigger-|close-)?)([a-f0-9]{16})\b/';
 
-    /** Whether a template still renders every post field (title, date, featured image) another one does. */
+    /** Whether a template still renders every post field (title, date, featured image, tags) another one does. */
     private static function keepsPostFields(string $template, string $from): bool
     {
-        $fields = static fn(string $markup): array => preg_match_all('/<!-- wp:post-(?:title|date|featured-image)\b/', $markup, $match) ? array_count_values($match[0]) : array();
+        $fields = static fn(string $markup): array => preg_match_all('/<!-- wp:post-(?:(?:title|date|featured-image)\b|terms \{"term":"post_tag")/', $markup, $match) ? array_count_values($match[0]) : array();
         $kept = $fields($template);
         foreach ($fields($from) as $field => $count) if (($kept[$field] ?? 0) < $count) return false;
         return true;
@@ -986,6 +989,73 @@ final class PostChrome
      * @return ?array{members:array,factored:array,scope:string,identity:string,merge_only:bool}
      */
     private static function mergeDesign(array $layouts): ?array
+    {
+        return self::mergeAroundLabelBoxes($layouts) ?? self::mergeTemplates($layouts);
+    }
+
+    /**
+     * Merge layouts of which only some carry the shared tag row's boxes. The
+     * others render nothing there, so the boxes are not a difference: compare
+     * the templates without them, then put them back in the merged one. Null
+     * when every template carries them, or their place was not kept.
+     *
+     * @param non-empty-list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool,label_boxes?:list<string>}> $layouts
+     * @return ?array{members:array,factored:array,scope:string,identity:string,merge_only:bool}
+     */
+    private static function mergeAroundLabelBoxes(array $layouts): ?array
+    {
+        $boxes = $layouts[0]['label_boxes'] ?? array();
+        if (array() === $boxes) return null;
+        $donor = null;
+        $lacking = false;
+        foreach ($layouts as $position => $layout) {
+            if ($boxes !== ($layout['label_boxes'] ?? array())) return null;
+            foreach ($layout['factored']['post_templates'] ?? array() as $index => $template) {
+                $found = count(array_filter($boxes, static fn(string $box): bool => 1 === substr_count($template, $box)));
+                if ($found === count($boxes)) $donor ??= $template;
+                else $lacking = true;
+                $layouts[$position]['factored']['post_templates'][$index] = str_replace($boxes, '', $template);
+            }
+        }
+        $merged = null === $donor || !$lacking ? null : self::mergeTemplates($layouts);
+        if (null === $merged) return null;
+        $offsets = array();
+        foreach ($boxes as $box) $offsets[$box] = strpos($donor, $box);
+        asort($offsets);
+        $single = $merged['factored']['single'];
+        $bare = str_replace($boxes, '', $donor);
+        $removed = 0;
+        $places = array();
+        foreach ($offsets as $box => $offset) {
+            $place = self::samePlace($bare, $offset - $removed, $single);
+            if (null === $place) return null;
+            $places[] = array($place, $box);
+            $removed += strlen($box);
+        }
+        foreach (array_reverse($places) as [$place, $box]) $single = substr_replace($single, $box, $place, 0);
+        $merged['factored']['single'] = $single;
+        return $merged;
+    }
+
+    /** Where a template's block boundary lies in a merged one that kept everything between it and the template's edge. */
+    private static function samePlace(string $template, int $offset, string $merged): ?int
+    {
+        preg_match('/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/', $template, $slot, PREG_OFFSET_CAPTURE);
+        $before = self::evidenceNeutral(substr($template, 0, $offset));
+        $after = self::evidenceNeutral(substr($template, $offset));
+        $neutral = self::evidenceNeutral($merged);
+        $leads = $offset <= $slot[0][1];
+        if (!($leads ? str_starts_with($neutral, $before) : str_ends_with($neutral, $after))) return null;
+        $place = $leads ? strlen($before) : strlen($neutral) - strlen($after);
+        if (!str_ends_with(substr($neutral, 0, $place), '-->') && !str_starts_with(substr($neutral, $place), '<!-- ')) return null;
+        return self::originalOffset($merged, $neutral, $place);
+    }
+
+    /**
+     * @param non-empty-list<array{members:array,factored:array,scope:string,identity:string,merge_only:bool}> $layouts
+     * @return ?array{members:array,factored:array,scope:string,identity:string,merge_only:bool}
+     */
+    private static function mergeTemplates(array $layouts): ?array
     {
         // Compare every member's own template: the layout template carries one
         // representative's literal values where its members' values differ.
