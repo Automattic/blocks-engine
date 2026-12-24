@@ -87,6 +87,31 @@ $json = (string) json_encode($site['result'], JSON_UNESCAPED_SLASHES);
 preg_match_all('/blocks-engine-navigation-overlay-submenu-toggle-[a-f0-9]{12}/', $json, $markers);
 $assert(1 === count(array_unique($markers[0])), 'Every page gives the shared header the same toggle marker.');
 
+// A page inside the menu's only section opens that section. It still shares the
+// site header and page template. A menu that is open without the current page in
+// it, or without a toggle that says so, keeps its own.
+$opened = str_replace('<button', '<button aria-expanded="true"', $toggle);
+$legal = '<li aria-current="page"><a href="/legal/">Legal</a></li>';
+$open = '.open>.sub{display:block}';
+$section = static function (string $items) use ($compile, $page, $services, $open): array {
+    $files = array('index.html' => $page($services, $open), 'contact/index.html' => $page($services, $open), 'medical/index.html' => $page($services, $open), 'legal/index.html' => $page($items, $open));
+    $plan = $compile($files)['result']['source_reports']['wordpress_site_plan'];
+    $legalPage = array_column($plan['pages'], null, 'slug')['legal'];
+    return array(
+        'inline' => str_contains($legalPage['canonical_block_markup'], '<!-- wp:navigation '),
+        'headers' => count(array_filter($plan['template_parts'], static fn (array $part): bool => 'header' === $part['area'])),
+        'custom' => array_values(array_diff(array_column($plan['templates'], 'slug'), \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::NATIVE_TEMPLATE_SLUGS)),
+    );
+};
+$own = $section($item('Services', $opened, $legal . $link('Medical'), ' open'));
+$assert(array('inline' => false, 'headers' => 1, 'custom' => array()) === $own, 'A page that opens its own section shares the header and template: ' . json_encode($own));
+foreach (array('no current page' => $item('Services', $opened, $link('Legal') . $link('Medical'), ' open'), 'no reported state' => $item('Services', $toggle, $legal . $link('Medical'), ' open')) as $name => $items) {
+    $alone = $compile(array('index.html' => $page($items, $open)));
+    $assert(! in_array(OVERLAY_TOGGLES, $alone['classes'], true), "{$name}: an open menu is left as it was.");
+    $separate = $section($items);
+    $assert($separate !== $own, "{$name}: the page keeps its own header: " . json_encode($separate));
+}
+
 // The generated theme installs the filter only for a marked navigation.
 $bootstrap = static function (array $case): string {
     foreach ($case['result']['source_reports']['wordpress_site_plan']['writes'] ?? array() as $write) {
