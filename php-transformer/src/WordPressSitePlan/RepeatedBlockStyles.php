@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
 /**
@@ -600,8 +601,7 @@ final class RepeatedBlockStyles
             $at = $block['tag']['offset'] + strlen($block['tag']['name']) + 1;
             $html = substr_replace($html, ' data-be-hoist="' . $index . '"', $at, 0);
         }
-        $dom = new \DOMDocument();
-        @$dom->loadHTML('<!doctype html><html><body>' . $html . '</body></html>');
+        $dom = HtmlSerialization::parseDocument('<!doctype html><html><body>' . $html . '</body></html>');
         foreach ((new \DOMXPath($dom))->query('//*[@data-be-hoist]') as $element) {
             $blocks[(int) $element->getAttribute('data-be-hoist')]['element'] = $element;
         }

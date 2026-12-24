@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
@@ -204,9 +205,7 @@ final class PostBlocks
 
     public static function document(string $slice): \DOMDocument
     {
-        $document = new \DOMDocument();
-        @$document->loadHTML('<?xml encoding="UTF-8">' . $slice, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
-        return $document;
+        return HtmlSerialization::parseFragment($slice);
     }
 
     /** @return callable(\DOMNode):string */
