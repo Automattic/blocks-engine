@@ -44,7 +44,7 @@ final class RuntimeDeclarationPromotion
      * so only bindings actually emitted count as scopes.
      *
      * @param array<int,array<string,mixed>> $declarations
-     * @param array<int,array<string,mixed>> $records
+     * @param array<int,array<string,mixed>> $records Entity records that manifest payloads reference.
      * @param array<int,array<string,mixed>> $diagnostics
      * @return array<int,array<string,mixed>>
      */
@@ -54,12 +54,13 @@ final class RuntimeDeclarationPromotion
         foreach ( $declarations as $declaration ) {
             if ( 'entity_collection' !== ($declaration['kind'] ?? null) || ! in_array($declaration['type'] ?? null, array('carts', 'checkouts'), true) ) continue;
             // A manifest whose records this run does not hold cannot name a scope.
+            $payload = $declaration['payload'] ?? array();
             try {
-                $declaration = RuntimeDeclarations::materialize(array($declaration), $records)[0];
+                $entities = RuntimeEntityManifest::SCHEMA === ($payload['schema'] ?? null) ? RuntimeEntityManifest::resolve($payload, $records) : ($payload['entities'] ?? array());
             } catch (\InvalidArgumentException) {
                 continue;
             }
-            foreach ( $declaration['payload']['entities'] ?? array() as $entity ) {
+            foreach ( $entities as $entity ) {
                 foreach ( is_array($entity) ? ($entity['bindings'] ?? array()) : array() as $binding ) {
                     $range = self::bindingRange($binding);
                     if ( null !== $range ) $scopes[] = $range;

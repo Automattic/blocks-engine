@@ -4,6 +4,9 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarationPromotion;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 
 /**
  * Contract coverage for a client-side cart page: a script-owned region with an
@@ -151,5 +154,33 @@ foreach ($cartPageBindings as $cartPageIndex => $binding) {
 }
 $cartPageDeclined = array_filter($cartPageResult['diagnostics'] ?? array(), static fn (array $diagnostic): bool => 'runtime_binding_declined' === ($diagnostic['code'] ?? null) && 'cart_link_inside_cart_scope' === ($diagnostic['context']['reason'] ?? null));
 $assert(1 === count($cartPageDeclined), 'The dropped cart link records one runtime_binding_declined diagnostic.');
+
+// The same overlap is declined however each collection is stored (#9627). A
+// large collection moves its entities into records, and those records reach the
+// check whether they belong to the cart or to an unrelated form.
+$entity = static fn (string $role, string $selector, int $offset, int $length): array => array('selector' => $selector, 'source_path' => 'index.html', 'bindings' => array(array('schema' => 'generic/block-binding/v1', 'source_path' => 'index.html', 'role' => $role, 'occurrence' => 1, 'position' => array('schema' => 'blocks-engine/runtime-binding-position/v1', 'offset' => $offset, 'length' => $length, 'block_index' => 0), 'search_block_markup' => str_repeat('x', $length))));
+foreach (array('inline' => array(), 'beside a stored form' => array('forms'), 'a stored scope' => array('scope')) as $label => $stored) {
+    foreach (array('carts' => 'commerce_cart', 'checkouts' => 'commerce_checkout') as $scopeType => $scopeRole) {
+        $records = $rows = array();
+        foreach (array(
+            array($scopeType, 'scope', array($entity($scopeRole, 'aside', 100, 50))),
+            array('cart_links', 'links', array($entity('commerce_cart_link', 'aside button', 110, 10), $entity('commerce_cart_link', 'header button', 0, 10))),
+            array('forms', 'forms', array(array('source_path' => 'contact.html', 'selector' => 'form', 'bindings' => array()))),
+        ) as [$type, $name, $entities]) {
+            $schema = 'generic/' . str_replace('_', '-', $type) . '/v1';
+            $payload = array('schema' => $schema, 'entities' => $entities);
+            if (in_array($name, $stored, true)) {
+                $manifest = RuntimeEntityManifest::fromEntities($schema, $entities);
+                $payload = $manifest['payload'];
+                $records = $manifest['records'];
+            }
+            $rows[] = array('kind' => 'entity_collection', 'type' => $type, 'source_path' => 'index.html', 'payload' => $payload);
+        }
+        $declined = array();
+        $kept = array_column((new RuntimeDeclarationPromotion())->withoutCartLinksInsideCartScopes(RuntimeDeclarations::normalizeList($rows), $records, $declined), 'payload', 'type');
+        $assert(isset($kept[$scopeType], $kept['forms']) && array('header button') === array_column($kept['cart_links']['entities'] ?? array(), 'selector'), "$scopeType, $label: only the link outside the scope is kept.");
+        $assert(array('aside button') === array_column(array_column($declined, 'context'), 'selector'), "$scopeType, $label: the nested link is declined once.");
+    }
+}
 
 echo "cart-view-binding: ok\n";
