@@ -724,7 +724,7 @@ final class AuthorSelectorProjector
             return $arms;
         }
 
-        [$figureArms, $matches] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
+        [$figureArms, $matches, $movedToFigure] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
         array_push($arms, ...$figureArms);
         if ( array() === $matches ) {
             return $arms;
@@ -733,7 +733,9 @@ final class AuthorSelectorProjector
         // figure. The authored arm kept for the other matches (an image left
         // in a responsive-media block) must not also reach the figure's own
         // <img>: a positioned leaf would collapse its figure to no height.
-        $figureLeafExclusion = array() === $figureArms
+        // An arm that kept the declarations on its own leaf moved no box, and
+        // the other images still need the authored arm.
+        $figureLeafExclusion = ! $movedToFigure
             ? ''
             : ':not(:where(' . implode(',', array_map(static fn (string $path): string => '.wp-block-image' . $path, NativeImageLeafPresentation::LEAF_PATHS)) . '))';
 
@@ -1314,6 +1316,7 @@ final class AuthorSelectorProjector
     private function projectImageFigureSubjects(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context): array
     {
         $figureSubjects = array();
+        $movedToFigure = false;
         $otherMatches = array();
         $namesOnlyPositionedImages = array() === array_filter($matches, fn (DOMElement $element): bool => ! $this->isPositionedImage($element));
         $leafFigureClasses = array();
@@ -1336,9 +1339,11 @@ final class AuthorSelectorProjector
                 $otherMatches[] = $element;
             } else {
                 $figureSubjects[] = $figureSubject;
+                $movedToFigure = $movedToFigure
+                    || '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '');
             }
         }
-        return array(array_values(array_unique($figureSubjects)), $otherMatches);
+        return array(array_values(array_unique($figureSubjects)), $otherMatches, $movedToFigure);
     }
 
     /**
