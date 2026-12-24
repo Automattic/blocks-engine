@@ -80,9 +80,16 @@ $scoped = $project($files(array('https://example.test/' => $two), array('https:/
     $toggle(array('selector' => '#h', 'tag' => 'header')),
     $toggle(array('selector' => '#up', 'tag' => 'div', 'documentScopeClass' => 'cap-phone'), array('activate' => 'scroll-top')),
 )), array('cap-desktop', 'cap-phone')));
-preg_match_all('/<(?:header|div) id="(\w+)"[^>]*scroll-state-config=\'([^\']*)\'/', (string) $scoped['files'][0]['content'], $marked);
-$configs = array_map(static fn(string $json): array => (array) json_decode($json, true), $marked[2]);
-$assert(array('h', 'h', 'up') === $marked[1], 'Each document keeps its own marked chrome. Got: ' . json_encode($marked[1]));
+// Read as a document: libxml versions quote an attribute holding JSON differently.
+$document = new DOMDocument();
+$document->loadHTML((string) $scoped['files'][0]['content'], LIBXML_NOERROR);
+$marked = array();
+$configs = array();
+foreach ((new DOMXPath($document))->query('//*[@data-blocks-engine-scroll-state-config]') as $element) {
+    $marked[] = $element->getAttribute('id');
+    $configs[] = (array) json_decode($element->getAttribute('data-blocks-engine-scroll-state-config'), true);
+}
+$assert(array('h', 'h', 'up') === $marked, 'Each document keeps its own marked chrome. Got: ' . json_encode($marked));
 $assert(array('sticky-animate') === ($configs[0]['addClasses'] ?? null), 'What the phone was seen doing does not reach the desktop document.');
 $assert(array('phone-stuck') === ($configs[1]['addClasses'] ?? null), 'The phone document replays what was seen there, over the shared observation.');
 $assert('scroll-top' === ($configs[2]['activate'] ?? null) && !isset($configs[0]['activate']), 'A control that returns to the top says so; no other one does.');
