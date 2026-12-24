@@ -177,12 +177,20 @@ rwf_assert(1 === preg_match('/\.inner:where\(:not\([^{}]*\{position:static/', $s
 $scope = 'data-blocks-engine-capture-device-document="desktop"';
 $scoped = $compile(str_replace('<main>', "<main {$scope}>", $slotPage), str_replace('[data-slot$=content]>', ":where([{$scope}]) [data-slot$=content]>", $slotCss), $slotNodes);
 rwf_assert($folded($scoped['markup']), 'a device-scoped rule should not keep the wrapper: ' . $scoped['markup']);
+// One rule several device documents share is scoped to the list of them.
+$shared = $compile(str_replace('<main>', "<main {$scope}>", $slotPage), str_replace('[data-slot$=content]>', ":where([{$scope}],[" . str_replace('desktop', 'tablet', $scope) . ']) [data-slot$=content]>', $slotCss), $slotNodes);
+rwf_assert($folded($shared['markup']), 'a rule scoped to several device documents should not keep the wrapper: ' . $shared['markup']);
+rwf_assert(1 !== preg_match('/\.blocks-engine-attribute-[a-f0-9]+-\d+\s*>\s*:not\(/', $shared['styles']), "the child's children should not gain the shared rule: " . $shared['styles']);
+// A position only an unset custom property could change stays its fallback.
+$fallback = $compile($slotPage, $slotCss . '.inner p{position:var(--place,static)}', $slotNodes);
+rwf_assert($folded($fallback['markup']), 'a position falling back to static should not keep the wrapper: ' . $fallback['markup']);
 foreach (array(
     'the child would start to pass the negation' => array($page(' data-slot="row-content"', ''), '.col:not([data-slot="row-content"]){color:red}', $neutral),
     'the negation relates elements' => array($page(' data-slot="row-content"', ''), '.inner:not([data-slot="row-content"]>.other){color:red}', $neutral),
     'the attribute is read inside :has()' => array($page(' data-slot="row-content"', ''), 'main:has([data-slot="row-content"]){color:red}', $neutral),
     'an offset would start to move the child' => array($slotPage, $slotCss . '.inner{top:4px}', $slotNodes),
     'a condition would place a box against the child' => array($slotPage, $slotCss . '@media (max-width:600px){.inner p{position:absolute}}', $slotNodes),
+    'a set custom property could place a box against the child' => array($slotPage, $slotCss . '.inner p{position:var(--place,static)}@media (max-width:600px){.inner{--place:absolute}}', $slotNodes),
     'the child is positioned under a condition' => array($slotPage, $slotCss . '@media (max-width:600px){.inner{position:absolute}}', $slotNodes),
 ) as $case => [$html13, $rule, $nodes]) {
     rwf_assert($wrapperKept($compile($html13, $css . $rule, $nodes)['markup']), "the wrapper should be kept when {$case}");

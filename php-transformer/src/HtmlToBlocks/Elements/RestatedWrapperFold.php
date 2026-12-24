@@ -179,6 +179,9 @@ final class RestatedWrapperFold
     /** Matches in the folded document, for the proof under way. */
     private ?CssSelectorMatchCache $foldedMatches = null;
 
+    /** @var \WeakMap<\DOMDocument, array<string, bool>>|null Whether each custom property asked about may be set. */
+    private ?\WeakMap $namedProperties = null;
+
     /** @var array<string, array<int|string, mixed>> Per author selector, the dynamic states it names and its {@see self::matchable()} form under each truth assignment read so far. */
     private array $matchables = array();
 
@@ -856,10 +859,44 @@ final class RestatedWrapperFold
             foreach ($this->matched($node, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
                 if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
                 foreach ($entry['declarations'] as $property => $value) {
-                    if ('position' === strtolower((string) $property) && ! in_array(self::plainValue((string) $value), array('static', 'relative', 'sticky'), true)) return true;
+                    if ('position' === strtolower((string) $property) && ! in_array($this->unsetPropertyFallback(self::plainValue((string) $value), $element), array('static', 'relative', 'sticky'), true)) return true;
                 }
             }
             if ($node !== $element && 1 === preg_match('/position\s*:\s*(?!static|relative|sticky)/i', SourceDom::attr($node, 'style'))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The fallback a `var(--x, fallback)` resolves to when nothing sets `--x`:
+     * no style sheet, attribute or page script names it but to read it. Any
+     * other value is returned as it is.
+     */
+    private function unsetPropertyFallback(string $value, DOMElement $element): string
+    {
+        if (1 !== preg_match('/^var\(\s*(--[\w-]+)\s*,\s*([a-z-]+)\s*\)$/i', $value, $match)) return $value;
+        $document = $element->ownerDocument;
+        if (null === $document) return $value;
+        $this->namedProperties ??= new \WeakMap();
+        $known = $this->namedProperties[$document] ?? array();
+        $known[$match[1]] ??= $this->customPropertyMayBeSet($match[1], $document);
+        $this->namedProperties[$document] = $known;
+        return $known[$match[1]] ? $value : $match[2];
+    }
+
+    /** Whether a style sheet, attribute or page script names the custom property other than to read it. */
+    private function customPropertyMayBeSet(string $property, \DOMDocument $document): bool
+    {
+        // The value may have been case-folded; a custom property's name is not.
+        $named = '/(?<![\w-])(?<!var\()' . preg_quote($property, '/') . '(?![\w-])/i';
+        $sets = static fn (string $text): bool => false !== stripos($text, $property)
+            && 1 === preg_match($named, (string) preg_replace('/var\(\s+/i', 'var(', $text));
+        if ($sets($this->session->authorStyleAnalysis()->combinedCss())) return true;
+        if (false !== stripos($this->session->boxTreeWrapperEvidence()->sourceScriptText(), $property)) return true;
+        foreach ($document->getElementsByTagName('*') as $node) {
+            foreach ($node->attributes ?? array() as $attribute) {
+                if ($sets((string) $attribute->nodeValue)) return true;
+            }
         }
         return false;
     }
@@ -2299,7 +2336,7 @@ final class RestatedWrapperFold
 
     /**
      * Whether the selector names elements by type and the given attributes
-     * alone, besides the captured device document it is scoped to, which
+     * alone, besides the captured device documents it is scoped to, which
      * nothing on the page changes.
      *
      * @param list<string> $names
@@ -2307,7 +2344,8 @@ final class RestatedWrapperFold
     private static function readsOnlyAttributes(string $selector, array $names): bool
     {
         $quoted = implode('|', array_map(static fn (string $name): string => preg_quote($name, '/'), $names));
-        $selector = (string) preg_replace('/^\s*:where\(\[' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '="[a-z]+"\]\)\s/', '', $selector);
+        $device = '\[' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '="[a-z]+"\]';
+        $selector = (string) preg_replace('/^\s*:where\(\s*' . $device . '(?:\s*,\s*' . $device . ')*\s*\)\s/', '', $selector);
         $rest = preg_replace('/\[\s*(?:' . $quoted . ')\s*(?:[~|^$*]?=[^\[\]]*)?\]/i', '', $selector);
         return 1 !== preg_match('/[.#:\[]/', (string) preg_replace('/:not\(\s*\)/i', '', (string) $rest));
     }
