@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
@@ -70,6 +71,11 @@ final class EntityEquivalence
      * is dropped with it. The reverse (an entity carrying a marker the
      * canonical lacks) is not covered.
      *
+     * A route captured without a box tree carries no rule-match class, and its
+     * authored classes reach the same rules ({@see UncompiledRouteCopy}). An
+     * entity with none is compared without the canonical's; one with its own
+     * must carry the same.
+     *
      * @param array<string,mixed> $entity
      * @param array<string,mixed> $canonical
      */
@@ -81,7 +87,10 @@ final class EntityEquivalence
         array_walk_recursive($entity, static function (mixed $value) use (&$carried): void {
             if (is_string($value)) foreach (preg_split('/\s+/', $value) ?: array() as $token) $carried[$token] = true;
         });
-        $extra = static function (string $token) use ($carried): bool {
+        $ruleMatch = '/^' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[a-f0-9]{10,}$/D';
+        $uncompiled = array() === preg_grep($ruleMatch, array_map('strval', array_keys($carried)));
+        $extra = static function (string $token) use ($carried, $ruleMatch, $uncompiled): bool {
+            if ($uncompiled && 1 === preg_match($ruleMatch, $token)) return true;
             $kind = EngineMarker::markerKind($token);
             return ('attribute' === $kind || (is_string($kind) && str_starts_with($kind, 'source-'))) && !isset($carried[$token]);
         };
@@ -90,7 +99,7 @@ final class EntityEquivalence
             foreach ($value as $name => $child) {
                 if (is_array($child)) {
                     $value[$name] = $reduce($child);
-                } elseif (is_string($child) && (str_contains($child, 'blocks-engine-attribute-') || str_contains($child, 'blocks-engine-source-'))) {
+                } elseif (is_string($child) && (str_contains($child, 'blocks-engine-attribute-') || str_contains($child, 'blocks-engine-source-') || str_contains($child, BoxTree::RULE_MATCH_CLASS_PREFIX))) {
                     if ($extra($child)) {
                         unset($value[$name]);
                         continue;

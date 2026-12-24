@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 
 /**
@@ -314,6 +315,10 @@ final class SourceShells
                         continue;
                     }
                     $value = json_decode($attribute->value, true);
+                    // The observed state restates a hidden token's value.
+                    if (CaptureEvidence::NATIVE_CONTROL_STATE === $attribute->name && is_array($value)) {
+                        $value = RequestToken::withoutControlValue(array('type' => $node->getAttribute('type'), 'name' => $node->getAttribute('name'), 'value' => $node->getAttribute('value'), 'native_state' => $value))['native_state'];
+                    }
                     if (is_array($value)) $node->setAttribute($attribute->name, (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
                 }
             }
