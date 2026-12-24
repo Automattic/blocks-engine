@@ -684,9 +684,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                     $paint = $this->portableCollapsedPaint($panel, $value);
                     if ( '' !== $paint ) $attrs['customOverlayTextColor'] = $paint;
                 } else {
-                    if ( 'flex-direction' === $property || ('align-items' === $property && ! str_starts_with(CssValueInspector::withoutImportant($values['flex-direction'] ?? ''), 'column')) ) continue;
-                    $value = CssValueInspector::withoutImportant($value);
-                    $justify = match (trim($value)) {
+                    $justify = match ($this->overlayAlignmentKeyword($property, $values)) {
                         'end', 'right', 'flex-end' => 'right',
                         'center' => 'center',
                         'start', 'left', 'flex-start' => 'left',
@@ -835,16 +833,65 @@ final class ProjectedNavigationConverter implements ElementConverter
         return '';
     }
 
+    /**
+     * The horizontal alignment one collapsed panel declaration gives its menu
+     * items, or '' for a property that does not align them.
+     *
+     * @param array<string,string> $values
+     */
+    private function overlayAlignmentKeyword(string $property, array $values): string
+    {
+        $aligns = 'text-align' === $property || ( 'align-items' === $property && str_starts_with(CssValueInspector::withoutImportant($values['flex-direction'] ?? ''), 'column') );
+
+        return $aligns ? trim(CssValueInspector::withoutImportant($values[$property] ?? '')) : '';
+    }
+
+    /** The side of the screen a right-to-left panel aligns its menu items to, or ''. */
+    private function rightToLeftOverlaySide(DOMElement $navigation): string
+    {
+        $side = '';
+        foreach ( $this->navigationStyles->overlayPanelBoxes($navigation) as $panel ) {
+            $values = $this->styleResolver->authorViewport->collapsed($panel, array('text-align', 'align-items', 'flex-direction'), self::openStateClasses($panel));
+            foreach ( array_keys($values) as $property ) {
+                $side = match ($this->overlayAlignmentKeyword($property, $values)) {
+                    'right', 'start', 'flex-start' => 'right',
+                    'left', 'end', 'flex-end' => 'left',
+                    'center' => 'center',
+                    default => $side,
+                };
+            }
+        }
+        return $side;
+    }
+
+    private function isRightToLeft(DOMElement $element): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $authored = $this->styleResolver->authorViewport->collapsed($node, array('direction'))['direction'] ?? '';
+            foreach ( array(CssValueInspector::withoutImportant($authored), $node->getAttribute('dir')) as $direction ) {
+                $direction = strtolower(trim($direction));
+                if ( in_array($direction, array('ltr', 'rtl'), true) ) return 'rtl' === $direction;
+            }
+        }
+        return false;
+    }
+
     private function responsiveNavigationAlignmentMarker(DOMElement $navigation): string
     {
         $alignment = $this->responsiveNavigationOverlayAttributes($navigation)['layout']['justifyContent'] ?? '';
         if ( '' === $alignment ) return '';
-        $marker = 'blocks-engine-navigation-alignment-' . $alignment;
+        // Flex alignment follows the text direction, `left` and `right` do not.
+        $rtl = $this->isRightToLeft($navigation);
+        if ( $rtl ) {
+            $side = $this->rightToLeftOverlaySide($navigation);
+            $alignment = '' === $side ? $alignment : $side;
+        }
+        $marker = 'blocks-engine-navigation-alignment-' . $alignment . ( $rtl && 'center' !== $alignment ? '-rtl' : '' );
         $open = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $marker
             . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
         // Core owns the vertical stack. Only restate its cross-axis and
         // remove desktop submenu indentation inside the default overlay.
-        $align = match ($alignment) { 'right' => 'flex-end', 'center' => 'center', default => 'flex-start' };
+        $align = 'center' === $alignment ? 'center' : ( ( 'right' === $alignment ) === $rtl ? 'flex-start' : 'flex-end' );
         $rule = $open . ' .wp-block-navigation__container,' . $open . ' .wp-block-navigation__submenu-container{align-items:' . $align . '!important;text-align:' . $alignment . '!important}'
             . $open . ' .wp-block-navigation__submenu-container{padding-inline:0!important;margin-inline:0!important}'
             . $open . ' .wp-block-navigation-item,' . $open . ' .wp-block-navigation-item__content{text-align:' . $alignment . '!important}'
