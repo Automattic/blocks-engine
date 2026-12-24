@@ -26,6 +26,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  */
 final class NavigationStyleProjector
 {
+    /** Parent-link padding marker, completed by a hash of the padding it restates. */
+    public const PARENT_LINK_PADDING_CLASS_PREFIX = 'blocks-engine-navigation-parent-link-padding-';
 
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
@@ -1949,6 +1951,38 @@ final class NavigationStyleProjector
             static fn (string $css): CascadeRule => new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css),
             array_values($rules)
         );
+    }
+
+    /**
+     * Restore the source padding core resets on a submenu's parent link in the
+     * open overlay. The rule names the open container, so the closed row keeps
+     * the author's own cascade, and the item's direct content, so the links in
+     * its submenu are not reached.
+     *
+     * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
+     *
+     * @return list<CascadeRule>
+     */
+    public function navigationParentLinkPaddingRules(string $serializedBlocks): array
+    {
+        if ( ! preg_match_all('/\b' . self::PARENT_LINK_PADDING_CLASS_PREFIX . '[a-f0-9]{64}\b/', $serializedBlocks, $matches) ) {
+            return array();
+        }
+
+        $rules = array();
+        foreach ( array_unique($matches[0]) as $class ) {
+            $selector = '.wp-block-navigation__responsive-container.is-menu-open .wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
+            $css = '';
+            foreach ( $this->session->generatedSupportStylesheetState()->navigationParentLinkPadding($class) as $padding ) {
+                $declarations = array();
+                foreach ( $padding['declarations'] as $property => $value ) $declarations[] = $property . ':' . $value;
+                $rule = $selector . '{' . implode(';', $declarations) . '}';
+                $css .= '' === $padding['condition'] ? $rule : $padding['condition'] . '{' . $rule . str_repeat('}', substr_count($padding['condition'], '{') + 1);
+            }
+            if ( '' !== $css ) $rules[] = new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css);
+        }
+
+        return $rules;
     }
 
     /** Restate an authored anchor's relative line-height on Core's rendered anchor. */
