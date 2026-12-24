@@ -4,12 +4,18 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use DOMElement;
 
 /** Keep authored identity selectors live across source document ID disambiguation. */
 final class ScopedAnchorSelectorProjection
 {
+    /** On a projected captured dialog: attributes its opened state changed, null when removed. */
+    public const OPENED_ATTRIBUTES = 'data-blocks-engine-opened-attributes';
+
     /** @return array<string,true> */
     public static function identities(AuthorStyleAnalysis $source): array
     {
@@ -37,6 +43,39 @@ final class ScopedAnchorSelectorProjection
             }
         }
         return $ids;
+    }
+
+    /**
+     * Condition that keeps an id binding off the dialog standing in for the
+     * match. The binding replaces the selector's own conditions, so a rule
+     * about the closed panel (`[data-closed]`, `:not(.open)`) would otherwise
+     * apply to its open copy through the shared anchor class. Empty when the
+     * open copy still meets those conditions.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    public static function openedStandInGuard(DOMElement $match, array $parsed, AuthorStyleAnalysis $source): string
+    {
+        $standIns = array_filter(
+            $source->sourceElementsByClass(EngineMarker::editorAnchorClass(trim($match->getAttribute('id')))),
+            static fn (DOMElement $element): bool => 'true' === $element->getAttribute('data-blocks-engine-captured-dialog') && ! $element->isSameNode($match)
+        );
+        if (array() === $standIns) return '';
+        // Only the subject's own state: its place and tag differ by design.
+        $subject = array_replace(CssSelectorCompoundInspector::rightmost($parsed['compounds'] ?? array()), array('type' => null, 'nth_child' => null, 'first_child' => false, 'last_child' => false, 'root' => false));
+        $state = array_replace($parsed, array('compounds' => array($subject), 'combinators' => array()));
+        $closed = $match->cloneNode(false);
+        if (! $closed instanceof DOMElement || ! CssSelectorMatcher::matches($closed, $state)['matches']) return '';
+        foreach ($standIns as $standIn) {
+            $opened = $match->cloneNode(false);
+            if (! $opened instanceof DOMElement) return '';
+            $opened->setAttribute('class', $standIn->getAttribute('class'));
+            foreach (json_decode($standIn->getAttribute(self::OPENED_ATTRIBUTES), true) ?: array() as $name => $value) {
+                null === $value ? $opened->removeAttribute($name) : $opened->setAttribute($name, (string) $value);
+            }
+            if (CssSelectorMatcher::matches($opened, $state)['matches']) return '';
+        }
+        return ':not([data-blocks-engine-triggers])';
     }
 
     /** Alternatives retain authored specificity and the original, unrenamed hook. */

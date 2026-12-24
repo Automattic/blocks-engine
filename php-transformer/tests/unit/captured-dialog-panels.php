@@ -110,13 +110,13 @@ $sourceBoxFiles = static function (string $wiredCopy) use ($panel, $captureFiles
 };
 $sourceBoxWired = '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden id="wired" data-blocks-engine-capture-dialog-panel="wired">' . $panel . '</div>';
 
-$openPanelFiles = static function (string $css, string $triggerAttributes = '') use ($captureFiles): array {
-    $panel = '<div id="panel" class="panel" role="dialog"><nav class="menu"><a href="/a">Alpha</a><a href="/b">Beta</a></nav></div>';
+$openPanelFiles = static function (string $css, string $triggerAttributes = '', string $panelTag = '<div id="panel" class="panel" role="dialog">', string $closedCopy = '') use ($captureFiles): array {
+    $panel = $panelTag . '<nav class="menu"><a href="/a">Alpha</a><a href="/b">Beta</a></nav></div>';
     $wired = '<div class="data-blocks-engine-capture-dialog" role="dialog" aria-modal="true" hidden id="wired" data-blocks-engine-capture-dialog-panel="wired">' . $panel . '</div>';
     $html = '<html><head><style>' . $css . '</style></head><body><header><a href="/">Home</a>'
         . '<button id="menu" type="button" aria-label="Open menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="wired"'
         . ' data-blocks-engine-capture-dialog-trigger="wired" data-blocks-engine-capture-disclosure-label="Open menu"' . $triggerAttributes . '><span></span></button>'
-        . $wired . '</header><main><p>Body</p></main></body></html>';
+        . $wired . $closedCopy . '</header><main><p>Body</p></main></body></html>';
     $state = array(
         'status' => 'captured',
         'trigger' => array('selector' => '#menu', 'tag' => 'button', 'label' => 'Open menu', 'ariaHaspopup' => 'dialog', 'dataBindings' => array()),
@@ -403,6 +403,21 @@ $panelCases = array(
     array('source box with free panel ID', $sourceBoxFiles(''), array('compile' => false), static function (array $result, array $files) use ($assert, $projector): void {
         $free = (string) ($projector->project($files)['files'][0]['content'] ?? '');
         $assert(! str_contains($free, 'blocks-engine-editor-anchor-panel'), 'a dialog whose source id no element holds gets no anchor class', $free);
+    }),
+    array('closed state under a data ancestor', $openPanelFiles(
+        '[data-mode="a"] .panel[data-closed="true"]{display:none}[data-mode="a"] .panel:not(.open){clip:auto}[data-mode="a"] .panel[data-kind="menu"]{width:320px}.panel{position:fixed}',
+        '',
+        '<div id="panel" class="panel open" role="dialog" data-kind="menu" data-closed="false">',
+        '<div data-mode="a"><div id="panel" class="panel" role="dialog" data-kind="menu" data-closed="true"></div></div>'
+    ), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
+        $css = stripslashes(json_encode($result, JSON_UNESCAPED_SLASHES) ?: '');
+        $both = ':where(:is(#panel,.blocks-engine-editor-anchor-panel)';
+        $specificity = '(?::not\(\.be-c-0\)){3}';
+        $assert(1 === preg_match('/<dialog [^>]*data-blocks-engine-triggers=/', $openingTag($result)), 'the open copy carries the hook the guard names', $openingTag($result));
+        foreach (array('display:none', 'clip:auto') as $closed) {
+            $assert(1 === preg_match('/' . preg_quote($both . ':not([data-blocks-engine-triggers])', '/') . '\)' . $specificity . '\{' . $closed . '/', $css), 'a rule for the closed panel skips its open copy: ' . $closed);
+        }
+        $assert(1 === preg_match('/' . preg_quote($both, '/') . '\)' . $specificity . '\{width:320px/', $css), 'a rule the open copy still meets reaches it');
     }),
     array('rest state by ID', $openPanelFiles('#panel{position:fixed;top:0;left:10px;width:200px;display:none;transform:translateX(-100%)}body.nav-open #panel{display:block;transform:none}'), $stagedOptions, static function (array $result) use ($assert, $openingTag): void {
         $byId = $openingTag($result);

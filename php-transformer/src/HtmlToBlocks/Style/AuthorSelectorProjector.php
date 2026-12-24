@@ -2194,7 +2194,7 @@ final class AuthorSelectorProjector
             $id = trim($element->getAttribute('id'));
             $parentMarker = $this->ancestryParentMarker($element, $selector, $ancestry, $context);
             if ( '' !== $parentMarker && preg_match('/^[a-z_][a-z0-9_-]*$/i', $id) ) {
-                $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(' . ($sharedTargets[$key] ?? '#' . $id) . ')' . $this->selectorSpecificityShims($parsed, $context);
+                $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(' . ($sharedTargets[$key] ?? '#' . $id . ScopedAnchorSelectorProjection::openedStandInGuard($element, $parsed, $context->authorStyles)) . ')' . $this->selectorSpecificityShims($parsed, $context);
                 continue;
             }
             $hasId = 1 === preg_match('/^[a-z_][a-z0-9_-]*$/i', $id);
@@ -2205,7 +2205,7 @@ final class AuthorSelectorProjector
                 // generated wrappers, so every arm below can reach its box.
                 $target = '.' . $controlMarker;
             } elseif ( $hasId ) {
-                $target = '#' . $id;
+                $target = '#' . $id . ScopedAnchorSelectorProjection::openedStandInGuard($element, $parsed, $context->authorStyles);
             } else {
                 $marker = $context->selectorProjections->attributeMarker($element->getNodePath() ?? '', $selector);
                 if ( '' === $marker ) {
