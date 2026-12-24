@@ -768,6 +768,10 @@ final class RestatedWrapperFold
                 // The child's own `static` would undo the position it takes over.
                 if ('position' === $property && 'relative' === self::plainValue($value) && array() !== $overlapping
                     && $this->staticYieldsToRelative($childRules, $competitors, $wrapper, $child, $evidence)) continue;
+                // Spacing another rule of the wrapper always beats applied
+                // nowhere, and that rule lands on the child with it: what the
+                // child declares competes with the winner, not with this.
+                if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property) && $this->isOverruled($property, $value, $entry, $wrapperRules)) continue;
                 if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (('position' === $property && $evidence->bordersAndPaddingAreZero($wrapper)) || in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::zeroSpacingChangesNothing($property, $value, $precedence, $overlapping, $child)
                     && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
@@ -1382,10 +1386,14 @@ final class RestatedWrapperFold
     private function isOverruled(string $property, string $value, array $entry, array $wrapperRules): bool
     {
         foreach ($wrapperRules as $other) {
-            if ($other === $entry || ! isset($other['declarations'][$property]) || self::INLINE_RULE === $other['key']
+            if ($other === $entry || self::INLINE_RULE === $other['key']
                 || ! self::isPlainSelector((string) $other['selector']) || ! $this->isUnconditional((int) $other['rule_order'])
                 || isset($this->rulesByOrder()[(int) $other['rule_order']]['layer']) || isset($this->rulesByOrder()[(int) $entry['rule_order']]['layer'])) continue;
-            if (self::outranks(array('value' => (string) $other['declarations'][$property], 'precedence' => self::precedence($other), 'inline' => false), self::precedence($entry), $value)) return true;
+            foreach ($other['declarations'] as $name => $declared) {
+                $name = strtolower((string) $name);
+                if ($name !== $property && ! isset(self::longhands($name, (string) $declared)[$property])) continue;
+                if (self::outranks(array('value' => (string) $declared, 'precedence' => self::precedence($other), 'inline' => false), self::precedence($entry), $value)) return true;
+            }
         }
         return false;
     }
