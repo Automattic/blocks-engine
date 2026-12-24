@@ -20,7 +20,7 @@ final class FormControlTopologyBuilder
 
     private const MAX_LEGEND_BYTES = 200;
 
-    /** ARIA roles that make a non-fieldset wrapper a named group of controls. */
+    /** ARIA roles of a named group of controls; an unroled fieldset is implicitly a `group`. */
     private const GROUP_ROLES = array( 'radiogroup', 'group' );
 
     /** @var array<int, string> */
@@ -329,6 +329,12 @@ final class FormControlTopologyBuilder
             if ( '' !== $label ) {
                 $presentation['group_label'] = $label;
             }
+        } elseif ( FormControlLabel::isPlainFieldset($element) && '' !== ($label = $this->accessibleName($element)) ) {
+            // A fieldset is a `group` without saying so. Without a legend its
+            // accessible name is its only caption; radios of one name keep the
+            // role that tells a consumer they are one question.
+            $presentation['group_role'] = 'radio' === FormControlLabel::choiceType($element) ? 'radiogroup' : 'group';
+            $presentation['group_label'] = $label;
         }
 
         $positionalLabel = FormControlLabel::choiceGroupLabel($element);
@@ -351,12 +357,8 @@ final class FormControlTopologyBuilder
     private function accessibleName(DOMElement $element): string
     {
         $parts = array();
-        $document = $element->ownerDocument;
-        foreach ( SourceDom::tokens($element->getAttribute('aria-labelledby')) as $id ) {
-            $target = '' !== $id && $document instanceof \DOMDocument ? $document->getElementById($id) : null;
-            if ( $target instanceof DOMElement ) {
-                $parts[] = $target->textContent ?? '';
-            }
+        foreach ( FormControlLabel::labelledByElements($element) as $target ) {
+            $parts[] = $target->textContent ?? '';
         }
         $name = preg_replace('/\s+/', ' ', trim(implode(' ', $parts)));
         if ( ! is_string($name) || '' === $name ) {

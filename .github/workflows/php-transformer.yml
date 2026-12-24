@@ -205,6 +205,30 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-layer-editor-selection-browser.mjs
 
+      - name: Verify device runs inside rich text keep their front-end layout in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/device-rich-text-editor-layout-browser.mjs
+
+      - name: Verify device-only line breaks keep their device condition in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/device-line-break-editor-layout-browser.mjs
+
+      - name: Verify a click-through source layer stays click-through in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/click-through-layer-editor-selection-browser.mjs
+
+      - name: Verify a parked off-canvas drawer takes no space in the editor until selected
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/editor-off-canvas-drawer-browser.mjs
+
+      - name: Verify a floated image beside text stays selectable in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/floated-image-editor-selection-browser.mjs
+
+      - name: Verify an image under a layout layer or a bottom-pinned widget stays selectable in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-overlay-layer-editor-selection-browser.mjs
+
       - name: Verify an image stacked behind its parent's content stays selectable in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/behind-content-image-editor-selection-browser.mjs
@@ -217,13 +241,25 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/focused-empty-rich-text-editor-browser.mjs
 
+      - name: Verify a background image with an important authored position stays clickable in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/important-fill-image-editor-selection-browser.mjs
+
       - name: Verify an inline layout carrier takes focus on the first click
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-editor-focus-browser.mjs
 
+      - name: Verify a click on a boxless link carrier's text edits its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/boxless-carrier-editor-click-browser.mjs
+
       - name: Verify an inline layout carrier shows the spacing its block controls set
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-box-controls-browser.mjs
+
+      - name: Verify a span lowered onto its paragraph keeps its own padding and border
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/addressable-inline-carrier-box-browser.mjs
 
       - name: Verify a click on a text-only link carrier reaches its paragraph in the editor
         working-directory: php-transformer
@@ -232,6 +268,10 @@ jobs:
       - name: Verify a click on a blockified text link carrier reaches its paragraph in the editor
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-link-carrier-click-browser.mjs
+
+      - name: Verify a whole-card media link stays clickable and paints like the source
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/stretched-media-card-click-browser.mjs
 
       - name: Verify standalone line breaks keep source line spacing
         working-directory: php-transformer
@@ -281,6 +321,9 @@ jobs:
         run: |
           php tests/unit/collection-filter-block.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/collection-filter-browser.mjs
+          php tests/unit/collection-filter-choice-color.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/collection-filter-choice-color-browser.mjs
+          node tests/unit/collection-table-expansion-browser.mjs
           php tests/unit/runtime-dialog-trigger-button.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/runtime-dialog-trigger-button-browser.mjs
 
@@ -294,6 +337,14 @@ jobs:
           php tests/unit/captured-dialog-panels.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-dropdown-panel-browser.mjs
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-resting-content-browser.mjs
+          php tests/unit/captured-modal-source-fragment.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-modal-source-fragment-browser.mjs
+          php tests/unit/scriptless-device-overlay-resting.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/scriptless-device-overlay-resting-browser.mjs
+          php tests/unit/collapsed-menu-dialog-copy.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/collapsed-menu-dialog-copy-browser.mjs
+          php tests/unit/shell-header-phone-menu-opened-with-interaction-report.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/shell-header-phone-menu-opened-with-interaction-report-browser.mjs
 
       - name: Verify viewport entrances settle visible when their CSS binding is lost
         working-directory: php-transformer
@@ -313,9 +364,27 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" composer test:stretched-button-box-sizing-browser
 
+      - name: Verify a custom-property max-width keeps the source content box
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/content-box-custom-property-size-browser.mjs
+
+      - name: Verify converted button links keep the source line breaking
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-link-overflow-wrap-browser.mjs
+
       - name: Verify native grid buttons fill their track
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/native-grid-button-stretch-browser.mjs
+
+      - name: Verify a universal child rule sizes flattened native buttons
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/universal-child-flattened-button-flex-browser.mjs
 
       - name: Verify sibling link lists preserve stacking and link styles
         working-directory: php-transformer
@@ -329,18 +398,31 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/background-image-position-browser.mjs
 
+      - name: Verify a background shorthand size sizes the lowered image
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/background-shorthand-size-browser.mjs
+
       - name: Verify slideshow slides with inline images stack in one stage
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-inline-image-slides-browser.mjs
+      - name: Verify slideshow controls keep the place their source gives them
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-placed-controls-browser.mjs
       - name: Verify a multi-frame slideshow paints every frame of its view
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-multi-frame-slideshow-browser.mjs
+      - name: Verify a rebuilt slideshow shows slides its library hides until ready
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-initialized-slideshow-browser.mjs
       - name: Verify a lowered background image is not restyled as an author figure or img
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/background-image-selector-ownership-browser.mjs
       - name: Verify a lowered background image paints beneath its host's generated overlay
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/background-image-generated-overlay-browser.mjs
+      - name: Verify a lowered background image keeps its rounded host's clip
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/background-image-rounded-host-browser.mjs
       - name: Verify a height-limited image keeps its ratio after WordPress adds size attributes
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-height-clamp-intrinsic-width-browser.mjs
@@ -359,6 +441,12 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/absolute-fill-linked-image-browser.mjs
 
+      - name: Verify an image keeps the link stretched over it and stays selectable
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/overlaid-image-link-browser.mjs
+
       - name: Verify an inline overflow clip survives on its carrier
         working-directory: php-transformer
         env:
@@ -371,11 +459,53 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/cover-default-padding-browser.mjs
 
+      - name: Verify a ratio-box background tile keeps its crop and link
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/ratio-box-background-tile-browser.mjs
+
+      - name: Verify a fixed background photo keeps its viewport crop
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/contract/fixed-background-image-browser.mjs
+
+      - name: Verify a cover keeps a responsive source height
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/cover-responsive-height-browser.mjs
+
       - name: Verify an authored slider keeps its slide track and arrow artwork
         working-directory: php-transformer
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-authored-slide-track-browser.mjs
+
+      - name: Verify an authored slider keeps floated slides on one track row
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-floated-slide-track-browser.mjs
+
+      - name: Verify a looping slider's copies of its slides are not slides
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-loop-copy-slides-browser.mjs
+
+      - name: Verify a slider's transformed slides keep their authored scale
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-transformed-slides-browser.mjs
+
+      - name: Verify an inline-block slider's image slides stay side by side
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-inline-block-image-slides-browser.mjs
 
       - name: Verify a backdrop slideshow stays behind its hero content and fills it
         working-directory: php-transformer
@@ -436,6 +566,12 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-partial-padding-browser.mjs
 
+      - name: Verify a button label beside a hidden sibling keeps its margin
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-hidden-sibling-inset-browser.mjs
+
       - name: Verify a social glyph keeps its own paint over Core's color reset
         working-directory: php-transformer
         env:
@@ -447,6 +583,12 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/social-links-screen-only-glyph-browser.mjs
+
+      - name: Verify native social links keep their source padding
+        working-directory: php-transformer
+        env:
+          WP_BLOCKS_DIR: ${{ runner.temp }}/wordpress/wp-includes/blocks
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/social-links-source-padding-browser.mjs
 
       - name: Verify a blockified rich-text layout item keeps its own line box
         working-directory: php-transformer

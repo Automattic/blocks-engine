@@ -108,7 +108,7 @@ final class TextLeafElementConverter implements ElementConverter
         }
 
         if ( 1 === count($children) && array() === $this->presentationResolver->presentationAttributes($element) ) {
-            return $children[0];
+            return FoldedWrapperLanguage::carry($element, $children[0]);
         }
 
         return $this->createBlock->createBlock('core/group', $this->presentationResolver->presentationAttributes($element), $children, $element);
@@ -127,7 +127,7 @@ final class TextLeafElementConverter implements ElementConverter
             }
 
             if ( 1 === count($children) && array() === $this->presentationResolver->presentationAttributes($element) ) {
-                return $children[0];
+                return FoldedWrapperLanguage::carry($element, $children[0]);
             }
 
             return $this->createBlock->createBlock('core/group', $this->presentationResolver->presentationAttributes($element), $children, $element);

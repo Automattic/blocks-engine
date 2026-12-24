@@ -70,7 +70,7 @@ $assert($identity->invoke(null, $frame('aaaaaaaaaaaa', '0123456789abcdef')) === 
 $assert($identity->invoke(null, $frame('aaaaaaaaaaaa', '0123456789abcdef')) !== $identity->invoke(null, array('opening' => '<div class="other">', 'closing' => '</div>')), 'Different structure still differs.');
 
 // Lifecycle fallbacks inherit the selected app frame, not a route's variant.
-foreach (array('header', 'footer', 'both', 'variant') as $shape) {
+foreach (array('header', 'footer', 'both', 'nested-footer', 'nested-footer-hero', 'variant') as $shape) {
     $files = array();
     foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {
         $header = '<header><strong>Acme</strong><nav><a href="/">Home</a> <a href="/about/">About</a> <a href="/contact/">Contact</a></nav></header>';
@@ -78,13 +78,21 @@ foreach (array('header', 'footer', 'both', 'variant') as $shape) {
         $variant = 'variant' === $shape && 'index.html' === $path;
         if ($variant) $header = '<header><p>Welcome to the studio</p><nav><a href="/about/">Explore</a></nav></header>';
         $insideHeader = 'footer' !== $shape;
-        $insideFooter = in_array($shape, array('footer', 'both'), true);
+        $insideFooter = in_array($shape, array('footer', 'both', 'nested-footer', 'nested-footer-hero'), true);
+        // The footer can sit one wrapper deeper than the header, beside the content.
+        [$bodyOpening, $bodyClosing] = str_starts_with($shape, 'nested-footer') ? array('<div class="body">', '</div>') : array('', '');
+        // A route's own hero after a nested header is not chrome.
+        if ('nested-footer-hero' === $shape) $header = '<div class="top"><div class="bar">' . $header . '</div><p>Hero of ' . $title . '</p></div>';
         $files[$path] = '<!doctype html><html><head>' . ('header' === $shape ? '' : '<style>main{padding:32px}footer{background:#222;color:#eee;padding:24px}</style>') . '</head><body>' . ($insideHeader ? '' : $header)
-            . '<div id="app">' . ($insideHeader ? $header : '') . '<main><h1>' . $title . '</h1></main>'
-            . ($insideFooter ? $footer : '') . '</div>' . ($insideFooter ? '' : $footer) . '</body></html>';
+            . '<div id="app">' . ($insideHeader ? $header : '') . $bodyOpening . '<main><h1>' . $title . '</h1></main>'
+            . ($insideFooter ? $footer : '') . $bodyClosing . '</div>' . ($insideFooter ? '' : $footer) . '</body></html>';
     }
     $compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     $output = ThemeTemplates::rendered($compiled);
+    if ('nested-footer-hero' === $shape) {
+        foreach ($output as $slug => $markup) $assert('front-page' === $slug || !str_contains($markup, 'Hero of'), "{$shape}/{$slug}: a route's hero stays out of generic templates.");
+        continue;
+    }
     $parts = array_column($compiled['template_parts'], 'canonical_block_markup', 'slug');
     $sharedHeader = array_key_first(array_filter($parts, static fn(string $markup): bool => str_contains($markup, 'Acme') && str_contains($markup, '<header')));
     $variantHeader = array_key_first(array_filter($parts, static fn(string $markup): bool => str_contains($markup, 'Welcome to the studio')));

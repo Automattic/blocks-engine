@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwners
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -104,10 +105,15 @@ final class InlineTextWrapperLowering
             return $this->blocks->createBlock('core/paragraph', $attrs, array(), $element);
         }
 
+        // The group is the source box; the paragraph only carries its inline
+        // content, so it takes no paragraph margins.
         return $this->blocks->createBlock(
             'core/group',
             $this->styleResolver->presentationAttributes($element),
-            array( $this->blocks->createBlock('core/paragraph', array( 'content' => $content )) ),
+            array( $this->blocks->createBlock('core/paragraph', array(
+                'content' => $content,
+                'className' => SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS,
+            )) ),
             $element
         );
     }
@@ -323,7 +329,9 @@ final class InlineTextWrapperLowering
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            if ( FormControlClassifier::isControlElement($child) ) {
+            // A captured control converts natively, as it does outside a
+            // positioned carrier; only an uncaptured one stays raw HTML.
+            if ( FormControlClassifier::isControlElement($child) && null === NativeControlState::attributes($child) ) {
                 $blocks[] = $this->blocks->htmlPreservationBlock($child);
                 continue;
             }

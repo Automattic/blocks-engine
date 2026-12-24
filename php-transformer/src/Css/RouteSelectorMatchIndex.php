@@ -26,42 +26,57 @@ final class RouteSelectorMatchIndex
     private array $elements = array();
     /** @var array<int, int> Element id to its interned ancestor-chain content. */
     private array $ancestry = array();
-    /** @var array<int, int> Element id to its document-order ordinal on its route. */
-    private array $ordinals = array();
+    /** @var array<int, int> Element id to its shareable local signature. */
+    private array $sharedSubjects = array();
+    /** @var array<int, int> Element id to its shareable ancestor chain. */
+    private array $sharedAncestry = array();
     /** @var array<int, int> Element id to its parent's id on the same route. */
     private array $parents = array();
     /** @var array<string, string> Route to the first route with the same document structure. */
     private array $representatives = array();
-    private array $owners = array();
-    private array $ownerElements = array();
+    /** @var array<string, string> Stable structural identities for streamed documents. */
+    private array $structureKeys = array();
+    /** @var array<string, array{start: int, end: int}> Each route's contiguous element id range, end exclusive. */
+    private array $ownerRanges = array();
+    /** @var array<string, array<string, list<int>>> Owner to tag, id and class keys to their element ids, ascending. */
     private array $keys = array();
     private array $selectors = array();
     private array $hits = array();
     private array $cascadeArms = array();
+    /**
+     * Arm to route to its matched ordinals, packed four bytes each: a set per
+     * arm and route costs ten times that on sites with many routes.
+     *
+     * @var array<string, array<string, ?string>>
+     */
     private array $cascadeMatches = array();
+    /** The route whose sets are unpacked; callers read one route's arms together. */
+    private ?string $unpackedOwner = null;
+    /** @var array<string, array<int|string, true>|null> Arm to the unpacked route's set. */
+    private array $unpacked = array();
     private int $resolutions = 0;
     /** @var array<string, array<string, true>> Classes self-closing dynamic blocks render, per route. */
     private array $dynamicClasses = array();
 
     /** @param array<string,DOMDocument> $documents */
-    public function __construct(array $documents, private readonly bool $indexRelativeSelectors = false)
+    public function __construct(array $documents, private readonly bool $indexRelativeSelectors = false, private readonly ?RouteSelectorMatchSharing $sharing = null)
     {
         $this->cache = new CssSelectorMatchCache();
+        if (null !== $sharing) $this->cache->shareRelativeResults($sharing->matches);
         // Transient: only the interned ids outlive construction.
         $chains = $structures = $locals = $subtrees = $first = $childLists = array();
+        $sharedLocals = $sharedChains = $sharedTrees = array();
         foreach ($documents as $owner => $document) {
-            $this->owners[$owner] = true;
+            $start = count($this->elements);
             $ids = new \WeakMap();
             $structure = '';
             $localIds = array();
+            $digest = null !== $sharing ? hash_init('sha256') : null;
+            $shareStructure = true;
             foreach ($document->getElementsByTagName('*') as $element) {
                 $id = count($this->elements);
                 $this->elements[$id] = $element;
-                // The index retains every wrapper and never mutates its
-                // documents, so its own id is a stable match-cache key.
-                $this->cache->bindElementKey($element, 'route:' . $id);
                 $ids[$element] = $id;
-                $this->ordinals[$id] = count($this->ownerElements[$owner] ?? array());
                 $local = self::localKey($element, $id);
                 $localIds[$id] = $locals[$local] ??= count($locals);
                 $parent = $element->parentNode;
@@ -70,14 +85,32 @@ final class RouteSelectorMatchIndex
                 $parentChain = null === $parentId ? null : $this->ancestry[$parentId];
                 $chain = ($parent instanceof DOMElement && null === $parentChain ? 'unknown:' . $id : (string) $parentChain) . ':' . $localIds[$id];
                 $this->ancestry[$id] = $chains[$chain] ??= count($chains);
+                if (null !== $sharing) {
+                    $subject = $sharedLocals[$localIds[$id]] ??= (str_starts_with($local, "\1") ? 0 : $sharing->intern('local', $local));
+                    $parentShared = null === $parentId ? null : ($this->sharedAncestry[$parentId] ?? null);
+                    if ($subject > 0) {
+                        $this->sharedSubjects[$id] = $subject;
+                        if (!$parent instanceof DOMElement || null !== $parentShared) {
+                            $shared = $sharedChains[$this->ancestry[$id]] ??= $sharing->intern('ancestor', $parentShared . ':' . $subject);
+                            if ($shared > 0) $this->sharedAncestry[$id] = $shared;
+                        }
+                    }
+                }
                 // The preorder sequence of ancestor chains fixes the tree.
-                $structure .= $this->ancestry[$id] . (self::hasText($element) ? 't' : '') . ',';
+                $hasText = self::hasText($element);
+                $structure .= $this->ancestry[$id] . ($hasText ? 't' : '') . ',';
+                if (null !== $digest) {
+                    if (str_starts_with($local, "\1")) $shareStructure = false;
+                    hash_update($digest, serialize(array(null === $parentId ? null : $parentId - $start, $local, $hasText)));
+                }
                 $keys = array('t:' . strtolower($element->tagName));
                 if ($element->hasAttribute('id')) $keys[] = 'i:' . $element->getAttribute('id');
-                foreach ($this->cache->classTokens($element) as $class) $keys[] = 'c:' . $class;
-                foreach ($keys as $key) $this->keys[$owner][$key][$id] = true;
-                $this->ownerElements[$owner][] = $id;
+                foreach ($this->cache->classTokenList($element->hasAttribute('class') ? $element->getAttribute('class') : null) as $class) $keys[] = 'c:' . $class;
+                // A list per key: a set of every element of many documents
+                // costs several times its ids. A repeated class lists one once.
+                foreach (array_unique($keys) as $key) $this->keys[$owner][$key][] = $id;
             }
+            $this->ownerRanges[$owner] = array('start' => $start, 'end' => count($this->elements));
             // Postorder: intern each subtree from its own inputs and the
             // ordered ids of its children, without serializing it repeatedly.
             $treeIds = array();
@@ -85,10 +118,33 @@ final class RouteSelectorMatchIndex
                 $element = $this->elements[$id];
                 $key = $localId . ':';
                 $children = '';
+                $sharedTree = $this->sharedSubjects[$id] ?? null;
+                $sharedChildren = '';
+                $shareChildren = true;
+                $sharedTreeChildren = '';
                 for ($child = $element->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
                     $childId = $ids[$child] ?? null;
-                    $key .= isset($treeIds[$childId]) ? $treeIds[$childId] . ',' : 'unknown:' . $id . ',';
-                    $children .= isset($localIds[$childId]) ? $localIds[$childId] . ',' : 'unknown:' . $id . ',';
+                    if (null === $sharing) {
+                        $key .= isset($treeIds[$childId]) ? $treeIds[$childId] . ',' : 'unknown:' . $id . ',';
+                        $children .= isset($localIds[$childId]) ? $localIds[$childId] . ',' : 'unknown:' . $id . ',';
+                    } else {
+                        if (!isset($this->sharedSubjects[$childId])) $shareChildren = false;
+                        else $sharedChildren .= $this->sharedSubjects[$childId] . ',';
+                        if (!isset($sharedTrees[$childId])) $sharedTree = null;
+                        else $sharedTreeChildren .= $sharedTrees[$childId] . ',';
+                    }
+                }
+                if (null !== $sharing) {
+                    $childList = $shareChildren ? $sharing->intern('children', $sharedChildren) : 0;
+                    if ($childList > 0) $this->cache->bindChildrenKey($element, $childList);
+                    if (null !== $sharedTree) {
+                        $tree = $sharing->intern('subtree', $sharedTree . ':' . $sharedTreeChildren);
+                        if ($tree > 0) {
+                            $sharedTrees[$id] = $tree;
+                            $this->cache->bindSubtreeKey($element, $tree);
+                        }
+                    }
+                    continue;
                 }
                 $this->cache->bindChildrenKey($element, $childLists[$children] ??= count($childLists));
                 $tree = $treeIds[$id] = $subtrees[$key] ??= count($subtrees);
@@ -113,7 +169,14 @@ final class RouteSelectorMatchIndex
             sort($classes, SORT_STRING);
             $structure .= "\0" . implode(' ', $classes);
             $this->representatives[$owner] = $structures[$structure] ??= (string) $owner;
+            if (null !== $digest && $shareStructure) {
+                hash_update($digest, serialize($classes));
+                $this->structureKeys[$owner] = hash_final($digest);
+            }
         }
+        // The index never mutates its documents, so its own id is a stable
+        // match-cache key.
+        $this->cache->bindElementKeys($this->elements, 'route:');
     }
 
     /**
@@ -154,11 +217,28 @@ final class RouteSelectorMatchIndex
     public function matchedElements(string $arm, string $owner): ?array
     {
         $owner = $this->representatives[$owner] ?? $owner;
+        if ( $owner !== $this->unpackedOwner ) {
+            $this->unpackedOwner = $owner;
+            $this->unpacked = array();
+        }
+        if ( array_key_exists($arm, $this->unpacked) ) {
+            return $this->unpacked[$arm];
+        }
         if ( ! array_key_exists($arm, $this->cascadeMatches) || ! array_key_exists($owner, $this->cascadeMatches[$arm]) ) {
             ++$this->resolutions;
-            $this->cascadeMatches[$arm][$owner] = $this->computeMatchedElements($arm, $owner);
+            $ordinals = $this->computeMatchedOrdinals($arm, $owner);
+            $this->cascadeMatches[$arm][$owner] = null === $ordinals ? null : pack('V*', ...$ordinals);
         }
-        return $this->cascadeMatches[$arm][$owner];
+        $packed = $this->cascadeMatches[$arm][$owner];
+        if ( null === $packed ) {
+            return $this->unpacked[$arm] = null;
+        }
+        $ordinals = '' === $packed ? array() : unpack('V*', $packed);
+        $pseudo = $this->cascadeArms[$arm][1];
+        if ( null !== $pseudo ) {
+            $ordinals = array_map(static fn (int $ordinal): string => $ordinal . $pseudo, $ordinals);
+        }
+        return $this->unpacked[$arm] = array_fill_keys($ordinals, true);
     }
 
     /**
@@ -173,16 +253,31 @@ final class RouteSelectorMatchIndex
         return array('resolutions' => $this->resolutions, 'executions' => $this->cache->matchExecutions);
     }
 
+    /** Selector-visible identity, independent of ordinal offsets in other documents. */
+    public function structureKey(string $owner): ?string
+    {
+        return $this->structureKeys[$owner] ?? null;
+    }
+
     /** Relative candidates actually visited while matching, excluding cache hits. */
     public function relativeMatchChecks(): int
     {
         return $this->cache->relativeChecks;
     }
 
-    /** @return array<int|string, true>|null */
-    private function computeMatchedElements(string $arm, string $owner): ?array
+    /** @return iterable<int> */
+    private function ownerElementIds(string $owner): iterable
     {
-        if ( ! isset($this->owners[$owner]) ) {
+        ['start' => $start, 'end' => $end] = $this->ownerRanges[$owner];
+        for ($id = $start; $id < $end; ++$id) {
+            yield $id;
+        }
+    }
+
+    /** @return list<int>|null */
+    private function computeMatchedOrdinals(string $arm, string $owner): ?array
+    {
+        if ( ! isset($this->ownerRanges[$owner]) ) {
             return null;
         }
         // An arm naming a class only a dynamic block renders cannot be
@@ -203,16 +298,19 @@ final class RouteSelectorMatchIndex
             }
             $this->cascadeArms[$arm] = array($parsed, $pseudo);
         }
-        [$parsed, $pseudo] = $this->cascadeArms[$arm];
+        [$parsed] = $this->cascadeArms[$arm];
         if ( ! $parsed['supported'] ) {
             return null;
         }
         $candidates = $this->candidates($parsed, $owner, $this->indexRelativeSelectors);
         $matched = array();
-        foreach ( null === $candidates ? ($this->ownerElements[$owner] ?? array()) : array_keys($candidates) as $id ) {
-            if ( $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id])['matches'] ) {
-                $ordinal = $this->ordinals[$id];
-                $matched[ null === $pseudo ? $ordinal : $ordinal . $pseudo ] = true;
+        $start = $this->ownerRanges[$owner]['start'];
+        foreach ( null === $candidates ? $this->ownerElementIds($owner) : $candidates as $id ) {
+            $match = null === $this->sharing
+                ? $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id])
+                : $this->sharing->matches->matches($this->elements[$id], $arm, $parsed, true, $this->sharedAncestry[$id] ?? null, $this->cache, $this->sharedSubjects[$id] ?? null);
+            if ( $match['matches'] ) {
+                $matched[] = $id - $start;
             }
         }
         return $matched;
@@ -352,12 +450,12 @@ final class RouteSelectorMatchIndex
         $parsed = $this->selectors[$arm];
         if (!$parsed['supported']) return false;
         foreach ($outside as $owner => $_) {
-            if (!isset($this->owners[$owner])) return false;
+            if (!isset($this->ownerRanges[$owner])) return false;
             $owner = $this->representatives[$owner];
             if (!isset($this->hits[$arm][$owner])) {
                 $hit = false;
                 $candidates = $this->candidates($parsed, $owner);
-                foreach (null === $candidates ? ($this->ownerElements[$owner] ?? array()) : array_keys($candidates) as $id) {
+                foreach (null === $candidates ? $this->ownerElementIds($owner) : $candidates as $id) {
                     $match = $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id]);
                     if (!$match['supported'] || $match['matches']) { $hit = true; break; }
                 }
@@ -374,7 +472,7 @@ final class RouteSelectorMatchIndex
      * is connected by a descendant, child, adjacent or general sibling combinator.
      * An absent key proves no match; its presence does not prove a relationship.
      *
-     * @return array<int,true>|null
+     * @return list<int>|null
      */
     private function candidates(array $parsed, string $owner, bool $relative = false): ?array
     {
@@ -391,7 +489,7 @@ final class RouteSelectorMatchIndex
      * Negations supply no positive keys. An any group can narrow the search
      * only when every alternative's subject is keyed; otherwise it is unbounded.
      *
-     * @return array<int,true>|null
+     * @return list<int>|null
      */
     private function compoundCandidates(array $compound, string $owner, bool $relative): ?array
     {
@@ -400,8 +498,8 @@ final class RouteSelectorMatchIndex
         foreach ($compound['classes'] as $class) $options[] = $keys['c:' . $class] ?? array();
         // An id can also match an editor anchor carrier. Union, never intersect.
         foreach ($compound['ids'] as $id) {
-            $options[] = ($keys['i:' . $id] ?? array())
-                + ($keys['c:' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass($id)] ?? array());
+            $options[] = array_keys(array_fill_keys($keys['i:' . $id] ?? array(), true)
+                + array_fill_keys($keys['c:' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass($id)] ?? array(), true));
         }
         if (null !== $compound['type']) $options[] = $keys['t:' . strtolower($compound['type'])] ?? array();
         foreach ($compound['any'] ?? array() as $group) {
@@ -409,9 +507,9 @@ final class RouteSelectorMatchIndex
             foreach ($group['alternatives'] as $alternative) {
                 $subject = $this->compoundCandidates($alternative['compounds'][count($alternative['compounds']) - 1], $owner, $relative);
                 if (null === $subject) continue 2;
-                $union += $subject;
+                foreach ($subject as $id) $union[$id] = true;
             }
-            $options[] = $union;
+            $options[] = array_keys($union);
         }
         foreach ($relative ? ($compound['has'] ?? array()) : array() as $group) {
             $union = array();
@@ -421,14 +519,14 @@ final class RouteSelectorMatchIndex
                 if ('>' !== $alternative['anchor'] || 1 !== count($alternative['compounds'])) continue 2;
                 $children = $this->compoundCandidates($alternative['compounds'][0], $owner, $relative);
                 if (null === $children) continue 2;
-                foreach ($children as $child => $_) {
+                foreach ($children as $child) {
                     if (isset($this->parents[$child])) $union[$this->parents[$child]] = true;
                 }
             }
             // Keep the public result in document order, regardless of the
             // order in which the alternatives nominated their parents.
             ksort($union);
-            $options[] = $union;
+            $options[] = array_keys($union);
         }
         $best = null;
         foreach ($options as $option) {

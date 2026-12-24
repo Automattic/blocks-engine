@@ -28,7 +28,7 @@ final class BreadcrumbLabelRuntime
         }
         $labels = array();
         foreach ($documents as $document) {
-            foreach (self::trail($document) as $crumb) {
+            foreach (array_merge(...self::trails($document, false)) as $crumb) {
                 $route = ArrayField::string($crumb, 'route');
                 $label = ArrayField::string($crumb, 'label');
                 if ('' !== $route && '' !== $label && isset($titles[$route]) && $label !== $titles[$route] && ! isset($labels[$route])) {
@@ -44,23 +44,31 @@ final class BreadcrumbLabelRuntime
      * Source trails keyed by post reconciliation identity (stable under any permalink structure). Core builds a post's trail from its
      * category and full title, so a post replaces the whole trail: each crumb
      * keeps the source label and links to its route, except the current item.
+     * A current item recorded without a label is the document's own title,
+     * which Core renders. Core knows only a page's hierarchy, so a page with
+     * such a trail keeps its source crumbs too.
      *
      * Each post's own source trail is read from `metadata.breadcrumb_trail`,
      * recorded before shared chrome moves the breadcrumb into a template.
      *
      * @param list<array<string, mixed>> $pages Pages with `post_type`, `reconciliation_identity` and a recorded trail.
-     * @return array<string, list<array{label: string, route: string|null}>>
+     * @return array<string, list<array{label: string|null, route: string|null, icon?: string}>>
      */
     public static function postTrails(array $pages): array
     {
         $trails = array();
         foreach ($pages as $page) {
-            if ('post' !== ($page['post_type'] ?? null)) {
+            $trail = (array) ($page['metadata']['breadcrumb_trail'] ?? array());
+            $ownTitle = array() !== $trail && '' === ($trail[array_key_last($trail)]['label'] ?? null);
+            if ('post' !== ($page['post_type'] ?? null) && ! $ownTitle) {
                 continue;
             }
-            $trail = array_values(array_filter((array) ($page['metadata']['breadcrumb_trail'] ?? array()), static fn ($crumb): bool => is_string($crumb['label'] ?? null) && '' !== $crumb['label']));
+            $trail = array_values(array_filter($trail, static fn ($crumb): bool => is_string($crumb['label'] ?? null) && '' !== $crumb['label']));
             if (array() === $trail) {
                 continue;
+            }
+            if ($ownTitle) {
+                $trail[] = array('label' => null, 'route' => null);
             }
             $last = count($trail) - 1;
             $identity = (string) ($page['reconciliation_identity'] ?? '');
@@ -68,7 +76,7 @@ final class BreadcrumbLabelRuntime
                 continue;
             }
             // The last crumb is the current item whether or not the source links it to itself.
-            $trails[$identity] = array_map(static fn (array $crumb, int $index): array => array('label' => $crumb['label'], 'route' => $index === $last || ! is_string($crumb['route'] ?? null) ? null : $crumb['route']), $trail, array_keys($trail));
+            $trails[$identity] = array_map(static fn (array $crumb, int $index): array => array('label' => $crumb['label'], 'route' => $index === $last || ! is_string($crumb['route'] ?? null) ? null : $crumb['route']) + (is_string($crumb['icon'] ?? null) ? array('icon' => $crumb['icon']) : array()), $trail, array_keys($trail));
         }
 
         return $trails;
@@ -89,31 +97,41 @@ final class BreadcrumbLabelRuntime
         return $trails;
     }
 
-    /** @return list<array<string, mixed>> The source trail recorded on a document's breadcrumb blocks. */
+    /**
+     * The source trail of a document. One that draws its trail again for
+     * another viewport holds several breadcrumb blocks and still one trail.
+     *
+     * @return list<array<string, mixed>>
+     */
     public static function trail(array $document, bool $commerce = false): array
+    {
+        return self::trails($document, $commerce)[0] ?? array();
+    }
+
+    /** @return list<non-empty-list<array<string, mixed>>> The trail recorded on each of a document's breadcrumb blocks. */
+    private static function trails(array $document, bool $commerce): array
     {
         $markup = (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? '');
         if (! str_contains($markup, 'blocksEngineBreadcrumbTrail')) {
             return array();
         }
-        $trail = array();
+        $trails = array();
         preg_match_all('/<!-- wp:breadcrumbs (\{.*?\}) \/-->/s', $markup, $matches);
         foreach ($matches[1] as $json) {
             $attributes = json_decode($json, true);
             if (($attributes['metadata']['blocksEngineCommerceBreadcrumb'] ?? false) !== $commerce) continue;
-            foreach ($attributes['metadata']['blocksEngineBreadcrumbTrail'] ?? array() as $crumb) {
-                if (is_array($crumb)) {
-                    $trail[] = $crumb;
-                }
+            $trail = array_values(array_filter((array) ($attributes['metadata']['blocksEngineBreadcrumbTrail'] ?? array()), 'is_array'));
+            if (array() !== $trail) {
+                $trails[] = $trail;
             }
         }
 
-        return $trail;
+        return $trails;
     }
 
     /**
      * @param array<string, string>                                              $labels
-     * @param array<string, list<array{label: string, route: string|null}>> $trails
+     * @param array<string, list<array{label: string|null, route: string|null}>> $trails
      */
     public static function source(array $labels, array $trails = array(), array $commerceTrails = array()): string
     {
@@ -121,10 +139,16 @@ final class BreadcrumbLabelRuntime
             . '$blocks_engine_breadcrumb_post_trails = ' . var_export($trails, true) . ';' . "\n";
         $captures = '$blocks_engine_breadcrumb_labels, $blocks_engine_breadcrumb_post_trails';
         $body = <<<'PHP'
-    if ( is_singular( 'post' ) && array() !== $blocks_engine_breadcrumb_post_trails ) {
+    if ( is_singular() && array() !== $blocks_engine_breadcrumb_post_trails ) {
         $post_route = (string) get_post_meta( get_queried_object_id(), '_blocks_engine_reconciliation_identity', true );
         if ( isset( $blocks_engine_breadcrumb_post_trails[ $post_route ] ) ) {
-            return array_map( static fn ( array $crumb ): array => null === $crumb['route'] ? array( 'label' => $crumb['label'] ) : array( 'label' => $crumb['label'], 'url' => home_url( $crumb['route'] ) ), $blocks_engine_breadcrumb_post_trails[ $post_route ] );
+            return array_map( static function ( array $crumb ) use ( $items ): array {
+                if ( null === $crumb['label'] ) return (array) end( $items );
+                $item = array( 'label' => $crumb['label'] );
+                if ( isset( $crumb['icon'] ) ) $item = array( 'label' => '<i class="' . esc_attr( $crumb['icon'] ) . '" aria-hidden="true"></i><span class="screen-reader-text">' . esc_html( $crumb['label'] ) . '</span>', 'allow_html' => true );
+                if ( null !== $crumb['route'] ) $item['url'] = home_url( $crumb['route'] );
+                return $item;
+            }, $blocks_engine_breadcrumb_post_trails[ $post_route ] );
         }
     }
 PHP;

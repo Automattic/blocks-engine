@@ -9,6 +9,8 @@ declare(strict_types=1);
  * authored-button route; an empty <div> host or wrapper (a hamburger drawn
  * as stacked empty <div> bars) is the same situation and now takes the same
  * route, keeping the bars at the source geometry and the accessible name.
+ * So is an empty list whose items or `::before` boxes are painted (three dots
+ * of a "more" icon); a list no style paints keeps the text-less core/button.
  * A toggle that controls a menu keeps becoming the native navigation open
  * affordance instead, and labelled or content-bearing buttons are untouched.
  */
@@ -36,6 +38,11 @@ $css = '.bar{display:flex;align-items:center;justify-content:space-between;paddi
     . '.l1{top:5px}.l2{top:11px}.l3{top:17px}'
     . '.bars{display:block;width:24px;height:24px;background:#333}'
     . '.wrap{display:block}'
+    . '.dots,.plain{display:flex;list-style:none;margin:0;padding:0}'
+    . '.dots li:before{content:"";display:inline-block;width:6px;height:6px;background:rgb(var(--dot,70,130,180))}'
+    . '.squares li{width:6px;height:6px;background:#333}'
+    . '.plain:before{content:"";display:table;clear:both}.plain li{width:6px;height:6px}'
+    . '.gone{display:none}.gone li:before{content:"";width:6px;height:6px;background:#333}'
     . '@media(max-width:600px){.menu{display:none}.menu.open{display:flex}.toggle{display:block}}'
     . '@media(min-width:601px){.toggle{display:none}}';
 
@@ -71,6 +78,18 @@ $retainedCases = array(
         . '<button type="button" class="toggle" aria-label="Open menu"><div class="wrap"><span class="bars"></span></div></button></header>',
         'Open menu',
         'bars',
+    ),
+    'list whose items are drawn by their ::before boxes' => array(
+        '<header class="bar"><a class="logo" href="/">Acme</a>'
+        . '<button type="button" class="toggle" aria-label="Quick actions"><ul class="dots"><li></li><li></li><li></li></ul></button></header>',
+        'Quick actions',
+        'dots',
+    ),
+    'list whose items are painted boxes' => array(
+        '<header class="bar"><a class="logo" href="/">Acme</a>'
+        . '<button type="button" class="toggle" aria-label="Quick actions"><ul class="squares"><li></li><li></li></ul></button></header>',
+        'Quick actions',
+        'squares',
     ),
 );
 
@@ -128,6 +147,12 @@ $assert(str_contains($labelledMarkup, '>Menu<'), 'word label keeps its text', $l
 $unlabelled = $transform('<header class="bar"><button type="button" class="toggle"><div class="bars"></div></button></header>');
 $unlabelledMarkup = (string) ( $unlabelled['serialized_blocks'] ?? '' );
 $assert(! str_contains($unlabelledMarkup, 'authored-button'), 'an empty control without an accessible name stays off the icon-only route', $unlabelledMarkup);
+
+foreach ( array('plain' => 'unpainted', 'gone' => 'hidden') as $class => $kind ) {
+    $undrawn = $transform('<header class="bar"><button type="button" class="toggle" aria-label="Quick actions"><ul class="' . $class . '"><li></li><li></li></ul></button></header>');
+    $undrawnMarkup = (string) ( $undrawn['serialized_blocks'] ?? '' );
+    $assert(str_contains($undrawnMarkup, '<!-- wp:button ') && ! str_contains($undrawnMarkup, 'authored-button'), 'a list that is ' . $kind . ' stays a text-less core/button', $undrawnMarkup);
+}
 
 $textContent = $transform('<header class="bar"><button type="button" class="toggle" aria-label="Close"><div>Close</div></button></header>');
 $textContentMarkup = (string) ( $textContent['serialized_blocks'] ?? '' );

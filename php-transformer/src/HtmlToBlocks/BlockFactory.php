@@ -519,10 +519,15 @@ final class BlockFactory
         }
 
         if ( 'core/tab-list' === $name ) {
+            // Core saves the block's text colour on every button, not on the list.
+            $textColor = array_intersect_key(ArrayField::array(ArrayField::array($attrs, 'style'), 'color'), array( 'text' => true ));
+            unset($attrs['style']['color']['text']);
+            $buttonAttributes = $this->blockSupportAttrs(array( 'textColor' => $attrs['textColor'] ?? '', 'style' => array( 'color' => $textColor ) ));
+            unset($attrs['textColor']);
             $buttons = '';
             foreach ( ArrayField::array($attrs, 'tabs') as $tab ) {
                 $label = is_array($tab) ? (string) ($tab['label'] ?? '') : '';
-                $buttons .= '<button type="button" role="tab">' . $this->preserveRichTextPunctuation($label) . '</button>';
+                $buttons .= '<button' . $buttonAttributes . ' type="button" role="tab">' . $this->preserveRichTextPunctuation($label) . '</button>';
             }
             // Layout renders blockGap as scoped CSS, not a saved inline gap.
             // Retain the attribute for the editor and server layout engine.
@@ -896,6 +901,8 @@ final class BlockFactory
         $linkAttrs = HtmlSerialization::attributes(array(
             'target' => (string) ($attrs['linkTarget'] ?? ''),
             'rel'    => (string) ($attrs['rel'] ?? ''),
+            // Core saves the name only on a link that has a destination.
+            'aria-label' => '' !== $href ? (string) ($attrs['ariaLabel'] ?? '') : '',
         ));
         return '<div' . HtmlSerialization::attributes($wrapperAttrs) . '><a' . HtmlSerialization::attributes($controlAttrs) . $href . $linkAttrs . '>' . $this->preserveRichTextPunctuation((string) ($attrs['text'] ?? '')) . '</a></div>';
     }
@@ -1291,7 +1298,7 @@ final class BlockFactory
      */
     private function textAlignmentClasses(array $attrs): string
     {
-        $align = strtolower(trim((string) ($attrs['style']['typography']['textAlign'] ?? $attrs['align'] ?? '')));
+        $align = strtolower(trim((string) ($attrs['style']['typography']['textAlign'] ?? $attrs['textAlign'] ?? $attrs['align'] ?? '')));
         return in_array($align, array( 'left', 'center', 'right' ), true) ? 'has-text-align-' . $align : '';
     }
 

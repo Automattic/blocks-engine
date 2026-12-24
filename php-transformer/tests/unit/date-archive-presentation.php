@@ -25,18 +25,19 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
 
 Assert::assertArrayHasKey('presentation_markup', $plan['date_archives'][0]['archive']);
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
-Assert::assertArrayHasKey('date', $templates);
-Assert::assertSame($templates['date'], $plan['date_archives'][0]['archive']['presentation_markup']);
-Assert::assertContains('templates/date.html', array_column($plan['writes'], 'target_path'));
+$dateSlug = 'date-2026-12';
+Assert::assertArrayHasKey($dateSlug, $templates);
+Assert::assertSame($templates[$dateSlug], $plan['date_archives'][0]['archive']['presentation_markup']);
+Assert::assertContains('templates/' . $dateSlug . '.html', array_column($plan['writes'], 'target_path'));
 $templates['archive'] = ThemeTemplates::rendered($plan)['archive'];
-Assert::assertStringContainsString('December dispatches', $templates['date']);
-Assert::assertStringContainsString('"inherit":true', $templates['date']);
+Assert::assertStringContainsString('December dispatches', $templates[$dateSlug]);
+Assert::assertStringContainsString('"inherit":true', $templates[$dateSlug]);
 $parts = array_column($plan['template_parts'], null, 'area');
 foreach (array('header', 'footer') as $area) {
     Assert::assertSame('inline_shared_shell', $parts[$area]['placement']['kind']);
     Assert::assertContains('2026/12/index.html', $parts[$area]['placement']['source_paths']);
     $reference = '"slug":"' . $parts[$area]['slug'] . '"';
-    foreach (array('tag-field-notes', 'date', 'index', 'archive') as $slug) {
+    foreach (array('tag-field-notes', $dateSlug, 'index', 'archive') as $slug) {
         Assert::assertStringContainsString($reference, $templates[$slug], "$slug references the shared $area");
     }
 }

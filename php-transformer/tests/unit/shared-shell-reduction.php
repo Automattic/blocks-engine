@@ -595,5 +595,30 @@ $cases += array(
     ),
 );
 
+// A pass can rewrite a page and its candidates together and leave the recorded
+// range behind. The route still takes the header whose menu another route opened.
+$opened = str_replace(array('tagName":"footer', '<footer', '</footer>'), array('tagName":"header', '<header', '</header>'), $landmark('opened-menu'));
+$resting = str_replace('opened-menu', 'at-rest', $opened);
+$rest = '<!-- wp:paragraph --><p>Page copy</p><!-- /wp:paragraph -->';
+$ranged = array();
+foreach (array('opened.html' => array($opened, 0), 'current.html' => array($resting, 0), 'stale.html' => array($resting, 16)) as $path => [$markup, $drift]) {
+    $ranged[] = array('source_path' => $path, 'canonical_block_markup' => $markup . $rest, 'shell_candidates' => array(array('area' => 'header', 'markup' => $markup, 'identity_markup' => $markup, 'template_part_markup' => $markup, 'offset' => 0, 'length' => strlen($markup) - $drift)));
+}
+$openedArtifact = array('area' => 'header', 'canonical_block_markup' => $opened, 'placement' => array('equal_source_identity' => true, 'source_paths' => array_column($ranged, 'source_path'), 'evidence_source_path' => 'opened.html', 'resting_source_paths' => array('current.html', 'stale.html')));
+
+$cases += array(
+    'a stale header range still takes the opened menu' => array(
+        array($ranged, array($openedArtifact)),
+        static function (array $input, Closure $assert) use ($opened, $rest): void {
+            [$pages, $artifacts] = $input;
+            $result = (new ShellExtraction(new \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks('', '', array(), array(), null, array(), array())))->withSourceSharedShellIdentity($pages, $artifacts);
+            foreach ($result as $page) {
+                if ($opened . $rest !== $page['canonical_block_markup']) throw new RuntimeException($page['source_path'] . ' must carry the header that opens its menu: ' . $page['canonical_block_markup']);
+            }
+        },
+        'compile' => false,
+    ),
+);
+
 $runCases($cases);
 echo "shared-shell-reduction: ok\n";

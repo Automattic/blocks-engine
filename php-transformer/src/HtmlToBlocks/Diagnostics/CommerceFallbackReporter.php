@@ -192,6 +192,7 @@ final class CommerceFallbackReporter
         if ( $hasPopulatedGrid ) {
             $candidates = array_values(array_filter($candidates, static fn (array $candidate): bool => array() !== $candidate['products']));
         }
+        $candidates = $this->withoutCardMediaGrids($candidates);
         $candidates = $this->assignListingsToShownViews($candidates);
         $independentCandidates = array();
         foreach ( $candidates as $candidate ) {
@@ -232,8 +233,9 @@ final class CommerceFallbackReporter
             $element = $candidate['element'];
             $products = $candidate['products'];
             $listing = $this->bindListingControls($candidate['listing'], $products);
+            $captions = $products[0]['_card_captions'] ?? array();
             foreach ( $products as &$product ) {
-                unset($product['_catalog_image_only']);
+                unset($product['_catalog_image_only'], $product['_card_captions']);
             }
             unset($product);
             if ( array() === $products ) {
@@ -258,6 +260,8 @@ final class CommerceFallbackReporter
                 'context'           => $this->sourceElementDescription->sourceContext($element, includeStructureSignals: false, retainLinkTabindex: true),
                 'products'          => $products,
                 'product_count'     => count($products),
+                // Texts every card shows, for the site's one-product grids.
+                'card_captions'     => $captions,
                 // The whole grid as one provider-replaceable region. Its
                 // runtime selectors are the hooks a source script uses to
                 // redraw the cards, so a provider that renders its own product
@@ -369,6 +373,40 @@ final class CommerceFallbackReporter
             $candidates[$index]['listing'] = $listing;
         }
         return array_values($candidates);
+    }
+
+    /**
+     * Drop a product card read as a grid of its own media. The caller's catalog
+     * vouches for any box holding a product's photo, name and link, so a card
+     * laid out as a grid seems to contain a product. When the card itself is one
+     * of several in a listing and shows the price or cart control that box
+     * lacks, the card is the product and the box is a part of it.
+     *
+     * @param list<array{element:DOMElement,products:list<array<string,mixed>>,listing:?array<string,mixed>}> $candidates
+     * @return list<array{element:DOMElement,products:list<array<string,mixed>>,listing:?array<string,mixed>}>
+     */
+    private function withoutCardMediaGrids(array $candidates): array
+    {
+        $showsCommerce = static fn (array $product): bool => isset($product['price']) || true === ($product['has_cart_control'] ?? false);
+        $cards = array();
+        foreach ( $candidates as $candidate ) {
+            if ( count($candidate['products']) < 2 ) {
+                continue;
+            }
+            foreach ( $candidate['products'] as $product ) {
+                if ( $showsCommerce($product) ) {
+                    $cards[$product['source_selector']] = $product['url'] ?? null;
+                }
+            }
+        }
+        return array_values(array_filter($candidates, static function (array $candidate) use ($cards, $showsCommerce): bool {
+            $product = 1 === count($candidate['products']) ? $candidate['products'][0] : null;
+            if ( null === $product || true !== ($product['catalog_product'] ?? false) || $showsCommerce($product) ) {
+                return true;
+            }
+            $url = $cards[SourceDom::elementSelector($candidate['element'])] ?? null;
+            return null === $url || $url !== ($product['url'] ?? null);
+        }));
     }
 
     /**
@@ -1118,10 +1156,18 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false): void
+    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false, bool $deferCardProducts = false): void
     {
+        $summaries = $this->recognizer->cartSummaries($body, fn (DOMElement $node): bool => array() !== $this->runtimeIslands->runtimeDomSelectorsForElement($node));
         $this->appendPurchaseFormFallbacks($body, $fallbacks, $hasSingleProduct);
-        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut);
+        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $summaries, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut, $deferCardProducts && ! $hasSingleProduct ? $this->soleHeading($body) : null);
+        $this->appendGridControlFallbacks($body, $fallbacks);
+        $this->appendCartViewFallbacks($body, $fallbacks, $summaries);
+    }
+
+    /** @param array<int, array<string, mixed>> $fallbacks */
+    private function appendGridControlFallbacks(DOMElement $body, array &$fallbacks): void
+    {
         $emitted = 0;
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) {
@@ -1308,6 +1354,42 @@ final class CommerceFallbackReporter
         return null;
     }
 
+    /**
+     * The element that shows a purchase region's quantity as text between its
+     * two stepper buttons (`<button>−</button><span>1</span><button>+</button>`),
+     * as script-driven stores draw it: the region has no input of its own, and
+     * exactly one such row.
+     */
+    private static function quantityReadout(DOMElement $region, DOMElement $cartControl): ?DOMElement
+    {
+        foreach ( $region->getElementsByTagName('input') as $input ) {
+            if ( ! in_array(FormControlClassifier::controlType($input), array('radio', 'checkbox', 'hidden'), true) ) return null;
+        }
+        $readout = null;
+        foreach ( $region->getElementsByTagName('*') as $element ) {
+            $before = $element->previousElementSibling;
+            $after = $element->nextElementSibling;
+            if ( 0 !== $element->childElementCount || 1 !== preg_match('/^\s*\d{1,4}\s*$/D', $element->textContent) || FormControlClassifier::isControlElement($element)
+                || ! $before instanceof DOMElement || ! $after instanceof DOMElement || 3 !== SourceDom::childElementCount($element->parentNode)
+                || 'button' !== strtolower($before->tagName) || 'button' !== strtolower($after->tagName)
+                || $before->isSameNode($cartControl) || $after->isSameNode($cartControl) ) {
+                continue;
+            }
+            if ( null !== $readout ) return null;
+            $readout = $element;
+        }
+        return $readout;
+    }
+
+    /** The short text directly before a readout's stepper: its visible caption. */
+    private static function readoutCaption(DOMElement $readout): ?DOMElement
+    {
+        $caption = $readout->parentNode instanceof DOMElement ? $readout->parentNode->previousElementSibling : null;
+        if ( null === $caption || 0 !== $caption->childElementCount || FormControlClassifier::isControlElement($caption) || preg_match('/^h[1-6]$/i', $caption->tagName) ) return null;
+        $text = self::collapsedText($caption);
+        return '' !== $text && strlen($text) <= 40 ? $caption : null;
+    }
+
     /** Selector of a region's first quantity control (number input, `quantity`/`qty` field or spinbutton). */
     private function firstQuantityControlSelector(DOMElement $region): string
     {
@@ -1328,10 +1410,18 @@ final class CommerceFallbackReporter
      * Ownership is deliberately left to the compiler's single-schema-product
      * join and product-grid card guards, not inferred from the control alone.
      *
+     * Without a declared product, `$pageHeading` (the page's only h1) may still
+     * name one that a card on another page links here. This page cannot see that
+     * card, so the finding carries the heading as an internal marker and the
+     * artifact compiler keeps it only when a card proves it.
+     *
      * @param array<int, array<string, mixed>> $fallbacks
+     * @param list<DOMElement> $summaries
      */
-    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct, bool $singleProductSoldOut = false): void
+    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, array $summaries, bool $hasSingleProduct, bool $singleProductSoldOut = false, ?DOMElement $pageHeading = null): void
     {
+        $headingText = null === $pageHeading ? '' : self::collapsedText($pageHeading);
+        $needsCard = array();
         $regions = array();
         $optionRegions = array();
         $counterpartRegions = array();
@@ -1359,6 +1449,11 @@ final class CommerceFallbackReporter
             if ( null === $control || $control->hasAttribute('form') || SourceDom::hasNonAuthoredAncestor($control) || $this->insideChromeOrForm($control) ) {
                 continue;
             }
+            foreach ( $summaries as $summary ) {
+                if ( SourceDom::elementContains($summary, $control) && $this->recognizer->isCartSummaryControl($element, $control) ) {
+                    continue 2;
+                }
+            }
             $hasOptions = false;
             foreach ( $element->getElementsByTagName('*') as $input ) {
                 $tag = strtolower($input->tagName);
@@ -1373,19 +1468,26 @@ final class CommerceFallbackReporter
             if ( ! $hasOptions ) {
                 // Grid controls already have their own diagnostic and card ownership.
                 for ( $node = $control; $node instanceof DOMElement; $node = $node->parentNode ) {
-                    if ( $this->recognizer->isProductGridContainer($node) ) {
+                    // A detail page lays out its own columns and button row as
+                    // grids too: beside a page heading, a grid is a listing
+                    // only when it holds product cards apart from that heading.
+                    if ( $this->recognizer->isProductGridContainer($node)
+                        && (null === $pageHeading || (! SourceDom::elementContains($node, $pageHeading) && array() !== $this->recognizer->productCardsForContainer($node))) ) {
                         continue 2;
                     }
                 }
                 // A price and checkout control alone can describe a paywall or
                 // upsell. Outside a grid, require the compiler's product evidence,
                 // or a capture-declared counterpart of a proven purchase control.
-                if ( null === $this->recognizer->productCardData($element) || ! $hasSingleProduct ) {
+                $product = $this->recognizer->productCardData($element);
+                $admitsProduct = $hasSingleProduct || (null !== $pageHeading && SourceDom::elementContains($element, $pageHeading));
+                if ( null === $product || ! $admitsProduct ) {
                     // As for a script-driven purchase form, the declared
                     // product's quantity and add-to-cart action are that
                     // evidence when no region also holds its name and price.
-                    if ( $hasSingleProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                    if ( $admitsProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
                         $quantityRegions[SourceDom::elementSelector($control)] = $element;
+                        if ( ! $hasSingleProduct ) $needsCard[SourceDom::elementSelector($control)] = true;
                     }
                     $token = $this->responsiveCounterpartToken($control);
                     if ( null !== $token ) {
@@ -1406,6 +1508,8 @@ final class CommerceFallbackReporter
             $regions[$selector] = $element;
             if ( $hasOptions ) {
                 $optionRegions[$selector] = $element;
+            } elseif ( ! $hasSingleProduct ) {
+                $needsCard[$selector] = true;
             }
         }
         $regions += $quantityRegions;
@@ -1417,14 +1521,21 @@ final class CommerceFallbackReporter
         // Another device document's copy of a proven purchase control is the
         // same purchase placement, so it needs its own runtime binding. Prefer
         // the smallest copy region that also holds its quantity input.
-        foreach ( $regions as $element ) {
+        // Named options are evidence of their own.
+        $needsCard = array_diff_key($needsCard, $optionRegions);
+        foreach ( $regions as $regionSelector => $element ) {
             $token = $this->responsiveCounterpartToken($this->recognizer->cartControlElement($element));
             $copies = null === $token ? array() : array_replace($counterpartRegions[$token] ?? array(), $counterpartQuantityRegions[$token] ?? array());
             foreach ( $copies as $counterpartSelector => $counterpart ) {
-                $regions[$counterpartSelector] ??= $counterpart;
+                if ( isset($regions[$counterpartSelector]) ) continue;
+                $regions[$counterpartSelector] = $counterpart;
+                if ( isset($needsCard[$regionSelector]) ) $needsCard[$counterpartSelector] = true;
             }
         }
-        foreach ( array_slice(array_replace($regions, $optionRegions), 0, self::MAX_CANDIDATES) as $element ) {
+        $regions = array_replace($regions, $optionRegions);
+        // Findings that still need a card never displace proven ones.
+        $regions = array_diff_key($regions, $needsCard) + $regions;
+        foreach ( array_slice($regions, 0, self::MAX_CANDIDATES, true) as $regionSelector => $element ) {
             $binding = $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($element), $element);
             // A details column may be the smallest common ancestor without
             // being a purchase-only wrapper. Anchor its contiguous control run,
@@ -1433,6 +1544,8 @@ final class CommerceFallbackReporter
             $hasNonControl = false;
             $containsCart = false;
             $control = $this->recognizer->cartControlElement($element);
+            $attributeOnly = $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control)
+                && $this->recognizer->cartControlElement($element, false, false) !== $control;
             foreach ( $element->childNodes as $child ) {
                 if ( ! $child instanceof DOMElement ) {
                     if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
@@ -1442,7 +1555,7 @@ final class CommerceFallbackReporter
                     }
                     continue;
                 }
-                $hasControl = $child === $control || null !== $this->recognizer->cartControlElement($child)
+                $hasControl = $child === $control || null !== $this->recognizer->cartControlElement($child, false, $attributeOnly)
                     || in_array(strtolower($child->tagName), array('select', 'input'), true)
                     || $child->getElementsByTagName('select')->length > 0 || $child->getElementsByTagName('input')->length > 0;
                 if ( ! $hasControl ) {
@@ -1454,9 +1567,26 @@ final class CommerceFallbackReporter
                     continue;
                 }
                 $run[] = $child;
-                $containsCart = $containsCart || $child === $control || null !== $this->recognizer->cartControlElement($child);
+                $containsCart = $containsCart || $child === $control || null !== $this->recognizer->cartControlElement($child, false, $attributeOnly);
+            }
+            // The run's one box can still be a row that sets the purchase beside
+            // links ("Design one like this"). Replacing it would remove them.
+            if ( $containsCart && 1 === count($run) ) {
+                $this->setPurchaseBesideLinks($binding, $run[0], $control);
+            }
+            // Anchoring several controls groups their blocks. A finding the
+            // compiler may still drop must leave the page as it was, unless the
+            // page also holds a quantity control.
+            if ( isset($needsCard[$regionSelector]) && count($run) > 1 && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                continue;
             }
             if ( $hasNonControl && $containsCart && array() !== $run ) {
+                // A transparent wrapper may disappear when its only child becomes a button block.
+                if ( 1 === count($run) && $control instanceof DOMElement && $control->parentNode === $run[0]
+                    && 1 === SourceDom::childElementCount($run[0]) && trim($run[0]->textContent) === trim($control->textContent)
+                    && CommerceStructureRecognizer::isAddToCartButton($control) ) {
+                    $run = array($control);
+                }
                 $binding['_binding_control_run_selectors'] = array_map(
                     static fn (DOMElement $child): string => SourceDom::elementSelector($child),
                     $run
@@ -1464,7 +1594,8 @@ final class CommerceFallbackReporter
             }
             // Share the form builders and their source-order enumeration. The
             // recognized cart control may be a non-native role=button element.
-            $additionalControls = null !== $control ? array($control) : array();
+            $readout = null === $control ? null : self::quantityReadout($element, $control);
+            $additionalControls = array_values(array_filter(array($control, $readout)));
             $emitted = array();
             $controls = $this->metadataBuilder->controls($element, $additionalControls, null, $emitted);
             // Without a form owner no control submits, so its type attribute
@@ -1475,17 +1606,30 @@ final class CommerceFallbackReporter
             if ( is_int($purchaseAction) && isset($controls[$purchaseAction]) ) {
                 $controls[$purchaseAction]['purchase_action'] = true;
             }
+            // The readout holds the quantity a number input would.
+            $caption = null;
+            $quantity = null === $readout ? false : array_search($readout, $emitted, true);
+            if ( is_int($quantity) && isset($controls[$quantity]) ) {
+                $controls[$quantity] = array('type' => 'number', 'value' => trim($readout->textContent)) + $controls[$quantity];
+                $caption = self::readoutCaption($readout);
+                if ( null !== $caption ) {
+                    $controls[$quantity]['label'] = self::collapsedText($caption);
+                    unset($controls[$quantity]['label_visible']);
+                }
+            }
             $presentationGraph = (new FormPresentationGraphBuilder(
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),
                 fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
-                additionalControls: $additionalControls
+                additionalControls: $additionalControls,
+                controlCaption: null === $caption ? null : array( 'control' => $readout, 'caption' => $caption )
             ))->build(
                 $element,
                 $this->session->authorStyleAnalysis()->stylesheetAssets(true),
-                $this->session->sourceStyleResolutionState()->formLayoutCss()
+                $this->session->sourceStyleResolutionState()->formLayoutCss(),
+                $this->formFallbackContext->styleResolver
             );
-            $fallbacks[] = FallbackDiagnostic::build(array(
+            $finding = FallbackDiagnostic::build(array(
                 'type' => 'html',
                 'reason' => 'commerce_controls_require_runtime',
                 'diagnostic_code' => 'html_commerce_controls_fallback',
@@ -1499,8 +1643,95 @@ final class CommerceFallbackReporter
                 'controls' => $controls,
                 'control_count' => count($controls),
                 'presentation_graph' => $presentationGraph,
-            ), $this->provenance->fallback());
+            ) + (isset($needsCard[$regionSelector]) ? array('_requires_card_product' => $headingText) : array()), $this->provenance->fallback());
+            if ( $control instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($control) ) {
+                $key = CommerceStructureRecognizer::purchaseActionKey($control);
+                foreach ( $emitted as $other ) {
+                    if ( $other === $control || ! CommerceStructureRecognizer::isLabelledCartButton($other) ) continue;
+                    $otherKey = CommerceStructureRecognizer::purchaseActionKey($other);
+                    if ( '' !== $key && '' !== $otherKey && $otherKey !== $key ) continue 2;
+                }
+                if ( null === $key ) continue;
+                if ( '' !== $key ) $finding['purchase_action_key'] = $key;
+                if ( $attributeOnly ) {
+                    if ( '' === $key ) continue;
+                    $heading = $pageHeading ?? $this->soleHeading($body);
+                    if ( null === $heading || ! SourceDom::elementContains($element, $heading) ) continue;
+                    // A sticky copy can share a wrapper with the entire detail page.
+                    foreach ( $run as $box ) {
+                        if ( SourceDom::elementContains($box, $heading) ) continue 2;
+                    }
+                    $finding['purchase_action_heading'] = self::collapsedText($heading);
+                }
+            }
+            $fallbacks[] = $finding;
         }
+    }
+
+    /**
+     * Name the boxes around the purchase control that leave a row's links
+     * outside, outermost first, for the finalizer to anchor on the first one
+     * that has its own block. A box with another control (a quantity stepper,
+     * "Buy now") or plain text (a label) is part of the purchase, so narrowing
+     * stops there.
+     *
+     * @param array<string,mixed> $binding
+     */
+    private function setPurchaseBesideLinks(array &$binding, DOMElement $row, ?DOMElement $control): void
+    {
+        $boxes = array();
+        for ( $box = $row; $box !== $control; $box = $inner ) {
+            $inner = null;
+            $links = 0;
+            foreach ( $box->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement ) {
+                    if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) break 2;
+                } elseif ( null === $inner && ( $child === $control || null !== $this->recognizer->cartControlElement($child) ) ) {
+                    $inner = $child;
+                } elseif ( $this->holdsOnlyLinks($child) ) {
+                    ++$links;
+                } else {
+                    break 2;
+                }
+            }
+            if ( null === $inner ) break;
+            // Every box inside the innermost link is free of links.
+            if ( $links > 0 ) $boxes = array();
+            if ( $links > 0 || array() !== $boxes ) $boxes[] = SourceDom::elementSelector($inner);
+        }
+        if ( array() !== $boxes ) $binding['_binding_purchase_box_selectors'] = $boxes;
+    }
+
+    /** Whether all of an element's text is in links and it holds no control. */
+    private function holdsOnlyLinks(DOMElement $element): bool
+    {
+        $isLink = static fn (DOMElement $node): bool => 'a' === strtolower($node->tagName) && '' !== trim($node->getAttribute('href')) && 'button' !== strtolower($node->getAttribute('role'));
+        $linked = '';
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            if ( $isLink($node) ) {
+                $linked .= self::collapsedText($node);
+            } elseif ( in_array(strtolower($node->tagName), array( 'button', 'input', 'select', 'textarea' ), true) || 'button' === strtolower($node->getAttribute('role')) ) {
+                return false;
+            }
+        }
+        return '' !== $linked && str_replace(' ', '', $linked) === str_replace(' ', '', self::collapsedText($element));
+    }
+
+    private static function collapsedText(DOMElement $element): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', $element->textContent ?? '') ?? '');
+    }
+
+    /** The page's only authored h1 with text. */
+    private function soleHeading(DOMElement $body): ?DOMElement
+    {
+        $sole = null;
+        foreach ( $body->getElementsByTagName('h1') as $heading ) {
+            if ( SourceDom::hasNonAuthoredAncestor($heading) || '' === self::collapsedText($heading) ) continue;
+            if ( null !== $sole ) return null;
+            $sole = $heading;
+        }
+        return $sole;
     }
 
     /**
@@ -1544,12 +1775,20 @@ final class CommerceFallbackReporter
      * leaving it to draw a second, empty cart beside the provider's. A summary
      * outside any runtime scope anchors on itself.
      *
+     * A cart page captured while the cart was empty has no summary. Its empty
+     * message anchors the cart instead, so the page can show items at all.
+     *
      * @param array<int, array<string, mixed>> $fallbacks
+     * @param list<DOMElement> $summaries
      */
-    public function appendCartViewFallbacks(DOMElement $body, array &$fallbacks): void
+    private function appendCartViewFallbacks(DOMElement $body, array &$fallbacks, array $summaries): void
     {
         $scopes = array();
-        foreach ( $this->recognizer->cartSummaries($body, fn (DOMElement $node): bool => array() !== $this->runtimeIslands->runtimeDomSelectorsForElement($node)) as $summary ) {
+        // A drawer's summary is site chrome; only a cart in the page itself
+        // means the page's own cart is already found.
+        $emptyRegions = array_filter($summaries, fn (DOMElement $summary): bool => 'site_chrome' !== $this->cartViewPlacement($summary)) ? array() : $this->recognizer->emptyCartPageRegions($body);
+        $summaries = array_merge($emptyRegions, $summaries);
+        foreach ( $summaries as $summary ) {
             if ( SourceDom::hasNonAuthoredAncestor($summary) ) {
                 continue;
             }
@@ -1589,7 +1828,9 @@ final class CommerceFallbackReporter
                 'reason'            => 'cart_view_requires_commerce_runtime',
                 'diagnostic_code'   => 'html_cart_view_fallback',
                 'kind'              => 'html_cart_view_fallback',
-                'message'           => 'A cart view (order summary with totals and a checkout control) was detected; its line items and totals come from a client-side cart, so a shop provider must supply the cart in its place.',
+                'message'           => in_array($summary, $emptyRegions, true)
+                    ? 'A cart page captured with an empty cart was detected; its line items and totals come from a client-side cart, so a shop provider must supply the cart in place of the empty message.'
+                    : 'A cart view (order summary with totals and a checkout control) was detected; its line items and totals come from a client-side cart, so a shop provider must supply the cart in its place.',
                 'source_format'     => 'html',
                 'tag'               => strtolower($scope->tagName),
                 'selector'          => SourceDom::elementSelector($scope),
@@ -1781,13 +2022,21 @@ final class CommerceFallbackReporter
                 }
             }
         }
+        ['cards' => $cards, 'captions' => $captions] = $this->recognizer->withoutSharedCaptions($cards);
         foreach ( $cards as [$child, $product] ) {
             if ( null !== $product ) {
+                // Stripped by the caller like the marker below.
+                $product['_card_captions'] = $captions;
                 // Internal marker consumed and stripped by the caller
                 // (`appendProductGridFallbacks()`) before this reaches a
                 // published finding; never part of the diagnostic contract.
                 // A product of the caller's declared catalog is strong evidence.
-                $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $this->recognizer->cartControlElement($child);
+                $action = $this->recognizer->cartControlElement($child);
+                $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $action;
+                if ( $action instanceof DOMElement && CommerceStructureRecognizer::isAddToCartButton($action) ) {
+                    $key = CommerceStructureRecognizer::purchaseActionKey($action);
+                    if ( null !== $key && '' !== $key ) $product['purchase_action_key'] = $key;
+                }
                 $card = $this->blockForSourceSelector($blocks, SourceDom::elementSelector($child));
                 if ( is_int($card['_source_provenance_id'] ?? null) ) {
                     // Internal marker consumed by fallback-binding

@@ -10,7 +10,7 @@ use DOMProcessingInstruction;
 use DOMXPath;
 
 /**
- * Owns the UTF-8 HTML round trip through DOMDocument.
+ * Owns every parse of markup into a DOMDocument, and the UTF-8 HTML round trip.
  *
  * DOMDocument::loadHTML() reads UTF-8 only behind an `<?xml encoding="UTF-8">`
  * hint. The hint is parser input, never page content: libxml2 2.9 keeps it as
@@ -64,6 +64,27 @@ final class HtmlSerialization
         }
 
         return $document;
+    }
+
+    /**
+     * A document parsed from XML such as an SVG, or null when it is empty or
+     * malformed. `$strict` also refuses markup libxml can recover from, such
+     * as an undeclared namespace prefix.
+     */
+    public static function parseXml(string $xml, bool $strict = false): ?DOMDocument
+    {
+        if ( '' === trim($xml) ) {
+            return null;
+        }
+        $document = new DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $loaded = $document->loadXML($xml, LIBXML_NONET | LIBXML_COMPACT);
+        $errors = array_filter(libxml_get_errors(), static fn(\LibXMLError $error): bool => LIBXML_ERR_ERROR <= $error->level);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+
+        return $loaded && ( ! $strict || array() === $errors ) ? $document : null;
     }
 
     /**
@@ -170,7 +191,6 @@ final class HtmlSerialization
 
     public static function documentHtml(DOMDocument $document): ?string
     {
-        self::removeEncodingHints($document);
         $html = $document->saveHTML();
 
         return is_string($html) ? $html : null;

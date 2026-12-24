@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructu
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\ReusableComponentState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\RuntimeDomState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\RuntimeSelectorState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DomHelpersTrait;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -99,7 +100,8 @@ final class FallbackEmitter
     public function __construct(
         private readonly Runtime $runtime,
         private readonly SourceElementDescription $sourceElementDescription,
-        private readonly ?ReusableComponentState $reusableComponents = null
+        private readonly ?ReusableComponentState $reusableComponents = null,
+        private readonly ?AuthorSelectorProjectionState $selectorProjections = null
     ) {
         $this->classifier     = new SubtreeClassifier();
         $this->blockGenerator = new CustomBlockGenerator();
@@ -166,6 +168,9 @@ final class FallbackEmitter
             $this->reusableComponents->withRestingNavigationEvidence($element, $projected);
             RouteStateProjector::withRestingNavigation($projected);
         }
+        if ($projected instanceof DOMElement) {
+            $this->withEditorAnchorClass($preserveRoot ? $projected : $this->firstContentElement($projected));
+        }
         $content = SourceDom::safeFallbackHtmlString(
             $projected instanceof DOMElement
                 ? ($preserveRoot ? SourceDom::outerHtml($projected) : SourceDom::innerHtml($projected))
@@ -202,10 +207,47 @@ final class FallbackEmitter
             ));
         }
 
+        // The stored content keeps the source's own elements, so author rules
+        // that reach them keep their selectors. Without this, a rule for a
+        // control moves to the native button the control did not become.
+        if ( null !== $this->selectorProjections ) {
+            if ( $preserveRoot ) $this->selectorProjections->markRetainedSourcePath($element->getNodePath() ?? '');
+            foreach ( $element->getElementsByTagName('*') as $descendant ) {
+                $this->selectorProjections->markRetainedSourcePath($descendant->getNodePath() ?? '');
+            }
+        }
+
         return array(
             'blockName' => $namespace . '/' . $localName,
             'attrs'     => $this->blockGenerator->referenceAttributes($content),
         );
+    }
+
+    /**
+     * The generated block's editor renders its first content element as the block
+     * wrapper, whose id is Gutenberg's `block-<clientId>`. Author `#id` rules
+     * reach it there through the anchor class, as on every other block.
+     */
+    private function withEditorAnchorClass(?DOMElement $root): void
+    {
+        $id = null === $root ? '' : SourceDom::safeAnchor(SourceDom::attr($root, 'id'));
+        if ( '' !== $id ) {
+            $root->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($root, 'class'), EngineMarker::editorAnchorClass($id)));
+        }
+    }
+
+    /** The element that leads an element's content, or null when text does. */
+    private function firstContentElement(DOMElement $element): ?DOMElement
+    {
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                return $child;
+            }
+            if ( $child instanceof DOMText && '' !== trim($child->data) ) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** Class on a link restored around frozen component content; styled layout-transparent. */

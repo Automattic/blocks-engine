@@ -36,6 +36,8 @@ final class CoverPattern implements PatternRecognizerInterface
     use PatternGateHelpersTrait;
 
     public const CONSUMED_BACKGROUND_CLASS = 'blocks-engine-cover-consumed-background';
+    /** A hero painted by its inline style: only the padding its author declared applies. */
+    public const SOURCE_PADDING_CLASS = 'blocks-engine-cover-source-padding';
     /** A column hero: the inner container and wrapper group fill it to project main-axis alignment. */
     public const FILL_CLASS = 'blocks-engine-cover-fill';
     /** A flex/grid hero with an authored gap: the wrapper group lays out its children with that gap. */
@@ -46,10 +48,21 @@ final class CoverPattern implements PatternRecognizerInterface
      */
     public const STACK_CLASS_PREFIX = 'blocks-engine-cover-stack-';
     /**
-     * A hero the source sizes by aspect-ratio or height with no min-height of
-     * its own: core's default cover min-height must not floor it.
+     * A hero with no min-height of its own, whether its content, an
+     * aspect-ratio or a height sizes it: core's default cover min-height must
+     * not floor it.
      */
     public const SOURCE_SIZED_CLASS = 'blocks-engine-cover-source-sized';
+    /**
+     * A hero that declares no colour of its own at any viewport inherits its
+     * text colour: core's default white cover text must not replace it.
+     */
+    public const INHERIT_COLOR_CLASS = 'blocks-engine-cover-inherit-color';
+    /**
+     * A hero whose source generates a ::before/::after box: its background
+     * media (image, video, overlay) must paint beneath that generated content.
+     */
+    public const UNDER_GENERATED_CONTENT_CLASS = 'blocks-engine-cover-under-generated-content';
 
     private CoverStyleResolver $styleResolver;
     private BackgroundImageExtractor $backgroundImageExtractor;
@@ -96,7 +109,7 @@ final class CoverPattern implements PatternRecognizerInterface
      * @param callable(DOMElement): array<string, string> $htmlAttributes
      * @param callable(string): string $resolveAssetUrl
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
-     * @param (callable(DOMElement): bool)|null $hasConditionalMinHeight
+     * @param (callable(DOMElement, string=): bool)|null $hasConditionalMinHeight
      * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
      * @param (callable(DOMElement): bool)|null $isSizedWithoutMinHeight
      * @return array<string, mixed>|null
@@ -179,9 +192,8 @@ final class CoverPattern implements PatternRecognizerInterface
         // classes the wrapper keeps, so it must stop painting under the cover
         // image; an inline background is dropped with the inline style.
         $inlineDeclarations = $this->styleResolver->declarations(SourceDom::attr($element, 'style'));
-        if ( ! isset($inlineDeclarations['background']) && ! isset($inlineDeclarations['background-image']) ) {
-            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONSUMED_BACKGROUND_CLASS);
-        }
+        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' '
+            . (isset($inlineDeclarations['background']) || isset($inlineDeclarations['background-image']) ? self::SOURCE_PADDING_CLASS : self::CONSUMED_BACKGROUND_CLASS));
         $this->removeConsumedDimensions($attrs);
         $declarations = $this->layoutDeclarations($element, $style, $presentationDeclarations);
         $display = CssValueInspector::declared($declarations, 'display');
@@ -305,14 +317,15 @@ final class CoverPattern implements PatternRecognizerInterface
             );
             $styleSupport['spacing'] = $spacing;
             $attrs['style'] = $styleSupport;
-        } elseif ( null !== $minHeight && ! (null !== $hasConditionalMinHeight && $hasConditionalMinHeight($element)) ) {
-            // A conditional rule varying min-height stays in the author
-            // stylesheet: an inline minHeight would freeze the base value.
+        } elseif ( null !== $minHeight && ! (null !== $hasConditionalMinHeight && $hasConditionalMinHeight($element, empty($minHeight['definite']) ? 'min-height' : 'height')) ) {
+            // A conditional rule varying the source min-height (or the fixed
+            // height it came from) stays in the author stylesheet: an inline
+            // minHeight would freeze the base value.
             $attrs['minHeight'] = $minHeight['minHeight'];
             $attrs['minHeightUnit'] = $minHeight['minHeightUnit'];
         }
-        // The authored aspect-ratio/height keeps sizing the hero from the
-        // source stylesheet only once core's default min-height is neutralized.
+        // Core's default min-height would replace the size the source content
+        // or stylesheet gives a hero that declares none.
         if ( ! isset($attrs['minHeight']) && null !== $isSizedWithoutMinHeight && $isSizedWithoutMinHeight($element) ) {
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::SOURCE_SIZED_CLASS);
         }

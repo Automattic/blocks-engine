@@ -131,17 +131,17 @@ final class SvgMaterializer implements SvgElementMaterializer
         // the editable surface; the front end renders the vector inline.
         $animated = $this->hasPageCssAnimatedDescendant($element);
         if ($this->hasInteractionHost($element) || ($animated && self::inlineSvgImageRuntimeKeeps($element))) {
-            $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element), true);
-            if (null !== $image) {
-                // The attachment is Core's editable image. Keep its original
-                // document-context rendering only until that image is replaced.
-                $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
-                    'svg' => $html,
-                    'src' => $image['attrs']['url'],
-                );
+            return $this->inPageSvgImageBlock($element, $html) ?? $this->svgArtworkBlock($element, $html);
+        }
+
+        // An image document clips at its own box. An outline of fixed width
+        // around a drawing that scales has no size in the drawing's units, so
+        // no larger viewBox can hold it either: let the page paint it.
+        if ( $this->paintsFixedStrokePastBox($element) ) {
+            $image = $this->inPageSvgImageBlock($element, $html);
+            if ( null !== $image ) {
                 return $image;
             }
-            return $this->svgArtworkBlock($element, $html);
         }
 
         // Standalone images need intrinsic dimensions; inline artwork must
@@ -156,7 +156,18 @@ final class SvgMaterializer implements SvgElementMaterializer
         // Links and author web fonts only work in the parent document, not an
         // image document. Reuse the typed artwork companion, but only when they
         // are the sole reason this SVG fails the native image compatibility checks.
-        if ( ( $this->hasSvgRegionLink($element) || $this->usesAuthorFontFace($html) ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
+        // Author web-font text needs no companion when the in-page image
+        // runtime renders the SVG: the front end keeps the page document and
+        // its @font-face, and the asset is the editor's replaceable frame.
+        $regionLink = $this->hasSvgRegionLink($element);
+        $authorFont = $this->usesAuthorFontFace($html);
+        if ( $authorFont && ! $regionLink && self::inlineSvgImageRuntimeKeeps($element) ) {
+            $image = $this->inPageSvgImageBlock($element, $inlineHtml);
+            if ( null !== $image ) {
+                return $image;
+            }
+        }
+        if ( ( $regionLink || $authorFont ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
             return $this->svgArtworkBlock($element, $inlineHtml);
         }
 
@@ -230,6 +241,11 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
                 $declarations[$property] = $value;
             }
+            // Without it a stretched drawing stretches its outline too.
+            $vectorEffect = $this->vectorEffect($source);
+            if ( in_array($vectorEffect, array( 'none', 'non-scaling-stroke' ), true) && $vectorEffect !== strtolower(trim(SourceDom::attr($source, 'vector-effect'))) ) {
+                $declarations['vector-effect'] = $vectorEffect;
+            }
             if ( array() === $declarations ) {
                 continue;
             }
@@ -247,16 +263,80 @@ final class SvgMaterializer implements SvgElementMaterializer
         return SourceDom::isSafeSvgContent($bakedHtml) ? $this->materializeSanitizedSvgMarkup($bakedHtml, $element) : $html;
     }
 
+    /** A shape's own vector-effect. It is not inherited, so only a declaration on the shape counts. */
+    private function vectorEffect(DOMElement $shape): string
+    {
+        return strtolower(trim($this->styleResolver->resolvedSvgCascadeValue($shape, 'vector-effect') ?? SourceDom::attr($shape, 'vector-effect')));
+    }
+
     /**
+     * Whether an SVG that shows its overflow paints a non-scaling stroke on
+     * geometry reaching the edge of its viewBox, so that half of the stroke
+     * lies outside the SVG's box.
+     */
+    private function paintsFixedStrokePastBox(DOMElement $element): bool
+    {
+        $declarations = $this->styleResolver->authorViewport->reference($element, array( 'overflow' ));
+        if ( 'visible' !== $this->plainDeclarationValue($declarations['overflow'] ?? SourceDom::attr($element, 'overflow')) || ! self::inlineSvgImageRuntimeKeeps($element) ) {
+            return false;
+        }
+        $viewBox = preg_split('/[\s,]+/', trim(SourceDom::attr($element, 'viewBox') ?: SourceDom::attr($element, 'viewbox'))) ?: array();
+        $bounds = SvgGeometryBounds::of($element);
+        if ( null === $bounds || 4 !== count(array_filter($viewBox, 'is_numeric')) ) {
+            return false;
+        }
+        $room = min(
+            $bounds[0] - (float) $viewBox[0],
+            $bounds[1] - (float) $viewBox[1],
+            (float) $viewBox[0] + (float) $viewBox[2] - $bounds[2],
+            (float) $viewBox[1] + (float) $viewBox[3] - $bounds[3]
+        );
+        foreach ( $element->getElementsByTagName('*') as $shape ) {
+            if ( in_array(strtolower($shape->localName ?? ''), array( 'g', 'title', 'desc' ), true) || 'non-scaling-stroke' !== $this->vectorEffect($shape) ) {
+                continue;
+            }
+            $stroke = strtolower($this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'stroke'));
+            $width = $this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'stroke-width');
+            $opacity = $this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'stroke-opacity');
+            if ( in_array($stroke, array( '', 'none', 'transparent' ), true) || ( is_numeric($opacity) && 0.0 === (float) $opacity ) ) {
+                continue;
+            }
+            if ( $room < ( '' === $width ? 1.0 : (float) $width ) / 2 ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Core's editable image whose front end renders the source SVG inline, in
+     * the page document, until the image is replaced (InlineSvgImageRuntime).
+     *
      * @return array<string, mixed>|null
      */
+    private function inPageSvgImageBlock(DOMElement $element, string $html): ?array
+    {
+        $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element), true);
+        if ( null === $image ) {
+            return null;
+        }
+        $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
+            'svg' => $html,
+            'src' => $image['attrs']['url'],
+        );
+
+        return $image;
+    }
+
     /**
      * The inline SVG image runtime (InlineSvgImageRuntime) renders only plain
-     * shape markup; artwork using any other element keeps the typed artwork.
+     * shape and text markup; artwork using any other element keeps the typed
+     * artwork.
      */
     private static function inlineSvgImageRuntimeKeeps(DOMElement $element): bool
     {
-        $allowed = array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc' );
+        $allowed = array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text', 'tspan', 'title', 'desc' );
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             if ( ! in_array(strtolower($descendant->localName ?? ''), $allowed, true) ) {
                 return false;
@@ -506,7 +586,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                     $mediaBox .= ';max-width:100%;max-height:100%';
                 }
             } elseif ( array() === $dimensions ) {
-                $mediaBox .= $this->unsizedMediaAxisDeclarations($presentation);
+                $mediaBox .= $this->unsizedMediaAxisDeclarations($element, $presentation);
             }
             // A RichText icon image must size like the <svg> it replaces. An
             // inline SVG has no `img{max-width:100%}` reset, which would make
@@ -696,6 +776,46 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
 
         return $markup;
+    }
+
+    /**
+     * An SVG in a native control tree as the editable image that keeps its
+     * authored box. The front end renders the source SVG inline, in the page
+     * cascade that styles the control's states; sprite artwork stays an image,
+     * because that filter cannot keep its symbol references.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function controlArtworkImageBlock(DOMElement $element): ?array
+    {
+        $html = $this->sanitizeInlineSvgMarkup($element);
+        if (!SourceDom::isSafeSvgContent($html)) return null;
+        if (0 === $element->getElementsByTagName('use')->length) return $this->inPageSvgImageBlock($element, $html);
+        return $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
+    }
+
+    /** Materialize referenced artwork before serializing a retained control's content. */
+    public function materializeControlSpriteImages(DOMElement $source, DOMElement $clone): void
+    {
+        // Snapshot the copies before replacing any of them. Resolve CSS and
+        // sprite definitions on the attached source node, not its detached copy.
+        $copies = iterator_to_array($clone->getElementsByTagName('svg'), false);
+        foreach ($source->getElementsByTagName('svg') as $index => $svg) {
+            $copy = $copies[$index] ?? null;
+            if (!$copy instanceof DOMElement || !$clone->contains($copy) || 0 === $svg->getElementsByTagName('use')->length) continue;
+            $markup = $this->inlineSvgRichTextImageMarkup($svg, false);
+            if (null === $markup || '' === $markup) continue;
+            $image = HtmlSerialization::parseFragment($markup)->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement) continue;
+            $replacement = $clone->ownerDocument->importNode($image, true);
+            foreach ($copy->attributes as $attribute) {
+                $name = $attribute->nodeName;
+                if (preg_match('/^(?:id|role|title|aria-[\w-]+|data-[\w:-]+)$/i', $name)) {
+                    $replacement->setAttribute($name, $attribute->nodeValue ?? '');
+                }
+            }
+            $copy->parentNode->replaceChild($replacement, $copy);
+        }
     }
 
     private function collapsedRestingRichTextPresentation(DOMElement $element): bool
@@ -1088,12 +1208,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             && in_array($this->plainDeclarationValue($style['float'] ?? ''), array('', 'none'), true);
     }
 
-    private function unsizedMediaAxisDeclarations(array $presentation): string
+    private function unsizedMediaAxisDeclarations(DOMElement $element, array $presentation): string
     {
         $declarations = '';
         foreach ( array( 'width', 'height' ) as $axis ) {
             if ( '' === trim((string) ($presentation[$axis] ?? '')) ) {
-                $declarations .= ';' . $axis . ':auto';
+                $declarations .= ';' . $axis . ':' . ($this->svgLengthAttributeForImage(SourceDom::attr($element, $axis)) ?: 'auto');
             }
         }
 
@@ -1450,59 +1570,88 @@ final class SvgMaterializer implements SvgElementMaterializer
             return $html;
         }
 
-        $references = array();
-        if ( preg_match_all('/\burl\(\s*["\']?#([^\s"\')]+)["\']?\s*\)|\b(?:href|xlink:href)\s*=\s*["\']#([^"\']+)["\']/i', $html, $matches, PREG_SET_ORDER) ) {
-            foreach ( $matches as $match ) {
-                $id = trim((string) ('' !== ($match[1] ?? '') ? $match[1] : ($match[2] ?? '')));
-                if ( '' !== $id ) {
-                    $references[$id] = true;
-                }
-            }
+        // Ids the SVG defines itself need no copy.
+        $local = array();
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            $local[trim(SourceDom::attr($node, 'id'))] = true;
         }
-        if ( array() === $references ) {
-            return $html;
-        }
-        foreach ( $element->getElementsByTagName('*') as $localDefinition ) {
-            if ( $localDefinition instanceof DOMElement ) {
-                unset($references[trim(SourceDom::attr($localDefinition, 'id'))]);
-            }
-        }
-        if ( array() === $references ) {
+        $pending = array_diff_key(self::svgFragmentReferences($html), $local);
+        if ( array() === $pending ) {
             return $html;
         }
 
-        // The first element with a referenced id is its definition, as in the
-        // browser. Copy its <defs>, or a bare sprite <symbol> or <svg> on its own.
-        $definitions = array();
-        foreach ( $element->ownerDocument->getElementsByTagName('*') as $definition ) {
-            $id = $definition instanceof DOMElement ? trim(SourceDom::attr($definition, 'id')) : '';
-            if ( '' === $id || ! isset($references[$id]) || SourceDom::elementContains($element, $definition) ) {
+        // The first element with an id is its definition, as in the browser.
+        $sources = array();
+        foreach ( $element->ownerDocument->getElementsByTagName('*') as $source ) {
+            $id = $source instanceof DOMElement ? trim(SourceDom::attr($source, 'id')) : '';
+            if ( '' !== $id && ! isset($local[$id]) ) {
+                $sources[$id] ??= $source;
+            }
+        }
+
+        // A page-level sprite can hold every icon of the site in one <defs>.
+        // Copy only the entries this SVG reaches, directly or through another
+        // copied entry (a symbol painted by a gradient).
+        $pending = array_map(fn (string $id): DOMElement => $this->svgReferrer($element, $id), $pending);
+        $copied = '';
+        while ( array() !== $pending ) {
+            $id = array_key_first($pending);
+            $referrer = $pending[$id];
+            unset($pending[$id]);
+            $entry = isset($sources[$id]) ? self::svgDefinitionEntry($sources[$id]) : null;
+            if ( null === $entry ) {
                 continue;
             }
-            unset($references[$id]);
-            $defs = $definition;
-            while ( $defs instanceof DOMElement && 'defs' !== strtolower($defs->tagName) ) {
-                $defs = $defs->parentNode;
+            // The entry brings its nested ids along.
+            foreach ( SourceDom::subtreeElements($entry) as $nested ) {
+                unset($sources[trim(SourceDom::attr($nested, 'id'))]);
             }
-            $copy = $defs instanceof DOMElement ? $this->sanitizeInlineSvgMarkup($defs)
-                : ( in_array(strtolower($definition->tagName), array( 'symbol', 'svg' ), true) ? '<defs>' . $this->sanitizeInlineSvgMarkup($definition) . '</defs>' : '' );
+
+            // Gradient stops inherit presentation from their <defs>.
+            $store = $entry->parentNode instanceof DOMElement && 'defs' === strtolower($entry->parentNode->tagName) ? $entry->parentNode->cloneNode(false) : null;
+            $store?->appendChild($entry->cloneNode(true));
+            $copy = $store instanceof DOMElement ? $this->sanitizeInlineSvgMarkup($store) : '<defs>' . $this->sanitizeInlineSvgMarkup($entry) . '</defs>';
             // A <use> instance inherits custom properties from the <use>, so
             // its copied paint resolves var() in that scope.
-            $definitions[] = str_contains($copy, 'var(') ? $this->resolveCssVariablesInSvgMarkup($copy, $this->svgReferrer($element, $id)) : $copy;
+            $copy = $this->resolveCssVariablesInSvgMarkup($copy, $referrer);
+            $copied .= $copy;
+            $pending += array_map(static fn (): DOMElement => $referrer, self::svgFragmentReferences($copy));
         }
-        if ( array() === $definitions ) {
+        if ( '' === $copied ) {
             return $html;
         }
 
         // Copied definitions paint through the referencing <use>, which
         // inherits the SVG's color.
-        $copied = implode('', array_unique($definitions));
         if ( false !== stripos($copied, 'currentColor') ) {
             $color = htmlspecialchars($this->inheritedSvgColor($element), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $copied = preg_replace_callback('/\bcurrentColor\b/i', static fn (): string => $color, $copied) ?? $copied;
         }
 
         return preg_replace_callback('/<\/svg>\s*$/i', static fn (): string => $copied . '</svg>', $html, 1) ?? $html;
+    }
+
+    /** The child of a <defs> that holds $definition, or $definition itself when it is a bare sprite <symbol> or <svg>. */
+    private static function svgDefinitionEntry(DOMElement $definition): ?DOMElement
+    {
+        for ( $entry = $definition; $entry->parentNode instanceof DOMElement; $entry = $entry->parentNode ) {
+            if ( 'defs' === strtolower($entry->parentNode->tagName) ) {
+                return $entry;
+            }
+        }
+
+        return in_array(strtolower($definition->tagName), array( 'symbol', 'svg' ), true) ? $definition : null;
+    }
+
+    /** @return array<array-key, string> Ids that SVG markup references by fragment, as url(#id) or href="#id", keyed by themselves. */
+    private static function svgFragmentReferences(string $markup): array
+    {
+        // A quoted url() inside an attribute carries its quotes as entities.
+        $markup = html_entity_decode($markup, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        preg_match_all('/\burl\(\s*["\']?#([^\s"\')]+)["\']?\s*\)|\bhref\s*=\s*["\']#([^"\']+)["\']/i', $markup, $matches, PREG_SET_ORDER);
+        $ids = array_filter(array_map(static fn (array $match): string => trim($match[2] ?? $match[1]), $matches), static fn (string $id): bool => '' !== $id);
+
+        return array_combine($ids, $ids);
     }
 
     /** The element inside $svg that references #$id, or $svg itself. */
@@ -1729,12 +1878,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             }
             $attribute = trim(SourceDom::attr($current, $property));
             if ( '' !== $attribute ) {
-                if ( $current->isSameNode($element) ) {
-                    return '';
-                }
                 $keyword = strtolower($attribute);
                 if ( in_array($keyword, array('inherit', 'unset'), true) ) {
                     continue;
+                }
+                if ( $current->isSameNode($element) ) {
+                    return '';
                 }
                 return in_array($keyword, array('initial', 'revert', 'revert-layer'), true) ? '' : $attribute;
             }
@@ -1915,8 +2064,8 @@ final class SvgMaterializer implements SvgElementMaterializer
             return false;
         }
 
-        // An image the front end renders inline keeps page animations; its
-        // asset is only the editor's static, replaceable resting frame.
+        // An image the front end renders inline keeps page animations and
+        // author web fonts; its asset is only the editor's replaceable frame.
         if ( ! $animatedInPage && $this->hasPageCssAnimatedDescendant($element) ) {
             return false;
         }
@@ -1951,7 +2100,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
             }
         }
-        if ( ! $inPageDocument && $this->usesAuthorFontFace($html) ) {
+        if ( ! $inPageDocument && ! $animatedInPage && $this->usesAuthorFontFace($html) ) {
             return false;
         }
 
@@ -2020,18 +2169,16 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $width = $this->svgLengthAttributeForImage($sourceWidth);
         $height = $this->svgLengthAttributeForImage(SourceDom::attr($element, 'height'));
-        if ( '' !== $width && '' !== $height ) {
-            return array( 'width' => $width, 'height' => $height );
-        }
-
-        if ( 1 !== preg_match('/\sviewBox\s*=\s*(["\'])([^"\']+)\1/i', $html, $viewBoxMatch) ) {
+        // One authored axis sizes the other through the viewBox ratio, which
+        // the image keeps; the viewBox size applies only when neither is set.
+        if ( '' !== $width || '' !== $height || 1 !== preg_match('/\sviewBox\s*=\s*(["\'])([^"\']+)\1/i', $html, $viewBoxMatch) ) {
             return array_filter(array( 'width' => $width, 'height' => $height ), static fn (string $value): bool => '' !== $value);
         }
 
         $parts = preg_split('/[\s,]+/', trim($viewBoxMatch[2])) ?: array();
         if ( count($parts) >= 4 ) {
-            $width = '' !== $width ? $width : ( is_numeric($parts[2]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[2])) : '' );
-            $height = '' !== $height ? $height : ( is_numeric($parts[3]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[3])) : '' );
+            $width = is_numeric($parts[2]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[2])) : '';
+            $height = is_numeric($parts[3]) ? $this->svgLengthAttributeForImage($this->normalizedSvgDimension((float) $parts[3])) : '';
         }
 
         return array_filter(array( 'width' => $width, 'height' => $height ), static fn (string $value): bool => '' !== $value);
@@ -2053,13 +2200,15 @@ final class SvgMaterializer implements SvgElementMaterializer
     private function svgLengthAttributeForImage(string $value): string
     {
         // An SVG width/height attribute is a CSS length: `40` and `40px` both
-        // size the box to 40 CSS pixels. Rejecting the explicit unit would
-        // drop the authored size and fall back to the viewBox dimensions.
-        if ( 1 !== preg_match('/^(\d+(?:\.\d+)?)(?:px)?$/i', trim($value), $match) ) {
+        // size the box to 40 CSS pixels, and `1em` follows the font size the
+        // image shares with the SVG. Rejecting a unit would drop the authored
+        // size and fall back to the viewBox dimensions.
+        $value = CssValueInspector::comparable($value);
+        if ( ! CssValueInspector::isAbsoluteLength($value) ) {
             return '';
         }
 
-        return $match[1] . 'px';
+        return is_numeric($value) ? $value . 'px' : $value;
     }
 
     private function svgImageAlt(DOMElement $element): string
@@ -2420,7 +2569,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             'lighting-color', 'limitingconeangle', 'markerheight', 'markerunits', 'markerwidth', 'mask',
             'mask-type', 'maskcontentunits', 'maskunits', 'mode',
             'numoctaves', 'offset', 'opacity', 'operator', 'order', 'orient', 'overflow', 'paint-order',
-            'href', 'patterncontentunits', 'patterntransform', 'patternunits', 'pathlength', 'points',
+            'href', 'patterncontentunits', 'patterntransform', 'patternunits', 'pathlength', 'pointer-events', 'points',
             'pointsatx', 'pointsaty', 'pointsatz',
             'preservealpha', 'preserveaspectratio', 'primitiveunits', 'r', 'radius', 'refx', 'refy',
             'result', 'role', 'rotate', 'rx', 'ry', 'scale', 'seed', 'shape-rendering', 'slope',

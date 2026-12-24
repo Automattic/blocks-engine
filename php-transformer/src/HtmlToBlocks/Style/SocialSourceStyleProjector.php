@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMElement;
 use DOMText;
 
@@ -19,8 +20,31 @@ final class SocialSourceStyleProjector
     /** Marks a native social link that paints its source SVG over core's glyph. */
     public const ARTWORK_CLASS = 'blocks-engine-social-source-artwork';
 
-    private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'polygon', 'title', 'desc');
-    private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'points', 'transform', 'fill-rule', 'clip-rule');
+    /** Marks a native social link whose padding comes from the source, not from core's default. */
+    public const SOURCE_BOX_CLASS = 'blocks-engine-social-source-box';
+
+    /**
+     * Transient attribute: the colour the source gives the artwork itself, or
+     * `inherit` when the row's icon colour carries it. Never serialized.
+     */
+    public const ARTWORK_PAINT = 'artworkPaint';
+
+    /** Transient attribute: the pixel size of an icon drawn at its image file's size. Never serialized. */
+    public const IMAGE_SIZE = 'imageSize';
+
+    /** Transient attribute: that file's SVG markup or raster data URI, when the glyph's mask can paint its drawing. Never serialized. */
+    public const IMAGE_ARTWORK = 'imageArtwork';
+
+    /** Marks a native social list whose icons keep their image files' sizes until a preset is chosen. */
+    public const IMAGE_SIZE_CLASS = 'blocks-engine-social-source-image-size';
+
+    /** The classes core gives a social list whose icon size preset is chosen. */
+    public const SIZE_PRESETS = '.has-small-icon-size,.has-normal-icon-size,.has-large-icon-size,.has-huge-icon-size';
+
+    private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc');
+    private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'fill-rule', 'clip-rule');
+    /** Outline geometry the mask needs to draw a stroke at its source weight. */
+    private const STROKE_GEOMETRY = array('stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset');
 
     public function __construct(
         private readonly StyleResolver $styles,
@@ -30,11 +54,16 @@ final class SocialSourceStyleProjector
     /** @param array<string,mixed> $attrs @return array<string,mixed> */
     public function project(array $attrs, DOMElement $anchor, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets, bool $fontOnly = false): array
     {
+        $artworkPaint = (string) ($attrs[self::ARTWORK_PAINT] ?? '');
+        $imageSize = (float) ($attrs[self::IMAGE_SIZE] ?? 0);
+        $imageArtwork = (string) ($attrs[self::IMAGE_ARTWORK] ?? '');
+        unset($attrs[self::ARTWORK_PAINT], $attrs[self::IMAGE_SIZE], $attrs[self::IMAGE_ARTWORK]);
+        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
+        $attrs = $this->projectPadding($attrs, $anchor, $marker, $author, $targets);
         $originalAttrs = $attrs;
         $artwork = str_contains((string) ($attrs['className'] ?? ''), self::ARTWORK_CLASS);
         $fontOnly = $fontOnly && !$artwork;
-        $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
-        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
         // A clipped or hidden accessible label is not the glyph: its 1px box
         // would shrink the native icon to nothing.
         $glyph = null;
@@ -90,7 +119,16 @@ final class SocialSourceStyleProjector
                 return $attrs;
             }
         }
-        if ($fontOnly && !$fontGlyph) return $originalAttrs;
+        // The link's text colour never painted an image icon. The native glyph
+        // would take it, and its hover, in place of the block's icon colour.
+        $imageIcon = !$fontGlyph && $glyph instanceof DOMElement && 'img' === strtolower($glyph->tagName)
+            && array() !== $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, array('color'));
+        if ($imageIcon) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . '>a', 'color:inherit!important');
+        if (0.0 < $imageSize) $this->projectSize(SourceDom::elementSelector($anchor), $marker, $imageSize, $imageSize, $targets);
+        $svgArtwork = str_starts_with($imageArtwork, 'data:') ? null : SvgDocument::parse($imageArtwork)?->documentElement;
+        if (null !== $svgArtwork) $this->projectArtwork($svgArtwork, SourceDom::elementSelector($anchor), $marker, $targets, false, 'currentColor');
+        elseif ('' !== $imageArtwork) $this->projectMask($imageArtwork, 'contain', SourceDom::elementSelector($anchor), $marker, $targets, 'currentColor');
+        if ($fontOnly && !$fontGlyph) return $imageIcon || 0.0 < $imageSize || '' !== $imageArtwork ? $attrs : $originalAttrs;
         if ($glyph instanceof DOMElement) {
             if ($fontGlyph) {
                 $attrs['className'] .= ' blocks-engine-social-source-glyph';
@@ -154,7 +192,7 @@ final class SocialSourceStyleProjector
                 unset($inline['color']);
             }
             if (array() !== $inline) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . $nativeGlyph . $scope, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
-            if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, $marker, $targets, $glyphOwnsColor);
+            if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, SourceDom::elementSelector($glyph), $marker, $targets, $glyphOwnsColor || 'inherit' === $artworkPaint, in_array($artworkPaint, array('', 'inherit'), true) ? 'currentColor' : $artworkPaint);
         }
         $separator = '';
         for ($node = $anchor->nextSibling; $node instanceof DOMText; $node = $node->nextSibling) $separator .= $node->textContent;
@@ -166,7 +204,55 @@ final class SocialSourceStyleProjector
         return $attrs;
     }
 
-    /** Filled shapes only, with one paint: the block's icon colour can then own it. */
+    /**
+     * A styled source link has a known padding: none, unless a rule sets one.
+     * The marker class drops core's default (EngineSupportCss::socialLinkCss).
+     * Author rules reach the front-end link through its own classes. The editor
+     * renders a button without them, so its padding is recorded here.
+     *
+     * @param array<string,mixed> $attrs
+     * @return array<string,mixed>
+     */
+    private function projectPadding(array $attrs, DOMElement $anchor, string $marker, AuthorStyleAnalysis $author, SourceTargetProjectionState $targets): array
+    {
+        if (!self::hasSourceStyles($anchor, $author)) return $attrs;
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SOURCE_BOX_CLASS);
+        $isPadding = static fn (string $property): bool => str_starts_with(strtolower($property), 'padding');
+        $declared = array_keys($this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, null));
+        if (array() === array_filter($declared, $isPadding)) return $attrs;
+
+        $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], $marker);
+        $source = SourceDom::elementSelector($anchor);
+        $target = ':root button:where(.' . $marker . '):not(.' . $author->classSpecificityShim() . ')';
+        (new CssStylesheetTransformer())->visitStyleRules($author->combinedCss(), function (string $prelude, string $body, array $conditions) use ($anchor, $marker, $source, $target, $author, $targets, $isPadding): void {
+            $padding = array_filter(SourceDeclarations::verbatim($body), $isPadding, ARRAY_FILTER_USE_KEY);
+            if (array() === $padding) return;
+            $unlayered = array_values(array_filter($conditions, static fn (string $condition): bool => 1 !== preg_match('/^\s*@layer\b/i', $condition)));
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                if (!$this->sourceStyles->matches($anchor, $selector)) continue;
+                // The unlayered reset would beat a layered author rule. Step
+                // aside for it, above the reset and below every unlayered rule.
+                if ($unlayered !== array_values($conditions)) $targets->record($source, ':root button:where(.' . $marker . '):not(' . $author->specificityShim() . ')', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_fill_keys(array_keys($padding), 'revert-layer')), $unlayered);
+                $weight = CssSpecificityProjection::shims(CssSelectorMatcher::parse($selector), $author->specificityShim(), $author->classSpecificityShim(), $author->idSpecificityShim());
+                $targets->record($source, $target . $weight, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($padding), $conditions);
+            }
+        });
+        $inline = array_filter(SourceDeclarations::verbatim($anchor->getAttribute('style')), $isPadding, ARRAY_FILTER_USE_KEY);
+        if (array() !== $inline) $targets->record($source, $target . str_repeat(':not(#' . $author->idSpecificityShim() . ')', 4), $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
+        return $attrs;
+    }
+
+    /** Markup without a stylesheet or style attribute is no evidence of how the link was drawn. */
+    private static function hasSourceStyles(DOMElement $anchor, AuthorStyleAnalysis $author): bool
+    {
+        if ('' !== trim($author->combinedCss())) return true;
+        for ($element = $anchor; $element instanceof DOMElement; $element = $element->parentNode) {
+            if ('' !== trim($element->getAttribute('style'))) return true;
+        }
+        return false;
+    }
+
+    /** Filled or stroked shapes with one paint: the block's icon colour can then own it. */
     public static function isSingleColourArtwork(DOMElement $svg): bool
     {
         $paints = array();
@@ -174,31 +260,26 @@ final class SocialSourceStyleProjector
         foreach ($svg->getElementsByTagName('*') as $child) $nodes[] = $child;
         foreach ($nodes as $node) {
             if (!in_array(strtolower($node->tagName), self::ARTWORK_SHAPES, true)) return false;
-            $stroke = strtolower(trim($node->getAttribute('stroke')));
-            if (('' !== $stroke && 'none' !== $stroke) || array() !== array_filter(CssRuleAnalyzer::declarations($node->getAttribute('style'), array('stroke')), static fn (array $declaration): bool => ! str_starts_with(CssValueInspector::comparable($declaration['value']), 'none'))) return false;
-            $fill = self::artworkFill($node);
-            if (str_starts_with($fill, 'url(')) return false;
-            if (!in_array($fill, array('', 'currentcolor', 'none', 'inherit'), true)) $paints[$fill] = true;
+            foreach (array('fill', 'stroke') as $property) {
+                $paint = self::artworkPaint($node, $property);
+                if (str_starts_with($paint, 'url(')) return false;
+                if (!in_array($paint, array('', 'currentcolor', 'none', 'inherit'), true)) $paints[$paint] = true;
+            }
         }
         return 1 >= count($paints);
     }
 
-    /** The element's own fill; a style declaration wins over the attribute. */
-    private static function artworkFill(DOMElement $node): string
+    /** The element's own fill or stroke; a style declaration wins over the attribute. */
+    private static function artworkPaint(DOMElement $node, string $property): string
     {
-        $declaration = CssRuleAnalyzer::declarations($node->getAttribute('style'), array('fill'))[0] ?? null;
+        $declaration = CssRuleAnalyzer::declarations($node->getAttribute('style'), array($property))[0] ?? null;
         if (null !== $declaration) return CssValueInspector::comparable($declaration['value']);
-        return strtolower(trim($node->getAttribute('fill')));
+        return strtolower(trim($node->getAttribute($property)));
     }
 
-    private function projectArtwork(DOMElement $svg, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor): void
+    private function projectArtwork(DOMElement $svg, string $source, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor, string $paint): void
     {
-        $source = SourceDom::elementSelector($svg);
-        // The class sits on the li on the frontend and on the button in the editor.
-        $glyph = ':root :is(.' . $marker . '>a,button.' . $marker . ')>svg';
-        $mask = 'url("data:image/svg+xml,' . rawurlencode($this->artworkMarkup($svg, true)) . '") center/100% 100% no-repeat';
-        $targets->record($source, $glyph, 'background-color:currentColor;-webkit-mask:' . $mask . ';mask:' . $mask);
-        $targets->record($source, $glyph . '>*', 'display:none');
+        $this->projectMask('data:image/svg+xml,' . rawurlencode($this->artworkMarkup($svg, true)), '100% 100%', $source, $marker, $targets, $paint);
         // The source glyph's own colour hid any link colour and its hover, so
         // neither may now show through in place of the block's icon colour.
         if ($glyphOwnsColor) $targets->record($source, ':root .' . $marker . '>a', 'color:inherit!important');
@@ -206,8 +287,23 @@ final class SocialSourceStyleProjector
         $width = HtmlDimensionAttribute::pixels($svg->getAttribute('width'));
         $height = HtmlDimensionAttribute::pixels($svg->getAttribute('height'));
         if (null === $width || null === $height || $width <= 0 || $height <= 0) return;
-        $unset = ':not(.has-small-icon-size,.has-normal-icon-size,.has-large-icon-size,.has-huge-icon-size)';
-        $targets->record($source, ':root .wp-block-social-links' . $unset . ' :is(.' . $marker . '>a,button.' . $marker . ')>svg', 'width:' . $this->pixelValue($width) . ';height:' . $this->pixelValue($height));
+        $this->projectSize($source, $marker, $width, $height, $targets);
+    }
+
+    /** Paint the native glyph's box through the source drawing, in place of core's. */
+    private function projectMask(string $dataUri, string $fit, string $source, string $marker, SourceTargetProjectionState $targets, string $paint): void
+    {
+        // The class sits on the li on the frontend and on the button in the editor.
+        $glyph = ':root :is(.' . $marker . '>a,button.' . $marker . ')>svg';
+        $mask = 'url("' . $dataUri . '") center/' . $fit . ' no-repeat';
+        $targets->record($source, $glyph, 'background-color:' . $paint . ';-webkit-mask:' . $mask . ';mask:' . $mask);
+        $targets->record($source, $glyph . '>*', 'display:none');
+    }
+
+    /** Size the native glyph as the source drew it, until the owner chooses a preset. */
+    private function projectSize(string $source, string $marker, float $width, float $height, SourceTargetProjectionState $targets): void
+    {
+        $targets->record($source, ':root .wp-block-social-links:not(' . self::SIZE_PRESETS . ') :is(.' . $marker . '>a,button.' . $marker . ')>svg', 'width:' . $this->pixelValue($width) . ';height:' . $this->pixelValue($height));
     }
 
     private function pixelValue(float $pixels): string
@@ -227,9 +323,17 @@ final class SocialSourceStyleProjector
             $attributes .= ' ' . ('viewbox' === $name ? 'viewBox' : $name) . '="' . htmlspecialchars($attribute->value, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"';
         }
         // The mask reads only opacity, but "none" must stay none and a shape's
-        // own fill must survive a fill="none" root.
-        $fill = self::artworkFill($node);
-        if (!in_array($fill, array('', 'inherit'), true)) $attributes .= ' fill="' . ('none' === $fill ? 'none' : '#000') . '"';
+        // own fill or outline must survive a fill="none" (or stroked) root.
+        foreach (array('fill', 'stroke') as $property) {
+            $paint = self::artworkPaint($node, $property);
+            if (!in_array($paint, array('', 'inherit'), true)) $attributes .= ' ' . $property . '="' . ('none' === $paint ? 'none' : '#000') . '"';
+        }
+        // An outline's weight, caps and joins decide the area it paints.
+        foreach (self::STROKE_GEOMETRY as $property) {
+            $declaration = CssRuleAnalyzer::declarations($node->getAttribute('style'), array($property))[0] ?? null;
+            $value = trim(null !== $declaration ? (string) $declaration['value'] : $node->getAttribute($property));
+            if ('' !== $value && 1 === preg_match('/^[-+0-9.,%\s a-z]+$/i', $value)) $attributes .= ' ' . $property . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"';
+        }
         $inner = '';
         foreach ($node->childNodes as $child) {
             if ($child instanceof DOMElement && !in_array(strtolower($child->tagName), array('title', 'desc'), true)) $inner .= $this->artworkMarkup($child);

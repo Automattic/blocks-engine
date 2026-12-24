@@ -734,12 +734,15 @@ final class ArtifactReports
         foreach (HtmlTagScanner::scan($html, 'link') as $link) {
             $tag = $link['tag']; $href = HtmlTagScanner::attribute($tag, 'href');
             if ('' === $href) continue;
-            $links[] = array_merge(array('order' => count($links), 'placement' => $link['placement']), $attributes($tag, array('rel', 'type', 'media', 'integrity', 'crossorigin', 'referrerpolicy', 'as', 'fetchpriority', 'sizes', CaptureEvidence::DEVICE_STYLE, CaptureEvidence::SOURCE_MEDIA)), $reference($href));
+            $links[] = array_merge(array('order' => count($links), 'placement' => $link['placement']), $attributes($tag, array('rel', 'type', 'media', 'integrity', 'crossorigin', 'referrerpolicy', 'as', 'fetchpriority', 'sizes', 'hreflang', CaptureEvidence::DEVICE_STYLE, CaptureEvidence::SOURCE_MEDIA)), $reference($href));
         }
         $scriptIndex = 0;
         foreach (HtmlTagScanner::scan($html, 'script') as $script) {
             $open = $script['tag']; $src = HtmlTagScanner::attribute($open, 'src');
             $selector = 'script:nth-of-type(' . (++$scriptIndex) . ')';
+            // Template content is inert: a captured document never clones it, so
+            // its scripts are not references the plan loads or must prove.
+            if ($script['inert']) continue;
             // A static-site interpreter of the inert motion markers is replaced by
             // the view scripts of the blocks those markers lower to.
             if ($this->hasHtmlAttribute($open, 'data-blocks-engine-marker-runtime')) continue;
@@ -960,7 +963,7 @@ final class ArtifactReports
     {
         return array_map(static function (mixed $finding): mixed {
             if ( ! is_array($finding) ) return $finding;
-            unset($finding['_collection_binding_declined']);
+            unset($finding['_collection_binding_declined'], $finding['_requires_card_product']);
             if ( is_array($finding['controls'] ?? null) ) {
                 foreach ( $finding['controls'] as &$control ) {
                     if ( is_array($control) ) unset($control['_unresolved_description_candidates']);

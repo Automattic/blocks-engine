@@ -15,7 +15,7 @@ $graph = $result['fallbacks'][0]['layout_graph'];
 if (count($graph['diagnostics']) > 9 || !in_array('unsupported_selectors:500', $graph['diagnostics'], true)) throw new RuntimeException('Stylesheet diagnostics must contain one count and at most eight samples.');
 FormLayoutGraphBuilder::assertValid($graph);
 $strip = static function (array $value) use (&$strip): array {
-    unset($value['diagnostics'], $value['metrics']);
+    unset($value['diagnostics'], $value['unsupported_rules'], $value['metrics']);
     foreach ($value as &$item) if (is_array($item)) $item = $strip($item);
     return $value;
 };
@@ -23,8 +23,11 @@ $hash = hash('sha256', json_encode($strip($result), JSON_THROW_ON_ERROR));
 // Includes native Groups, single-page selector compaction and the generated
 // layout-shell editor script (its anchors cancel canvas navigation, its
 // inner-blocks carrier is marked) and carrier rule in the artifact report.
-// Also includes the shared helpers in the input and button scripts.
-if ('2e8d5328c0c1566c9e7983e87a0a3283958951f2d4f0fab96ad806180d31522e' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
+// Also includes the shared helpers in the input and button scripts, and the
+// native submit's UA chrome in the presentation graph (stated as paint values,
+// not reverts), the input script's size attribute, and what each wrapper
+// holds besides controls.
+if ('9730fa13cc9756048fb1e8b9d085e20070660f89366a7affb6716af25b0d151e' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
 $invalid = $graph;
 $invalid['diagnostics'][] = 'unsupported_selector::host(.extra)';
 try {

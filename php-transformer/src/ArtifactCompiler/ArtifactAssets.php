@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MonochromeGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -39,6 +40,14 @@ final class ArtifactAssets
 
     /** Rasters larger than this keep their reference instead of embedding in an SVG image. */
     private const SVG_RASTER_EMBED_MAX_BYTES = 524288;
+
+    /** @var array<string, array{width: int, height: int}|null> */
+    private array $imageDimensionsByHash = array();
+
+    private const IMAGE_DIMENSIONS_MAX_BYTES = 8 * 1024 * 1024;
+
+    /** An icon's drawing travels in the stylesheet; a larger file is an illustration. */
+    private const GLYPH_ARTWORK_MAX_BYTES = 16384;
 
     public ?PayloadReader $glyphPayloadReader = null;
 
@@ -388,7 +397,7 @@ final class ArtifactAssets
     }
 
     /** @param array<string, mixed> $file */
-    private function embeddedFileBytes(array $file): string
+    private function embeddedFileBytes(array $file, int $referenceLimit = 65536): string
     {
         if ( is_string($file['content_base64'] ?? null) && '' !== $file['content_base64'] ) {
             $decoded = base64_decode($file['content_base64'], true);
@@ -407,7 +416,7 @@ final class ArtifactAssets
             return '';
         }
         $declaredBytes = (int) ($reference['bytes'] ?? 0);
-        if ( $declaredBytes < 1 || $declaredBytes > 65536 ) {
+        if ( $declaredBytes < 1 || $declaredBytes > $referenceLimit ) {
             return '';
         }
 
@@ -438,6 +447,8 @@ final class ArtifactAssets
         $candidates = $this->fileIndex->isIndexed() ? $this->fileIndex->imageFiles() : $files;
         $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
         $svgRasterPaths = $this->svgImageRasterPaths($html, $sourcePath, $files);
+        $glyphSources = array() !== $capturedGlyphPaths ? $this->sharpestGlyphFiles($html, $sourcePath, $files) : array();
+        $widthFamilyPaths = $this->widthFamilyAssetPaths($html, $sourcePath, $files);
         foreach ( $candidates as $file ) {
             if ( ArtifactFileIndex::isMaterializedHtmlDocument($file) ) {
                 continue;
@@ -469,9 +480,26 @@ final class ArtifactAssets
                 $asset['box_fill_original'] = $boxFillOriginals[$path];
             }
             if ( isset($svgRasterPaths[$path]) ) {
-                $dataUri = $this->svgRasterDataUri($file, $mimeType);
+                $dataUri = $this->rasterDataUri($file, $mimeType, self::SVG_RASTER_EMBED_MAX_BYTES);
                 if ( '' !== $dataUri ) {
                     $asset[ImageUrlResolver::SVG_RASTER_DATA_URI] = $dataUri;
+                }
+            }
+
+            // A transparent one-colour raster icon: its alpha is its drawing.
+            if ( 'image/svg+xml' !== $mimeType && ( ($capturedGlyphPaths[$path] ?? false) || '' !== $glyph['color'] ) ) {
+                $sharpest = $glyphSources[$path] ?? $file;
+                $asset['glyph_image'] = $this->rasterDataUri($sharpest, (string) ($sharpest['mime_type'] ?? $mimeType), self::GLYPH_ARTWORK_MAX_BYTES)
+                    ?: $this->rasterDataUri($file, $mimeType, self::GLYPH_ARTWORK_MAX_BYTES);
+            }
+
+            if ( isset($widthFamilyPaths[$path]) || ( 'image/svg+xml' === $mimeType && isset($capturedGlyphPaths[$path]) ) ) {
+                $dimensions = $this->imageDimensions($file);
+                if ( null !== $dimensions ) {
+                    $asset['image_dimensions'] = $dimensions;
+                }
+                if ( 'image/svg+xml' === $mimeType ) {
+                    $asset['glyph_svg'] = $this->embeddedFileBytes($file, self::GLYPH_ARTWORK_MAX_BYTES);
                 }
             }
 
@@ -481,6 +509,89 @@ final class ArtifactAssets
         }
 
         return $metadata;
+    }
+
+    /**
+     * Width-descriptor images need intrinsic size evidence for choosing an
+     * attachment (as captured SVG icons do for choosing an icon size). Index
+     * their references, not every raster in the site.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private function widthFamilyAssetPaths(string $html, string $sourcePath, array $files): array
+    {
+        if ( false === stripos($html, 'srcset') ) return array();
+        $paths = array();
+        foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
+            $attributes = HtmlTagScanner::attributes($image['tag']);
+            $candidates = SrcsetParser::parse($attributes['srcset'] ?? '');
+            if ( array() === $candidates ) continue;
+            foreach ( $candidates as $candidate ) {
+                if ( 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor']) ) continue 2;
+            }
+            foreach ( array_merge(array($attributes['src'] ?? ''), array_column($candidates, 'url')) as $url ) {
+                $asset = $this->fileIndex->findAssetByHtmlReference($url, $sourcePath, $files);
+                if ( is_string($asset['path'] ?? null) ) $paths[$asset['path']] = true;
+            }
+        }
+        return $paths;
+    }
+
+    /**
+     * Files the page's images show at their own pixel width: the width each
+     * `<img>` states is the width of its file. Images under 100px are icons,
+     * whose files are not opened here.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, array{width: int, height: int}> Artifact path => file size.
+     */
+    public function intrinsicWidthImages(string $html, string $sourcePath, array $files): array
+    {
+        $sizes = array();
+        foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
+            $attributes = HtmlTagScanner::attributes($image['tag']);
+            $width = trim($attributes['width'] ?? '');
+            if ( 1 !== preg_match('/^[1-9]\d{2,5}$/D', $width) ) continue;
+            $file = $this->fileIndex->findAssetByHtmlReference($attributes['src'] ?? '', $sourcePath, $files);
+            if ( ! is_string($file['path'] ?? null) || isset($sizes[$file['path']]) ) continue;
+            $size = $this->imageDimensions($file);
+            if ( (int) $width === ($size['width'] ?? null) ) $sizes[$file['path']] = $size;
+        }
+        return $sizes;
+    }
+
+    /**
+     * @param array<string, mixed> $file
+     * @return array{width: int, height: int}|null
+     */
+    private function imageDimensions(array $file): ?array
+    {
+        $hash = (string) ($file['raw_sha256'] ?? $file['payload_reference']['sha256'] ?? '');
+        if ( '' !== $hash && array_key_exists($hash, $this->imageDimensionsByHash) ) {
+            return $this->imageDimensionsByHash[$hash];
+        }
+        $bytes = $this->embeddedFileBytes($file, self::IMAGE_DIMENSIONS_MAX_BYTES);
+        if ( '' === $bytes ) return null;
+        $size = @getimagesizefromstring($bytes);
+        $dimensions = false !== $size && $size[0] > 0 && $size[1] > 0
+            ? array('width' => $size[0], 'height' => $size[1]) : self::svgRootDimensions($bytes);
+        if ( '' !== $hash ) $this->imageDimensionsByHash[$hash] = $dimensions;
+        return $dimensions;
+    }
+
+    /**
+     * The pixel size an SVG file's root element gives it.
+     *
+     * @return array{width: int, height: int}|null
+     */
+    private static function svgRootDimensions(string $bytes): ?array
+    {
+        if ( 1 !== preg_match('/<svg\b[^>]*>/i', $bytes, $root) ) return null;
+        $attributes = HtmlTagScanner::attributes($root[0]);
+        $pixels = array_map(static fn (string $name): int => 1 === preg_match('/^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i', $attributes[$name] ?? '', $value) ? (int) round((float) $value[1]) : 0, array('width', 'height'));
+
+        return 0 < min($pixels) ? array('width' => $pixels[0], 'height' => $pixels[1]) : null;
     }
 
     /**
@@ -517,18 +628,51 @@ final class ArtifactAssets
      *
      * @param array<string, mixed> $file
      */
-    private function svgRasterDataUri(array $file, string $mimeType): string
+    private function rasterDataUri(array $file, string $mimeType, int $maxBytes): string
     {
         $type = strtolower(trim(explode(';', $mimeType, 2)[0]));
         if ( ! in_array($type, array( 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif' ), true) ) {
             return '';
         }
         $bytes = $this->embeddedFileBytes($file);
-        if ( '' === $bytes || strlen($bytes) > self::SVG_RASTER_EMBED_MAX_BYTES ) {
+        if ( '' === $bytes || strlen($bytes) > $maxBytes ) {
             return '';
         }
 
         return 'data:' . $type . ';base64,' . base64_encode($bytes);
+    }
+
+    /**
+     * The highest-density `srcset` file of each captured glyph image, by the
+     * path of its `src`: a mask has no `srcset` of its own to choose from.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, array<string, mixed>>
+     */
+    private function sharpestGlyphFiles(string $html, string $sourcePath, array $files): array
+    {
+        $sources = array();
+        foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
+            $attributes = HtmlTagScanner::attributes($image['tag']);
+            if ( '' === CapturedGlyphColor::normalize($attributes[CaptureEvidence::GLYPH_COLOR] ?? '') ) {
+                continue;
+            }
+            $density = 1.0;
+            $sharpest = '';
+            foreach ( SrcsetParser::parse($attributes['srcset'] ?? '') as $candidate ) {
+                if ( 1 === preg_match('/^(\d+(?:\.\d+)?)x$/', trim((string) $candidate['descriptor']), $match) && (float) $match[1] > $density ) {
+                    $density = (float) $match[1];
+                    $sharpest = $candidate['url'];
+                }
+            }
+            $asset = '' === $sharpest ? null : $this->fileIndex->findAssetByHtmlReference($attributes['src'] ?? '', $sourcePath, $files);
+            $file = null === $asset ? null : $this->fileIndex->findAssetByHtmlReference($sharpest, $sourcePath, $files);
+            if ( is_array($file) ) {
+                $sources[(string) ($asset['path'] ?? '')] = $file;
+            }
+        }
+
+        return $sources;
     }
 
     /**

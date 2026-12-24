@@ -67,6 +67,12 @@
         "count": 1
       }
     },
+    "src/ArtifactCompiler/PreparedPageAnalysis.php": {
+      "InvalidArgumentException('Site selector evidence names a file the shared plan does not carry.')": {
+        "class": "integrity",
+        "count": 1
+      }
+    },
     "src/ArtifactCompiler/ResponsiveDocumentVariants.php": {
       "InvalidArgumentException('Artifact document variants require an explicit files collection.')": {
         "class": "integrity",
@@ -1114,6 +1120,10 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('Form layout graph foreign content is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('Form layout graph has a parent cycle.')": {
         "class": "integrity",
         "count": 1
@@ -1248,6 +1258,22 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('Form label row flow is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form label row has no layout evidence.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form label row is duplicated.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form label rows are invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('Form presentation conditional control container has no variants.')": {
         "class": "integrity",
         "count": 1
@@ -1295,6 +1321,10 @@
         "test": "tests/unit/form-presentation-unrepresentable-style-value.php"
       },
       "InvalidArgumentException('Form presentation caption variant has no caption layer.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form presentation unsupported rule is invalid.')": {
         "class": "integrity",
         "count": 1
       },
@@ -1562,11 +1592,27 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('WordPress site plan shared tag template is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('WordPress site plan shared tag member is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('WordPress site plan shared tag presentation is detached from its archive.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('WordPress site plan fallback archive must not have a per-entity template.')": {
         "class": "integrity",
         "count": 1
       },
       "InvalidArgumentException('WordPress site plan native archive entity lacks its source-owned archive template.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('WordPress site plan shared tag template names an unknown archive.')": {
         "class": "integrity",
         "count": 1
       }
@@ -1840,7 +1886,7 @@
         "class": "integrity",
         "count": 1
       },
-      "InvalidArgumentException('A featured image handoff names a plan asset token, its alt text and, once resolved, its theme target path.')": {
+      "InvalidArgumentException('A featured image handoff names its alt text and either a plan asset token, with its theme target path once resolved, or only an absolute http(s) source URL.')": {
         "class": "integrity",
         "count": 1
       },

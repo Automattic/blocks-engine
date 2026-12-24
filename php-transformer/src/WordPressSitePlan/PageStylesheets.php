@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use InvalidArgumentException;
@@ -32,20 +33,95 @@ final class PageStylesheets
      * owns no stylesheet. The page that authored the frame lends its own as
      * the fallback that routes without styles of their own already use. An
      * entry shell renders on every native template, so its page lends the
-     * stylesheets that dress that chrome in the same way.
+     * stylesheets that dress that chrome in the same way. Without either, the
+     * pages that share the native templates' shells lend theirs
+     * (withSharedShellFallbacks()).
      *
      * @param array<int,array<string,mixed>> $assets
      * @param array<string,mixed> $shellFrames
      * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $pages
      * @return array<int,array<string,mixed>>
      */
-    public static function withFrameFallbacks(array $assets, array $shellFrames, array $parts): array
+    public static function withFrameFallbacks(array $assets, array $shellFrames, array $parts, array $pages): array
     {
         $fallbackSources = array();
         if (isset($shellFrames['frames']['page']) && is_string($shellFrames['generic_source'])) $fallbackSources[$shellFrames['generic_source']] = true;
         foreach ($parts as $part) if ('entry_shell' === ($part['placement']['kind'] ?? null)) $fallbackSources[substr((string) $part['source_path'], 0, (int) strrpos((string) $part['source_path'], '#'))] = true;
-        if (array() !== $fallbackSources) foreach ($assets as &$asset) if ('css' === ($asset['kind'] ?? null) && array() !== array_filter($asset['scopes'] ?? array(), static fn(array $scope): bool => 'page' === ($scope['kind'] ?? null) && isset($fallbackSources[$scope['source_path'] ?? '']))) $asset['frame_fallback'] = true; unset($asset);
+        if (array() === $fallbackSources) return self::withSharedShellFallbacks($assets, $parts, $pages);
+        foreach ($assets as &$asset) if ('css' === ($asset['kind'] ?? null) && array() !== array_filter($asset['scopes'] ?? array(), static fn(array $scope): bool => 'page' === ($scope['kind'] ?? null) && isset($fallbackSources[$scope['source_path'] ?? '']))) $asset['frame_fallback'] = true; unset($asset);
         return $assets;
+    }
+
+    /**
+     * The native templates render shells extracted from many pages, so no one
+     * page's CSS is theirs. A sheet every document links is already global,
+     * but one document without the site's chrome (a fetched fragment) keeps
+     * the site's sheets page-scoped. Lend the author sheets most of the pages
+     * sharing those shells load, and the generated support sheets of one such
+     * page: support is bundled per page, so no majority shares a resource.
+     * A sheet few of those pages load stays on its own routes.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $pages
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withSharedShellFallbacks(array $assets, array $parts, array $pages): array
+    {
+        $members = null;
+        foreach ($parts as $part) {
+            $placement = $part['placement'] ?? array();
+            if ('shared_shell' !== ($placement['kind'] ?? null) || array() === array_intersect(WordPressSitePlan::NATIVE_QUERY_TEMPLATE_SLUGS, $placement['template_slugs'] ?? array())) continue;
+            $sources = $part['provenance']['sources'] ?? array();
+            $excluded = array_fill_keys($placement['excluded_template_slugs'] ?? array(), true);
+            $sharing = array();
+            foreach ($pages as $page) if (empty($page['synthetic']) && isset($sources[$page['source_path']]) && !isset($excluded[TemplateSlugs::forPage($page)])) $sharing[$page['source_path']] = true;
+            // Prefer the pages that render every native shell together.
+            $both = null === $members ? $sharing : array_intersect_key($members, $sharing);
+            $members = array() === $both ? $members : $both;
+        }
+        if (null === $members || array() === $members) return $assets;
+        $loads = array_fill_keys(array_keys($members), 0);
+        foreach (self::majorityAuthorSheets($assets, $members) as $index => $owners) {
+            $assets[$index]['frame_fallback'] = true;
+            foreach ($owners as $source => $_) ++$loads[$source];
+        }
+        // The page loading most of the lent sheets is the most typical one.
+        $lender = array_search(max($loads), $loads, true);
+        foreach ($assets as $index => $asset) if (self::isPageSheet($asset) && self::isSupportSheet($asset) && in_array($lender, array_column($asset['scopes'] ?? array(), 'source_path'), true)) $assets[$index]['frame_fallback'] = true;
+        return $assets;
+    }
+
+    /**
+     * The page-scoped author sheets that most of a group of documents load,
+     * each with the members that load it.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<string,mixed> $members Keyed by source path.
+     * @return array<int,array<string,mixed>>
+     */
+    public static function majorityAuthorSheets(array $assets, array $members): array
+    {
+        $sheets = array();
+        foreach ($assets as $index => $asset) {
+            if (!self::isPageSheet($asset) || self::isSupportSheet($asset)) continue;
+            $owners = array_intersect_key($members, array_fill_keys(array_column($asset['scopes'] ?? array(), 'source_path'), true));
+            if (2 * count($owners) > count($members)) $sheets[$index] = $owners;
+        }
+        return $sheets;
+    }
+
+    /** @param array<string,mixed> $asset */
+    private static function isPageSheet(array $asset): bool
+    {
+        return 'css' === ($asset['kind'] ?? null) && !in_array('global', array_column($asset['scopes'] ?? array(), 'kind'), true);
+    }
+
+    /** @param array<string,mixed> $asset */
+    private static function isSupportSheet(array $asset): bool
+    {
+        return in_array($asset['source'] ?? '', array('engine-support', 'wordpress-compat'), true);
     }
 
     /**
@@ -325,7 +401,7 @@ final class PageStylesheets
         foreach (array_merge(array((string) json_encode($documents, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)), array_map(static fn (array $asset): string => ArrayField::string($asset, 'content'), $assets)) as $text) {
             if (preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $text, $matches)) $named += array_fill_keys($matches[1], true);
             if (preg_match_all('/(?:url\(\s*|' . \Automattic\BlocksEngine\PhpTransformer\Css\CssImport::PREFIX . '(?!url\()|(?:href|src)=)\\\\?["\']?([^"\'()\s\\\\]+)/i', $text, $matches)) {
-                foreach ($matches[1] as $reference) $named[strtolower(basename((string) parse_url($reference, PHP_URL_PATH)))] = true;
+                foreach ($matches[1] as $reference) $named[strtolower(ArtifactPath::filename((string) parse_url($reference, PHP_URL_PATH)))] = true;
             }
         }
         $parents = array();
@@ -366,14 +442,14 @@ final class PageStylesheets
             $source = (string) ($asset['source_path'] ?? '');
             // Projection can empty distinct generated resources. Empty bytes
             // are not evidence that those resource identities are equivalent.
-            $pages = 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && '' !== trim($asset['content']) && !isset($asset['payload_reference']) && !isset($asset['content_base64']) && !isset($parents[$source]) && !isset($named[(string) ($asset['token'] ?? '')]) && !isset($named[strtolower(basename((string) ($asset['target_path'] ?? '')))]) && !isset($named[strtolower(basename($source))]) ? $pagesOf($asset) : null;
+            $pages = 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && '' !== trim($asset['content']) && !isset($asset['payload_reference']) && !isset($asset['content_base64']) && !isset($parents[$source]) && !isset($named[(string) ($asset['token'] ?? '')]) && !isset($named[strtolower(ArtifactPath::filename((string) ($asset['target_path'] ?? '')))]) && !isset($named[strtolower(ArtifactPath::filename($source))]) ? $pagesOf($asset) : null;
             if (null === $pages || array() === $pages) {
                 $merged[] = $asset;
                 continue;
             }
             $contract = array_diff_key($asset, array_flip(self::PAGE_STYLESHEET_IDENTITY_FIELDS));
             ksort($contract);
-            $key = hash('sha256', serialize(array($contract, dirname($source), dirname((string) $asset['target_path']), $index < $firstManaged, !empty($asset['stylesheet_instances']))));
+            $key = hash('sha256', serialize(array($contract, ArtifactPath::directory($source), ArtifactPath::directory((string) $asset['target_path']), $index < $firstManaged, !empty($asset['stylesheet_instances']))));
             $folded = false;
             foreach ($heads[$key] ?? array() as $position) {
                 $head = $merged[$position];
@@ -416,6 +492,45 @@ final class PageStylesheets
     {
         if (!isset($occurrence[CaptureEvidence::DEVICE_STYLE])) return array();
         return self::deviceAttributes($occurrence) + array(CaptureEvidence::SOURCE_MEDIA => (string) ($occurrence['source_media'] ?? $occurrence['media'] ?? ''));
+    }
+
+    /**
+     * The captured devices each stylesheet renders on, by document. A device
+     * capture keeps these sheets inert (`media="not all"`) and activates the
+     * chosen device's at their source media, so their declared media says
+     * nothing about when they apply. Sheets with a source media condition of
+     * their own are listed without devices.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $documents
+     * @return array{devices:array<string,array<string,true>>,sheets:array<int,array<string,array<string,true>>>} Every device by document, and each asset index's devices by document.
+     */
+    public static function deviceSheets(array $assets, array $documents): array
+    {
+        $devices = array();
+        $sheets = array();
+        $record = static function (int $index, string $source, array $attributes) use (&$devices, &$sheets): void {
+            if (!isset($attributes[CaptureEvidence::DEVICE_STYLE])) return;
+            $named = array_fill_keys(preg_split('/\s+/', (string) $attributes[CaptureEvidence::DEVICE_STYLE], -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+            $devices[$source] = ($devices[$source] ?? array()) + $named;
+            $always = in_array(strtolower(trim((string) ($attributes[CaptureEvidence::SOURCE_MEDIA] ?? 'not all'))), array('', 'all'), true);
+            $sheets[$index][$source] = ($sheets[$index][$source] ?? array()) + ($always ? $named : array());
+        };
+        $links = array();
+        foreach ($documents as $document) {
+            foreach ($document['document_metadata']['links'] ?? array() as $link) {
+                if (is_array($link) && isset($link[CaptureEvidence::DEVICE_STYLE])) $links[(string) ($document['source_path'] ?? '')][(string) ($link['url'] ?? '')][] = self::deviceAttributes($link);
+            }
+        }
+        foreach ($assets as $index => $asset) {
+            if ('css' !== ($asset['kind'] ?? null)) continue;
+            foreach ($asset['references'] ?? array() as $reference) {
+                $source = (string) ($reference['source_path'] ?? '');
+                foreach ($links[$source][(string) ($reference['value'] ?? '')] ?? array() as $attributes) $record($index, $source, $attributes);
+            }
+            foreach ($asset['inline_references'] ?? array() as $reference) $record($index, (string) ($reference['source_path'] ?? ''), self::inlineDeviceAttributes($reference));
+        }
+        return array('devices' => $devices, 'sheets' => $sheets);
     }
 
     /** @return array<string,mixed> */

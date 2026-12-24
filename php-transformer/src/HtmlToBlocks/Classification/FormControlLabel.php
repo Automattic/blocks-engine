@@ -102,6 +102,89 @@ final class FormControlLabel
         return $label;
     }
 
+    /**
+     * The elements an uncaptioned fieldset names itself by through
+     * `aria-labelledby`, when that name belongs to one question: every control
+     * it holds is a checkbox, or a radio of one name. A fieldset around mixed
+     * controls is a section, so its heading stays copy of its own.
+     *
+     * @return list<DOMElement>
+     */
+    public static function choiceFieldsetCaptions(DOMElement $fieldset): array
+    {
+        if ( ! self::isPlainFieldset($fieldset) || null === self::choiceType($fieldset) ) {
+            return array();
+        }
+        return self::labelledByElements($fieldset);
+    }
+
+    /** A fieldset without a legend, a role of its own or attributes that change its controls. */
+    public static function isPlainFieldset(DOMElement $element): bool
+    {
+        if ( 'fieldset' !== strtolower($element->tagName) || '' !== SourceDom::role($element) || $element->hasAttribute('disabled')
+            || '' !== SourceDom::attr($element, 'name') || '' !== SourceDom::attr($element, 'form') ) {
+            return false;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && 'legend' === strtolower($child->tagName) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** `radio` or `checkbox` when a group holds only the choices of one question. */
+    public static function choiceType(DOMElement $group): ?string
+    {
+        $controls = FormControlClassifier::controlElements($group);
+        if ( count($controls) < 2 ) {
+            return null;
+        }
+        $type = FormControlClassifier::controlType($controls[0]);
+        $name = SourceDom::attr($controls[0], 'name');
+        if ( ! in_array($type, array( 'radio', 'checkbox' ), true) ) {
+            return null;
+        }
+        foreach ( $controls as $control ) {
+            // Radios exclude each other by name; checkboxes are independent, so
+            // each choice may submit under a name of its own.
+            if ( 'input' !== strtolower($control->tagName) || $type !== FormControlClassifier::controlType($control)
+                || ( 'radio' === $type && ( '' === $name || $name !== SourceDom::attr($control, 'name') ) ) ) {
+                return null;
+            }
+        }
+        return $type;
+    }
+
+    /**
+     * The elements an `aria-labelledby` resolves to, in reference order. A page
+     * can hold several copies of one form with the same ids, so the copy in the
+     * element's own form is the one it names.
+     *
+     * @return list<DOMElement>
+     */
+    public static function labelledByElements(DOMElement $element): array
+    {
+        $ids = array_filter(SourceDom::tokens(SourceDom::attr($element, 'aria-labelledby')), static fn (string $id): bool => '' !== $id);
+        if ( array() === $ids ) {
+            return array();
+        }
+        $owned = array();
+        foreach ( SourceDom::ancestorElement($element, 'form')?->getElementsByTagName('*') ?? array() as $candidate ) {
+            if ( $candidate instanceof DOMElement && $candidate->hasAttribute('id') ) {
+                $owned[$candidate->getAttribute('id')] ??= $candidate;
+            }
+        }
+        $targets = array();
+        foreach ( $ids as $id ) {
+            $target = $owned[$id] ?? $element->ownerDocument?->getElementById($id);
+            if ( $target instanceof DOMElement ) {
+                $targets[] = $target;
+            }
+        }
+        return $targets;
+    }
+
     /** An unassociated caption immediately preceding one same-name radio or checkbox group. */
     public static function choiceGroupLabel(DOMElement $group): ?DOMElement
     {

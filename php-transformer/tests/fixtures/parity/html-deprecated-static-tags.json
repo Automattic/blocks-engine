@@ -29,7 +29,7 @@
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:paragraph --><p>JavaScript is disabled. Enable it for the full experience.</p><!-- /wp:paragraph -->" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:paragraph --><p>Breaking news ticker</p><!-- /wp:paragraph -->" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:paragraph --><p>Sale ends soon</p><!-- /wp:paragraph -->" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:paragraph --><p>Orphan caption text</p><!-- /wp:paragraph -->" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:paragraph {\"className\":\"blocks-engine-lowered-paragraph\"} --><p class=\"blocks-engine-lowered-paragraph\">Orphan caption text</p><!-- /wp:paragraph -->" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:paragraph {\"className\":\"blocks-engine-synthetic-paragraph\"} --><p class=\"blocks-engine-synthetic-paragraph\">Subscribe to updates</p><!-- /wp:paragraph -->" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "<marquee" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "<blink" },

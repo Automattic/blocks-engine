@@ -84,7 +84,7 @@ final class StylesheetAnalysisComposer
     {
         if ( array() !== $authorStyles->stylesheetAssets() ) {
             $payloads = array_values(array_filter($authorStyles->stylesheetAssets(), static fn (array $asset): bool => '' !== trim($asset['content'])));
-            return array_map(static fn (array $asset): array => array('content' => CssSyntaxScanner::closedAtEnd($asset['content']), 'source_path' => $asset['source_path'], 'source_hash' => $asset['source_hash'], 'capture_only' => ! empty($asset['capture_only'])), $payloads);
+            return array_map(static fn (array $asset): array => array('content' => CssSyntaxScanner::closedAtEnd($asset['content']), 'source_path' => $asset['source_path'], 'source_hash' => $asset['source_hash'], 'capture_only' => ! empty($asset['capture_only']), 'capture_devices' => $asset['capture_devices'] ?? array()), $payloads);
         }
 
         $payloads = array();
@@ -103,7 +103,7 @@ final class StylesheetAnalysisComposer
     /** @param list<string> $payloads @return array{static: array, conditional: array, navigation_state: array, reveal_state: array, image_shape: array, pseudo: array, cascaded_values: array, custom_properties: array} */
     public function composedStyleAnalysis(array $payloads): array
     {
-        $composed = array('static' => array(), 'conditional' => array(), 'navigation_state' => array(), 'reveal_state' => array(), 'image_shape' => array(), 'pseudo' => array(), 'cascaded_values' => array(), 'custom_properties' => array(), 'layer_names' => array());
+        $composed = array('static' => array(), 'conditional' => array(), 'navigation_state' => array(), 'reveal_state' => array(), 'image_shape' => array(), 'pseudo' => array(), 'cascaded_values' => array(), 'state_custom_property_readers' => array(), 'custom_properties' => array(), 'layer_names' => array());
         $layers = array();
         $nextCascadeOrder = 0;
         foreach ( $payloads as $payload ) {
@@ -122,6 +122,7 @@ final class StylesheetAnalysisComposer
                     'image_shape' => $style['image_shape'],
                     'pseudo' => $style['pseudo'],
                     'cascaded_values' => $style['cascaded_values'],
+                    'state_custom_property_readers' => $style['state_custom_property_readers'] ?? array(),
                     'layer_names' => $style['layer_names'],
                     'custom_properties' => $this->cssCustomPropertyAnalysis($payload),
                 );
@@ -129,8 +130,8 @@ final class StylesheetAnalysisComposer
             } else {
                 ++$this->analysisCache->styleHits;
             }
-            foreach ( array('navigation_state', 'reveal_state', 'pseudo', 'cascaded_values') as $part ) {
-                $composed[$part] = array_merge($composed[$part], $analysis[$part]);
+            foreach ( array('navigation_state', 'reveal_state', 'pseudo', 'cascaded_values', 'state_custom_property_readers') as $part ) {
+                $composed[$part] = array_merge($composed[$part], $analysis[$part] ?? array());
             }
             $batch = array_merge($analysis['static'], $analysis['conditional']);
             usort($batch, static fn (array $left, array $right): int => ($left['cascadeOrder'] ?? 0) <=> ($right['cascadeOrder'] ?? 0));
@@ -184,6 +185,7 @@ final class StylesheetAnalysisComposer
                 $rule['source_path'] = $payload['source_path'];
                 $rule['source_hash'] = $payload['source_hash'];
                 $rule['capture_only'] = ! empty($payload['capture_only']);
+                $rule['capture_devices'] = $payload['capture_devices'] ?? array();
                 $composed['rules'][] = $rule;
             }
         }
@@ -207,6 +209,7 @@ final class StylesheetAnalysisComposer
             $assets[] = array( 'path' => $asset['path'], 'source_path' => is_string($asset['source_path'] ?? null) ? $asset['source_path'] : $asset['path'], 'content' => $asset['content'], 'source_hash' => is_string($asset['source_hash'] ?? null) ? $asset['source_hash'] : hash('sha256', $asset['content']), 'media' => ArrayField::string($asset, 'media') );
             if (isset($asset['stylesheet_activation'])) $assets[array_key_last($assets)]['stylesheet_activation'] = $asset['stylesheet_activation'];
             if ( ! empty($asset['capture_only']) ) $assets[array_key_last($assets)]['capture_only'] = true;
+            if ( is_array($asset['capture_devices'] ?? null) ) $assets[array_key_last($assets)]['capture_devices'] = $asset['capture_devices'];
             if ( is_string($asset['cascade_content'] ?? null) ) $assets[array_key_last($assets)]['cascade_content'] = $asset['cascade_content'];
         }
         return $assets;
@@ -230,6 +233,7 @@ final class StylesheetAnalysisComposer
                 'media' => StyleTagScanner::authorMedia($style['attributes']),
                 'type' => $type,
                 'capture_only' => StyleTagScanner::isCaptureOnly($style['attributes']),
+                'capture_devices' => StyleTagScanner::captureDevices($style['attributes']),
             );
         }
 

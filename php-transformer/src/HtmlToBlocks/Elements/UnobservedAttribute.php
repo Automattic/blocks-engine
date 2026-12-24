@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -45,11 +46,16 @@ final class UnobservedAttribute
             }
             foreach ( $list as $selector ) {
                 if ( 1 === preg_match($test, $selector) ) {
-                    $parsed = CssSelectorMatcher::parse(trim($selector));
-                    if ( ! ($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null) ) {
+                    $selector = trim($selector);
+                    $parsed = CssSelectorMatcher::parse($selector);
+                    $state = $parsed['pseudo_state_suffix_span'] ?? null;
+                    if ( ! ($parsed['supported'] ?? false)
+                        || (null !== $state && 1 === preg_match($test, substr($selector, $state['start']))) ) {
                         return false;
                     }
-                    $selectors[] = $parsed;
+                    // A state (`:focus`) only narrows the elements the rest of
+                    // the selector matches, so that rest decides.
+                    $selectors[] = array_replace($parsed, array('pseudo_state_suffix_span' => null));
                 }
             }
         }
@@ -57,16 +63,17 @@ final class UnobservedAttribute
             return true;
         }
 
-        $elements = array();
-        foreach ( $document->getElementsByTagName('*') as $candidate ) {
-            $elements[] = $candidate;
-        }
+        // Keep separate candidate and match state for the two DOM snapshots.
+        $elements = $document->getElementsByTagName('*');
+        $withAttribute = new CssElementCandidateIndex($elements);
+        $withoutAttribute = null;
         $value = $element->getAttribute($name);
         foreach ( $selectors as $parsed ) {
-            $with = CssSelectorMatcher::filterMatching($elements, $parsed);
+            $with = $withAttribute->matching($parsed);
             $element->removeAttribute($name);
             try {
-                $without = CssSelectorMatcher::filterMatching($elements, $parsed);
+                $withoutAttribute ??= new CssElementCandidateIndex($elements);
+                $without = $withoutAttribute->matching($parsed);
             } finally {
                 $element->setAttribute($name, $value);
             }

@@ -665,25 +665,98 @@ final class CssSelectorMatcher
     }
 
     /**
-     * A selector that is nothing but `:where(...)` is its argument, scored zero.
+     * What each compound left of the subject requires, when those compounds,
+     * the combinators and the subject's own sibling position are all the
+     * selector reads beside its subject. Null when it reads more: a `:has()`,
+     * or an argument of `:not()` or `:is()` that carries a combinator.
      *
-     * `parseCompound()` reads an `:is()`/`:where()` argument as a single
-     * compound, so a complex one — anything carrying a combinator — makes the
-     * whole selector unsupported and invisible to the resolver. Tailwind v4
-     * writes every sibling-spacing utility in exactly that shape
-     * (`:where(.space-y-8>:not(:last-child))`), and losing it did not merely
-     * drop the spacing: the resolver fell back to the preflight `margin:0` and
-     * baked that zero inline, where the author's rule could no longer win it.
+     * If an element meets no compound's requirements, it can stand for none
+     * of them, so moving it between an ancestor and a descendant leaves the
+     * selector's result on that descendant as it was.
      *
-     * Handling the wholly-wrapped case needs no nested matching. `:where(X)`
-     * selects exactly what `X` selects and contributes no specificity, so the
-     * argument is parsed on its own and every compound is scored zero. Spans
-     * stay measured against the original selector by shifting them past the
-     * prefix, so selector rewriting still edits the real text.
-     *
-     * @return array<string, mixed>|null
+     * @param array<string, mixed> $selector Result of parse().
+     * @return list<list<list<string>>>|null Per compound, {@see requiredTokens()}.
      */
-    private static function parseWhollyZeroedSelector(string $selector): ?array
+    public static function relativeRequirements(array $selector): ?array
+    {
+        $compounds = $selector['compounds'] ?? array();
+        if ( ! ($selector['supported'] ?? false) || array() === $compounds ) {
+            return null;
+        }
+        foreach ( $compounds as $compound ) {
+            if ( ! self::readsOwnPositionOnly($compound) ) {
+                return null;
+            }
+        }
+        return array_map(self::requiredTokens(...), array_slice($compounds, 0, -1));
+    }
+
+    /**
+     * Tokens an element must carry to match the compound: one of each list.
+     * `.class`, `#id`, `[attribute` and `<tag`. An id is also met by the
+     * editor anchor class standing in for it. A superset filter: carrying
+     * them does not prove a match.
+     *
+     * @param array<string, mixed> $compound
+     * @return list<list<string>>
+     */
+    public static function requiredTokens(array $compound): array
+    {
+        $required = array();
+        foreach ( $compound['ids'] ?? array() as $id ) {
+            $required[] = array( '#' . $id, '.' . EngineMarker::editorAnchorClass((string) $id) );
+        }
+        foreach ( $compound['classes'] ?? array() as $class ) {
+            $required[] = array( '.' . $class );
+        }
+        foreach ( $compound['attributes'] ?? array() as $attribute ) {
+            $required[] = array( '[' . $attribute['name'] );
+        }
+        if ( null !== ($compound['type'] ?? null) ) {
+            $required[] = array( '<' . strtolower($compound['type']) );
+        }
+        return $required;
+    }
+
+    /**
+     * Whether a compound reads only the element, its place among its
+     * siblings and its own content. A part this method does not recognise
+     * counts as reading more.
+     *
+     * @param mixed $compound
+     */
+    private static function readsOwnPositionOnly($compound): bool
+    {
+        static $known = array(
+            'type' => true, 'universal' => true, 'classes' => true, 'ids' => true, 'attributes' => true,
+            'not' => true, 'any' => true, 'nth_child' => true, 'nth_type' => true, 'last_type' => true,
+            'first_child' => true, 'last_child' => true, 'root' => true, 'empty' => true,
+            'resting_state_negations' => true, 'zero_specificity' => true, 'forced_zero_specificity' => true,
+        );
+        if ( ! is_array($compound) || array() !== array_diff_key($compound, $known) ) {
+            return false;
+        }
+        $nested = $compound['not'] ?? array();
+        foreach ( $compound['any'] ?? array() as $group ) {
+            array_push($nested, ...($group['alternatives'] ?? array( null )));
+        }
+        foreach ( $nested as $selector ) {
+            if ( 1 !== count($selector['compounds'] ?? array()) || ! self::readsOwnPositionOnly($selector['compounds'][0]) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The argument `parse()` reads for a selector that is nothing but one
+     * `:where(...)`, with its byte offset in the original text; null for any
+     * other selector. Compound spans measured on the original text do not
+     * line up with such a parse, so callers measure them on this argument.
+     *
+     * @return array{selector: string, offset: int}|null
+     */
+    public static function whollyZeroedArgument(string $selector): ?array
     {
         $trimmed = trim($selector);
         if ( 0 !== stripos($trimmed, ':where(') || ! str_ends_with($trimmed, ')') ) {
@@ -718,19 +791,45 @@ final class CssSelectorMatcher
         }
 
         $inner = substr($trimmed, $prefix, -1);
-        if ( '' === trim($inner) ) {
+        if ( '' === trim($inner) || 1 !== count(CssStylesheetTransformer::splitSelectorList($inner) ?? array()) ) {
             return null;
         }
 
-        if ( 1 !== count(CssStylesheetTransformer::splitSelectorList($inner) ?? array()) ) {
+        return array( 'selector' => $inner, 'offset' => strlen($selector) - strlen(ltrim($selector)) + $prefix );
+    }
+
+    /**
+     * A selector that is nothing but `:where(...)` is its argument, scored zero.
+     *
+     * `parseCompound()` reads an `:is()`/`:where()` argument as a single
+     * compound, so a complex one — anything carrying a combinator — makes the
+     * whole selector unsupported and invisible to the resolver. Tailwind v4
+     * writes every sibling-spacing utility in exactly that shape
+     * (`:where(.space-y-8>:not(:last-child))`), and losing it did not merely
+     * drop the spacing: the resolver fell back to the preflight `margin:0` and
+     * baked that zero inline, where the author's rule could no longer win it.
+     *
+     * Handling the wholly-wrapped case needs no nested matching. `:where(X)`
+     * selects exactly what `X` selects and contributes no specificity, so the
+     * argument is parsed on its own and every compound is scored zero. Spans
+     * stay measured against the original selector by shifting them past the
+     * prefix, so selector rewriting still edits the real text.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function parseWhollyZeroedSelector(string $selector): ?array
+    {
+        $argument = self::whollyZeroedArgument($selector);
+        if ( null === $argument ) {
             return null;
         }
+        $inner = $argument['selector'];
         $parsed = self::parseUncached($inner);
         if ( ! $parsed['supported'] ) {
             return $parsed;
         }
 
-        $shift = strlen($selector) - strlen(ltrim($selector)) + $prefix;
+        $shift = $argument['offset'];
         foreach ( $parsed['compounds'] as $index => $compound ) {
             $compound['forced_zero_specificity'] = true;
             $parsed['compounds'][ $index ] = $compound;
@@ -1511,6 +1610,16 @@ final class CssSelectorMatcher
         } else {
             $actual = $element->getAttribute($attribute['name']);
         }
+        return self::attributeValueMatches($attribute, $actual);
+    }
+
+    /**
+     * Whether a parsed attribute condition holds for an attribute whose value is `$actual`.
+     *
+     * @param array{name: string, operator: string|null, value: string|null, flag: string|null} $attribute
+     */
+    public static function attributeValueMatches(array $attribute, string $actual): bool
+    {
         if ( null === $attribute['operator'] ) {
             return true;
         }

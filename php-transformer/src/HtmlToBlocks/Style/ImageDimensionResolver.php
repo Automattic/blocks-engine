@@ -515,6 +515,69 @@ final class ImageDimensionResolver
         return null;
     }
 
+    /**
+     * Whether the image's percentage width resolves against a shrink-to-fit
+     * box between it and the figure (`figure > div{display:inline-block}`).
+     *
+     * That box takes its width from the image, so the image shows at its
+     * natural width, limited to the space available. core/image keeps no box
+     * between the figure and the image; there the same percentage would
+     * stretch the image across the figure.
+     */
+    public function fillsShrinkToFitFrame(DOMElement $image, DOMElement $figure): bool
+    {
+        for ( $frame = $image->parentNode; $frame instanceof DOMElement && ! $frame->isSameNode($figure); $frame = $frame->parentNode ) {
+            $properties = array( 'width', 'display', 'float' );
+            $shrinks = null;
+            foreach ( array( $this->styles->authorViewport->reference($frame, $properties), $this->styles->authorViewport->collapsed($frame, $properties) ) as $declarations ) {
+                $width = CssValueInspector::declared($declarations, 'width');
+                if ( ! in_array($width, array( '', 'auto', '100%', 'fit-content', 'max-content' ), true) ) {
+                    return false;
+                }
+                $shrink = in_array($width, array( 'fit-content', 'max-content' ), true)
+                    || ( '100%' !== $width && ( 'inline-block' === CssValueInspector::declared($declarations, 'display')
+                        || in_array(CssValueInspector::declared($declarations, 'float'), array( 'left', 'right' ), true) ) );
+                if ( null !== $shrinks && $shrink !== $shrinks ) {
+                    return false;
+                }
+                $shrinks = $shrink;
+            }
+            if ( $shrinks ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The `vertical-align` that puts an image on its figure's line where its
+     * `inline-block` frame was, or '' when the frame is not on that line at
+     * every viewport, or the image is hidden at one.
+     */
+    public function inlineFrameVerticalAlign(DOMElement $image, DOMElement $figure): string
+    {
+        $frame = $image->parentNode;
+        if ( ! $frame instanceof DOMElement || true !== $frame->parentNode?->isSameNode($figure) ) {
+            return '';
+        }
+        $values = fn (DOMElement $element, string $property): array => array_unique(array_map(
+            CssValueInspector::comparable(...),
+            $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( $property ))[$property] ?? array()
+        ));
+        if ( array( 'inline-block' ) !== array_values($values($frame, 'display'))
+            || array() !== array_diff($values($frame, 'float'), array( 'none' ))
+            || in_array('none', $values($image, 'display'), true) ) {
+            return '';
+        }
+        // `vertical-align` does not apply to a block image: there the frame's
+        // own alignment places it.
+        $display = CssValueInspector::declared($this->styles->authorViewport->reference($image, array( 'display' )), 'display');
+        $aligned = in_array($display, array( '', 'inline', 'inline-block' ), true) ? $image : $frame;
+
+        return CssValueInspector::declared($this->styles->authorViewport->reference($aligned, array( 'vertical-align' )), 'vertical-align') ?: 'baseline';
+    }
+
     /** @param array<string, string> $declarations */
     private function passesFillThrough(DOMElement $wrapper, array $declarations): bool
     {
@@ -587,7 +650,12 @@ final class ImageDimensionResolver
      *
      * A viewport-invariant dimension ({@see imageDisplayDimension()}) answers
      * this directly. Otherwise the width is read from the author cascade at
-     * the desktop and mobile reference viewports. A captured responsive
+     * the desktop and mobile reference viewports. A definite, non-percentage
+     * height with an `auto` width also sets it there: the used width is that
+     * height times the image's aspect ratio, whichever candidate is chosen,
+     * not the intrinsic width a `w` descriptor derives from `sizes`. A
+     * percentage height can resolve to `auto` against its container, so it
+     * does not count. A captured responsive
      * document variant is displayed only inside its own viewport branch, so a
      * reference viewport where that document is `display:none` places no
      * demand on the image: a width declared in that branch's
@@ -609,7 +677,13 @@ final class ImageDimensionResolver
                 continue;
             }
             $displayed = true;
-            if ( '' === $this->imageDimensionValue(CssValueInspector::withoutImportant($this->styles->authorViewport->$atViewport($image, array( 'width' ))['width'] ?? '')) ) {
+            $declarations = $this->styles->authorViewport->$atViewport($image, array( 'width', 'height' ));
+            $width = CssValueInspector::withoutImportant($declarations['width'] ?? '');
+            if ( '' !== $this->imageDimensionValue($width) ) {
+                continue;
+            }
+            $height = $this->imageDimensionValue(CssValueInspector::withoutImportant($declarations['height'] ?? ''));
+            if ( '' === $height || str_ends_with($height, '%') || ! in_array(CssValueInspector::comparable($width), array( '', 'auto' ), true) ) {
                 return false;
             }
         }

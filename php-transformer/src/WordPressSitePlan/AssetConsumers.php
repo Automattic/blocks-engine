@@ -122,31 +122,28 @@ final class AssetConsumers
         foreach ($plan['writes'] as $write) if (isset($imageTargets[$write['target_path']]) && 'utf8' === ($write['payload']['encoding'] ?? null)) $imagePayloads[$write['target_path']] = (string) ($write['canonical_payload'] ?? $write['payload']['data'] ?? '');
         // Scan each text once for the references it makes rather than
         // rescanning the whole plan for every image. A reference the scan
-        // cannot represent, or a scan PCRE refuses, is searched literally.
+        // cannot represent is searched literally.
         // Only image tokens and targets are looked up, so each scan keeps just
         // those hits rather than every token and quoted string it encloses.
         $wanted = array('tokens' => array_fill_keys(array_map('strval', array_keys($images)), true), 'quoted' => $imageTargets);
         $baseReferences = self::references($base, $wanted);
-        $payloadReferences = array_map(static fn (string $payload): ?array => self::references($payload, $wanted), $imagePayloads);
-        $scannable = null !== $baseReferences && !in_array(null, $payloadReferences, true);
+        $payloadReferences = array_map(static fn (string $payload): array => self::references($payload, $wanted), $imagePayloads);
         $unreferenced = array();
         do {
-            $haystack = $base;
-            $tokens = $baseReferences['tokens'] ?? array();
-            $quoted = $baseReferences['quoted'] ?? array();
+            $tokens = $baseReferences['tokens'];
+            $quoted = $baseReferences['quoted'];
+            $texts = array($base);
             foreach ($imagePayloads as $target => $payload) {
                 if (isset($unreferenced[$imageTargets[$target]])) continue;
-                $haystack .= "\n" . $payload;
-                if ($scannable) {
-                    $tokens += $payloadReferences[$target]['tokens'];
-                    $quoted += $payloadReferences[$target]['quoted'];
-                }
+                $texts[] = $payload;
+                $tokens += $payloadReferences[$target]['tokens'];
+                $quoted += $payloadReferences[$target]['quoted'];
             }
             $next = array();
             foreach ($images as $token => $target) {
-                $referenced = $scannable && !str_contains((string) $token, '}') && !str_contains($target, '"')
+                $referenced = !str_contains((string) $token, '}') && !str_contains($target, '"')
                     ? isset($tokens[(string) $token]) || isset($quoted[$target])
-                    : str_contains($haystack, WordPressSitePlan::TOKEN_PREFIX . $token . '}}') || str_contains($haystack, '"' . $target . '"');
+                    : self::contains($texts, WordPressSitePlan::TOKEN_PREFIX . $token . '}}') || self::contains($texts, '"' . $target . '"');
                 if (!$referenced) $next[$token] = true;
             }
             $stable = $next === $unreferenced;
@@ -161,15 +158,40 @@ final class AssetConsumers
      * exactly the values `str_contains()` finds for a `}`-free token or
      * `"`-free target.
      *
+     * The text is most of the serialized plan, and JSON quotes every key and
+     * value in it, so the scan walks delimiters and never lists the enclosures.
+     *
      * @param array{tokens: array<string,mixed>, quoted: array<string,mixed>} $wanted
-     * @return array{tokens: array<string,true>, quoted: array<string,true>}|null
+     * @return array{tokens: array<string,true>, quoted: array<string,true>}
      */
-    private static function references(string $text, array $wanted): ?array
+    private static function references(string $text, array $wanted): array
     {
-        if (false === preg_match_all('/' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '(?=([^}]*)\}\})/', $text, $tokens)) return null;
-        $tokens = array_intersect_key(array_fill_keys($tokens[1], true), $wanted['tokens']);
-        if (false === preg_match_all('/"(?=([^"]*)")/', $text, $quoted)) return null;
-        return array('tokens' => $tokens, 'quoted' => array_intersect_key(array_fill_keys($quoted[1], true), $wanted['quoted']));
+        $references = array('tokens' => array(), 'quoted' => array());
+        $prefix = strlen(WordPressSitePlan::TOKEN_PREFIX);
+        for ($offset = 0; false !== ($start = strpos($text, WordPressSitePlan::TOKEN_PREFIX, $offset));) {
+            $offset = $start + $prefix;
+            $end = strpos($text, '}', $offset);
+            if (false === $end) break;
+            if ('}' !== ($text[$end + 1] ?? '')) continue;
+            $token = substr($text, $offset, $end - $offset);
+            if (isset($wanted['tokens'][$token])) $references['tokens'][$token] = true;
+        }
+        // A quote closes one enclosure and opens the next.
+        $lengths = array_fill_keys(array_map(static fn (int|string $value): int => strlen((string) $value), array_keys($wanted['quoted'])), true);
+        for ($open = strpos($text, '"'); false !== $open && false !== ($close = strpos($text, '"', $open + 1)); $open = $close) {
+            $length = $close - $open - 1;
+            if (!isset($lengths[$length])) continue;
+            $value = substr($text, $open + 1, $length);
+            if (isset($wanted['quoted'][$value])) $references['quoted'][$value] = true;
+        }
+        return $references;
+    }
+
+    /** @param list<string> $texts */
+    private static function contains(array $texts, string $needle): bool
+    {
+        foreach ($texts as $text) if (str_contains($text, $needle)) return true;
+        return false;
     }
 
     /**

@@ -46,6 +46,9 @@ final class HtmlTransformerSession
     private readonly GeneratedSupportStylesheetState $generatedSupportStylesheetState;
     private bool $preserveShellLandmarks = false;
     private bool $fallbackReductionMode = false;
+    private bool $sharedChromePaired = false;
+    /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} */
+    private array $destinationBlockSupports = array();
     private string $sourcePath = '';
     private string $sourceRootTheme = '';
     /** @var list<string> */
@@ -59,14 +62,16 @@ final class HtmlTransformerSession
     private readonly WrapperRefusalLedger $wrapperRefusalLedger;
     private readonly FallbackEmitter $fallbackEmitter;
 
+    private bool $compilesSharedShell = false;
+
     public function __construct(Runtime $runtime, SourceElementDescription $sourceElementDescription)
     {
         $this->reusableComponentState = new ReusableComponentState();
-        $this->fallbackEmitter = new FallbackEmitter($runtime, $sourceElementDescription, $this->reusableComponentState);
         $this->presentationResolutionCache = new PresentationResolutionCache();
         $this->sourceStyleResolutionState = new SourceStyleResolutionState();
         $this->runtimeDomState = new RuntimeDomState();
         $this->authorSelectorProjectionState = new AuthorSelectorProjectionState();
+        $this->fallbackEmitter = new FallbackEmitter($runtime, $sourceElementDescription, $this->reusableComponentState, $this->authorSelectorProjectionState);
         $this->generatedSupportStylesheetState = new GeneratedSupportStylesheetState();
         $this->transformationProvenanceState = new TransformationProvenanceState();
         $this->transformationEvidenceState = new TransformationEvidenceState();
@@ -298,9 +303,21 @@ final class HtmlTransformerSession
         return $this->preserveShellLandmarks;
     }
 
+    /** Whether shared chrome is already paired, so a device variant holding a landmark no longer needs its shell. */
+    public function sharedChromeIsPaired(): bool
+    {
+        return $this->sharedChromePaired;
+    }
+
     public function usesFallbackReductionMode(): bool
     {
         return $this->fallbackReductionMode;
+    }
+
+    /** @return array<string, list<string>> */
+    public function destinationBlockSupports(): array
+    {
+        return $this->destinationBlockSupports;
     }
 
     public function presentationResolutionCache(): PresentationResolutionCache
@@ -348,15 +365,27 @@ final class HtmlTransformerSession
         ));
     }
 
+    /**
+     * Whether the document is a landmark compiled apart from its pages. Its
+     * styles join every page, whose other elements it cannot see.
+     */
+    public function compilesSharedShell(): bool
+    {
+        return $this->compilesSharedShell;
+    }
+
     public function installTransformOptions(array $options): void
     {
+        $this->compilesSharedShell = 'artifact-shared-shell' === ($options['source_scope'] ?? '');
         $this->transformationProvenanceState()->installFallback(TransformationOptions::provenance($options));
         $this->installGeneratedBlockRegistry(new GeneratedBlockRegistry(TransformOptions::generatedBlockNamespaceFromOptions($options)));
         $this->installAssetMaterializationState(new AssetMaterializationState(
             trim((string) ($options['generated_asset_root'] ?? ''), '/'),
             TransformOptions::assetMetadataFromOptions($options)
         ));
+        $this->destinationBlockSupports = TransformOptions::destinationBlockSupports($options);
         $this->configurePolicy(! empty($options['extract_global_shell']), ! empty($options['fallback_reduction_mode']));
+        $this->sharedChromePaired = ! empty($options['shared_chrome_paired']);
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(
             ArrayField::array($options, 'runtime_projection_script_assets')
@@ -370,7 +399,7 @@ final class HtmlTransformerSession
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_behavioral_selectors'),
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors')
         ));
-        $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'));
+        $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'), ArrayField::array($options, 'state_box_trees'));
         $this->wrapperRefusalLedger->reset();
         $this->installLayoutGeometryState(new LayoutGeometryState(
             is_array($options['layout_geometry_proof']['reductions'] ?? null) ? $options['layout_geometry_proof']['reductions'] : array()

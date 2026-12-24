@@ -34,7 +34,9 @@ final class InlineContentElementConverter implements ElementConverter
         private readonly StyleResolver $styleResolver,
         private readonly Runtime $runtime,
         private readonly SourceBlockAttributeProjector $sourceAttributes,
-        private readonly ?PositionedImageFrameLowering $imageFrames = null
+        private readonly ?PositionedImageFrameLowering $imageFrames = null,
+        /** @var (\Closure(DOMElement, array<string, mixed>): ?array<string, mixed>)|null */
+        private readonly ?\Closure $foldedInlineWrapper = null
     ) {
     }
 
@@ -45,7 +47,7 @@ final class InlineContentElementConverter implements ElementConverter
 
     public static function handlesTag(string $tagName): bool
     {
-        return in_array($tagName, array( 'abbr', 'acronym', 'b', 'big', 'cite', 'code', 'del', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var' ), true);
+        return in_array($tagName, array( 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'del', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var' ), true);
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */
@@ -95,6 +97,11 @@ final class InlineContentElementConverter implements ElementConverter
         // but the button converter lowers it natively once the wrapper is a box.
         if ( $this->sourceElementClassifier->hasFlowContentChildren($element) || $this->hasStructuralButtonDescendant($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks);
+            // An inline box around one block adds nothing the block needs.
+            $folded = 'span' === $tagName && 1 === count($children) && null !== $this->foldedInlineWrapper ? ($this->foldedInlineWrapper)($element, $children[0]) : null;
+            if ( null !== $folded ) {
+                return ConversionOutcome::handled($folded);
+            }
             $attrs = $this->styleResolver->presentationAttributes($element);
             if ( $this->generatesNoBoxAroundFlowContent($element) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS);
@@ -248,9 +255,17 @@ final class InlineContentElementConverter implements ElementConverter
 
         $content = SourceDom::outerHtml($element);
         if ( ! $this->runtime->hasVisibleText($content) ) {
+            // `<div><span><br></span></div>` is an editor's blank line: the
+            // break gives its otherwise empty block one line of height.
+            if ( $this->isSoleContentOfParent($element) && 0 < $element->getElementsByTagName('br')->length ) {
+                $blankLine = $this->richTextMaterializer->content($element, array(), true);
+                if ( $this->runtime->hasVisibleText($blankLine) ) {
+                    return ConversionOutcome::handled($this->sourceElementParagraph($element, $blankLine, true));
+                }
+            }
             $children = $this->context->convertChildren($element, $fallbacks);
             if ( 1 === count($children) && array() === $this->styleResolver->presentationAttributes($element) ) {
-                return ConversionOutcome::handled($children[0]);
+                return ConversionOutcome::handled(FoldedWrapperLanguage::carry($element, $children[0]));
             }
             if ( array() !== $children ) {
                 return ConversionOutcome::handled($this->group($element, $children));
@@ -272,6 +287,17 @@ final class InlineContentElementConverter implements ElementConverter
         return ConversionOutcome::handled($this->sourceElementParagraph($element, $content));
     }
 
+    private function isSoleContentOfParent(DOMElement $element): bool
+    {
+        foreach ( $element->parentNode?->childNodes ?? array() as $sibling ) {
+            if ( $sibling !== $element && XML_COMMENT_NODE !== $sibling->nodeType
+                && ( XML_TEXT_NODE !== $sibling->nodeType || '' !== trim($sibling->textContent ?? '') ) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * A paragraph whose rich text is the element's own markup.
      *
@@ -287,9 +313,17 @@ final class InlineContentElementConverter implements ElementConverter
             : null;
         $attrs = array('content' => $content);
         if (null === $sourceElement) {
+            // The paragraph is a synthetic carrier with no colour of its own,
+            // so text a rule paints inside the kept element (`.line b`) owns
+            // that colour inline, as other RichText does; otherwise the class
+            // rule outranks the colour control of an enclosing block.
+            if (! $retainAlignment) $attrs['content'] = $this->richTextMaterializer->markupWithOwnedTextColors($element, true);
             $attrs = array_merge($this->sourceAttributes->syntheticInlineParagraphAttributes($element), $attrs);
             if ($this->isBlockifiedInlineItem($element)) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
+            }
+            if ($this->isOutOfFlowLayoutItem($element)) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS);
             }
         }
         if ($retainAlignment) {
@@ -328,6 +362,29 @@ final class InlineContentElementConverter implements ElementConverter
 
         return $this->displaysOnlyAtAnyViewport($element, array( '', 'inline' ))
             && $this->displaysOnlyAtAnyViewport($parent, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ));
+    }
+
+    /**
+     * An inline element that is absolutely positioned in a flex or grid parent
+     * at some viewport. The parent's alignment sets its static position, which
+     * a carrier paragraph with a box of its own would take instead.
+     */
+    private function isOutOfFlowLayoutItem(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+
+        return $parent instanceof DOMElement
+            && $this->declaresAnyAtAnyViewport($element, 'position', array( 'absolute', 'fixed' ))
+            && $this->declaresAnyAtAnyViewport($parent, 'display', array( 'flex', 'inline-flex', 'grid', 'inline-grid' ));
+    }
+
+    /** @param list<string> $wanted */
+    private function declaresAnyAtAnyViewport(DOMElement $element, string $property, array $wanted): bool
+    {
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( $property ))[$property] ?? array();
+        $values[] = (string) ($this->styleResolver->structuralPresentationDeclarations($element)[$property] ?? '');
+
+        return array() !== array_intersect(array_map(static fn ($value): string => CssValueInspector::comparable((string) $value), $values), $wanted);
     }
 
     /** @param list<string> $allowed Display values the element may take, '' standing for undeclared. */

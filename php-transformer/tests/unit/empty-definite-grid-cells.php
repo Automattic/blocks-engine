@@ -29,7 +29,15 @@ $compile = static function (string $html, string $css): string {
         'website/index.html' => '<link rel="stylesheet" href="css/site.css"><main>' . $html . '</main>',
         'website/css/site.css' => $css,
     )))->toArray()['source_reports']['wordpress_site_plan'] ?? array();
-    return (string) ($plan['pages'][0]['canonical_block_markup'] ?? '');
+    // A cell may name its paint as a preset: read it as the colour it renders.
+    $paint = array();
+    foreach ( $plan['writes'] ?? array() as $write ) {
+        if ( 'theme.json' !== $write['target_path'] ) continue;
+        foreach ( json_decode($write['payload']['data'], true)['settings']['color']['palette'] ?? array() as $preset ) {
+            $paint['var(--wp--preset--color--' . $preset['slug'] . ')'] = $preset['color'];
+        }
+    }
+    return strtr((string) ($plan['pages'][0]['canonical_block_markup'] ?? ''), $paint);
 };
 
 $cells = static function (string $markup, string $container): array {

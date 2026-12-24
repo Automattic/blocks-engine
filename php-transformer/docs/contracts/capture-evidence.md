@@ -107,6 +107,7 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-dialog-ancestor-unverified` | attribute | reason, e.g. `ancestor-limit` | Ancestor bindings could not be verified. Carried onto the native dialog block. |
 | `data-blocks-engine-capture-observed-placement` | attribute (flag) | ignored | The dropdown panel was observed in place; the native dialog stays there. |
 | `data-blocks-engine-capture-dropdown` | class | — | An in-place dropdown panel. |
+| `data-blocks-engine-capture-generated-close` | class | — | The close control the capture adds for a panel that has none; not a difference between headers. |
 | `data-blocks-engine-capture-dialog` | class | — | A captured dialog panel wrapper. |
 | `data-blocks-engine-capture-disclosure` | class | — | A captured `<details>` disclosure wrapper. |
 
@@ -136,6 +137,7 @@ See [Captured image galleries](../captured-galleries.md).
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-captured-slide` | attribute | integer | Index of an observed slideshow slide. |
+| `data-blocks-engine-capture-carousel-views` | attribute on the slide list | JSON list of `{width, framesPerView, start, states?}` | What a track carousel shows at rest from `width` px up to the next wider entry: how many slides, and the index of the first. `states` lists the slide classes in effect at that width that mark a slide by its place in the window. The slides carry them, the stylesheet limits each to its widths, and the carousel moves them with the window. |
 | `data-blocks-engine-capture-gallery` | attribute (flag) | ignored | A captured gallery root. |
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |
@@ -267,6 +269,11 @@ the static page. Blocks Engine replaces them with native blocks only when it
 can prove it owns them, and a marker attribute alone never proves that. The
 body has to be the exact published script.
 
+Any other executable script on the page may drive a captured panel, so it stops
+that replacement. The capture's own device-selection, device-body,
+responsive-fragment and viewport-entrance scripts do not, unless their body names
+the dialog wiring.
+
 **Producer requirement.** Emit each helper as one inline `<script>` that
 carries its marker attribute, with the **exact** published body as its text
 content. Write the body byte for byte from the fixture file. Do not minify,
@@ -385,6 +392,35 @@ observed active slides. Native details retain their authored `open` state.
 Unsupported components never materialize hidden content, even if they carry probe
 evidence. Partial nodes grant no unobserved states or complete-coverage claim.
 
+A report may hold 1,024 components, 64 per page and 16 MiB expanded. Past those
+limits the reader drops components no projector reads (unsupported ones, and
+disclosures without `evidence` whose control does not also reveal a captured
+collection), then keeps whole pages in report order. Usable components it omits are reported as
+`captured_interaction_report_limit_exceeded`. Components shared across identical
+markup count too: each reaches every matching page or none, and omissions are
+reported as `captured_interaction_shared_limit_exceeded`. Sharing never drops a
+component its own page captured. A sidecar over 16 MiB or 500 pages is rejected
+whole.
+
+#### Box trees of opened states
+
+A state may name an entry of the report's top-level `stateBoxTrees` table with
+`boxTree.ref`. The entry is a box tree whose `source_hash` or
+`scriptless_source_hash` digests the state's exact markup (`evidence.dialog.html`,
+else the state's `html`), checked before node ids are removed or URLs rebased.
+Its node ids are `state-<hash>:n<index>`. An entry with another hash, a page
+document's ids, or another entry's id prefix is no evidence, and a table of more
+than 1,024 entries is ignored. The output is then the same as without a table.
+
+Verified dialog entries let a neutral wrapper inside the projected dialog fold
+under the rules for page content. The dialog's content takes the state's ids
+only where it is the same markup, so an unnumbered replay copy qualifies and a
+changed one does not. The page's own sidecar names the viewports a proof must
+cover: opened boxes count only at a viewport of the same name and size, and one
+the state was not observed at is missing. Where the page shows part of the
+dialog at rest, the page's observations stand. Without a page sidecar, state
+trees have no effect.
+
 This is a breaking, lockstep replacement of the retired flat interaction reader.
 Refs Automattic/blocks-engine#3709. This change must ship together with
 Automattic/data-liberation-agent#1039.
@@ -413,6 +449,9 @@ script. Blocks Engine excludes it from author runtime selector evidence; an
 unmarked author script selecting the same elements remains runtime evidence.
 `data-blocks-engine-capture-device-inline` holds per-device inline styles. Native
 blocks retain this attribute through render metadata so the overlay still works.
+An entry replaces the element's whole `style` on that device; a device without an
+entry keeps it. When source headers and footers are compared across routes, an
+entry that repeats the element's own `style` therefore counts as no entry.
 `data-blocks-engine-capture-device-class` holds per-device class lists, keyed by
 device; the overlay swaps the selected device's tokens in. Native blocks retain
 it the same way, and the author rules for those tokens stay in the theme CSS.
@@ -449,8 +488,10 @@ member HTML becomes one editable native block tree in first-observed order.
 Observed filter values select their exact recorded sets; empty/reset values
 restore the union. Search samples do not prove a server predicate: the shared
 collection filter runtime instead performs local normalized text search over
-editable captured content and supplies an explicit no-matching-captured-records
-state. This is not a promise to search uncaptured records.
+editable captured content. This is not a promise to search uncaptured records.
+Membership evidence does not record what the source shows when nothing matches,
+so no empty state is added: the list is then empty. Typed-search evidence that
+captured an empty state (`emptyHtml`) keeps it.
 
 Pagination is removed in favor of the complete captured list. Page probes
 prove membership, not stable page boundaries across filter/search states;

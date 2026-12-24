@@ -62,6 +62,14 @@ final class ReadableFormBlockBuilder
 
     private ?DOMElement $form = null;
 
+    /**
+     * Whether a provider can take the current form's fields
+     * ({@see FormDispatcher::hostRenderedClasses()}). A control box is that
+     * provider's transport; in a form no provider takes, it is an ordinary
+     * container.
+     */
+    private bool $providerSlot = true;
+
     /** @var list<DOMElement> */
     private array $controlElements = array();
 
@@ -80,7 +88,7 @@ final class ReadableFormBlockBuilder
     /** @var array<int, list<DOMElement>> Each control's own frames, between its caption level and the control. */
     private array $controlBoxes = array();
 
-    /** @var array<string, array<string, mixed>|null> Flow content lowered ahead of its walk position, keyed by node path. */
+    /** @var array<string, list<array<string, mixed>>> Flow content lowered ahead of its walk position, keyed by node path. */
     private array $flowBlocks = array();
 
     /**
@@ -113,7 +121,8 @@ final class ReadableFormBlockBuilder
         private readonly Closure $fieldBoxShell,
         private readonly HtmlTransformerSession $session,
         private readonly ?PatternTreeConverter $flowTree = null,
-        private readonly ?RenderNeutralElements $renderNeutral = null
+        private readonly ?RenderNeutralElements $renderNeutral = null,
+        private readonly ?StandaloneBreakLowering $standaloneBreaks = null
     ) {
     }
 
@@ -190,6 +199,7 @@ final class ReadableFormBlockBuilder
         $this->controlBoxes = array();
         $this->flowBlocks = array();
         $this->form = $form;
+        $this->providerSlot = array() !== FormDispatcher::hostRenderedClasses($form);
         $this->controlElements = FormWorkflowControlInventory::elements($form, $this->metadataBuilder, $this->session);
         // Each field box asks how many controls an ancestor holds; count them
         // in one walk up every control rather than a scan per ancestor.
@@ -204,7 +214,12 @@ final class ReadableFormBlockBuilder
             $this->controlIndices[(string) $control->getNodePath()] = $index;
             $presenter = FormControlClassifier::presentingElement($control);
             $this->presentedControls[(string) $presenter->getNodePath()] = $control;
+            // A caption the walk keeps as flow content is not part of the
+            // control's field box: the walk paints it in its source frame.
             $label = $this->metadataBuilder->labelElement($control);
+            if ( null !== $label && $this->isFlowLabel($label, $control) ) {
+                $label = null;
+            }
             if ( null !== $label ) {
                 $this->controlLabels[(string) $label->getNodePath()] = true;
             }
@@ -399,6 +414,10 @@ final class ReadableFormBlockBuilder
             // control's box: it takes the whole frame chain down to the
             // control and is marked like the box the finding encloses.
             $controlBox = $ownsShell && ! $isFieldset ? $this->controlBoxIndex($entry['id'], $element, $children) : null;
+            // Only a provider replaces a control box whole. A form no provider
+            // takes publishes its readable tree, so the box's frames are
+            // native containers like any other field wrapper.
+            $providerBox = null !== $controlBox && $this->providerSlot;
             // One layout-shell can retain a consecutive source wrapper chain.
             // Keeping each DOM wrapper as a separate block inflates form entity
             // nesting past the runtime declaration bound without adding editability.
@@ -485,21 +504,23 @@ final class ReadableFormBlockBuilder
                 $nativeContainerGroup = 1 === count($elements)
                     && 'div' === strtolower($element->tagName)
                     && $this->hasNativeContainerAttributes($element)
-                    && null === $controlBox;
+                    && ! $providerBox;
                 // Unowned div chains can also contain a control with help/error
                 // text. Those siblings do not make a composite control. Keep
                 // actual composite controls and provider-owned boxes in shell
                 // transport, where providers replace their complete frame.
                 $controls = array_filter($inner, static fn (array $block): bool => isset($block['form_control_index']));
+                // A slot a script fills later (an error region with its own
+                // box) lowers to an empty Group: it is feedback too.
                 $feedback = array_filter($inner, static fn (array $block): bool =>
-                    'core/paragraph' === ($block['blockName'] ?? null));
+                    'core/paragraph' === ($block['blockName'] ?? null) || self::isEmptyGroup($block));
                 $controlWithFeedback = 1 === count($controls) && count($feedback) > 0
                     && count($controls) + count($feedback) === count($inner);
                 // A chain laying out several boxes that each hold their own
                 // field (a builder's inline-content and grid frames) frames no
                 // control directly, so it is a layout, not a composite control.
                 $fieldLayout = 2 <= count($inner) && array() === $controls;
-                $nativeChain = null === $controlBox && count($elements) > 1
+                $nativeChain = ! $providerBox && count($elements) > 1
                     && (1 === count($inner) || $controlWithFeedback || $fieldLayout);
                 foreach ($elements as $source) {
                     $nativeChain = $nativeChain && 'div' === strtolower($source->tagName)
@@ -519,7 +540,7 @@ final class ReadableFormBlockBuilder
                         ? $this->nativeContainerGroup($element, $inner)
                         : ($this->layoutShellBlockForElements)($elements, $inner, $element);
                 }
-                if ( null !== $controlBox && 1 === count($inner) && $controlBox === ($inner[0]['form_control_index'] ?? null) && ! isset($inner[0]['_form_control_box']) ) {
+                if ( $providerBox && 1 === count($inner) && $controlBox === ($inner[0]['form_control_index'] ?? null) && ! isset($inner[0]['_form_control_box']) ) {
                     $shell['form_control_box'] = $controlBox;
                 }
                 foreach ($elements as $source) {
@@ -535,6 +556,14 @@ final class ReadableFormBlockBuilder
         }
 
         return $blocks;
+    }
+
+    /** @param array<string, mixed> $block */
+    private static function isEmptyGroup(array $block): bool
+    {
+        return 'core/group' === ($block['blockName'] ?? null)
+            && array() === ($block['innerBlocks'] ?? array())
+            && '' === trim(strip_tags((string) ($block['innerHTML'] ?? '')));
     }
 
     private function hasNativeContainerAttributes(DOMElement $element): bool
@@ -561,8 +590,10 @@ final class ReadableFormBlockBuilder
      * unless it would hand a grid to core's grid layout
      * ({@see inlineStyleHandsLayoutToCoreGrid()}). An
      * empty `dir` is in no state, so it is dropped when no author selector
-     * tells it apart ({@see UnobservedAttribute}). A script target, an
-     * engine hook or any other attribute keeps the shell.
+     * tells it apart ({@see UnobservedAttribute}), and so is a `tabindex` that
+     * only takes the focus for the wrapper's own control
+     * ({@see isControlFocusProxy()}). A script target, an engine hook or any
+     * other attribute keeps the shell.
      *
      * @return array<string, string>|null
      */
@@ -584,6 +615,9 @@ final class ReadableFormBlockBuilder
                 && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
                 continue;
             }
+            if ('tabindex' === $name && $this->isControlFocusProxy($element)) {
+                continue;
+            }
             $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
             if ((! $data && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
                 || strlen($attribute->value) > 300
@@ -596,6 +630,22 @@ final class ReadableFormBlockBuilder
             $rendered[$name] = $attribute->value;
         }
         return $rendered;
+    }
+
+    /**
+     * Whether a wrapper is tabbable only in place of its one control, which the
+     * source takes out of the tab order (`tabindex="-1"`) so a component script
+     * can open its own menu from the wrapper. The lowered control is saved
+     * without that tabindex and takes the focus itself, so without the script
+     * the wrapper would be a second tab stop that does nothing.
+     */
+    private function isControlFocusProxy(DOMElement $element): bool
+    {
+        $controls = FormControlClassifier::controlElements($element);
+        return 1 === count($controls)
+            && 1 === preg_match('/^-\d+$/D', trim($controls[0]->getAttribute('tabindex')))
+            && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)
+            && $this->isUnobservedAttribute($element, 'tabindex');
     }
 
     /** Inline grid declarations core's native grid layout does not keep. */
@@ -774,15 +824,25 @@ final class ReadableFormBlockBuilder
     private function pushFlowContent(array &$blocks, DOMElement $element, array &$fallbacks): void
     {
         $path = (string) $element->getNodePath();
-        if ( array_key_exists($path, $this->flowBlocks) ) {
-            $block = $this->flowBlocks[$path];
-            unset($this->flowBlocks[$path]);
-        } else {
-            $block = $this->flowTree?->element($element, $fallbacks, false);
+        array_push($blocks, ...($this->flowBlocks[$path] ?? $this->lowerFlowContent($element, $fallbacks)));
+        unset($this->flowBlocks[$path]);
+    }
+
+    /**
+     * A `<br>` between block boxes is an empty line, as it is outside a form.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return list<array<string, mixed>>
+     */
+    private function lowerFlowContent(DOMElement $element, array &$fallbacks): array
+    {
+        $blankLines = 'br' === strtolower($element->tagName) ? $this->standaloneBreaks?->blocksFromBreak($element) : null;
+        if ( null !== $blankLines ) {
+            return array_values($blankLines);
         }
-        if ( null !== $block ) {
-            $blocks[] = $block;
-        }
+        $block = $this->flowTree?->element($element, $fallbacks, false);
+
+        return null === $block ? array() : array( $block );
     }
 
     /**
@@ -802,10 +862,8 @@ final class ReadableFormBlockBuilder
             return false;
         }
         $path = (string) $element->getNodePath();
-        if ( ! array_key_exists($path, $this->flowBlocks) ) {
-            $this->flowBlocks[$path] = $this->flowTree?->element($element, $fallbacks, false);
-        }
-        return null === $this->flowBlocks[$path];
+        $this->flowBlocks[$path] ??= $this->lowerFlowContent($element, $fallbacks);
+        return array() === $this->flowBlocks[$path];
     }
 
     /**
@@ -949,15 +1007,17 @@ final class ReadableFormBlockBuilder
         // The control's own label is a source fact the degraded form must
         // keep, so it rides on the control block as a real `<label>` rather
         // than being dropped with the rest of the replaced subtree.
+        // A label the walk keeps as flow content already paints the caption at
+        // its source position, so the control must not paint a second copy.
+        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock = $control->isSameNode($presenter)
-            ? $this->controlBlockConverter->convert($control, $this->metadataBuilder->labelElement($control), $forceNative)
+            ? $this->controlBlockConverter->convert($control, null !== $label && $this->isFlowLabel($label, $control) ? null : $label, $forceNative)
             : $this->controlBlockConverter->convertSubmitPresenter($presenter);
         if ( null === $readableControlBlock ) {
             return null;
         }
 
         $readableControlBlock['form_control_index'] = $this->controlIndices[(string) $control->getNodePath()];
-        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock['form_field'] = array(
             'kind' => 'control',
             'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label)
@@ -1065,6 +1125,23 @@ final class ReadableFormBlockBuilder
             $path = $node;
         }
         return array('field' => $field, 'control' => $own);
+    }
+
+    /**
+     * A control's label rides on the control only when it wraps the control
+     * or stands beside it. A label beside a wrapper that holds the input (or
+     * in a caption row of its own) is the field's caption row: it is lowered
+     * as flow content at its source position, so its classes stay on its own
+     * element and the control's wrapper keeps the control alone.
+     */
+    private function isFlowLabel(DOMElement $label, DOMElement $control): bool
+    {
+        $parent = $label->parentNode;
+
+        return $parent instanceof DOMElement
+            && ! $parent->isSameNode($this->form)
+            && ! $parent->isSameNode($control->parentNode)
+            && ! $this->contains($label, $control);
     }
 
     /** How many of the build's inventory controls the element contains. */

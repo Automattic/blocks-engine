@@ -266,6 +266,10 @@ final class ArtifactNormalizer
             $seenPaths[$path] = true;
             $mimeType = $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
             $kind = 'image/svg+xml' === $mimeType ? 'asset' : $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $payload['content'], $mimeType);
+            if ( 'css' === $kind && ! $capturedReport && ! $payload['binary'] ) {
+                $payload['content'] = MediaCondition::withoutAlwaysMetConditions($payload['content']);
+                $payload['bytes'] = strlen($payload['content']);
+            }
             $declaredRole = ArtifactPath::sanitizeKey((string) ($file['role'] ?? ''));
             $role = $capturedReport ? self::CAPTURE_REPORT_ROLE : $this->role($declaredRole, $kind, $mimeType, $path);
             $intent = $this->intent((string) ($file['intent'] ?? ''), $kind, $role);

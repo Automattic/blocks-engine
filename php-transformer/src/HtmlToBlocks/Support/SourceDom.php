@@ -125,8 +125,9 @@ final class SourceDom
      * later selector matching still sees the authored classes.
      *
      * @param callable(DOMElement): list<string> $markersFor
+     * @param (callable(DOMElement, DOMElement): void)|null $projectClone Adjusts the clone against its source.
      */
-    public static function innerHtmlWithProjectedMarkers(DOMElement $element, callable $markersFor, ?callable $inlineStyleFor = null): string
+    public static function innerHtmlWithProjectedMarkers(DOMElement $element, callable $markersFor, ?callable $inlineStyleFor = null, ?callable $projectClone = null): string
     {
         $sourceDescendants = array();
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
@@ -136,6 +137,9 @@ final class SourceDom
         }
 
         $clone = self::canonicalizedSerializationClone($element, $inlineStyleFor);
+        if ( null !== $projectClone ) {
+            $projectClone($element, $clone);
+        }
         $index = 0;
         foreach ( $clone->getElementsByTagName('*') as $cloned ) {
             if ( ! $cloned instanceof DOMElement ) {
@@ -551,8 +555,11 @@ final class SourceDom
             }
         }
         $target = rawurldecode($match[2]);
-        if ( ! $main instanceof DOMElement || ( $target !== self::attr($main, 'id')
-            && $target !== ($main->firstElementChild?->getAttribute('id') ?? '') ) ) {
+        // A fragment no element owns (a page with no main) only scrolls to the
+        // top: the link is a skip link whose target the source left out.
+        $dangling = ! self::documentHasOtherFragmentTarget($element, $target);
+        if ( ! $dangling && ( ! $main instanceof DOMElement || ( $target !== self::attr($main, 'id')
+            && $target !== ($main->firstElementChild?->getAttribute('id') ?? '') ) ) ) {
             return false;
         }
         foreach ( $root->getElementsByTagName('*') as $node ) {
@@ -1374,6 +1381,11 @@ final class SourceDom
         if ( ! $picture instanceof DOMElement || 'picture' !== strtolower($picture->tagName) ) {
             return '';
         }
+        return self::capturedImageRendition($image);
+    }
+
+    public static function capturedImageRendition(DOMElement $image): string
+    {
         $url = trim(self::attr($image, CaptureEvidence::CURRENT_SOURCE));
 
         return '' !== $url && ! str_starts_with(strtolower($url), 'data:') && self::safeFallbackUrl($url, 'src', 'img', true) ? $url : '';
@@ -2150,6 +2162,47 @@ final class SourceDom
         return self::isBoundCapturedDialogControl($element, 'data-blocks-engine-closers');
     }
 
+    /**
+     * Whether a native button inside a dialog is one the dialog's view script
+     * closes from by name: an accessible label saying "close", or a `close`,
+     * `x` or `×` text. That name survives on core/button, so the control needs
+     * no capture binding of its own. Mirrors `closeControl()` in
+     * {@see \Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract}.
+     */
+    public static function isNamedDialogCloseControl(DOMElement $element): bool
+    {
+        if ( 'button' !== strtolower($element->tagName) || $element->hasAttribute('hidden') ) {
+            return false;
+        }
+        // core/button keeps one label: the aria-label, or else the title.
+        $label = trim(self::attr($element, 'aria-label'));
+        if ( '' === $label ) {
+            $label = trim(self::attr($element, 'title'));
+        }
+        if ( ! str_contains(strtolower($label), 'close') && ! in_array(strtolower(trim($element->textContent)), array( 'close', 'x', '×' ), true) ) {
+            return false;
+        }
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'dialog' === strtolower($node->tagName) || 'true' === self::attr($node, 'data-blocks-engine-captured-dialog') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a dialog the engine projected from the capture, and drives with its own view script, holds the element. */
+    public static function isInsideProjectedDialog(DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'true' === self::attr($node, 'data-blocks-engine-captured-dialog') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function isBoundCapturedDialogControl(DOMElement $element, string $binding): bool
     {
         $id = trim(self::attr($element, 'id'));
@@ -2169,6 +2222,41 @@ final class SourceDom
         }
 
         return false;
+    }
+
+    /**
+     * Ids a disclosure control names: its `aria-controls`, then the target its
+     * toggle script opens. A copied `aria-controls` can go stale unnoticed,
+     * because the browser toggles by the script's target.
+     *
+     * @return list<string>
+     */
+    public static function controlledIds(DOMElement $control): array
+    {
+        $target = trim(self::attr($control, 'data-bs-target') ?: self::attr($control, 'data-target'));
+        if ( '' === $target && 'collapse' === strtolower(trim(self::attr($control, 'data-bs-toggle') ?: self::attr($control, 'data-toggle'))) ) {
+            $target = trim(self::attr($control, 'href'));
+        }
+        $ids = self::tokens(self::attr($control, 'aria-controls'));
+        if ( 1 === preg_match('/^#([^\s.#:>+~,\[]+)$/', $target, $match) ) {
+            $ids[] = $match[1];
+        }
+
+        return array_values(array_unique(array_filter($ids, static fn (string $id): bool => '' !== $id)));
+    }
+
+    /** The element inside $scope that a disclosure control opens. */
+    public static function controlledPanel(DOMElement $control, DOMElement $scope): ?DOMElement
+    {
+        foreach ( self::controlledIds($control) as $id ) {
+            foreach ( $scope->getElementsByTagName('*') as $candidate ) {
+                if ( $candidate->getAttribute('id') === $id && ! self::elementContains($candidate, $control) ) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return null;
     }
 
     /** Whether an id-referenced control target owns a navigation landmark. */

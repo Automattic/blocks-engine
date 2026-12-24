@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CodeWindowPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\FigureQuotePattern;
@@ -36,9 +37,14 @@ final class FigureElementConverter implements ElementConverter
                 return ConversionOutcome::handled(null);
             }
 
+            // <figcaption> has no user-agent block margins; the emitted <p>
+            // would gain the paragraph's 1em on any side the author left unset.
+            $attrs = $this->presentationResolver->presentationAttributes($element);
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+
             return ConversionOutcome::handled($this->createBlock->createBlock(
                 'core/paragraph',
-                array_merge($this->presentationResolver->presentationAttributes($element), array( 'content' => $content )),
+                array_merge($attrs, array( 'content' => $content )),
                 array(),
                 $element
             ));
@@ -54,6 +60,12 @@ final class FigureElementConverter implements ElementConverter
         $codeWindow = $this->context->recognizePatterns($element, $fallbacks, array( CodeWindowPattern::class ));
         if ( null !== $codeWindow ) {
             return ConversionOutcome::handled($codeWindow);
+        }
+
+        // core/image and core/video keep one caption. Later captions are
+        // content a lone media block has nowhere to keep.
+        if ( 1 < count(array_keys(SourceDom::directChildTags($element), 'figcaption', true)) ) {
+            return ConversionOutcome::handled($this->context->convertGeneric($element, $fallbacks));
         }
 
         $linkedMedia = $this->context->linkedMediaAnchor($element);

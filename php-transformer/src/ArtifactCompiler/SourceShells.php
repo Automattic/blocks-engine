@@ -127,6 +127,170 @@ final class SourceShells
         return $count;
     }
 
+    /**
+     * Identities of the landmark with each captured panel put back at rest.
+     *
+     * The capture may open a panel on one route and not on another: that
+     * route's trigger carries the opened state, and its panel holds the opened
+     * content with its resting class, style and `hidden` recorded. Without the
+     * capture evidence and at its recorded resting presentation, the panel
+     * either keeps its content (authored at rest) or is empty (filled by the
+     * page script on open), so both readings are returned. An empty list means
+     * no captured panel, or one whose resting presentation was not recorded.
+     *
+     * The panel may also arrive already adopted in place as a captured dialog
+     * (the interaction report was projected first): it then rests at its
+     * recorded closed presentation and carries dialog bindings, and its
+     * triggers carry the capture's trigger evidence and generated ids.
+     *
+     * The capture also names a panel the source left without an id and wires
+     * its trigger to it (`aria-controls`, `aria-haspopup`, `aria-expanded`),
+     * and adds a close control where the panel has none.
+     * Nothing records which trigger attributes the source had, so each reading comes
+     * with and without them.
+     *
+     * @return array<string,bool> Identity => whether the panel keeps its content.
+     */
+    public static function restingDialogIdentities(string $markup): array
+    {
+        if (!str_contains($markup, CaptureEvidence::DIALOG_PANEL) && !str_contains($markup, 'data-blocks-engine-captured-dialog')) return array();
+        $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
+        $xpath = new \DOMXPath($dom);
+        $toggles = iterator_to_array($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array());
+        $panels = self::restAdoptedDialogs($xpath, $toggles);
+        if (null === $panels) return array();
+        foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . ']') ?: array() as $panel) {
+            if (!$panel instanceof \DOMElement) continue;
+            $resting = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting'] ?? null;
+            if (!is_array($resting)) return array();
+            foreach (array('class', 'style') as $name) {
+                $value = $resting[$name] ?? null;
+                if ('class' === $name && is_string($value)) $value = implode(' ', array_diff(SourceDom::tokens($value), array(CaptureEvidence::DIALOG_CLASS, CaptureEvidence::DROPDOWN_CLASS)));
+                if (!is_string($value) || '' === trim($value)) $panel->removeAttribute($name); else $panel->setAttribute($name, $value);
+            }
+            if (true === ($resting['hidden'] ?? null)) $panel->setAttribute('hidden', ''); else $panel->removeAttribute('hidden');
+            foreach (array(CaptureEvidence::DIALOG_PANEL, CaptureEvidence::EXISTING_PANEL, CaptureEvidence::RESTING_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $panel->removeAttribute($attribute);
+            $panels[] = $panel;
+        }
+        if (array() === $panels) return array();
+        foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array() as $trigger) {
+            if (!$trigger instanceof \DOMElement) continue;
+            foreach (array(CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_PANEL_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, CaptureEvidence::DISCLOSURE_LABEL) as $attribute) $trigger->removeAttribute($attribute);
+        }
+        // The capture adds a close control for a panel that has none.
+        foreach ($xpath->query('//button[@' . CaptureEvidence::DIALOG_CLOSE . ']') ?: array() as $close) {
+            if ($close instanceof \DOMElement && in_array(CaptureEvidence::GENERATED_CLOSE_CLASS, SourceDom::tokens($close->getAttribute('class')), true)) $close->parentNode?->removeChild($close);
+        }
+        $body = $dom->getElementsByTagName('body')->item(0);
+        $root = $body instanceof \DOMElement ? $body->firstElementChild : null;
+        if (!$root instanceof \DOMElement) return array();
+        $hasContent = false;
+        foreach ($panels as $panel) {
+            if (str_starts_with($panel->getAttribute('id'), CaptureEvidence::DIALOG_CLASS . '-')) $panel->removeAttribute('id');
+            $hasContent = $hasContent || $panel->hasChildNodes();
+        }
+        $source = array();
+        foreach ($toggles as $key => $toggle) foreach (array('aria-controls', 'aria-haspopup', 'aria-expanded') as $name) if ($toggle->hasAttribute($name)) $source[$key][$name] = $toggle->getAttribute($name);
+        $markups = array();
+        foreach (array(array(), array('aria-controls'), array('aria-controls', 'aria-haspopup'), array('aria-controls', 'aria-expanded'), array('aria-controls', 'aria-haspopup', 'aria-expanded')) as $written) {
+            foreach ($source as $key => $attributes) foreach ($attributes as $name => $value) {
+                // Only a generated id proves the capture wrote `aria-controls`.
+                $added = in_array($name, $written, true) && ('aria-controls' !== $name || str_starts_with($value, CaptureEvidence::DIALOG_CLASS . '-'));
+                if ($added) $toggles[$key]->removeAttribute($name); else $toggles[$key]->setAttribute($name, $value);
+            }
+            $markups[(string) $dom->saveHTML($root)] = $hasContent;
+            $contents = array();
+            foreach ($panels as $index => $panel) while ($panel->firstChild) $contents[$index][] = $panel->removeChild($panel->firstChild);
+            $markups[(string) $dom->saveHTML($root)] ??= false;
+            foreach ($contents as $index => $children) foreach ($children as $child) $panels[$index]->appendChild($child);
+        }
+        $identities = array();
+        foreach ($markups as $reading => $keepsContent) $identities[self::identity($reading)] ??= $keepsContent;
+        return $identities;
+    }
+
+    private const ADOPTED_DIALOG_XPATH = '//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-placement="in-place"]';
+
+    /** Whether the landmark holds a captured panel adopted in place as a dialog. */
+    public static function hasAdoptedDialog(string $markup): bool
+    {
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument('<body>' . $markup . '</body>'));
+        return 0 < ($xpath->query(self::ADOPTED_DIALOG_XPATH)?->length ?? 0);
+    }
+
+    private const PROJECTED_DIALOG_ID_PREFIX = 'blocks-engine-dialog-';
+
+    /** Dialog bindings a captured panel adopted in place carries. */
+    private const ADOPTED_DIALOG_ATTRIBUTES = array('data-blocks-engine-captured-dialog', 'data-blocks-engine-triggers', 'data-blocks-engine-dialog-fragment', 'data-blocks-engine-closers', 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-captured-menu');
+
+    /**
+     * Strip the dialog bindings from each captured panel adopted in place,
+     * leaving it at its recorded closed presentation. Null when one does not
+     * record that presentation.
+     *
+     * @param array<\DOMNode> $triggers Gains the triggers of those panels.
+     * @return list<\DOMElement>|null
+     */
+    private static function restAdoptedDialogs(\DOMXPath $xpath, array &$triggers): ?array
+    {
+        $panels = array();
+        foreach ($xpath->query(self::ADOPTED_DIALOG_XPATH) ?: array() as $panel) {
+            if (!$panel instanceof \DOMElement) continue;
+            $closed = json_decode($panel->getAttribute('data-blocks-engine-resting-state'), true)['closed'] ?? null;
+            if (!is_array($closed)) return null;
+            foreach (array('class', 'style') as $name) {
+                $value = $closed[$name] ?? null;
+                if (!is_string($value) || '' === trim($value)) $panel->removeAttribute($name); else $panel->setAttribute($name, $value);
+            }
+            if ('hidden' === $panel->getAttribute('data-blocks-engine-resting')) $panel->setAttribute('hidden', '');
+            if (str_starts_with($panel->getAttribute('id'), self::PROJECTED_DIALOG_ID_PREFIX)) $panel->removeAttribute('id');
+            foreach (SourceDom::tokens($panel->getAttribute('data-blocks-engine-triggers')) as $triggerId) {
+                $trigger = $xpath->query('//*[@id="' . str_replace('"', '', $triggerId) . '"]')?->item(0);
+                if (!$trigger instanceof \DOMElement) continue;
+                $triggers[] = $trigger;
+                // The trigger controls its panel by the capture key again,
+                // without the id the projection generated for its bindings.
+                if ($trigger->hasAttribute('aria-controls') && $trigger->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)) {
+                    $trigger->setAttribute('aria-controls', $trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
+                    // A modal that took its source id back is its capture envelope again.
+                    if ($panel->hasAttribute('data-blocks-engine-dialog-fragment')) $panel->setAttribute('id', $trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
+                }
+                if (str_starts_with($triggerId, self::PROJECTED_DIALOG_ID_PREFIX)) $trigger->removeAttribute('id');
+            }
+            foreach (self::ADOPTED_DIALOG_ATTRIBUTES as $attribute) $panel->removeAttribute($attribute);
+            $panels[] = $panel;
+        }
+        return $panels;
+    }
+
+    /**
+     * A landmark identity with the menu items that link to its own route, and
+     * the items whose submenu holds that link, wearing the classes the same
+     * items have in another route's landmark. A theme's class for the current
+     * page can have any name; that the item links to the served route, and that
+     * nothing else differs, is what makes it route state. The caller compares
+     * the result with `$resting`, so any other difference still counts.
+     *
+     * @param callable(string):bool $namesRoute Whether an href links to the landmark's own route.
+     */
+    public static function withRouteItemsAtRest(string $identity, string $resting, callable $namesRoute): string
+    {
+        $links = static fn(\DOMDocument $document): array => iterator_to_array((new \DOMXPath($document))->query('//a[@href][ancestor::li or ancestor::nav or ancestor::*[@role="navigation"]]') ?: array(), false);
+        $dom = HtmlSerialization::parseDocument('<body>' . $identity . '</body>');
+        $own = $links($dom);
+        $peers = $links(HtmlSerialization::parseDocument('<body>' . $resting . '</body>'));
+        if (count($own) !== count($peers)) return $identity;
+        foreach ($own as $position => $link) {
+            if (!$link instanceof \DOMElement || !$namesRoute($link->getAttribute('href'))) continue;
+            for ($node = $link, $peer = $peers[$position]; $node instanceof \DOMElement && $peer instanceof \DOMElement; $node = $node->parentNode, $peer = $peer->parentNode) {
+                if ($node !== $link && 'li' !== strtolower($node->tagName)) continue;
+                if ($peer->hasAttribute('class')) $node->setAttribute('class', $peer->getAttribute('class')); else $node->removeAttribute('class');
+            }
+        }
+        $root = $dom->getElementsByTagName('body')->item(0)?->firstElementChild;
+        return $root instanceof \DOMElement ? (string) $dom->saveHTML($root) : $identity;
+    }
+
     public static function identity(string $markup, bool $ignoreViewportEntrance = true): string
     {
         $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
@@ -144,7 +308,9 @@ final class SourceShells
                 foreach (iterator_to_array($node->attributes) as $attribute) {
                     if (!str_starts_with($attribute->name, 'data-')) continue;
                     if (CaptureEvidence::DEVICE_INLINE === $attribute->name) {
-                        $node->setAttribute($attribute->name, RenderEquivalentMarkup::canonicalDeviceStyles($attribute->value, true));
+                        $deviceStyles = RenderEquivalentMarkup::canonicalDeviceStyles($attribute->value, true, $node->getAttribute('style'));
+                        if ('' === $deviceStyles) $node->removeAttribute($attribute->name);
+                        else $node->setAttribute($attribute->name, $deviceStyles);
                         continue;
                     }
                     $value = json_decode($attribute->value, true);

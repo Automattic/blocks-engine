@@ -74,7 +74,7 @@ $assert(!in_array('native_navigation_submenu_replaces_capture_disclosure', $reas
 $assert(!str_contains($markup, '<!-- wp:navigation-submenu {"label":"Open menu"'), 'the toggle is not emitted as a navigation submenu');
 
 // The panel becomes the native dialog bound to the toggle.
-$shell = preg_match('/<!-- wp:group (\{"metadata":\{"blocksEngineDialog"[^\n]*?\}) -->/', $markup, $match) ? (json_decode($match[1], true)['metadata']['blocksEngineDialog']['attributes'] ?? array()) : array();
+$shell = preg_match('/<!-- wp:group (\{(?:(?!-->).)*?"blocksEngineDialog"(?:(?!-->).)*\}) -->/s', $markup, $match) ? (json_decode($match[1], true)['metadata']['blocksEngineDialog']['attributes'] ?? array()) : array();
 $dialog = array('triggerIds' => explode(' ', $shell['data-blocks-engine-triggers'] ?? ''), 'dialogId' => $shell['id'] ?? '', 'restingState' => json_decode($shell['data-blocks-engine-resting-state'] ?? '{}', true));
 $assert(is_array($dialog) && in_array('menu-toggle', $dialog['triggerIds'] ?? array(), true), 'the panel becomes a native dialog bound to the toggle', $markup);
 $dialogId = preg_quote((string) ($dialog['dialogId'] ?? '-'), '/');

@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlP
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 final class PatternContext
@@ -32,6 +33,7 @@ final class PatternContext
      * @param LogoPatternContext|null $logoContext
      * @param ImageLowering|null $images
      * @param Closure(DOMElement): string|null $richTextContent
+     * @param TabTriggerPresentation|null $tabTriggers
      */
     public function __construct(
         private readonly ElementPresentationResolver $presentation,
@@ -49,8 +51,29 @@ final class PatternContext
         private readonly ?DisclosureControlPresentation $disclosure = null,
         private readonly ?StyleResolver $styles = null,
         private readonly ?HtmlTransformerSession $session = null,
-        private readonly ?Closure $richTextContent = null
+        private readonly ?Closure $richTextContent = null,
+        private readonly ?TabTriggerPresentation $tabTriggers = null
     ) {
+    }
+
+    /**
+     * The core/tab-list `$attributes` with the source tab triggers' look, which
+     * its bare buttons lose, and the wrapping of their `$row`. `$activeIndex`
+     * is the trigger selected at rest.
+     *
+     * @param array<string, mixed> $attributes
+     * @param list<DOMElement> $triggers
+     * @return array<string, mixed>
+     */
+    public function withTabTriggerLook(array $attributes, array $triggers, int $activeIndex, DOMElement $row): array
+    {
+        return $this->tabTriggers?->withTabListLook($attributes, $triggers, $activeIndex, $row) ?? $attributes;
+    }
+
+    /** Class giving a tab panel its source hides at rest the display of the panel it shows. */
+    public function tabPanelShownClass(DOMElement $panel, DOMElement $shown): string
+    {
+        return $this->tabTriggers?->shownPanelClass($panel, $shown) ?? '';
     }
 
     /**
@@ -64,11 +87,11 @@ final class PatternContext
      * icon slot, and `left` as iconPosition when the source renders that icon
      * before the label.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string}
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, labelDrawsIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
-        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '');
+        return $this->disclosure?->accordionToggle($control, $row) ?? array('className' => '', 'iconSvg' => '', 'iconPosition' => '', 'iconElements' => array(), 'labelDrawsIcon' => false);
     }
 
     /**
@@ -154,6 +177,31 @@ final class PatternContext
             || CssValueInspector::hidesBox(SourceDeclarations::inline($element));
     }
 
+    /**
+     * Whether the capture painted the panel at every viewport where it painted
+     * the panel's control. False without box evidence, and false when any box
+     * between the panel and their shared root has no area, because a collapsed
+     * wrapper clips a panel that keeps its own height.
+     */
+    public function renderedWithControl(DOMElement $panel, DOMElement $control, DOMElement $root): bool
+    {
+        $evidence = $this->session?->boxTreeWrapperEvidence();
+        if ( null === $evidence || $this->sourceElementStartsHidden($panel) ) {
+            return false;
+        }
+        $viewports = array_column($evidence->renderedBoxes($control) ?? array(), 'viewport');
+        if ( array() === $viewports ) {
+            return false;
+        }
+        for ( $box = $panel; $box instanceof DOMElement && ! $box->isSameNode($root); $box = $box->parentNode ) {
+            if ( array() !== array_diff($viewports, array_column($evidence->renderedBoxes($box) ?? array(), 'viewport')) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** The source box is clipped to nothing, as a screen-reader-only label is. */
     public function sourceElementVisuallyClipped(DOMElement $element): bool
     {
@@ -188,6 +236,15 @@ final class PatternContext
     public function socialPresentationDeclarations(DOMElement $element): array
     {
         return $this->styles?->resolvedPresentationDeclarations($element) ?? array();
+    }
+
+    /** Whether a media query changes the element's width or height, itself or through a custom property. */
+    public function hasConditionalSize(DOMElement $element): bool
+    {
+        $properties = array('width', 'height', 'max-width', 'max-height');
+        $conditional = $this->styles?->conditionalStyle();
+        return null !== $conditional && (array() !== $conditional->conditionalAuthorDeclaredPropertyValues($element, $properties)
+            || $conditional->readsConditionalCustomProperty($element, $properties));
     }
 
     public function spacerHeightDeclaration(DOMElement $element): string
@@ -232,6 +289,12 @@ final class PatternContext
     public function authoredIconColor(DOMElement $element): string
     {
         return $this->styles?->typography()->authoredInheritedPropertyWinner($element, 'color') ?? '';
+    }
+
+    /** An SVG paint or colour the source styles resolve to, inheritance included; empty when unset. */
+    public function svgPaint(DOMElement $element, string $property): string
+    {
+        return $this->styles?->resolvedInheritedSvgPaintValue($element, $property) ?? '';
     }
 
     /** @return array<string, mixed> Materialized metadata for an asset URL (mime_type, path, glyph_color, ...). */

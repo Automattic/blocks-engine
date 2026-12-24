@@ -1028,7 +1028,7 @@ final class BlockMarkupInputCompilation
             'input_bytes'                     => strlen($html),
             'block_count'                     => self::countBlocks($blocks),
             'diagnostic_count'                => count($diagnostics),
-            'transform_duration_ms'           => ( hrtime(true) - $startedAt ) / 1000000,
+            'transform_duration_ms'           => ( hrtime(true) - $startedAt ) / 1e6,
             'output_bytes'                    => strlen($serialized),
             'block_markup_kept_block_count'   => $keptCount,
             'block_markup_converted_fragment_count' => count($this->pieces),

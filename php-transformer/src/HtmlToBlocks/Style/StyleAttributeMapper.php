@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
@@ -355,6 +356,15 @@ final class StyleAttributeMapper
      */
     private function blockGap(array $declarations, array &$consumed): string
     {
+        $row = trim((string) ($declarations['row-gap'] ?? ''));
+        $column = trim((string) ($declarations['column-gap'] ?? ''));
+        if ( '' === trim((string) ($declarations['gap'] ?? '')) && '' !== $row && '' !== $column && $row !== $column
+            && ! CssValueInspector::isImportant($row) && ! CssValueInspector::isImportant($column) ) {
+            // One value would stand for both axes, so state the shorthand the
+            // two longhands make, as an authored two-value `gap` is kept.
+            $consumed['row-gap'] = $consumed['column-gap'] = true;
+            return $row . ' ' . $column;
+        }
         foreach ( array( 'gap', 'row-gap', 'column-gap' ) as $name ) {
             $value = trim((string) ($declarations[ $name ] ?? ''));
             if ( '' !== $value ) {
@@ -502,6 +512,23 @@ final class StyleAttributeMapper
             if ( '' !== $longhand ) {
                 $sides[ $side ]                       = $longhand;
                 $consumed[ $property . '-' . $side ]  = true;
+            }
+        }
+
+        // An axis shorthand still spelled as one (`padding-block:var(--x)`) has
+        // a value only the browser knows. The sides it sets after an earlier
+        // declaration are the author CSS's to paint, not that earlier value's.
+        $positions = array_flip(array_keys($declarations));
+        foreach ( array( 'block' => array( 'top', 'bottom' ), 'inline' => array( 'left', 'right' ) ) as $axis => $axisSides ) {
+            $pending = $property . '-' . $axis;
+            if ( ! isset($positions[ $pending ]) ) continue;
+            foreach ( $axisSides as $side ) {
+                $owner = isset($positions[ $property . '-' . $side ]) ? $property . '-' . $side : $property;
+                if ( isset($positions[ $owner ]) && $positions[ $owner ] < $positions[ $pending ]
+                    && ( ! CssValueInspector::isImportant($declarations[ $owner ]) || CssValueInspector::isImportant($declarations[ $pending ]) )
+                ) {
+                    $sides[ $side ] = '';
+                }
             }
         }
 
@@ -855,6 +882,12 @@ final class StyleAttributeMapper
             if ( ! str_ends_with($value, ')') || ! CssValueSplitter::hasBalancedParens($value) ) {
                 return '';
             }
+        }
+
+        // Substituting a whole colour into `rgba(var(--x), .75)` leaves a value
+        // the browser discards, so the text keeps the colour it inherits.
+        if ( CssColor::takesColorAsChannel($value) ) {
+            return '';
         }
 
         // `color-mix()` and `color()` belong here with the other functional

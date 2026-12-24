@@ -5,10 +5,12 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 use DOMElement;
 
 /** Finds source landmarks, rows, menu chrome, and owned submenu shapes. @internal */
@@ -1145,7 +1147,45 @@ final class NavigationDiscovery
             }
         }
 
-        return $this->isAnchorOnlyCluster($cluster) || $this->isWrappedLinkPanel($cluster);
+        // Links that all repeat the item's own destination are the rest of one
+        // card (its title, its "Read more"), not a submenu the link opens.
+        return ! $this->repeatsDestination($cluster, $anchor)
+            && ( $this->isAnchorOnlyCluster($cluster) || $this->isWrappedLinkPanel($cluster) );
+    }
+
+    /** Whether the element holds links and every one leads where the anchor leads. */
+    private function repeatsDestination(DOMElement $element, DOMElement $anchor): bool
+    {
+        $destination = trim(SourceDom::attr($anchor, 'href'));
+        $links = SourceDom::navigatesToDestination($anchor) ? $element->getElementsByTagName('a') : array();
+        $repeats = 0;
+        foreach ( $links as $link ) {
+            if ( $destination !== trim(SourceDom::attr($link, 'href')) ) {
+                return false;
+            }
+            ++$repeats;
+        }
+
+        return 0 < $repeats;
+    }
+
+    /** Whether the content beside a link only links to that same destination, as in a card. */
+    public function hasSiblingToSameDestination(DOMElement $anchor): bool
+    {
+        $repeats = false;
+        foreach ( $anchor->parentNode?->childNodes ?? array() as $sibling ) {
+            if ( ! $sibling instanceof DOMElement || $sibling->isSameNode($anchor) ) {
+                continue;
+            }
+            if ( 'a' === strtolower($sibling->tagName)
+                ? trim(SourceDom::attr($sibling, 'href')) !== trim(SourceDom::attr($anchor, 'href'))
+                : ! $this->repeatsDestination($sibling, $anchor) ) {
+                return false;
+            }
+            $repeats = true;
+        }
+
+        return $repeats;
     }
 
     /**
@@ -1417,6 +1457,13 @@ final class NavigationDiscovery
             return false;
         }
 
+        // A list item is a menu entry. A `mega-menu-toggle` class on an item
+        // that holds its own link describes how its submenu opens; it does not
+        // make the whole item, its link and its submenu, a control to drop.
+        if ( 'li' === $tagName && $this->holdsLink($element) ) {
+            return false;
+        }
+
         // A toggle-like identity alone does not make an empty capture a
         // source-owned control. Do not let inert siblings claim the menu's
         // wrapper and prevent its desktop/mobile copies from being recognized.
@@ -1485,10 +1532,13 @@ final class NavigationDiscovery
             if ( '' === $label ) {
                 continue;
             }
-            $links[] = $label . '|' . trim(SourceDom::attr($anchor, 'href'));
+            // Measuring copies nested in a menu repeat its destinations but
+            // do not make a hidden sibling popup a different menu. Keep the
+            // first occurrence order and still require the same link labels.
+            $links[$label . '|' . trim(SourceDom::attr($anchor, 'href'))] = true;
         }
 
-        return 2 > count($links) ? '' : implode("\n", $links);
+        return 2 > count($links) ? '' : implode("\n", array_keys($links));
     }
 
     /**
@@ -1553,7 +1603,10 @@ final class NavigationDiscovery
                 continue;
             }
 
-            if ( in_array($tagName, array( 'a', 'ul', 'ol' ), true) || $this->hasNavigationSignal($child) || $this->isNavigationChromeElement($child) ) {
+            // Loose list items make a wrapper a submenu column only inside a
+            // menu item; elsewhere the wrapper owns its own panel layout.
+            if ( in_array($tagName, array( 'a', 'ul', 'ol' ), true) || $this->hasNavigationSignal($child) || $this->isNavigationChromeElement($child)
+                || ( 'li' === $tagName && SourceDom::hasAncestorTag($element, array( 'li' )) ) ) {
                 $hasNavigationChild = true;
                 continue;
             }
@@ -1763,10 +1816,14 @@ final class NavigationDiscovery
     /**
      * The sole content wrapper of a captured dialog panel that a control
      * declaring `aria-haspopup="menu"` opens. The control's own declaration
-     * names the panel a menu, so no class vocabulary is needed.
+     * names the panel a menu, so no class vocabulary is needed. A panel
+     * adopted in place is the dialog itself: its links are its own content.
      */
     public function isMenuPanelContent(DOMElement $element): bool
     {
+        if ( CapturedDialogConverter::isAdoptedPanel($element) && 'true' === $element->getAttribute('data-blocks-engine-captured-menu') ) {
+            return true;
+        }
         $panel = $element->parentNode;
         if ( $panel instanceof DOMElement && 'dialog' === strtolower($panel->tagName) && 'true' === $panel->getAttribute('data-blocks-engine-captured-menu') ) {
             return true;
@@ -1787,6 +1844,104 @@ final class NavigationDiscovery
         }
 
         return false;
+    }
+
+    /** Whether everything in a captured menu panel is a labelled link or the panel's own chrome. */
+    public static function holdsOnlyMenuLinks(DOMElement $panel): bool
+    {
+        foreach ( $panel->childNodes as $child ) {
+            if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                return false;
+            }
+            if ( ! $child instanceof DOMElement ) {
+                continue;
+            }
+            if ( 'a' === strtolower($child->tagName) ) {
+                if ( '' === trim($child->textContent ?? '') || ! SourceDom::navigatesToDestination($child) ) {
+                    return false;
+                }
+                continue;
+            }
+            if ( ! self::isMenuPanelChrome($child)
+                && ( 0 === $child->getElementsByTagName('a')->length || ! self::holdsOnlyMenuLinks($child) ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The boxes a replaced menu panel draws from this element down to its
+     * links, outer first, with the empty layers that paint each of them.
+     *
+     * @return list<array{box: DOMElement, layers: list<DOMElement>}>
+     */
+    public static function menuPanelBoxes(DOMElement $element): array
+    {
+        $boxes = array();
+        for ( $box = $element; $box instanceof DOMElement; $box = $next ) {
+            $next = null;
+            $content = 0;
+            $layers = array();
+            foreach ( $box->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement ) {
+                    continue;
+                }
+                if ( ! self::isMenuPanelChrome($child) ) {
+                    ++$content;
+                    $next = 'a' === strtolower($child->tagName) ? null : $child;
+                } elseif ( 0 === $child->getElementsByTagName('button')->length ) {
+                    $layers[] = $child;
+                }
+            }
+            $boxes[] = array( 'box' => $box, 'layers' => $layers );
+            if ( 1 !== $content ) {
+                break;
+            }
+        }
+
+        return $boxes;
+    }
+
+    /**
+     * Whether a captured menu panel's child is the panel's own machinery: a
+     * scrim, a focus guard, a layer that paints the sheet, or an icon-only
+     * close button. Core's navigation overlay brings its own of each. Text,
+     * media, fields, links and any other control are content, not chrome.
+     */
+    public static function isMenuPanelChrome(DOMElement $element): bool
+    {
+        if ( '' !== trim($element->textContent ?? '') ) {
+            return false;
+        }
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            $tagName = strtolower($node->tagName);
+            if ( $node->hasAttribute(CaptureEvidence::DIALOG_CLOSE) || $node->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
+                || array() !== SourceDom::eventMetadata($node) ) {
+                return false;
+            }
+            if ( 'button' === $tagName ) {
+                if ( $node->hasAttribute('aria-controls') || $node->hasAttribute('aria-haspopup')
+                    || ! MenuVocabulary::namesCloseAction(SourceDom::attr($node, 'aria-label') . ' ' . SourceDom::attr($node, 'title')) ) {
+                    return false;
+                }
+                continue;
+            }
+            if ( in_array($tagName, array( 'div', 'span' ), true) ) {
+                // A labelled or image-painted box shows the visitor something.
+                if ( '' !== trim(SourceDom::attr($node, 'aria-label')) || str_contains(strtolower(SourceDom::attr($node, 'style')), 'url(') ) {
+                    return false;
+                }
+                continue;
+            }
+            // Artwork is chrome only as the close button's icon.
+            if ( ! SourceDom::hasAncestorTag($node, array( 'button' )) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function hasRepeatedLinkItems(DOMElement $element): bool
@@ -1987,6 +2142,133 @@ final class NavigationDiscovery
     {
         foreach ( $element->childNodes as $child ) {
             if ( $child instanceof DOMElement && in_array(strtolower($child->tagName), array( 'ul', 'ol' ), true) && $this->hasNavigationSignal($child) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether every link prints a date and a separate title, as a list of
+     * posts does. The date must be a text of its own: a menu label that only
+     * mentions a date, or is one (a date archive), stays a menu item.
+     */
+    public function listsDatedEntries(DOMElement $element): bool
+    {
+        $links = $element->getElementsByTagName('a');
+        if ( 0 === $links->length ) {
+            return false;
+        }
+        foreach ( $links as $link ) {
+            $dates = 0;
+            $texts = 0;
+            foreach ( $link->getElementsByTagName('*') as $part ) {
+                if ( 0 !== $part->childElementCount || '' === trim($part->textContent) ) {
+                    continue;
+                }
+                null === PublicationDate::fromVisibleText($part->textContent) ? ++$texts : ++$dates;
+            }
+            if ( 1 !== $dates || 0 === $texts ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the element is a document's own index (a table of contents)
+     * rather than site navigation: it sits in the page's content region, not
+     * its banner or footer, and every destination is a fragment of the same
+     * document that addresses one of its headings. Core navigation would save
+     * it as a shared menu entity per post (#8841); it is post content instead.
+     * A jump menu to page sections (a one-page site's menu) is not an index.
+     */
+    public function isInContentFragmentIndex(DOMElement $element): bool
+    {
+        $fragments = array();
+        foreach ( $element->getElementsByTagName('a') as $link ) {
+            if ( ! $link instanceof DOMElement || ! $link->hasAttribute('href') ) {
+                continue;
+            }
+            $href = trim(SourceDom::attr($link, 'href'));
+            if ( ! str_starts_with($href, '#') ) {
+                return false;
+            }
+            // A bare `#` is an in-place control (a collapse toggle), not a destination.
+            // A browser matches the fragment as written, then percent-decoded:
+            // an id may itself be authored percent-encoded (WordPress TOC
+            // plugins write `id="%D9%84..."` for non-Latin headings).
+            if ( '#' !== $href ) {
+                $raw = substr($href, 1);
+                $fragments[] = array_unique(array( SourceDom::anchorAttributeValue($raw), SourceDom::anchorAttributeValue(rawurldecode($raw)) ));
+            }
+        }
+        if ( array() === $fragments || ! $this->isInContentRegion($element) ) {
+            return false;
+        }
+
+        $root = $element->ownerDocument?->documentElement;
+        if ( ! $root instanceof DOMElement ) {
+            return false;
+        }
+        $targets = array();
+        foreach ( $root->getElementsByTagName('*') as $candidate ) {
+            if ( ! $candidate instanceof DOMElement || $this->containsNode($element, $candidate) ) {
+                continue;
+            }
+            $id = SourceDom::anchorAttributeValue(SourceDom::attr($candidate, 'id'));
+            $name = 'a' === strtolower($candidate->tagName) ? SourceDom::anchorAttributeValue(SourceDom::attr($candidate, 'name')) : '';
+            if ( ( '' !== $id || '' !== $name ) && self::addressesHeading($candidate) ) {
+                if ( '' !== $id ) $targets[$id] = true;
+                if ( '' !== $name ) $targets[$name] = true;
+            }
+        }
+        foreach ( $fragments as $candidates ) {
+            $addressed = false;
+            foreach ( $candidates as $fragment ) {
+                if ( '' !== $fragment && isset($targets[$fragment]) ) {
+                    $addressed = true;
+                    break;
+                }
+            }
+            if ( ! $addressed ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * A fragment target addresses a heading when it is the heading, sits
+     * inside one, or is an empty marker placed directly before one.
+     */
+    private static function addressesHeading(DOMElement $target): bool
+    {
+        $isHeading = static fn (mixed $node): bool => $node instanceof DOMElement && 1 === preg_match('/^h[1-6]$/', strtolower($node->tagName));
+        for ( $node = $target; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $isHeading($node) ) {
+                return true;
+            }
+        }
+
+        return '' === trim($target->textContent ?? '') && $isHeading($target->nextElementSibling);
+    }
+
+    /**
+     * The nearest landmark decides: content (`main`, `article`) before any
+     * banner or footer means the element belongs to the page's own content.
+     */
+    private function isInContentRegion(DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement && 'body' !== strtolower($node->tagName); $node = $node->parentNode ) {
+            $tag = strtolower($node->tagName);
+            $role = strtolower(trim(SourceDom::attr($node, 'role')));
+            if ( in_array($tag, array( 'header', 'footer' ), true) || in_array($role, array( 'banner', 'contentinfo' ), true) ) {
+                return false;
+            }
+            if ( in_array($tag, array( 'main', 'article' ), true) || in_array($role, array( 'main', 'article' ), true) ) {
                 return true;
             }
         }

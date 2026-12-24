@@ -47,6 +47,8 @@ final class GeneratedSupportStylesheetState
 
     /** @var array<string, string> */
     private array $accordionTitlePresentation = array();
+    /** @var array<string, array<int, string>> */
+    private array $accordionHeadingBoxes = array();
     /** @var array<string, array<string, string>> */
     private array $accordionIconPresentation = array();
 
@@ -56,8 +58,14 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $syntheticHeaderAnchorRules = array();
 
+    /** @var array<string, string> Editor-only declarations for boxed link carriers. */
+    private array $editorCarrierBoxRules = array();
+
     /** @var array<string, string> */
     private array $videoSizeHintRules = array();
+
+    /** @var array<string, string> */
+    private array $breadcrumbSeparatorRules = array();
 
     /** @var array<string, string> */
     private array $headerRichTextRules = array();
@@ -70,6 +78,9 @@ final class GeneratedSupportStylesheetState
 
     /** @var array<string, string> */
     private array $navigationLinkColors = array();
+
+    /** @var array<string, array<string, string>> Per-condition colours by the hash their marker classes end in. */
+    private array $navigationLinkConditionalColors = array();
 
     /** @var array<string, array{content: string, item_reset: string}> */
     private array $navigationLinkBoxes = array();
@@ -238,6 +249,14 @@ final class GeneratedSupportStylesheetState
         $this->nativeButtonRules[$marker] = ($this->nativeButtonRules[$marker] ?? '') . $rule;
     }
 
+    /** @var array<string, string> Source link decorations core's button style hides. */
+    private array $buttonLinkDecorationRules = array();
+
+    public function registerButtonLinkDecoration(string $marker, string $rules): void
+    {
+        $this->buttonLinkDecorationRules[$marker] = $rules;
+    }
+
     public function registerNativeNavigationToggle(string $marker, string $rule): void
     {
         $this->nativeNavigationToggleRules[$marker] = $rule;
@@ -248,6 +267,11 @@ final class GeneratedSupportStylesheetState
         $this->nativeNavigationOverlayRules[$marker] = $rule;
     }
 
+    public function registerBreadcrumbSeparator(string $className, string $rule): void
+    {
+        $this->breadcrumbSeparatorRules[$className] = $rule;
+    }
+
     public function registerVideoSizeHint(string $className, string $rule): void
     {
         $this->videoSizeHintRules[$className] = $rule;
@@ -256,6 +280,11 @@ final class GeneratedSupportStylesheetState
     public function registerSyntheticHeaderAnchor(string $className, string $rule): void
     {
         $this->syntheticHeaderAnchorRules[$className] = $rule;
+    }
+
+    public function registerEditorCarrierBox(string $className, string $rule): void
+    {
+        $this->editorCarrierBoxRules[$className] = $rule;
     }
 
     public function registerHeaderRichText(string $marker, string $rule): void
@@ -288,6 +317,32 @@ final class GeneratedSupportStylesheetState
     public function navigationLinkColor(string $className): string
     {
         return $this->navigationLinkColors[$className] ?? '';
+    }
+
+    /** @param array<string, string> $conditional */
+    public function registerNavigationLinkConditionalColors(string $hash, array $conditional): void
+    {
+        if ( array() !== $conditional ) {
+            $this->navigationLinkConditionalColors[$hash] = $conditional;
+        }
+    }
+
+    /**
+     * The colours an item's or navigation's link-colour marker states per condition.
+     *
+     * @param list<string> $classes
+     * @return array<string, string>
+     */
+    public function navigationLinkConditionalColors(array $classes): array
+    {
+        foreach ( $classes as $class ) {
+            if ( preg_match('/^blocks-engine-navigation-(?:link|current)-color-([a-f0-9]{64})$/', $class, $match)
+                && isset($this->navigationLinkConditionalColors[$match[1]]) ) {
+                return $this->navigationLinkConditionalColors[$match[1]];
+            }
+        }
+
+        return array();
     }
 
     /**
@@ -350,6 +405,12 @@ final class GeneratedSupportStylesheetState
     public function registerAccordionSummaryPresentation(string $className, bool $hasMarker, bool $hasIcon): void
     {
         $this->accordionSummaries[$className] = array('hasMarker' => $hasMarker, 'hasIcon' => $hasIcon);
+    }
+
+    /** @param array<int, string> $declarations By the viewport width they start at, narrowest first. */
+    public function registerAccordionHeadingBox(string $className, array $declarations): void
+    {
+        $this->accordionHeadingBoxes[$className] = $declarations;
     }
 
     public function registerAccordionTitlePresentation(string $className, string $declarations): void
@@ -487,6 +548,11 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $rule;
             }
         }
+        foreach ($this->buttonLinkDecorationRules as $marker => $rules) {
+            if (str_contains($serializedBlocks, $marker)) {
+                $parts[] = $rules;
+            }
+        }
 
         return implode("\n", $parts);
     }
@@ -527,8 +593,7 @@ final class GeneratedSupportStylesheetState
                 if ( $this->disclosureSummaryMarkerSuppression[$className] ?? false ) {
                     $parts[] = $summary . '::-webkit-details-marker{display:none}';
                 }
-                $carrierCss = $this->disclosureSummaryContentCarrierPresentation[$className] ?? '';
-                if ( preg_match('/(?:^|;)display:/', $carrierCss) ) {
+                if ( $this->disclosureSummaryCarrierHoldsBox($className) ) {
                     $parts[] = $summary . ':has(' . $carrier . '){padding:0!important;border:0!important;background:none!important;box-shadow:none!important}';
                 } else {
                     // Native list-item labels are inline content, not a second
@@ -567,6 +632,11 @@ final class GeneratedSupportStylesheetState
                 }
             }
         }
+        if (1 === preg_match('/<h[1-6]\b[^>]*\bclass="(?=[^"]*\bwp-block-accordion-heading\b)[^"]*\b' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '\b/', $serializedBlocks)) {
+            // Core saves an `<hN>` around the toggle. When the source title was
+            // no heading, the user agent's heading margins are not the source's.
+            $parts[] = '.wp-block-accordion-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '{margin:0}';
+        }
         foreach ($this->accordionTogglePresentation as $className => $declarations) {
             if (str_contains($serializedBlocks, $className)) {
                 // core/accordion-heading saves its own bare toggle button, so the
@@ -580,8 +650,21 @@ final class GeneratedSupportStylesheetState
             $selector = str_starts_with($className, 'blocks-engine-accordion-toggle-')
                 ? '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle'
                 : '.wp-block-details.' . $className . '>summary';
+            // A carrier that holds the toggle box (its summary's box is reset
+            // above) takes the conditioned box as well, or the source's
+            // per-viewport padding and border never paint.
+            if ( $this->disclosureSummaryCarrierHoldsBox($className) ) {
+                $selector .= ',' . $selector . '>span.' . DisclosureControlPresentation::SUMMARY_CONTENT_CARRIER_CLASS;
+            }
             foreach ($rules as $condition => $declarations) {
                 $parts[] = $condition . '{' . $selector . '{' . $declarations . '}' . str_repeat('}', substr_count($condition, '{') + 1);
+            }
+        }
+        foreach ($this->accordionHeadingBoxes as $className => $boxes) {
+            if (!str_contains($serializedBlocks, $className)) continue;
+            foreach ($boxes as $width => $declarations) {
+                $rule = '.wp-block-accordion-heading.' . $className . '{' . $declarations . '}';
+                $parts[] = 0 === $width ? $rule : '@media (min-width:' . $width . 'px){' . $rule . '}';
             }
         }
         foreach ($this->accordionTitlePresentation as $className => $declarations) {
@@ -637,12 +720,22 @@ final class GeneratedSupportStylesheetState
                 $parts[] = '.wp-block-buttons.' . $className . '{' . $declarations . '}';
             }
         }
+        foreach ($this->breadcrumbSeparatorRules as $className => $rule) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = $rule;
+            }
+        }
         foreach ($this->videoSizeHintRules as $className => $rule) {
             if (str_contains($serializedBlocks, $className)) {
                 $parts[] = $rule;
             }
         }
         foreach ($this->syntheticHeaderAnchorRules as $className => $rule) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = $rule;
+            }
+        }
+        foreach ($this->editorCarrierBoxRules as $className => $rule) {
             if (str_contains($serializedBlocks, $className)) {
                 $parts[] = $rule;
             }
@@ -656,11 +749,15 @@ final class GeneratedSupportStylesheetState
             if (!str_contains($serializedBlocks, $className)) {
                 continue;
             }
+            // A restated important size steps aside for the block's own size.
+            $selector = static fn (string $value): string => CssValueInspector::isImportant($value)
+                ? BlockOwnedImportantGuard::prelude(':root .' . $className, 'font-size')
+                : ':root .' . $className;
             if ('' !== $rules['base']) {
-                $parts[] = ':root .' . $className . '{font-size:' . $rules['base'] . '}';
+                $parts[] = $selector($rules['base']) . '{font-size:' . $rules['base'] . '}';
             }
             foreach ($rules['conditional'] as $condition => $value) {
-                $parts[] = $condition . '{:root .' . $className . '{font-size:' . $value . '}'
+                $parts[] = $condition . '{' . $selector($value) . '{font-size:' . $value . '}'
                     . str_repeat('}', substr_count($condition, '{') + 1);
             }
         }
@@ -730,4 +827,14 @@ final class GeneratedSupportStylesheetState
             $parts
         );
     }
+
+    /**
+     * A flex or button-like summary's content carrier holds the toggle box:
+     * the summary's own box is reset and the carrier restates the layout.
+     */
+    private function disclosureSummaryCarrierHoldsBox(string $className): bool
+    {
+        return '' !== CssValueInspector::declared(SourceDeclarations::parse($this->disclosureSummaryContentCarrierPresentation[$className] ?? ''), 'display');
+    }
+
 }

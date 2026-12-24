@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /**
@@ -22,6 +23,36 @@ use DOMElement;
  */
 final class TypographyResolver implements TypographyPresentation
 {
+    /**
+     * Typography a tag sets itself in the user-agent stylesheet: an element
+     * with one of these tags does not inherit that property from its parent.
+     */
+    private const TAG_TYPOGRAPHY_DEFAULTS = array(
+        'a' => array( 'color' ),
+        'b' => array( 'font-weight' ),
+        'strong' => array( 'font-weight' ),
+        'th' => array( 'font-weight' ),
+        'em' => array( 'font-style' ),
+        'i' => array( 'font-style' ),
+        'cite' => array( 'font-style' ),
+        'var' => array( 'font-style' ),
+        'dfn' => array( 'font-style' ),
+        'address' => array( 'font-style' ),
+        'h1' => array( 'font-size', 'font-weight' ),
+        'h2' => array( 'font-size', 'font-weight' ),
+        'h3' => array( 'font-size', 'font-weight' ),
+        'h4' => array( 'font-size', 'font-weight' ),
+        'h5' => array( 'font-size', 'font-weight' ),
+        'h6' => array( 'font-size', 'font-weight' ),
+        'small' => array( 'font-size' ),
+        'sub' => array( 'font-size' ),
+        'sup' => array( 'font-size' ),
+        'code' => array( 'font-family' ),
+        'kbd' => array( 'font-family' ),
+        'pre' => array( 'font-family' ),
+        'samp' => array( 'font-family' ),
+    );
+
     /**
      * @param Closure(array<string, mixed>): array<string, mixed> $stylesheetCascadeFact
      * @param Closure(array<string, array<string, mixed>>, string, string, bool, array<int, int>, int, ?int): void $applyMediaTextCascadeDeclaration
@@ -417,11 +448,11 @@ final class TypographyResolver implements TypographyPresentation
     }
 
     /**
-     * The alignment a text wrapper's GENERATED inner RichText blocks must carry
-     * so the source's own alignment survives, or '' when nothing is at risk.
+     * The alignment a text wrapper's GENERATED inner RichText blocks, or a
+     * core/quote itself, must carry so the source's own alignment survives, or
+     * '' when nothing is at risk.
      *
-     * A wrapper that stays a core/group or core/quote because it owns box chrome
-     * has no native alignment attribute, and its inline `text-align` only reaches
+     * A wrapper that stays a core/group because it owns box chrome has no native alignment attribute, and its inline `text-align` only reaches
      * the generated stylesheet when the wrapper already mints a geometry carrier
      * for some other property. Padding, borders and radii are consumed into block
      * supports rather than a carrier, so the common "boxed, centred intro copy"
@@ -534,32 +565,7 @@ final class TypographyResolver implements TypographyPresentation
     {
         // These tag defaults override inheritance even when the authored value
         // equals the parent's value, so removing it would change rendering.
-        $tagDefaults = array(
-            'a' => array( 'color' ),
-            'b' => array( 'font-weight' ),
-            'strong' => array( 'font-weight' ),
-            'th' => array( 'font-weight' ),
-            'em' => array( 'font-style' ),
-            'i' => array( 'font-style' ),
-            'cite' => array( 'font-style' ),
-            'var' => array( 'font-style' ),
-            'dfn' => array( 'font-style' ),
-            'address' => array( 'font-style' ),
-            'h1' => array( 'font-size', 'font-weight' ),
-            'h2' => array( 'font-size', 'font-weight' ),
-            'h3' => array( 'font-size', 'font-weight' ),
-            'h4' => array( 'font-size', 'font-weight' ),
-            'h5' => array( 'font-size', 'font-weight' ),
-            'h6' => array( 'font-size', 'font-weight' ),
-            'small' => array( 'font-size' ),
-            'sub' => array( 'font-size' ),
-            'sup' => array( 'font-size' ),
-            'code' => array( 'font-family' ),
-            'kbd' => array( 'font-family' ),
-            'pre' => array( 'font-family' ),
-            'samp' => array( 'font-family' ),
-        );
-        $ownDefaults = $tagDefaults[strtolower($element->tagName)] ?? array();
+        $ownDefaults = self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($element->tagName)] ?? array();
         $parent = $element->parentNode;
         if ( $parent instanceof DOMElement ) {
             $own = null;
@@ -573,7 +579,11 @@ final class TypographyResolver implements TypographyPresentation
                 // element inherit; an own author rule with a different value
                 // would win instead.
                 $own ??= SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($element, null, false));
-                $ownValue = trim((string) ($own[$property] ?? ''));
+                $ownValue = $this->decidedTypographyValue($own, $property);
+                // An own `font` kept whole still sets the property.
+                if ( null === $ownValue ) {
+                    continue;
+                }
                 if ( '' !== $ownValue && $this->comparableInheritedTypography($this->customProperties->resolve(CssValueInspector::withoutImportant($ownValue), $element)) !== $this->comparableInheritedTypography($value) ) {
                     continue;
                 }
@@ -692,14 +702,50 @@ final class TypographyResolver implements TypographyPresentation
         return null !== $px && $px > 0 ? $px : null;
     }
 
+    /**
+     * The declared value that decides a typography property, or '' when the
+     * element only inherits it.
+     *
+     * A `font` shorthand left whole at parse time (`font: var(--type)`, a
+     * system font) has no longhands in `$declarations`, but it still sets each
+     * of them unless a stronger longhand follows it. Null when that shorthand
+     * decides the property: its value follows custom properties scoped to
+     * source ancestors, so it never proves another declaration redundant.
+     *
+     * @param array<string, string> $declarations Resolved cascade, weakest declaration first.
+     */
+    private function decidedTypographyValue(array $declarations, string $property): ?string
+    {
+        $declared = trim((string) ($declarations[$property] ?? ''));
+        if ( ! isset($declarations['font']) || ! in_array($property, StyleResolver::FONT_SHORTHAND_LONGHANDS, true) ) {
+            return $declared;
+        }
+        $order = array_flip(array_keys($declarations));
+        if ( '' !== $declared && $order[$property] > $order['font'] ) {
+            return $declared;
+        }
+        $font = strtolower(trim(CssValueInspector::withoutImportant($declarations['font'])));
+
+        return in_array($font, array( 'inherit', 'unset' ), true) ? '' : null;
+    }
+
     /** Read the source cascade, not the presentation declarations we prune. */
     public function resolvedInheritedTypographyValue(DOMElement $element, string $property): string
     {
         for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
             $declarations = SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($current));
-            $value = CssValueInspector::withoutImportant((string) ($declarations[$property] ?? ''));
-            $value = $this->customProperties->resolve($value, $current);
+            $value = $this->decidedTypographyValue($declarations, $property);
+            // The nearest `font` kept whole sets the property.
+            if ( null === $value ) {
+                return '';
+            }
+            $value = $this->customProperties->resolve(CssValueInspector::withoutImportant($value), $current);
             $keyword = strtolower(trim($value));
+            // A tag that sets the property itself (a heading's font size)
+            // does not take it from its parent, and its default is not read.
+            if ( '' === $keyword && in_array($property, self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($current->tagName)] ?? array(), true) ) {
+                return '';
+            }
             if ( '' === $keyword || in_array($keyword, array( 'inherit', 'unset' ), true) ) {
                 continue;
             }
@@ -712,6 +758,34 @@ final class TypographyResolver implements TypographyPresentation
         }
 
         return '';
+    }
+
+    /**
+     * The font size an element computes to, as a value that means the same
+     * anywhere in the document: the nearest declared one, or px when that is
+     * relative to its parent or absent. '' when it cannot be resolved.
+     */
+    public function inheritedFontSize(DOMElement $element): string
+    {
+        $value = $this->resolvedInheritedTypographyValue($element, 'font-size');
+        if ( '' !== $value && 1 !== preg_match('/[\d.](?:%|em|ex|ch)(?![a-z])|^(?:larger|smaller)$/i', $value) ) {
+            return $value;
+        }
+        $chain = array();
+        for ( $node = $element; $node instanceof DOMElement && 'html' !== strtolower($node->tagName); $node = $node->parentNode ) {
+            $chain[] = $node;
+        }
+        $root = $size = $this->documentRootFontSize($element);
+        foreach ( array_reverse($chain) as $node ) {
+            $declared = $this->decidedTypographyValue(SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($node)), 'font-size');
+            if ( null === $root || null === $size || null === $declared ) {
+                return '';
+            }
+            $own = $this->resolvedTypographyDeclaration(array( 'font-size' => $declared ), 'font-size', $node);
+            $size = '' === $own ? $size : self::fontSizePx($own, $root, $size);
+        }
+
+        return null === $size ? '' : $size . 'px';
     }
 
     /**
@@ -812,7 +886,8 @@ final class TypographyResolver implements TypographyPresentation
      * Unlike {@see authoredInheritedPropertyWinner()}, a rule under some other
      * condition is left out rather than blocking inheritance: the answer is
      * the value for the part of the stack that condition does not cover. A
-     * caller replaying several stacks orders them by that distance, so where
+     * caller replaying several stacks orders them by that distance (or by
+     * {@see screenMediaConditionsInCascadeOrder()}), so where
      * two stacks overlap the nearer declaration wins, as it does in the source.
      *
      * @param list<string> $conditions
@@ -842,6 +917,8 @@ final class TypographyResolver implements TypographyPresentation
             'text-align',
             'text-transform',
             'white-space',
+            'white-space-collapse',
+            'word-spacing',
         ), true) ) {
             return $none;
         }
@@ -891,27 +968,38 @@ final class TypographyResolver implements TypographyPresentation
     }
 
     /**
-     * Screen media stacks under which author rules on this element restate any
-     * of the properties (a `font` shorthand restates every font longhand).
+     * Screen media stacks that can change the value `$element` takes or
+     * inherits for a property from a box up to and including `$root`, weakest
+     * first: a caller restating one value per stack on a single selector, in
+     * this order, lets the source's winner win where stacks overlap.
      *
-     * @param list<string> $properties
-     * @return list<list<string>>
+     * A stack an unconditional rule on the same or a nearer box overrides
+     * cannot win anywhere and is left out.
+     *
+     * @return array<string, list<string>>
      */
-    public function screenMediaConditionsDeclaring(DOMElement $element, array $properties): array
+    public function screenMediaConditionsInCascadeOrder(DOMElement $element, DOMElement $root, string $property): array
     {
         $stacks = array();
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule) {
-            $conditions = $rule['conditions'] ?? array();
-            $declared = array_keys($rule['declarations'] ?? array());
-            if (isset($rule['pendingFont'])) $declared[] = 'font';
-            if (in_array('font', $declared, true)) array_push($declared, ...StyleResolver::FONT_SHORTHAND_LONGHANDS);
-            if (array() === $conditions || array() === array_intersect($properties, $declared)) continue;
-            foreach ($conditions as $condition) {
-                if (!preg_match('/^@media\s*(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            $presentation = ($this->declaredPresentation)($node, $property);
+            $declared = array();
+            foreach ($presentation->conditionStacks() as $conditions) $declared[implode('{', $conditions)] = $conditions;
+            // conditional() orders the queries by their winning entry. A stack
+            // that also names a cascade layer has no key here.
+            $own = array();
+            foreach (array_keys($presentation->conditional()) as $queries) {
+                foreach ($declared[$queries] ?? array('') as $condition) {
+                    if (!preg_match('/^@media\s*(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
+                }
+                $own[$queries] = $declared[$queries];
             }
-            $stacks[serialize($conditions)] = $conditions;
+            // Any declaration on a nearer box beats an inherited one.
+            $stacks = array_diff_key($own, $stacks) + $stacks;
+            $base = strtolower(CssValueInspector::withoutImportant($presentation->base()));
+            if (!in_array($base, array('', 'inherit', 'unset'), true) || $node->isSameNode($root)) break;
         }
-        return array_values($stacks);
+        return $stacks;
     }
 
     /**
@@ -1003,7 +1091,7 @@ final class TypographyResolver implements TypographyPresentation
      */
     public function buttonUserAgentLineHeight(DOMElement $element, array $declarations): ?string
     {
-        if ( 'button' !== strtolower($element->tagName) || isset($declarations['line-height'])
+        if ( ! FormControlClassifier::isNativeButton($element) || isset($declarations['line-height'])
             || in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $element->getAttribute('class')) ?: array(), true) ) {
             return null;
         }

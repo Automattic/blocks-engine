@@ -25,7 +25,7 @@ foreach (array('left', 'right') as $align) {
     list($markup, $css) = $compile('align="' . $align . '" border="0" cellpadding="0" cellspacing="0"', 'table{border-collapse:collapse;border-spacing:0;width:70%}');
     $assert(1 === preg_match('/\b(blocks-engine-table-[a-z0-9-]+)/', $markup, $match), 'table has a scoped marker');
     $scope = '.' . $match[1];
-    $assert(str_contains($css, $scope . '>table{border-collapse:collapse;border-spacing:0;width:70%}'), 'author table width survives core defaults');
+    $assert(str_contains($css, $scope . '>table{border-collapse:collapse;border-spacing:0;width:100%}') && str_contains($css, $scope . '{width:70%}'), 'author table width sizes the figure, which the table fills');
     $assert(str_contains($css, $scope . '>table th,' . $scope . '>table td{padding:0px}'), 'zero cellpadding survives for headers and data cells');
     $assert(str_contains($css, $scope . '{float:' . $align . '}'), 'the whole figure floats beside following content');
     $assert(str_contains($css, $scope . '{width:70%}') && str_contains($css, $scope . '>table{width:100%}'), 'percentage float width resolves against the original container, not twice');

@@ -12,6 +12,8 @@ final class EmptyElementFootprint
 {
     private const VERTICAL_SPACE = array( 'height', 'min-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' );
 
+    private const MARGINS = array( 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block', 'margin-block-start', 'margin-block-end', 'margin-inline', 'margin-inline-start', 'margin-inline-end' );
+
     private function isOutOfFlow(array $declarations, bool $stripImportant = true): bool
     {
         $position = (string) ($declarations['position'] ?? '');
@@ -130,7 +132,7 @@ final class EmptyElementFootprint
         // flex sizing evidence still requires a childless box.
         $tableCellOnly = 0 !== SourceDom::childElementCount($element);
         $parentProperties = array( 'display', 'flex-direction' );
-        $properties = array( 'position', 'display', 'width', 'min-width', 'height', 'min-height', 'flex-basis', 'flex-grow', 'flex' );
+        $properties = array( 'position', 'display', 'width', 'min-width', 'height', 'min-height', 'flex-basis', 'flex-grow', 'flex', ...self::MARGINS );
         $parentDeclared = $declared = array();
         $conditions = array('' => array());
         foreach (array(array($parent, $parentProperties), array($element, $properties)) as $index => [$node, $wanted]) {
@@ -195,6 +197,11 @@ final class EmptyElementFootprint
                 return true;
             }
         }
+        // An auto margin along the main axis takes the row's free space, so an
+        // empty item with one is what pushes its siblings to the far edge.
+        if ( $this->hasAutoMainAxisMargin($element, $declarations, $column) ) {
+            return true;
+        }
         // Positive growth reserves free space even with a zero basis. A
         // shrink factor alone (including the default 0 1 auto) does not.
         $grow = CssValueInspector::declared($declarations, 'flex-grow');
@@ -209,16 +216,88 @@ final class EmptyElementFootprint
             || $hasSize($basis);
     }
 
+    /** @param array<string, string> $declarations */
+    private function hasAutoMainAxisMargin(DOMElement $element, array $declarations, bool $column): bool
+    {
+        $axis = $column
+            ? array( 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end' )
+            : array( 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end' );
+        foreach ( $axis as $property ) {
+            $value = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations[$property] ?? ''), $element));
+            if ( in_array('auto', SourceDom::tokens($value), true) ) {
+                return true;
+            }
+        }
+        $margin = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations['margin'] ?? ''), $element));
+        if ( ! str_contains($margin, 'auto') ) {
+            return false;
+        }
+        $sides = CssValueInspector::expandBoxShorthand($margin);
+
+        // A longhand states its own side over the shorthand.
+        return ('auto' === $sides[ $column ? 0 : 1 ] && ! isset($declarations[ $axis[ $column ? 0 : 1 ] ]))
+            || ('auto' === $sides[ $column ? 2 : 3 ] && ! isset($declarations[ $axis[ $column ? 1 : 0 ] ]));
+    }
+
     /**
      * An empty element that clears floats still sizes its block container.
      * `clear` is outside the source-style allow-list, so it resolves from the
      * author analysis, which keeps every declaration, the element's inline
      * style included (#7649).
      */
-    private function hasFlowClear(DOMElement $element): bool
+    public function hasFlowClear(DOMElement $element): bool
     {
         $clear = $this->styleResolver->authorStructuralDeclarations($element)['clear'] ?? 'none';
         return 'none' !== CssValueInspector::comparable((string) $clear);
+    }
+
+    /**
+     * Whether a table without rows still moves or paints anything. With
+     * collapsed borders it has neither border nor padding, so only its height
+     * and its effect on the margins around it count; an item of a flex or grid container also takes a gap
+     * or a cell.
+     */
+    public function rowlessTableOccupiesSpace(DOMElement $table): bool
+    {
+        $conditional = $this->styleResolver->conditionalStyle();
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($table);
+        if ( 'none' === CssValueInspector::declared($declarations, 'display')
+            && array( 'none' ) === array_values(array_unique(array_map(CssValueInspector::comparable(...), $conditional->authorDeclaredValuesAtAnyViewport($table, array( 'display' ))['display'] ?? array( 'none' ))))
+        ) {
+            return false;
+        }
+
+        $box = array( 'height', 'min-height' );
+        $paint = array( 'outline', 'box-shadow' );
+        if ( 'collapse' !== CssValueInspector::declared($declarations, 'border-collapse') ) {
+            $box = self::VERTICAL_SPACE;
+            $paint = array_merge($paint, array( 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-color', 'border-width' ));
+        }
+        if ( $this->hasPositiveLength($declarations, $box, $table)
+            || $this->hasVisibleEmptyVisualPaint(array_intersect_key($declarations, array_flip($paint)), $table)
+            || $this->hasFlowClear($table)
+            || $this->subtreeHasPaintedPseudo($table, $this->sourceStyles->pseudoElementRules())
+            || ( ! $this->isOutOfFlow($declarations) && $this->sourceMargins->emptyTableSpacesFlow($table) )
+        ) {
+            return true;
+        }
+
+        // A box or margin stated for some viewports only, or an item slot at any of them.
+        foreach ( $this->sourceStyles->matchingRules($table, 'conditional') as $rule ) {
+            foreach ( array_intersect_key($rule['declarations'], array_flip(array_merge($box, $paint, self::MARGINS))) as $value ) {
+                if ( $this->cssValueIsNonZero((string) $value) ) {
+                    return true;
+                }
+            }
+        }
+        $parent = $table->parentNode;
+        foreach ( $parent instanceof DOMElement && ! $this->isOutOfFlow($declarations) ? $conditional->authorDeclaredValuesAtAnyViewport($parent, array( 'display' ))['display'] ?? array() : array() as $display ) {
+            if ( in_array(CssValueInspector::comparable($display), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function hasRenderableEmptyBlockBox(DOMElement $element): bool
@@ -315,6 +394,53 @@ final class EmptyElementFootprint
         return false;
     }
 
+    /**
+     * Whether an element renders nothing at all: its subtree has no text, no
+     * line break, no replaced or interactive content, and no box in it takes
+     * space, paints, clears floats, ends a line as an in-flow block or carries
+     * a painted pseudo-element.
+     */
+    public function rendersNothing(DOMElement $element): bool
+    {
+        if ( '' !== SourceDom::renderedTextContent($element)
+            || $this->subtreeHasPaintedPseudo($element, $this->sourceStyles->pseudoElementRules()) ) {
+            return false;
+        }
+        foreach ( array_merge(array( $element ), SourceDom::descendantElements($element)) as $node ) {
+            if ( in_array(strtolower($node->tagName), self::CONTENT_TAGS, true)
+                // An icon-font hook may paint via a stylesheet absent from the capture.
+                || 1 === preg_match('/(?:^|\s)(?:icon|icon-[\w-]+|fa[bsrl]?|fa-[\w-]+)(?=\s|$)/i', SourceDom::attr($node, 'class'))
+                || $this->occupiesInFlowSpace($node)
+                || $this->hasVisibleEmptyVisualPaint($this->styleResolver->structuralPresentationDeclarations($node), $node)
+                || $this->hasFlowClear($node)
+                || $this->isInFlowBlockBox($node)
+                || $this->sourceMargins->hasContributingEmptyMargin($node) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** An in-flow block box splits the inline content around it onto separate lines, even when empty. */
+    private function isInFlowBlockBox(DOMElement $element): bool
+    {
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
+        $display = CssValueInspector::comparable((string) ($declarations['display'] ?? ''));
+        if ( '' === $display ) {
+            $display = $this->sourceElementClassifier->isInlineContentElement(strtolower($element->tagName)) ? 'inline' : 'block';
+        }
+
+        return ! in_array($display, array( 'none', 'contents' ), true)
+            && ! str_starts_with($display, 'inline')
+            // `float` is outside the source-style allow-list, as `clear` is.
+            && in_array(CssValueInspector::comparable((string) ($this->styleResolver->authorStructuralDeclarations($element)['float'] ?? 'none')), array( '', 'none' ), true)
+            && ! $this->isOutOfFlow($declarations);
+    }
+
+    /** Elements that render or accept content without text of their own. */
+    private const CONTENT_TAGS = array( 'audio', 'br', 'button', 'canvas', 'embed', 'hr', 'iframe', 'img', 'input', 'object', 'picture', 'select', 'svg', 'textarea', 'video' );
+
     public function subtreeHasPaintedPseudo(DOMElement $element, array $pseudoRules): bool
     {
         $nodes = array_merge(array( $element ), SourceDom::descendantElements($element));
@@ -346,6 +472,73 @@ final class EmptyElementFootprint
                 if ( $this->sourceStyles->matches($node, $selector) ) {
                     return true;
                 }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether any box of a textless subtree is drawn by the author's styles at
+     * some viewport: an element's own box, or its `::before`/`::after` box,
+     * empty content included. A generated box that only clears floats or adds
+     * space draws nothing.
+     */
+    public function subtreeIsDrawnByStyles(DOMElement $element): bool
+    {
+        if ( $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element) ) {
+            return false;
+        }
+        if ( $this->styleResolver->paintsGeneratedContent($element)
+            || $this->declaresDrawnBox($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null), $element) ) {
+            return true;
+        }
+        if ( $this->styleResolver->mayGeneratePseudoElementBox($element) ) {
+            $generated = array();
+            foreach ( $this->sourceStyles->pseudoElementRules() as $rule ) {
+                $pseudo = (string) ($rule['pseudo'] ?? '');
+                if ( ! in_array($pseudo, array( 'before', 'after' ), true) || ! $this->sourceStyles->matches($element, (string) $rule['selector']) ) {
+                    continue;
+                }
+                foreach ( $rule['declarations'] as $property => $value ) {
+                    $generated[$pseudo][$property][] = (string) $value;
+                }
+            }
+            foreach ( $generated as $declared ) {
+                if ( $this->declaresDrawnBox($declared, $element) ) {
+                    return true;
+                }
+            }
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && $this->subtreeIsDrawnByStyles($child) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether declared values include visible paint and, for a background, an
+     * extent for it to fill; borders and shadows draw around an empty box.
+     *
+     * @param array<string, list<string>> $declared
+     */
+    private function declaresDrawnBox(array $declared, DOMElement $element): bool
+    {
+        // Opposing offsets, zero included, stretch a positioned box.
+        $extent = isset($declared['inset']) || isset($declared['top'], $declared['bottom']);
+        foreach ( array_merge(self::VERTICAL_SPACE, array( 'aspect-ratio' )) as $property ) {
+            foreach ( $declared[$property] ?? array() as $value ) {
+                $value = $this->styleResolver->customProperties->resolve($value, $element);
+                $extent = $extent || ( 'auto' !== CssValueInspector::comparable($value) && $this->cssValueIsNonZero($value) );
+            }
+        }
+        foreach ( $declared as $property => $values ) {
+            if ( str_starts_with($property, 'background') && ! $extent ) continue;
+            foreach ( $values as $value ) {
+                if ( $this->hasVisibleEmptyVisualPaint(array( $property => $value ), $element) ) return true;
             }
         }
 

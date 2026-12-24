@@ -47,7 +47,9 @@ $assert(28 === count($tables['restated_wrapper_fold']), 'restated-fold-guard-cou
 $assert('fold' === WrapperDisposition::fold(WrapperDecision::RESTATED_WRAPPER_FOLD, WrapperDecision::STAGE_RESTATEMENT)->kind, 'restated-fold-disposition');
 $detailed = WrapperDisposition::preserve('geometry_not_neutral', WrapperDecision::STAGE_GEOMETRY)->withDetail('paint:background-color');
 $assert('geometry_not_neutral' === $detailed->reason && 'paint:background-color' === $detailed->detail && WrapperDecision::STAGE_GEOMETRY === $detailed->stage, 'refusal-detail');
-$assert(30 === count($tables['neutral_child_absorption']), 'neutral-child-guard-count', (string) count($tables['neutral_child_absorption']));
+// The surviving box keeps the wrapper's own id and data attributes: only a
+// data attribute that rules pick elements out by refuses.
+$assert(29 === count($tables['neutral_child_absorption']), 'neutral-child-guard-count', (string) count($tables['neutral_child_absorption']));
 $assert(27 === count($tables['padding_shell_absorption']), 'padding-shell-guard-count', (string) count($tables['padding_shell_absorption']));
 foreach ( $tables as $table => $guards ) {
     $assert(array() === array_diff(array_unique(array_values($guards)), WrapperDecision::STAGES), $table . '-guards-belong-to-known-stages');

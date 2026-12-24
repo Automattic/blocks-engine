@@ -18,8 +18,10 @@ $html = '<html><head><title>Atelier</title><style>
 </main><footer><p>Copyright Atelier</p></footer></div></body></html>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
-if (!str_contains($templates['page'] ?? '', '"contentSize":"960px"') || !str_contains($templates['page'] ?? '', '<!-- wp:post-content {"layout":{"type":"constrained"}} /-->')) {
-    fwrite(STDERR, "FAIL: new pages must use the observed prose column\n");
+if (!str_contains($templates['page'] ?? '', '"contentSize":"960px"') || !str_contains($templates['page'] ?? '', '<!-- wp:post-content {"layout":{"type":"constrained","contentSize":"960px"}} /-->')) {
+    // An unsized constrained slot would set the text in the theme's content
+    // width, beside a title set in the prose column.
+    fwrite(STDERR, "FAIL: new pages must use the observed prose column for the title and the text: " . ($templates['page'] ?? '') . "\n");
     exit(1);
 }
 if (str_contains($templates['front-page'] ?? '', '"contentSize":"960px"') || !str_contains($plan['pages'][0]['canonical_block_markup'], 'A thoughtful story')) {

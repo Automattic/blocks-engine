@@ -7,7 +7,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
 /**
@@ -60,6 +63,9 @@ final class StructuralRichTextContainerLowering
                             $children[$index] = $this->blocks->createBlock('core/heading', array(
                                 'content' => $children[$index]['attrs']['content'],
                                 'level' => $attrs['level'] ?? 2,
+                                // The wrapper takes the author's rules for this
+                                // tag; matching them here too would double them.
+                                'className' => SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS,
                                 // The decorated wrapper keeps the source heading's
                                 // classes, so its typography is the source's. The
                                 // inner heading inherits all of it instead of adding
@@ -79,6 +85,11 @@ final class StructuralRichTextContainerLowering
                     $containerAttrs = $attrs;
                     unset($containerAttrs['content'], $containerAttrs['level']);
                     $containerAttrs = $this->styleResolver->headingContainerAttributes($sourceElement, $containerAttrs);
+                    // The group stands in for the heading in the author's type rules.
+                    $containerAttrs['className'] = SourceDom::mergeClassNames(
+                        (string) ($containerAttrs['className'] ?? ''),
+                        EngineMarker::subjectTagClass($sourceElement->tagName)
+                    );
                 }
                 return $this->blocks->createBlock('core/group', $containerAttrs, $children, $sourceElement, $logicalSourceElement);
             }

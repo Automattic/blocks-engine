@@ -136,17 +136,21 @@ final class EditorCanvasStylesheets
         $moves = array();
         for ($index = count($rules) - 1; 0 <= $index; --$index) {
             $rule = $rules[$index];
-            $declarations = self::declarations($rule['body']);
+            $nested = str_contains($rule['body'], '{');
+            $declarations = self::declarations($rule['body'], $transformer);
             // A staying list is weighed arm by arm too: the list as a whole
             // has no specificity, and an unreadable weight ties with every arm.
-            $list = str_contains($rule['body'], '{') ? null : CssStylesheetTransformer::splitSelectorList($rule['selector']);
+            // Nested rules (`&:hover{…}`) weigh more than their parent's arms,
+            // so a body with them ties at every weight, but only through the
+            // properties it declares.
+            $list = $nested ? null : CssStylesheetTransformer::splitSelectorList($rule['selector']);
             $arms = 1 !== preg_match(self::EDITOR_ARM, $rule['selector']) ? null : $list;
             $editorArms = array();
             foreach ($arms ?? array() as $position => $arm) {
                 if ('' === trim(AbsentCarrierSelectors::withoutArmsRequiring(trim($arm) . '{}', self::EDITOR_ARM))) $editorArms[$position] = true;
             }
             $weights = array();
-            foreach ($list ?? array($rule['selector']) as $position => $arm) $weights[$position] = self::weight($arm);
+            foreach ($list ?? array($rule['selector']) as $position => $arm) $weights[$position] = $nested ? '?' : self::weight($arm);
             $moved = array_intersect_key($weights, $editorArms);
             $movable = array() !== $editorArms && null !== $declarations && ($frontendOnly || !self::shadowed($declarations, $moved, $staying));
             if ($movable) $moves[$index] = array('arms' => $arms, 'editor' => $editorArms);
@@ -187,13 +191,25 @@ final class EditorCanvasStylesheets
     }
 
     /**
-     * Property families and importance a block declares, or null when it
-     * cannot be read declaration by declaration.
+     * Property families and importance a block declares, including those of
+     * its nested rules, or null when it cannot be read declaration by
+     * declaration.
      *
      * @return list<array{0: string, 1: bool}>|null
      */
-    private static function declarations(string $body): ?array
+    private static function declarations(string $body, CssStylesheetTransformer $transformer): ?array
     {
+        if (str_contains($body, '{')) {
+            $declarations = array();
+            foreach ($transformer->splitStyleRuleBody($body) as $part) {
+                // A run that still holds a block is one the tree could not split.
+                if (isset($part['declarations']) && str_contains($part['declarations'], '{')) return null;
+                $read = self::declarations($part['body'] ?? $part['declarations'], $transformer);
+                if (null === $read) return null;
+                array_push($declarations, ...$read);
+            }
+            return $declarations;
+        }
         $declarations = array();
         foreach (CssValueSplitter::splitTopLevel(CssSyntaxScanner::withoutComments($body), array(';')) as $declaration) {
             if ('' === trim($declaration)) continue;

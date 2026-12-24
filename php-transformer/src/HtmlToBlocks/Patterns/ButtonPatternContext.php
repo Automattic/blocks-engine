@@ -5,7 +5,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ButtonLabelInset;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
@@ -14,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use DOMElement;
 
@@ -91,10 +94,53 @@ final class ButtonPatternContext
         return false;
     }
 
+    /** Whether the destination declares a core block support beyond the engine's baseline. */
+    public function destinationSupports(string $blockName, string $support): bool
+    {
+        return in_array($support, $this->session?->destinationBlockSupports()[$blockName] ?? array(), true);
+    }
+
     /** @return array<string, string> */
     public function resolvedDeclarations(DOMElement $element): array
     {
         return SourceDeclarations::parse($this->resolvedStyle($element));
+    }
+
+    /**
+     * The declarations an element has only through rules that name a class of
+     * an ancestor, as inline CSS. One that changes by breakpoint is left out:
+     * a single value would freeze it.
+     *
+     * @param list<string> $classes
+     */
+    public function declarationsOwedToAncestorClasses(DOMElement $element, array $classes): string
+    {
+        $classes = array_diff($classes, SourceDom::classNames($element));
+        if ( ! $this->styleResolver instanceof StyleResolver || array() === $classes ) {
+            return '';
+        }
+        $names = '/\\.(?:' . implode('|', array_map(static fn (string $class): string => preg_quote($class, '/'), $classes)) . ')(?![\\w-])/';
+        $without = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle(
+            $element,
+            static fn (string $selector): bool => 1 === preg_match($names, $selector)
+        ));
+        $owed = array_diff_assoc(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)), $without);
+        foreach ( $owed as $property => $value ) {
+            if ( $this->styleResolver->conditionalStyle()->declaredPresentation($element, (string) $property)->isConditional() ) {
+                unset($owed[$property]);
+                continue;
+            }
+            // Inline already beats a class rule; only an important one needs more.
+            $value = CssValueInspector::isImportant($without[$property] ?? '') ? $value : CssValueInspector::withoutImportant($value);
+            $owed[$property] = $this->styleResolver->customProperties->resolve($value, $element);
+        }
+
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($owed);
+    }
+
+    public function hostFloat(DOMElement $element): string
+    {
+        return CssValueInspector::declared($this->styleResolver?->authorViewport->reference($element, array( 'float' )) ?? array(), 'float');
     }
 
     /**
@@ -131,11 +177,11 @@ final class ButtonPatternContext
         );
     }
 
-    /** Whether the source control paints the browser's own button chrome. */
+    /** Whether the source control paints the browser's own `buttonface` fill. */
     public function paintsUserAgentChrome(DOMElement $element): bool
     {
         return $this->styleResolver instanceof StyleResolver
-            && NativeButtonChrome::userAgentPainted($element, $this->styleResolver);
+            && NativeButtonChrome::userAgentBackground($element, $this->styleResolver);
     }
 
     /** Native supports must leave conditional families on their projected author selectors. */
@@ -160,18 +206,26 @@ final class ButtonPatternContext
             )))) {
             $declarations['padding'] = '0px';
         }
+        // A native button keeps the user-agent padding (`1px 6px`) on each side its
+        // author leaves unstated. The native attribute fills those sides with
+        // zero, so a `py-*`-only button would lose its 6px inline padding, and
+        // a button with no padding at all would take the theme's button padding.
+        $paddingKeys = array_filter(array_keys($declarations), static fn (string $property): bool => str_starts_with($property, 'padding'));
+        if ( FormControlClassifier::isNativeButton($element) && ! in_array('padding', $paddingKeys, true) ) {
+            $declarations = array( 'padding' => '1px 6px' ) + $declarations;
+        }
         // Source buttons without authored corners are square. Core/button instead
         // supplies a pill radius, so materialize the source default as native style.
         // Check before class-owned declarations are removed: those radii still
         // belong to the projected stylesheet, including individual corners.
         // A button painting the user-agent chrome reverts its corners in
         // generated support instead: an author radius drops the native frame.
-        if ( 'button' === strtolower($element->tagName)
+        if ( FormControlClassifier::isNativeButton($element)
             && array() === array_intersect_key($declarations, array_flip(array(
                 'border-radius', 'border-top-left-radius', 'border-top-right-radius',
                 'border-bottom-left-radius', 'border-bottom-right-radius',
             )))
-            && ! NativeButtonChrome::userAgentPainted($element, $this->styleResolver) ) {
+            && ! NativeButtonChrome::userAgentFaceAndRadius($element, $this->styleResolver) ) {
             $declarations['border-radius'] = '0px';
         }
 
@@ -289,6 +343,29 @@ final class ButtonPatternContext
             && in_array($this->authoredDisplay($element->parentNode), array( 'grid', 'inline-grid' ), true);
     }
 
+    public function needsGridWidthPreset(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement || ! $this->isGridItem($element) ) {
+            return false;
+        }
+
+        // The responsive stretch rules only apply to controls without an
+        // authored width, even when the width appears in a media query.
+        if ( isset(SourceDeclarations::inline($element)['width'])
+            || array() !== $this->styleResolver?->authorDeclaredPropertyValues($element, array( 'width' )) ) {
+            return true;
+        }
+
+        foreach ( $this->styleResolver?->conditionalStyle()->conditionalDisplayRules($parent) ?? array() as $display ) {
+            if ( in_array(CssValueInspector::comparable($display), array( 'flex', 'inline-flex' ), true) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function isRuntimeDomTarget(DOMElement $element): bool
     {
         return $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false;
@@ -344,6 +421,216 @@ final class ButtonPatternContext
         $marker = $this->session?->authorSelectorProjectionState()->richTextMarker($descendant->getNodePath() ?? '') ?? '';
 
         return '' !== $marker && str_contains($labelHtml, $marker);
+    }
+
+    /**
+     * Add the margin and padding of the label boxes the saved label
+     * ($labelHtml) no longer renders to the button's own padding.
+     *
+     * One sum at every author breakpoint is native padding. A sum that changes
+     * between breakpoints goes to generated rules on a marker class, since an
+     * inline value would freeze one width; those rules stand down as soon as
+     * the owner saves a padding of their own.
+     *
+     * @param array<string, mixed> $attrs core/button attributes.
+     * @return array<string, mixed>
+     */
+    public function withLabelInset(DOMElement $control, string $labelHtml, array $attrs): array
+    {
+        $attrs = $this->withLabelAlignment($control, $labelHtml, $attrs);
+        $boxes = $this->foldedLabelBoxes($control, $labelHtml, ButtonLabelInset::SPACING_PROPERTIES);
+        if ( array() === $boxes || ! $this->styleResolver instanceof StyleResolver || null === $this->session ) {
+            return $attrs;
+        }
+        $viewport = $this->styleResolver->authorViewport;
+        $read = fn (DOMElement $element, float $width): array => array(
+            'tag'          => strtolower($element->tagName),
+            'declarations' => array_map(
+                fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
+                $viewport->atViewport($element, ButtonLabelInset::PROPERTIES, $width)
+            ),
+        );
+        // Between two breakpoints nothing changes. `min-width` switches at its
+        // width, `max-width` just after it.
+        $widths = array( 0.0 );
+        foreach ( $viewport->widthBreakpoints() as $breakpoint ) {
+            array_push($widths, $breakpoint, $breakpoint + 0.02);
+        }
+        $steps = array();
+        $adds = false;
+        $last = null;
+        foreach ( $widths as $width ) {
+            $inset = ButtonLabelInset::padding($read($control, $width), array_map(static fn (DOMElement $box): array => $read($box, $width), $boxes));
+            if ( null === $inset ) {
+                return $attrs;
+            }
+            $adds = $adds || $inset['adds'];
+            if ( $last !== $inset['padding'] ) {
+                $steps[(string) $width] = $last = $inset['padding'];
+            }
+        }
+        if ( ! $adds ) {
+            return $attrs;
+        }
+        if ( 1 === count($steps) && isset($attrs['style']['spacing']['padding']) ) {
+            $attrs['style']['spacing']['padding'] = array_combine(array( 'top', 'right', 'bottom', 'left' ), reset($steps));
+
+            return $attrs;
+        }
+        unset($attrs['style']['spacing']['padding']);
+        if ( array() === ($attrs['style']['spacing'] ?? null) ) unset($attrs['style']['spacing']);
+        if ( array() === ($attrs['style'] ?? null) ) unset($attrs['style']);
+        $marker = 'blocks-engine-button-label-inset-' . substr(hash('sha256', (string) json_encode($steps)), 0, 12);
+        $css = '';
+        foreach ( $steps as $width => $padding ) {
+            $rule = '.' . $marker . '.' . $marker . '>.wp-block-button__link:not([style*="padding"]){padding:' . ButtonLabelInset::shorthand($padding) . '!important}';
+            $css .= 0.0 === (float) $width ? $rule : '@media (min-width:' . $width . 'px){' . $rule . '}';
+        }
+        $this->session->generatedSupportStylesheetState()->registerNativeButton($marker, $css);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+
+        return $attrs;
+    }
+
+    /**
+     * Keep a flex or grid box the source declares inline on the saved link.
+     * Class rules reach the link through projected author selectors, but the
+     * geometry carrier styles the wrapper, whose child is the link, so the
+     * link's label items would lose their row, gap and alignment.
+     *
+     * @param array<string, mixed> $attrs core/button attributes.
+     * @return array<string, mixed>
+     */
+    public function withInlineFormattingContext(DOMElement $control, array $attrs): array
+    {
+        $declarations = array_intersect_key(SourceDeclarations::inline($control), array_flip(array(
+            'display', 'flex-direction', 'flex-wrap', 'flex-flow', 'align-items', 'align-content',
+            'justify-content', 'justify-items', 'gap', 'row-gap', 'column-gap',
+        )));
+        if ( ! in_array(CssValueInspector::declared($declarations, 'display'), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || null === $this->session ) {
+            return $attrs;
+        }
+        $css = '';
+        foreach ( $declarations as $property => $value ) {
+            $css .= $property . ':' . CssValueInspector::withoutImportant($value) . '!important;';
+        }
+        $marker = 'blocks-engine-button-inline-layout-' . substr(hash('sha256', $css), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeButton($marker, '.' . $marker . '.' . $marker . '>.wp-block-button__link{' . rtrim($css, ';') . '}');
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+
+        return $attrs;
+    }
+
+    /**
+     * Restate the text alignment of the label boxes the saved label no longer
+     * renders on the link, for each range between author breakpoints. The
+     * rules stand down when the owner aligns the button's text.
+     *
+     * @param array<string, mixed> $attrs core/button attributes.
+     * @return array<string, mixed>
+     */
+    private function withLabelAlignment(DOMElement $control, string $labelHtml, array $attrs): array
+    {
+        $boxes = $this->foldedLabelBoxes($control, $labelHtml, ButtonLabelInset::ALIGNMENT_PROPERTIES);
+        if ( array() === $boxes || ! $this->styleResolver instanceof StyleResolver || null === $this->session ) {
+            return $attrs;
+        }
+        $viewport = $this->styleResolver->authorViewport;
+        $read = fn (DOMElement $element, float $width): array => array(
+            'tag'          => strtolower($element->tagName),
+            'declarations' => array_map(
+                fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
+                $viewport->atViewport($element, array( 'width', 'height', ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
+            ),
+        );
+        $starts = array( 0.0 );
+        foreach ( $viewport->widthBreakpoints() as $breakpoint ) {
+            array_push($starts, $breakpoint, $breakpoint + 0.02);
+        }
+        $steps = array();
+        foreach ( $starts as $start ) {
+            $rule = ButtonLabelInset::alignment($read($control, $start), array_map(static fn (DOMElement $box): array => $read($box, $start), $boxes));
+            if ( array() === $steps || end($steps) !== $rule ) {
+                $steps[(string) $start] = $rule;
+            }
+        }
+        if ( array( '' ) === array_values($steps) ) {
+            return $attrs;
+        }
+        $marker = 'blocks-engine-button-label-align-' . substr(hash('sha256', (string) json_encode($steps)), 0, 12);
+        $css = '';
+        $edges = array_keys($steps);
+        foreach ( array_values($steps) as $index => $declarations ) {
+            if ( '' === $declarations ) {
+                continue;
+            }
+            $conditions = array();
+            if ( 0 < $index ) $conditions[] = '(min-width:' . $edges[$index] . 'px)';
+            if ( isset($edges[$index + 1]) ) $conditions[] = '(max-width:' . ((float) $edges[$index + 1] - 0.01) . 'px)';
+            $rule = str_repeat('.' . $marker, 3) . '>.wp-block-button__link:not([class*="has-text-align-"]){' . $declarations . '}';
+            $css .= array() === $conditions ? $rule : '@media ' . implode(' and ', $conditions) . '{' . $rule . '}';
+        }
+        $this->session->generatedSupportStylesheetState()->registerNativeButton($marker, $css);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $marker);
+
+        return $attrs;
+    }
+
+    /**
+     * The nested boxes that each hold the whole label, outermost first, up to
+     * the first one the saved label still renders. A sibling hidden at every
+     * width takes no space, so the box beside it still holds the whole label;
+     * one shown at any width shares the row, and the spacing between the two
+     * is not the control's padding. Empty when no box declares one of the
+     * properties.
+     *
+     * @param list<string> $properties
+     * @return list<DOMElement>
+     */
+    private function foldedLabelBoxes(DOMElement $control, string $labelHtml, array $properties): array
+    {
+        $boxes = array();
+        $declares = false;
+        for ( $element = $control; ; $element = $child ) {
+            $child = null;
+            foreach ( $element->childNodes as $node ) {
+                if ( XML_COMMENT_NODE === $node->nodeType || ( XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? '') ) ) {
+                    continue;
+                }
+                if ( $node instanceof DOMElement && $this->isNeverDisplayed($node) ) {
+                    continue;
+                }
+                if ( ! $node instanceof DOMElement || null !== $child ) {
+                    break 2;
+                }
+                $child = $node;
+            }
+            if ( null === $child || '' === trim($child->textContent ?? '') || $this->labelRendersDescendant($child, $labelHtml) ) {
+                break;
+            }
+            $class = trim($child->getAttribute('class'));
+            if ( '' !== $class && str_contains($labelHtml, 'class="' . $class) ) {
+                break;
+            }
+            $boxes[] = $child;
+            $declares = $declares
+                || array() !== array_intersect_key(SourceDeclarations::inline($child), array_flip($properties))
+                || array() !== $this->styleResolver?->authorDeclaredPropertyValues($child, $properties);
+        }
+
+        return $declares ? $boxes : array();
+    }
+
+    private function isNeverDisplayed(DOMElement $element): bool
+    {
+        // An author `display` outranks the user agent's rule for `hidden`.
+        if ( $element->hasAttribute('hidden')
+            && '' === CssValueInspector::declared(SourceDeclarations::inline($element), 'display')
+            && array() === $this->styleResolver?->authorDeclaredPropertyValues($element, array( 'display' )) ) {
+            return true;
+        }
+
+        return $this->styleResolver?->conditionalStyle()->isDisplayNoneAtEveryViewport($element) ?? false;
     }
 
     /**
@@ -449,6 +736,25 @@ final class ButtonPatternContext
         $markup = $generator->markup($attrs);
 
         return new PatternRecognitionResult(BlockFactory::leaf($namespace . '/' . AccessibleLinkBlockGenerator::LOCAL_NAME, $attrs, $markup));
+    }
+
+    /**
+     * The companion for a link whose artwork must stay inline source SVG: its
+     * sanitized children become the link's raw-source content.
+     */
+    public function sourceArtworkCompanion(DOMElement $anchor, MarkupPatternContext $markup): ?PatternRecognitionResult
+    {
+        $content = '';
+        foreach ( $anchor->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                $content .= $markup->safeArtworkHtml($child);
+            } elseif ( $child instanceof \DOMText ) {
+                $content .= htmlspecialchars($child->textContent, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            }
+        }
+        $safeAnchor = HtmlSerialization::parseDocument($markup->safeFallbackHtml($anchor))->getElementsByTagName('a')->item(0);
+
+        return $safeAnchor instanceof DOMElement ? $this->accessibleNameCompanion($safeAnchor, $content, null, true, $anchor) : null;
     }
 
     /** @return array<string, string> */

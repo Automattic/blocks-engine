@@ -9,6 +9,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  */
 final class CssRuleAnalyzer
 {
+    private const LEGACY_GAP_NAMES = array( 'grid-gap' => 'gap', 'grid-row-gap' => 'row-gap', 'grid-column-gap' => 'column-gap' );
+
     private ?CssRuleTreeCache $ruleTrees = null;
 
     /** @return array<string, true> Id selectors, independent of declaration values. */
@@ -48,7 +50,7 @@ final class CssRuleAnalyzer
             // cascade_content is the sheet with its @imports expanded where they occur.
             $css = (string) ( $sheet['cascade_content'] ?? $sheet['content'] ?? '' );
             $stream = $this->stylesheetStream($css, (string) ( $sheet['source_path'] ?? $sheet['path'] ?? '' ), (string) ( $sheet['source_hash'] ?? '' ), $this->linkCondition($sheet), $maxCssBytes, $maxConditionDepth);
-            if ( ! $this->replay($stream, $properties, $maxRules, $maxSelectors, $retainSelector, $result, $counters) ) {
+            if ( ! $this->replay($stream, $properties, $maxRules, $maxSelectors, $retainSelector, $result, $counters, $sheet['capture_devices'] ?? array()) ) {
                 break;
             }
         }
@@ -148,9 +150,10 @@ final class CssRuleAnalyzer
      * @param list<string> $properties
      * @param array{rules: list<array<string, mixed>>, diagnostics: list<string>, truncated: bool} $result
      * @param array{order: int, retained: int, scanned: int, max_scanned: int} $counters
+     * @param list<string> $captureDevices Captured devices the sheet is limited to, empty when it applies to all.
      * @return bool False once the selector scan limit stops the analysis.
      */
-    private function replay(array $stream, array $properties, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters): bool
+    private function replay(array $stream, array $properties, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters, array $captureDevices = array()): bool
     {
         for ( $index = 0, $count = count($stream); $index < $count; ) {
             $entry = $stream[ $index ];
@@ -160,7 +163,7 @@ final class CssRuleAnalyzer
                 ++$index;
                 continue;
             }
-            $entry['declarations'] = array_values(array_filter($entry['declarations'], static fn (array $declaration): bool => in_array('*', $properties, true) || in_array($declaration['name'], $properties, true) || (in_array('--*', $properties, true) && str_starts_with($declaration['name'], '--'))));
+            $entry['declarations'] = self::named($entry['declarations'], $properties);
             if ( array() === $entry['declarations'] ) {
                 ++$index;
                 continue;
@@ -193,7 +196,7 @@ final class CssRuleAnalyzer
                 'hash' => $entry['hash'],
                 'order' => $counters['order']++,
                 'specificity' => $entry['specificity'],
-            );
+            ) + ( array() === $captureDevices ? array() : array( 'capture_devices' => $captureDevices ) );
             ++$index;
         }
         return true;
@@ -211,6 +214,7 @@ final class CssRuleAnalyzer
      * Name/value pairs of a declaration list (a rule body or a `style`
      * attribute) in source order. `;` splits only at top level, outside
      * strings, comments and functions; a segment without `:` is skipped.
+     * Rules nested in the body are not its declarations and are skipped.
      * Names are trimmed and lowercased, except case-sensitive custom
      * properties; values are trimmed.
      *
@@ -218,6 +222,12 @@ final class CssRuleAnalyzer
      */
     public static function declarationList(string $css): array
     {
+        if ( str_contains($css, '{') ) {
+            $tree = CssRuleTreeCache::parse($css);
+            if ( $tree->recoverable ) {
+                $css = $tree->declarationText();
+            }
+        }
         $declarations = array();
         foreach ( CssValueSplitter::splitTopLevel($css, array( ';' )) as $declaration ) {
             $colon = strpos($declaration, ':');
@@ -266,15 +276,40 @@ final class CssRuleAnalyzer
         if ( ! self::isComplete($body) ) {
             return array();
         }
-        $all = in_array('*', $properties, true);
-        $custom = in_array('--*', $properties, true);
         $declarations = array();
-        foreach ( self::declarationList($body) as [ 'name' => $name, 'value' => $value ] ) {
-            if ( '' !== $value && ( $all || in_array($name, $properties, true) || ( $custom && str_starts_with($name, '--') ) ) ) {
+        foreach ( self::named(self::declarationList($body), $properties) as [ 'name' => $name, 'value' => $value ] ) {
+            if ( '' !== $value ) {
                 $declarations[] = array( 'name' => $name, 'value' => preg_replace('/\s+/', ' ', $value) ?? $value );
             }
         }
         return $declarations;
+    }
+
+    /**
+     * The declarations a property list selects, in source order. CSS parses
+     * the legacy `grid-*gap` names as aliases, so a list that names only the
+     * modern property selects both spellings under that name.
+     *
+     * @param list<array{name: string, value: string}> $declarations
+     * @param list<string> $properties
+     * @return list<array{name: string, value: string}>
+     */
+    private static function named(array $declarations, array $properties): array
+    {
+        if ( in_array('*', $properties, true) ) {
+            return $declarations;
+        }
+        $custom = in_array('--*', $properties, true);
+        $named = array();
+        foreach ( $declarations as $declaration ) {
+            if ( ! in_array($declaration['name'], $properties, true) ) {
+                $declaration['name'] = self::LEGACY_GAP_NAMES[$declaration['name']] ?? $declaration['name'];
+            }
+            if ( in_array($declaration['name'], $properties, true) || ( $custom && str_starts_with($declaration['name'], '--') ) ) {
+                $named[] = $declaration;
+            }
+        }
+        return $named;
     }
 
     private static function isComplete(string $css): bool

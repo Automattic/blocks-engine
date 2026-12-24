@@ -6,7 +6,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeDomTargets;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -114,6 +117,8 @@ final class NavigationToggleSuppressor
             }
         }
 
+        $this->replaceCapturedMenuPanels($root, $elementsById);
+
         $previous = $this->toggleRecognizer->labelsByFor;
         try {
             $this->collectProjectedNavigationRelationshipsFrom($root, $elementsById);
@@ -123,6 +128,60 @@ final class NavigationToggleSuppressor
             // made while collecting them must not survive into conversion.
             $this->session->navigationProjectionState()->forgetModels();
             $this->navigationToggles = new SplObjectStorage();
+        }
+    }
+
+    /**
+     * An icon-only menu toggle shown at every width, whose captured panel
+     * holds nothing but links, is core/navigation with an always-on overlay.
+     * The panel's scrim, painted sheet and close button come with that
+     * overlay, so the source dialog has nothing left to add. A control named
+     * for another purpose (sharing, an account) keeps its own dropdown.
+     *
+     * @param array<string, DOMElement> $elementsById
+     */
+    private function replaceCapturedMenuPanels(DOMElement $root, array $elementsById): void
+    {
+        $state = $this->session->navigationProjectionState();
+        foreach ( iterator_to_array($root->getElementsByTagName('*')) as $control ) {
+            if ( ! $control instanceof DOMElement
+                || 'menu' !== strtolower(trim(SourceDom::attr($control, 'aria-haspopup')))
+                || ! $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
+                || '' !== trim($control->textContent ?? '')
+                || $state->hasTargetForControl($control) || $state->isSuppressed($control)
+                || NavigationDiscovery::ownsCapturedSubmenuTrigger($control)
+                || $this->isHiddenAtDefaultViewport($control) ) {
+                continue;
+            }
+            $panel = $elementsById[trim(SourceDom::attr($control, 'aria-controls'))] ?? null;
+            if ( ! $panel instanceof DOMElement || $state->isSuppressed($panel)
+                || $panel->hasAttribute(CaptureEvidence::EXISTING_PANEL) || $panel->hasAttribute('data-blocks-engine-resting')
+                || ! ( 'true' === SourceDom::attr($panel, 'data-blocks-engine-captured-menu') || $panel->hasAttribute(CaptureEvidence::DIALOG_PANEL) )
+                || 1 < count(SourceDom::tokens(SourceDom::attr($panel, 'data-blocks-engine-triggers')))
+                || 2 > $panel->getElementsByTagName('a')->length
+                || ! NavigationDiscovery::holdsOnlyMenuLinks($panel) ) {
+                continue;
+            }
+
+            $state->replaceMenuPanel($panel);
+            // Earlier reads saw the panel's chrome as content.
+            foreach ( SourceDom::subtreeElements($panel) as $element ) {
+                $this->coreNavigationRecognitions->offsetUnset($element);
+            }
+            // The control is recognized against the panel it now opens.
+            $opensMenu = null !== $this->toggleRecognizer->recognize($control)?->opener;
+            foreach ( $opensMenu ? $panel->childNodes : array() as $content ) {
+                if ( $content instanceof DOMElement && $this->convertsToCoreNavigation($content) ) {
+                    $this->recordProjectedNavigationRelationship($control, $panel, $content);
+                    break;
+                }
+            }
+            if ( ! $state->hasTargetForControl($control) ) {
+                $state->replaceMenuPanel($panel, false);
+                foreach ( SourceDom::subtreeElements($panel) as $element ) {
+                    $this->coreNavigationRecognitions->offsetUnset($element);
+                }
+            }
         }
     }
 
@@ -137,7 +196,8 @@ final class NavigationToggleSuppressor
             if ( ! $control instanceof DOMElement || $this->isCapturedDialogControl($control) || $this->isInsideNativeDisclosurePanel($control) ) {
                 continue;
             }
-            if ( null === $this->toggleRecognizer->recognize($control)?->opener ) {
+            if ( $this->session->navigationProjectionState()->hasTargetForControl($control)
+                || null === $this->toggleRecognizer->recognize($control)?->opener ) {
                 continue;
             }
             $this->toggleRecognizer->labelsByFor = new \WeakMap();
@@ -1118,6 +1178,81 @@ final class NavigationToggleSuppressor
     }
 
     /**
+     * Drop each menu close control the output has no use for, and record it as
+     * superseded like the menu toggles above.
+     */
+    public function collectSpentMenuCloseControls(DOMElement $root, RuntimeDomTargets $runtimeDomTargets): void
+    {
+        foreach ( $root->getElementsByTagName('*') as $element ) {
+            if ( ! $element instanceof DOMElement || ! $this->isSpentMenuCloseControl($element, $runtimeDomTargets) ) {
+                continue;
+            }
+            $this->session->navigationProjectionState()->suppress($element);
+            $this->recordSupersededControlPaths($element);
+        }
+    }
+
+    /**
+     * Whether a button only closes a navigation menu that no longer needs it:
+     * Core's overlay renders that menu with its own close button, or the button
+     * is `display:none` at every width and no source script drives it. The
+     * button must name the menu by id, so the close control of a dialog, side
+     * cart or banner never qualifies.
+     */
+    private function isSpentMenuCloseControl(DOMElement $element, RuntimeDomTargets $runtimeDomTargets): bool
+    {
+        if ( ( 'button' !== strtolower($element->tagName) && ! AuthoredButtonBlockGenerator::isRoleButton($element) )
+            || $this->isCapturedDialogControl($element)
+            || SourceDom::isBoundCapturedDialogTrigger($element) || SourceDom::isBoundCapturedDialogCloser($element)
+            || ! MenuVocabulary::namesCloseAction(SourceDom::attr($element, 'aria-label') . ' ' . SourceDom::attr($element, 'title') . ' ' . $element->textContent) ) {
+            return false;
+        }
+        $menus = $this->navigationMenusNamedBy($element);
+        if ( array() === $menus ) {
+            return false;
+        }
+        $overlaid = array_filter($menus, fn (DOMElement $menu): bool => 'never' !== $this->session->navigationProjectionState()->currentOverlayMode($menu));
+
+        return count($overlaid) === count($menus)
+            || ( ! $runtimeDomTargets->isRuntimeDomTarget($element)
+                && $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element) );
+    }
+
+    /**
+     * The menus a control names, or none when it also names anything else. A
+     * device copy of the document suffixes its ids, but a script's target
+     * attribute keeps the authored one, so every copy of the id counts.
+     *
+     * @return list<DOMElement>
+     */
+    private function navigationMenusNamedBy(DOMElement $control): array
+    {
+        $menus = array();
+        foreach ( SourceDom::tokens(SourceDom::attr($control, 'aria-controls') . ' ' . ( SourceDom::attr($control, 'data-bs-target') ?: SourceDom::attr($control, 'data-target') )) as $token ) {
+            $id = ltrim($token, '#');
+            $named = 0;
+            foreach ( $control->ownerDocument?->getElementsByTagName('*') ?? array() as $menu ) {
+                $menuId = SourceDom::attr($menu, 'id');
+                if ( '' === $id || ( $id !== $menuId && ! str_starts_with($menuId, $id . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX) ) ) {
+                    continue;
+                }
+                if ( in_array(strtolower(SourceDom::attr($menu, 'role')), array( 'dialog', 'alertdialog' ), true)
+                    || $menu->hasAttribute(CaptureEvidence::DIALOG_PANEL) || 'true' === SourceDom::attr($menu, 'data-blocks-engine-captured-dialog')
+                    || ! ( $this->isNavigationLandmark($menu) || $this->ownsCoreNavigation($menu) ) ) {
+                    return array();
+                }
+                $menus[] = $menu;
+                ++$named;
+            }
+            if ( 0 === $named ) {
+                return array();
+            }
+        }
+
+        return $menus;
+    }
+
+    /**
      * Record the dropped toggle, and everything inside it, as source paths no
      * author selector can address in the output. The author stylesheet
      * projection keeps a type selector (`.nav button`, `.nav button svg`)
@@ -1629,7 +1764,9 @@ final class NavigationToggleSuppressor
         // A native details disclosure owns its summary and panel navigation.
         // It remains an independent mobile surface, rather than evidence that a
         // sibling desktop navigation should be replaced by Core's overlay toggle.
-        if ( $this->isInsideNativeDisclosure($navigationRoot) ) {
+        // So does an adopted resting dialog panel: its trigger survives and
+        // opens that copy, so the inline menu collapses where the source does.
+        if ( $this->isInsideNativeDisclosure($navigationRoot) || $this->isInsideAdoptedRestingPanel($navigationRoot) ) {
             return null;
         }
         $signature = $this->sourceNavigationSignature($navigationRoot);
@@ -1645,8 +1782,9 @@ final class NavigationToggleSuppressor
             if ( ! $candidate instanceof DOMElement
                 || $candidate->isSameNode($navigationRoot)
                 || SourceDom::documentVariantRoot($candidate) !== $variantRoot
-                || $this->isInsideProjectedNavigationSuppressed($candidate)
+                || $this->session->navigationProjectionState()->isInsideSuppressed($candidate)
                 || $this->isInsideNativeDisclosure($candidate)
+                || $this->isInsideAdoptedRestingPanel($candidate)
                 || SourceDom::elementContains($navigationRoot, $candidate)
                 || SourceDom::elementContains($candidate, $navigationRoot)
                 || ! $this->isEquivalentNavigationVariantCandidate($candidate)
@@ -1666,19 +1804,14 @@ final class NavigationToggleSuppressor
     }
 
     /**
-     * A nav in the page's main content is not the desktop half of a site-chrome
-     * drawer. It is content that shares destinations with that drawer, and it
-     * stays inline on phones.
+     * A nav in the page's main content or footer is not the desktop half of a
+     * drawer outside that landmark. It is a menu of its own that shares
+     * destinations with the drawer, and it stays inline on phones.
      */
     private function isContentNavigationBesideChromeVariant(DOMElement $navigation, DOMElement $mobileVariant): bool
     {
-        return $this->isInsideMainContent($navigation) && ! $this->isInsideMainContent($mobileVariant);
-    }
-
-    private function isInsideMainContent(DOMElement $element): bool
-    {
-        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( 'main' === strtolower($node->tagName) || 'main' === strtolower(SourceDom::attr($node, 'role')) ) {
+        foreach ( array('main' => 'main', 'footer' => 'contentinfo') as $tag => $role ) {
+            if ( $this->isInsideLandmark($navigation, $tag, $role) && ! $this->isInsideLandmark($mobileVariant, $tag, $role) ) {
                 return true;
             }
         }
@@ -1686,10 +1819,10 @@ final class NavigationToggleSuppressor
         return false;
     }
 
-    private function isInsideProjectedNavigationSuppressed(DOMElement $element): bool
+    private function isInsideLandmark(DOMElement $element, string $tag, string $role): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( $this->isProjectedNavigationSuppressed($node) ) {
+            if ( $tag === strtolower($node->tagName) || $role === SourceDom::role($node) ) {
                 return true;
             }
         }

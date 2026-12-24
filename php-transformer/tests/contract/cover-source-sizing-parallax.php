@@ -7,8 +7,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 // A hero sized only by (responsive) aspect-ratio must not keep core's 430px
 // cover min-height, and `background-attachment:fixed` (stylesheet or
-// !important inline) maps to core's hasParallax. A plain scrolling hero
-// without a ratio keeps neither.
+// !important inline) maps to core's hasParallax. A hero sized only by its
+// content or padding must not be floored either; one that declares a
+// min-height keeps it.
 
 $cover = static function (string $css, string $inline = ''): array {
     $html = '<style>.hero{background-image:url(https://example.com/bg.png);background-size:cover;background-repeat:no-repeat}' . $css . '</style>'
@@ -44,6 +45,18 @@ if ( in_array($sizedClass, $classes($important), true) ) {
 [ $plain ] = $cover('.hero{min-height:300px}');
 if ( isset($plain['hasParallax']) || in_array($sizedClass, $classes($plain), true) ) {
     throw new RuntimeException('A scrolling hero must not become parallax or lose its min-height.');
+}
+
+foreach ( array( 'content' => '', 'padding' => '.hero{padding:40px 20px}' ) as $label => $css ) {
+    [ $content, $output ] = $cover($css);
+    if ( isset($content['minHeight']) || ! in_array($sizedClass, $classes($content), true) || ! str_contains($output, '.wp-block-cover.' . $sizedClass . '{min-height:0}') ) {
+        throw new RuntimeException("A cover sized by its {$label} must reset core's default min-height.");
+    }
+}
+
+[ $conditional ] = $cover('@media (min-width:1024px){.hero{min-height:500px}}');
+if ( in_array($sizedClass, $classes($conditional), true) ) {
+    throw new RuntimeException('A hero with a min-height at one viewport must not get the min-height reset.');
 }
 
 echo "Cover source sizing and parallax contract passed.\n";

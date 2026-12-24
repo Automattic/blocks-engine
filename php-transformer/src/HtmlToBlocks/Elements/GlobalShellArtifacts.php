@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\NavigationBlockNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
@@ -48,6 +49,7 @@ final class GlobalShellArtifacts
             if ( 1 !== count($children) ) return $artifacts;
             $container = $children[0];
         }
+        $masthead = false;
         foreach ( $container->childNodes as $child ) {
             if ( ! $child instanceof DOMElement ) {
                 continue;
@@ -56,10 +58,16 @@ final class GlobalShellArtifacts
             if ( ! in_array($area, array( 'header', 'footer' ), true) ) {
                 continue;
             }
-            // A document heading makes this a page introduction, not reusable chrome.
-            // It remains editable with the page even when authored in a header landmark.
-            if ( 'header' === $area && 0 < $child->getElementsByTagName('h1')->length && 0 === $child->getElementsByTagName('nav')->length ) {
-                continue;
+            if ( 'header' === $area ) {
+                $navigates = self::holdsNavigation($child);
+                // A document heading makes this a page introduction, not reusable chrome.
+                // It remains editable with the page even when authored in a header landmark.
+                // So is a header without navigation after the masthead that has it:
+                // a section heading (a hero, a call-out band) between page sections.
+                if ( ! $navigates && ( $masthead || 0 < $child->getElementsByTagName('h1')->length ) ) {
+                    continue;
+                }
+                $masthead = $masthead || $navigates;
             }
 
             // The landmark converts like any other element, so its group
@@ -70,8 +78,12 @@ final class GlobalShellArtifacts
             $converted = $this->tree->element($child, $shellFallbacks, true);
             $converted = null === $converted ? array() : (isset($converted['blockName']) ? array($converted) : $converted);
             $converted = $this->navigationBlockNormalizer->normalize($converted, $this->session->transformationProvenanceState()->sources(), $this->session->transformationProvenanceState()->sourceBaseHiddenStates(), $this->session->transformationProvenanceState()->sourceCollapsedWrapperHiddenStates());
-            if ( 1 === count($converted) && 'core/group' !== ($converted[0]['blockName'] ?? null) && $area === ($converted[0]['attrs']['tagName'] ?? null) ) {
-                // A landmark block of its own (a scroll-state carrier) is the box.
+            if ( 1 === count($converted) && (
+                ('core/group' !== ($converted[0]['blockName'] ?? null) && $area === ($converted[0]['attrs']['tagName'] ?? null))
+                || self::isDeviceTaggedBox($child, $converted[0])
+            ) ) {
+                // A landmark block of its own (a scroll-state carrier, or the
+                // layout shell of a device-tagged landmark) is the box.
                 $bindingBlocks = $converted;
                 $markup = $this->runtime->serializeBlocks($bindingBlocks);
             } else {
@@ -107,5 +119,42 @@ final class GlobalShellArtifacts
         foreach ($removals as $child) $child->parentNode?->removeChild($child);
 
         return $artifacts;
+    }
+
+    /**
+     * Whether a block is the layout shell a device-tagged landmark lowers to.
+     * Its outermost wrapper is then the landmark element itself, unlike the
+     * shell of a tagged element inside a landmark that has no box of its own.
+     *
+     * @param array<string, mixed> $block
+     */
+    private static function isDeviceTaggedBox(DOMElement $landmark, array $block): bool
+    {
+        if ( ! SourceDom::isDeviceVisibilityCarrier($landmark) || ! str_ends_with((string) ($block['blockName'] ?? ''), '/layout-shell') ) {
+            return false;
+        }
+        $wrapper = $block['attrs']['wrappers'][0] ?? null;
+        if ( ! is_array($wrapper) || strtolower($landmark->tagName) !== ($wrapper['tagName'] ?? null) ) {
+            return false;
+        }
+        foreach ( array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) as $name ) {
+            if ( $landmark->getAttribute($name) !== (string) ($wrapper['attributes'][$name] ?? '') ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static function holdsNavigation(DOMElement $element): bool
+    {
+        if ( 0 < $element->getElementsByTagName('nav')->length ) {
+            return true;
+        }
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( 'navigation' === strtolower(trim(SourceDom::attr($descendant, 'role'))) ) {
+                return true;
+            }
+        }
+        return false;
     }
 }

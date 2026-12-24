@@ -6,15 +6,20 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /** Records source ownership and builds the final canonical block representation. */
 final class BlockMaterializer
 {
     /** Block metadata key holding source hooks a dynamic block renders for scripts. */
     public const RUNTIME_ATTRIBUTES_KEY = 'blocksEngineRuntimeAttributes';
+
+    /** Native resting state that the render filter restores on the block root. */
+    public const CORE_CARRIED_STATE_ATTRIBUTES = array('hidden', 'inert');
 
     /** Capture presentation hooks every native block root restores on render. */
     public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT);
@@ -96,16 +101,30 @@ final class BlockMaterializer
                 && preg_match('/^\s*<a\b[^>]*\s' . preg_quote(CaptureEvidence::VIEWPORT_ENTRANCE, '/') . '=/i', (string) ($attrs['content'] ?? ''))) {
                 unset($runtimeAttributes[CaptureEvidence::VIEWPORT_ENTRANCE]);
             }
-            // Preserve native hidden state without changing the block identity.
-            // A block cannot save `hidden`, so the generic render filter
-            // restores it on the materialized root, where page scripts can
-            // remove it again (`row.hidden = !phone`).
-            if ($sourceFacts->sourceElement->hasAttribute('hidden')) {
-                $runtimeAttributes['hidden'] = $sourceFacts->sourceElement->getAttribute('hidden');
+            // Restore native resting state on the front end, not in the editor.
+            $element = $sourceFacts->sourceElement;
+            foreach (self::CORE_CARRIED_STATE_ATTRIBUTES as $stateAttribute) {
+                if ($element->hasAttribute($stateAttribute)) {
+                    $runtimeAttributes[$stateAttribute] = $element->getAttribute($stateAttribute);
+                }
+            }
+            $inert = $element->hasAttribute('inert');
+            // Inert slides keep their role and ARIA state. Hidden Groups and
+            // paragraphs keep ARIA so their names and live regions still work
+            // when revealed, but do not take over a hidden dialog's role.
+            if ($inert || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
+                foreach ($element->attributes ?? array() as $attribute) {
+                    $attributeName = strtolower($attribute->nodeName);
+                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($inert && 'role' === $attributeName)) {
+                        $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+                    }
+                }
             }
             if ( array() !== $runtimeAttributes ) {
-                $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes;
+                $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes + ($attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] ?? array());
             }
+            $dropped = self::deviceDroppedInline($element);
+            if ('' !== $dropped) $attrs['metadata'][RenderMetadataVocabulary::DEVICE_DROPPED_INLINE] = $dropped;
             if (str_starts_with($name, 'core/') && 'core/html' !== $name) {
                 $viewports = EngineMarker::deviceViewportVisibility($sourceFacts->sourceElement, $this->selectedDocumentVisibility);
                 if (array() !== $viewports) {
@@ -136,6 +155,30 @@ final class BlockMaterializer
         }
 
         return $block;
+    }
+
+    /**
+     * Preset-capable properties the element's own inline style declares and
+     * some device's captured inline style does not. The block's style also
+     * carries values resolved from classes, so only the source can tell them.
+     */
+    private static function deviceDroppedInline(\DOMElement $element): string
+    {
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if (!is_array($devices)) return '';
+        $declared = array_intersect_key(SourceDeclarations::inline($element), array_flip(array('color', 'background', 'background-color', 'font-size', 'font-family')));
+        $dropped = array();
+        foreach ($devices as $style) {
+            if (is_string($style)) $dropped += array_diff_key($declared, SourceDeclarations::parse($style));
+        }
+        ksort($dropped);
+        return implode(' ', array_keys($dropped));
+    }
+
+    /** `aria-*` supported by the render filter alongside hidden or inert state. */
+    public static function isHiddenCarriedAriaAttribute(string $name): bool
+    {
+        return 1 === preg_match('/^aria-[a-z]+$/D', $name);
     }
 
     /** @param array<string, mixed> $attrs */

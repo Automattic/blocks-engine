@@ -29,20 +29,36 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  * the root stacking context (a fixed `body::before` backdrop). The source body
  * stays transparent, on the frontend and on the editor's canvas body.
  *
- * A body with a block-axis margin and no padding or border there shares that
- * margin with its first and last in-flow children: `body{margin:8px}` above
- * `.content{margin:35px auto}` starts the content at y=35, not 43. The import
- * nests the content in core/post-content, which core makes a `flow-root`
- * formatting context, so the two margins stack instead. The source has no such
- * wrapper, so the post content rendered by the page goes back to `block`,
- * letting the margins collapse through it as they do in the source. Post
+ * The import nests a page's content in core/post-content, which core makes a
+ * `flow-root` formatting context. The source has no such wrapper, so the post
+ * content rendered by the page goes back to `block`. A new formatting context
+ * changes layout in two ways the source never shows. A body with a block-axis
+ * margin and no padding or border there shares that margin with its first and
+ * last in-flow children: `body{margin:8px}` above `.content{margin:35px auto}`
+ * starts the content at y=35, but the margins stack to 43 through flow-root.
+ * And a float the header leaves in the root flow (a floated full-width column
+ * that overhangs its header by a pixel) pushes a formatting context beside it,
+ * into the page gutter, where the source content just flows under it. Post
  * content inside a query loop card keeps core's containment.
+ *
+ * A body that is a flex column at least a viewport high hands its spare height
+ * to the header, content or footer that asks for it (`main{flex:1}`, a footer
+ * with `margin-top:auto`). The import puts `.wp-site-blocks` and post content
+ * between them, and neither passes the height on: a short page ends in a gap
+ * below its footer. On the front end `.wp-site-blocks` takes over the body's
+ * flex container, and post content gives up its box as the template part
+ * wrappers do, so the source's flex items are flex items of one container
+ * again. The values are inherited from body, so an author rule that changes
+ * its layout under a condition changes the wrapper's too.
  */
 final class EditorCanvasBodyBackground
 {
     public const RULE = ':root body.editor-styles-wrapper{background-color:revert-layer}';
     public const TRANSPARENT_BODY_RULE = ':root body{background-color:transparent;background-image:none}';
-    public const COLLAPSING_POST_CONTENT_RULE = '.wp-site-blocks .wp-block-post-content:where(:not(.wp-block-post *)){display:block}';
+    public const POST_CONTENT_FLOW_RULE = '.wp-site-blocks .wp-block-post-content:where(:not(.wp-block-post *)){display:block}';
+    private const FRONTEND_SITE_BLOCKS = 'body:not(.editor-styles-wrapper):not(.wp-admin)>.wp-site-blocks';
+    public const VIEWPORT_SHELL_RULES = self::FRONTEND_SITE_BLOCKS . '{display:inherit;flex-direction:inherit;align-items:inherit;justify-content:inherit;gap:inherit;align-self:stretch;flex:auto}'
+        . self::FRONTEND_SITE_BLOCKS . '>.wp-block-post-content{display:contents}';
 
     /**
      * @param array<string, string>|null $bodyDeclarations Resolved source author declarations.
@@ -50,11 +66,12 @@ final class EditorCanvasBodyBackground
      *                       shell is compiled in a synthetic document that keeps only the
      *                       stylesheets common to its member routes, so the margin its body
      *                       resolves is no member's; each member route restores its own.
+     * @param bool $viewportShell Whether the body is a flex column with a viewport minimum height.
      */
-    public function supportCss(string $stylesheet, ?array $bodyDeclarations = null, bool $htmlOwnedCanvas = false, bool $ownsBody = true): string
+    public function supportCss(string $stylesheet, ?array $bodyDeclarations = null, bool $htmlOwnedCanvas = false, bool $ownsBody = true, bool $viewportShell = false): string
     {
         if ($htmlOwnedCanvas) {
-            return self::TRANSPARENT_BODY_RULE . $this->supportCss($stylesheet, $bodyDeclarations, false, $ownsBody);
+            return self::TRANSPARENT_BODY_RULE . $this->supportCss($stylesheet, $bodyDeclarations, false, $ownsBody, $viewportShell);
         }
         $layered = false;
         $unlayered = false;
@@ -72,8 +89,8 @@ final class EditorCanvasBodyBackground
         });
 
         $css = $layered && ! $unlayered ? self::RULE : '';
-        if ($ownsBody && null !== $bodyDeclarations && self::collapsesBlockMargins($bodyDeclarations)) {
-            $css .= self::COLLAPSING_POST_CONTENT_RULE;
+        if ($ownsBody && null !== $bodyDeclarations) {
+            $css .= self::POST_CONTENT_FLOW_RULE . ($viewportShell ? self::VIEWPORT_SHELL_RULES : '');
         }
         if ($ownsBody && null !== $bodyDeclarations && ! isset($bodyDeclarations['margin'])) {
             $margin = '';
@@ -89,39 +106,6 @@ final class EditorCanvasBodyBackground
         }
 
         return $css;
-    }
-
-    /**
-     * Whether the source body shares a nonzero top or bottom margin with its
-     * children: it stays a block box without nonzero padding or border on
-     * that side. An unset margin side is the UA's 8px.
-     *
-     * @param array<string, string> $declarations
-     */
-    private static function collapsesBlockMargins(array $declarations): bool
-    {
-        if (! in_array(strtolower(trim($declarations['display'] ?? 'block')), array('block', 'list-item'), true)) {
-            return false;
-        }
-        $unimportant = static fn (string $value): string => trim((string) preg_replace('/!\s*important\s*$/i', '', $value));
-        $margin = CssValueSplitter::splitTopLevelWhitespace($unimportant($declarations['margin'] ?? '8px'));
-        foreach (array('top' => $margin[0] ?? '', 'bottom' => $margin[2] ?? $margin[0] ?? '') as $side => $shorthand) {
-            if (1 === preg_match('/^0(?:\.0*)?[a-z%]*$/i', $unimportant($declarations['margin-' . $side] ?? $shorthand))) {
-                continue;
-            }
-            $boxed = false;
-            foreach ($declarations as $property => $declared) {
-                if (1 !== preg_match('/^(?:0(?:\.0*)?[a-z%]*|none|hidden)$/i', $unimportant($declared)) && 1 === preg_match('/^(?:padding|border)(?:-' . $side . '|-block(?:-' . ('top' === $side ? 'start' : 'end') . ')?)?(?:-width|-style)?$|^border-(?:width|style)$/', $property)) {
-                    $boxed = true;
-                    break;
-                }
-            }
-            if (! $boxed) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /** Whether a selector list contains a selector whose subject is the document body. */

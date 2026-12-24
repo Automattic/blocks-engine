@@ -4,9 +4,11 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJournalStore;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CoreHtmlFallbackEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BlockCompilationOutput;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CatalogProductEvidence;
@@ -16,7 +18,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SharedPageFrame;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\TransformOptions;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentityException;
@@ -54,6 +58,12 @@ final class ArtifactPageCompiler
     /** @var list<string> {@see RepeatedSubtrees} of the artifact being compiled. */
     public array $repeatedSubtrees = array();
 
+    /** @var list<string> {@see self::sharedPageFrame()} of the artifact being compiled. */
+    public array $sharedPageFrame = array();
+
+    /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} of the artifact being compiled. */
+    public array $destinationBlockSupports = array();
+
     public ?ChromeJournalStore $chromeJournals = null;
 
     /** Counts shared inline shell conversions, not page conversions. */
@@ -69,6 +79,26 @@ final class ArtifactPageCompiler
         private readonly ?\Closure $beforeDocumentTransform
     ) {
         $this->cssRuleTrees = new CssRuleTreeCache();
+    }
+
+    /**
+     * Name the boxes the artifact's pages share around their own content.
+     *
+     * @param array<int,array<string,mixed>> $files
+     * @return list<string> {@see SharedPageFrame::keys()}
+     */
+    public static function sharedPageFrame(array $files): array
+    {
+        $pages = array_filter($files, static fn (array $file): bool => 'html' === ($file['kind'] ?? null) && !HtmlFragmentIncludes::isTemplatePartFile($file) && is_string($file['content'] ?? null));
+        if (count($pages) < 2) return array();
+        $known = array();
+        $outlines = array();
+        foreach ($pages as $page) {
+            $body = HtmlSerialization::parseDocument($page['content'])->getElementsByTagName('body')->item(0);
+            if ($body instanceof DOMElement) $outlines[] = SharedPageFrame::outline($body, $known);
+        }
+
+        return SharedPageFrame::keys($outlines);
     }
 
     public function resetForArtifact(): void
@@ -213,6 +243,8 @@ final class ArtifactPageCompiler
             'source_has_purchase_affordance' => $this->sourceHasPurchaseAffordance($files),
             // Product evidence for card recognition: the caller's declared catalog.
             'catalog_products'          => CatalogProductEvidence::optionFromRuntimeDeclarations($runtimeDeclarations),
+            // Only the artifact sees the product cards that link to this page.
+            'defer_card_products'       => true,
             'declarative_state_html'    => $html,
             'structured_data'           => $this->documentStructuredData($sourcePath, $files),
             'static_css'                => trim(implode("\n", array_column($stylesheetPayloads, 'content'))),
@@ -232,22 +264,28 @@ final class ArtifactPageCompiler
             'theme_preference_ownership' => $themePreferenceOwnership,
             'runtime_canvas_selectors'  => $this->runtimeSelectors->runtimeCanvasSelectors($html, $sourcePath, $files),
             'generated_block_namespace' => $generatedBlockNamespace,
+            'destination_block_supports' => $this->destinationBlockSupports,
             'generated_asset_root'       => $this->assets->generatedAssetRoot,
             'extract_global_shell'       => $extractGlobalShell,
             'global_shell_context_depth' => $globalShellContextDepth,
             'chrome_journal'             => null !== $this->chromeJournals && array() !== $this->repeatedSubtrees && in_array($sourceScope, array('artifact-entry', 'artifact-document'), true)
                 ? array('selectors' => $this->repeatedSubtrees, 'store' => $this->chromeJournals)
                 : null,
+            // Site evidence: pages compile apart, but must save the boxes they share alike.
+            'shared_page_frame'          => 'artifact-shared-shell' === $sourceScope ? array() : $this->sharedPageFrame,
             // A shared shell's projection joins every page's stylesheet, where
             // a rule it left unprojected would bypass the page's projection.
             'project_only_matched_author_rules' => 'artifact-shared-shell' === $sourceScope,
             'layout_geometry_proof'      => $this->layoutGeometryProofForSource($files, $sourcePath),
             'box_tree'                   => $boxTrees->forSource($files, $sourcePath, $this->localBoxTrees),
+            // Only a projected dialog carries the ids of an opened state.
+            'state_box_trees'            => str_contains($html, BoxTree::NODE_ATTRIBUTE) ? CapturedInteractionReport::stateBoxTrees($files) : array(),
         ));
         $blockCompilationOutput = $result->blockCompilationOutput;
         if (!$blockCompilationOutput instanceof BlockCompilationOutput) {
             throw new \LogicException('HTML compilation must provide BlockCompilationOutput.');
         }
+        $intrinsicImages = $this->assets->intrinsicWidthImages($html, $sourcePath, $files);
 
         return array(
             'step_timings'      => $result->metrics['step_timings'] ?? array(),
@@ -279,7 +317,7 @@ final class ArtifactPageCompiler
             'runtime_script_projections' => $blockCompilationOutput->runtimeScriptProjections,
             'shell_artifacts' => $blockCompilationOutput->shellArtifacts,
             'document_root_markers' => $blockCompilationOutput->documentRootMarkers,
-            'design_usage' => $blockCompilationOutput->designUsage,
+            'design_usage' => $blockCompilationOutput->designUsage + (array() === $intrinsicImages ? array() : array('intrinsic_images' => $intrinsicImages)),
         );
     }
 
@@ -400,11 +438,15 @@ final class ArtifactPageCompiler
     }
 
     /**
+     * Scripts are located with the raw-text aware tag scanner the normalizer
+     * indexed them with, never by pattern: `<script>` text inside a `<style>`
+     * (or a comment) is not an element, and a pattern match opened there runs
+     * to the next real `</script>`, deleting every element in between.
+     *
      * @param array<int, array<string, mixed>> $files
      */
     private function withoutMaterializedScriptTags(string $html, string $entryPath, array $files): string
     {
-        $scriptIndex = 0;
         $hasDeclaredScriptFiles = false;
         foreach ( $files as $file ) {
             if ( is_array($file) && 'inline-script' !== ($file['source'] ?? '') && ArtifactFileIndex::isMaterializedScriptAsset($file) ) {
@@ -413,25 +455,41 @@ final class ArtifactPageCompiler
             }
         }
 
-        return preg_replace_callback('/<script\b([^>]*)>(.*?)<\/script>/is', function (array $matches) use ($entryPath, $files, $hasDeclaredScriptFiles, &$scriptIndex): string {
-            ++$scriptIndex;
-            $src = HtmlTagScanner::attribute((string) $matches[1], 'src');
+        return self::withoutScannedTags($html, 'script', function (array $script, int $scriptIndex) use ($entryPath, $files, $hasDeclaredScriptFiles): bool {
+            $src = HtmlTagScanner::attribute($script['attributes'], 'src');
             if ( '' !== $src ) {
                 $asset = $this->fileIndex->findAssetByHtmlReference($src, $entryPath, $files);
-                if ( ! is_array($asset) || ! ArtifactFileIndex::isMaterializedScriptAsset($asset) ) {
-                    return $hasDeclaredScriptFiles ? (string) $matches[0] : '';
-                }
-
-                return '';
+                return ! $hasDeclaredScriptFiles || ( is_array($asset) && ArtifactFileIndex::isMaterializedScriptAsset($asset) );
             }
 
-            $asset = $this->assets->findInlineScriptAsset($entryPath, $scriptIndex, $files);
-            if ( ! is_array($asset) ) {
-                return $hasDeclaredScriptFiles ? (string) $matches[0] : '';
-            }
+            return ! $hasDeclaredScriptFiles || is_array($this->assets->findInlineScriptAsset($entryPath, $scriptIndex, $files));
+        });
+    }
 
-            return '';
-        }, $html) ?? $html;
+    /**
+     * Remove the scanned elements a predicate selects. The predicate receives
+     * each element and its 1-based position among elements of that name.
+     *
+     * @param callable(array{tag:string,attributes:string,content:string,offset:int,end_offset:int}, int): bool $remove
+     */
+    private static function withoutScannedTags(string $html, string $name, callable $remove): string
+    {
+        $parts = array();
+        $offset = 0;
+        $index = 0;
+        foreach ( HtmlTagScanner::scan($html, $name) as $element ) {
+            ++$index;
+            if ( ! $remove($element, $index) ) {
+                continue;
+            }
+            $parts[] = substr($html, $offset, $element['offset'] - $offset);
+            $offset = $element['end_offset'];
+        }
+        if ( 0 === $offset ) {
+            return $html;
+        }
+        $parts[] = substr($html, $offset);
+        return implode('', $parts);
     }
 
     /**
@@ -445,21 +503,20 @@ final class ArtifactPageCompiler
     {
         $files = ArtifactNormalizer::inlineOccurrences($files);
         $styleIndex = 0;
-        return preg_replace_callback('/<style\b([^>]*)>(.*?)<\/style>/is', function (array $matches) use ($entryPath, $files, &$styleIndex): string {
-            $attributes = (string) $matches[1];
-            if ( ! StyleTagScanner::isCssType(HtmlTagScanner::attribute($attributes, 'type')) || '' === trim((string) $matches[2]) ) {
-                return (string) $matches[0];
+        return self::withoutScannedTags($html, 'style', static function (array $style) use ($entryPath, $files, &$styleIndex): bool {
+            if ( ! StyleTagScanner::isCssType(HtmlTagScanner::attribute($style['attributes'], 'type')) || '' === trim($style['content']) ) {
+                return false;
             }
 
             ++$styleIndex;
             foreach ( $files as $file ) {
                 if ( 'inline-style' === ($file['source'] ?? '') && $entryPath === ($file['source_path'] ?? '') && $styleIndex === (int) ($file['stylesheet_index'] ?? 0) && 'css' === ($file['kind'] ?? '') ) {
-                    return '';
+                    return true;
                 }
             }
 
-            return (string) $matches[0];
-        }, $html) ?? $html;
+            return false;
+        });
     }
 
     /**
@@ -513,7 +570,7 @@ final class ArtifactPageCompiler
 
     private static function withoutBoxTreeNodeIds(string $markup): string
     {
-        return preg_replace('/\s' . preg_quote(\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $markup) ?? $markup;
+        return preg_replace('/\s' . preg_quote(BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $markup) ?? $markup;
     }
 
     private function membersSharingLandmarkStyles(array $members, string $area, int|string $variant, array $files, string $entryPath): array
@@ -540,6 +597,59 @@ final class ArtifactPageCompiler
         $conforming = array_filter($members, static fn(string $path): bool => array() === array_diff_key(array_flip($shared), $loaded[$path]), ARRAY_FILTER_USE_KEY);
         $sharing = $conforming;
         return array($conforming, $sharing);
+    }
+
+    /**
+     * A landmark at rest that differs from one whose menu the capture opened
+     * only in the classes of the items linking to its own route is that
+     * landmark, so it takes its source identity and shares its evidence.
+     *
+     * @param array<string,array{content:string,rows:array<string,list<array<string,mixed>>>,route_path:string}> $documents
+     * @return array<string,array{content:string,rows:array<string,list<array<string,mixed>>>,route_path:string}>
+     */
+    private static function withRouteItemsAtRest(array $documents, string $area, string $entryPath): array
+    {
+        $chrome = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup(...);
+        $hash = static fn(string $identity): string => 'markup:' . hash('sha256', $chrome($identity));
+        $withoutClasses = static fn(string $identity): string => hash('sha256', (string) preg_replace('/\sclass="[^"]*"/', '', $chrome($identity)));
+        $known = array(); $unmatched = array();
+        foreach ($documents as $document) foreach ($document['rows'][$area] as $variant => $row) $known[$variant] = ($known[$variant] ?? array()) + $row['resting_identities'];
+        foreach ($documents as $document) foreach ($document['rows'][$area] as $variant => $row) {
+            if (array() !== $known[$variant] && array() === $row['resting_identities'] && !isset($known[$variant][$row['source_identity']])) $unmatched[$variant] = true;
+        }
+        $opened = array();
+        foreach ($documents as $document) foreach ($document['rows'][$area] as $variant => $row) {
+            if (!isset($unmatched[$variant]) || array() === $row['resting_identities']) continue;
+            $adopted = SourceShells::hasAdoptedDialog($row['markup']);
+            foreach (SourceShells::restingDialogIdentities($row['markup']) as $identity => $keepsContent) {
+                // Only a panel with content is evidence other routes can use.
+                if ($adopted || $keepsContent) $opened[$variant][$hash($identity)] ??= $identity;
+            }
+        }
+        if (array() === $opened) return $documents;
+        $candidates = array();
+        foreach ($opened as $variant => $identities) foreach ($identities as $source => $identity) $candidates[$variant][$withoutClasses($identity)][$source] = $identity;
+        // A root-relative reference starts at the site root, the entry's directory.
+        $route = static function (string $reference, string $from) use ($entryPath): string {
+            $target = '/' === $reference ? $entryPath : ArtifactPath::resolveRelativePath(ltrim($reference, '/'), str_starts_with($reference, '/') ? $entryPath : $from);
+            return '' === $target ? '' : rawurldecode(RouteStateProjector::labelRoute($target));
+        };
+        foreach ($documents as $path => &$document) {
+            $routes = array_filter(array(rawurldecode(RouteStateProjector::labelRoute((string) $path)), $route($document['route_path'], $entryPath)));
+            // A query, a fragment or another site is not the served page.
+            $namesRoute = static fn(string $href): bool => 1 !== preg_match('~[?#]|^//|^[a-z][a-z0-9+.-]*:~i', trim($href)) && in_array($route(trim($href), (string) $path), $routes, true);
+            foreach ($document['rows'][$area] as $variant => &$row) {
+                if (!isset($candidates[$variant]) || array() !== $row['resting_identities'] || isset($opened[$variant][$row['source_identity']])) continue;
+                foreach ($candidates[$variant][$withoutClasses($row['identity'])] ?? array() as $source => $identity) {
+                    if ($source !== $hash(SourceShells::withRouteItemsAtRest($row['identity'], $identity, $namesRoute))) continue;
+                    $row['source_identity'] = $source;
+                    break;
+                }
+            }
+            unset($row);
+        }
+        unset($document);
+        return $documents;
     }
 
     /**
@@ -574,13 +684,20 @@ final class ArtifactPageCompiler
             $walk($body);
             foreach ($rows as &$areaRows) foreach ($areaRows as &$row) {
                 $row['source_identity'] = 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($row['identity']));
+                $row['resting_identities'] = \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::memo('resting-dialog-identities', $row['markup'], static function () use ($row): array {
+                    $resting = array();
+                    foreach (SourceShells::restingDialogIdentities($row['markup']) as $identity => $keepsContent) {
+                        $resting['markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($identity))] ??= (int) $keepsContent;
+                    }
+                    return $resting;
+                });
                 // Include provenance describes transport, not a different shell.
                 // An expanded include and identical inline markup must share the
                 // same compilation group and its canonical support assets.
             }
             unset($areaRows, $row);
             // Shared stylesheet comparison must not see route-specific capture IDs.
-            $documents[(string) $file['path']] = array('content' => $dom->documentElement instanceof DOMElement ? SourceDom::outerHtml($dom->documentElement) : (string) $file['content'], 'rows' => $rows);
+            $documents[(string) $file['path']] = array('content' => $dom->documentElement instanceof DOMElement ? SourceDom::outerHtml($dom->documentElement) : (string) $file['content'], 'rows' => $rows, 'route_path' => trim((string) ($file['metadata']['route_path'] ?? '')));
         }
         if (count($documents) < 2) return array('artifacts' => array(), 'assets' => array(), 'author_stylesheet_projections' => array(), 'runtime_script_projections' => array());
 
@@ -590,10 +707,25 @@ final class ArtifactPageCompiler
         $authorStylesheetProjections = array();
         $runtimeScriptProjections = array();
         foreach (array('header', 'footer') as $area) {
+            $documents = self::withRouteItemsAtRest($documents, $area, $entryPath);
+            // A route whose capture opened a panel joins the routes that show
+            // the same landmark at rest.
+            $atRest = array();
+            foreach ($documents as $document) {
+                foreach ($document['rows'][$area] as $variant => $row) if (array() === $row['resting_identities']) $atRest[$variant][$row['source_identity']] = true;
+            }
             $groups = array();
+            // Routes whose evidence rests as a header others carry, panel content included.
+            $opened = array();
             foreach ($documents as $path => $document) {
                 foreach ($document['rows'][$area] as $variant => $row) {
-                    $groups[$variant][$row['source_identity']][$path] = $document;
+                    $identity = $row['source_identity'];
+                    foreach ($row['resting_identities'] as $resting => $keepsContent) if (isset($atRest[$variant][$resting])) {
+                        $identity = $resting;
+                        if ($keepsContent) $opened[$variant][$path] = true;
+                        break;
+                    }
+                    $groups[$variant][$identity][$path] = $document;
                 }
             }
             foreach ($groups as $variant => $variantGroups) foreach ($variantGroups as $sourceIdentity => $members) {
@@ -603,13 +735,24 @@ final class ArtifactPageCompiler
                 // stylesheets most members load alone shape the shared shell.
                 [$styleMembers, $members] = $this->membersSharingLandmarkStyles($members, $area, $variant, $files, $entryPath);
                 if (count($members) < 2 || array() === $styleMembers) continue;
-                $sourcePath = isset($styleMembers[$entryPath]) ? $entryPath : (string) array_key_first($styleMembers);
+                // A member whose capture opened a panel joined by its resting
+                // identity; the shell is compiled from a member seen at rest.
+                // When that panel was already adopted as a dialog it rests
+                // closed like every other member's, and only it records what
+                // the trigger opens: the shell is compiled from it instead, so
+                // the shared toggle still opens its menu. The same holds when
+                // every member's panel has the content the capture opened.
+                $canonicalMembers = array_filter($styleMembers, static fn(array $member): bool => SourceShells::hasAdoptedDialog($member['rows'][$area][$variant]['markup']))
+                    ?: array_intersect_key($styleMembers, $opened[$variant] ?? array())
+                    ?: array_filter($styleMembers, static fn(array $member): bool => array() === $member['rows'][$area][$variant]['resting_identities'])
+                    ?: $styleMembers;
+                $sourcePath = isset($canonicalMembers[$entryPath]) ? $entryPath : (string) array_key_first($canonicalMembers);
                 // Identity excludes capture-only entrance state, but the emitted
                 // part must retain it. Prefer a member that observed entrances,
                 // even when the entry route was too short to trigger them.
                 $canonicalSource = $members[$sourcePath]['rows'][$area][$variant]['markup'];
                 $evidenceSourcePath = $sourcePath;
-                foreach ($styleMembers as $memberPath => $member) {
+                foreach ($canonicalMembers as $memberPath => $member) {
                     $candidate = $member['rows'][$area][$variant]['markup'];
                     if (SourceShells::evidenceCount($candidate) > SourceShells::evidenceCount($canonicalSource)) {
                         $canonicalSource = $candidate;
@@ -651,7 +794,9 @@ final class ArtifactPageCompiler
                     'source_paths' => array_keys($members),
                     'source_hash' => hash('sha256', $canonicalMarkup),
                     'variant' => $variant + 1,
-                    'placement' => array('kind' => 'inline_shared_shell', 'source_path' => 'wordpress-site-plan/shared/' . $slug, 'source_paths' => array_keys($members), 'variant' => $variant + 1, 'equal_source_identity' => true, 'evidence_source_path' => $evidenceSourcePath),
+                    'placement' => array('kind' => 'inline_shared_shell', 'source_path' => 'wordpress-site-plan/shared/' . $slug, 'source_paths' => array_keys($members), 'variant' => $variant + 1, 'equal_source_identity' => true, 'evidence_source_path' => $evidenceSourcePath)
+                        // Routes at rest whose menu another member opened.
+                        + (isset($opened[$variant][$evidenceSourcePath]) ? array('resting_source_paths' => array_keys(array_diff_key($members, $opened[$variant]))) : array()),
                 ));
                 foreach ($compiled['assets'] as $asset) {
                     if (!is_array($asset)) continue;
@@ -730,6 +875,7 @@ final class ArtifactPageCompiler
         $result = ( new HtmlTransformer() )->transform($html, array(
             'source'       => 'html-document',
             'source_scope' => 'artifact-document',
+            'destination_block_supports' => $this->destinationBlockSupports,
         ))->toArray();
 
         return isset($result['serialized_blocks']) && is_scalar($result['serialized_blocks']) ? trim((string) $result['serialized_blocks']) : '';

@@ -5,8 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
@@ -24,10 +26,14 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
 use Closure;
 use DOMElement;
+use DOMText;
 
 /** Converts native input, select, textarea, and button controls into editable block representations. */
 final class AuthoredFormControlBlockConverter
 {
+    /** The elements an icon-drawn control composes its glyphs and label from. */
+    private const ICON_BOX_TAGS = array('div', 'span', 'i', 'b', 'em', 'strong', 'small');
+
     /** @var Closure(DOMElement): string */
     private readonly Closure $richTextLabelContent;
     /** @var Closure(DOMElement): string */
@@ -36,8 +42,11 @@ final class AuthoredFormControlBlockConverter
     /**
      * @param Closure(DOMElement): array<string, mixed>                                                     $authoredPresentationDeclarations
      * @param Closure(DOMElement): ?DOMElement                                                               $projectSourceTags
+     * @param (Closure(DOMElement): ?DOMElement)|null                                                        $projectRuntimeControlContent
+     * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $materializeControlArtwork
      * @param Closure(DOMElement): string|null                                                                $richTextLabelContent
      * @param Closure(DOMElement): string|null                                                                $editableLabelContent
+     * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $lowerNativeButton
      */
     public function __construct(
         private readonly FormControlMetadataBuilder $metadataBuilder,
@@ -50,7 +59,10 @@ final class AuthoredFormControlBlockConverter
         ?Closure $richTextLabelContent = null,
         ?Closure $editableLabelContent = null,
         private readonly ?WrapperCoalescer $wrapperCoalescer = null,
-        private readonly ?Closure $controlTextColor = null
+        private readonly ?Closure $controlTextColor = null,
+        private readonly ?Closure $projectRuntimeControlContent = null,
+        private readonly ?Closure $materializeControlArtwork = null,
+        private readonly ?Closure $lowerNativeButton = null
     ) {
         $this->richTextLabelContent = $richTextLabelContent ?? static fn (DOMElement $label): string => '';
         $this->editableLabelContent = $editableLabelContent ?? $this->richTextLabelContent;
@@ -346,9 +358,16 @@ final class AuthoredFormControlBlockConverter
     public function input(DOMElement $input, ?DOMElement $label = null, bool $preserveDataAttributes = false, bool $forceNative = false): ?array
     {
         $state = NativeControlState::attributes($input);
-        $forceNative = $forceNative || null !== $state;
-        if ( ! $forceNative && array() === ($this->authoredPresentationDeclarations)($input) ) {
-            return null;
+        // Keep input-specific semantics and runtime ownership on authored inputs.
+        $canLowerButton = null !== $this->lowerNativeButton && null === $state && null === $label && ! $preserveDataAttributes
+            && FormControlClassifier::isNativeButton($input);
+        if ( $canLowerButton || (!$forceNative && null === $state) ) {
+            $hasPresentation = array() !== ($this->authoredPresentationDeclarations)($input);
+            if ( ! $hasPresentation && ! $forceNative ) return null;
+            if ( $hasPresentation && $canLowerButton && $this->canLowerInputButton($input) ) {
+                $button = ($this->lowerNativeButton)($input);
+                if ( null !== $button ) return $button;
+            }
         }
 
         $isImage = 'image' === FormControlClassifier::controlType($input);
@@ -372,6 +391,8 @@ final class AuthoredFormControlBlockConverter
             'high' => $indicator ? SourceDom::attr($input, 'high') : '',
             'optimum' => $indicator ? SourceDom::attr($input, 'optimum') : '',
             'step' => SourceDom::attr($input, 'step'),
+            // The visible character count sizes an unstyled text field.
+            'size' => $indicator ? '' : SourceDom::attr($input, 'size'),
             // An image submit is painted by its picture; without it the control has no face.
             'src' => $isImage ? SourceDom::attr($input, 'src') : '',
             'alt' => $isImage ? SourceDom::attr($input, 'alt') : '',
@@ -412,6 +433,25 @@ final class AuthoredFormControlBlockConverter
             'innerContent' => array( $markup ),
             '_source_anchor_selector' => SourceDom::elementSelector($input),
         );
+    }
+
+    private function canLowerInputButton(DOMElement $input): bool
+    {
+        // An omitted/empty value can trigger a localized UA label which a
+        // RichText button cannot reproduce.
+        if ( '' === trim($input->getAttribute('value')) ) return false;
+        foreach ( $input->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->nodeName), array( 'type', 'value', 'id', 'class', 'style', BoxTree::NODE_ATTRIBUTE ), true) ) return false;
+        }
+        $form = SourceDom::ancestorElement($input, 'form');
+        // Unresolved choice forms disable their authored controls as a group.
+        return null === $this->metadataBuilder->associatedLabel($input)
+            && (null === $form || 'choice_submission' !== FormBuildScope::remember(
+                $form,
+                'input_button_form_intent',
+                array(),
+                static fn (): string => FormRuntimeRequirementAnalyzer::formIntent($form)
+            ));
     }
 
     /**
@@ -587,19 +627,28 @@ final class AuthoredFormControlBlockConverter
      *
      * @return array<string, mixed>
      */
-    public function runtimeButton(DOMElement $element): array
+    /**
+     * @param bool $iconOnlyArtwork The caller found an accessible icon-only
+     *                              control whose artwork is bare SVG or
+     *                              composed inside a painted box.
+     */
+    public function runtimeButton(DOMElement $element, bool $iconOnlyArtwork = false): array
     {
         // The authored control saves its descendants as source markup, not
         // semantic/RichText carriers. Keep author selectors addressing those
         // actual nodes (including empty CSS-painted icons). A lone close icon is
-        // itself saved inside its inline host.
+        // itself saved inside its inline host. An icon-drawn opener's parts are
+        // core blocks, which take the projected markers of any other block.
+        if ( $this->isIconDrawnDialogOpener($element) ) {
+            return $this->iconControlBox($element);
+        }
         if ( AuthoredButtonBlockGenerator::isCapturedDialogCloseIcon($element) ) {
             $this->session->authorSelectorProjectionState()->markRetainedSourcePath($element->getNodePath() ?? '');
         }
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             $this->session->authorSelectorProjectionState()->markRetainedSourcePath($descendant->getNodePath() ?? '');
         }
-        $generated = $this->runtimeButtonBlock($element);
+        $generated = $this->runtimeButtonBlock($element, $iconOnlyArtwork);
         $materialized = $this->createBlock->createBlock(
             (string) ($generated['blockName'] ?? ''),
             ArrayField::array($generated, 'attrs'),
@@ -614,19 +663,27 @@ final class AuthoredFormControlBlockConverter
     }
 
     /** @return array<string, mixed> */
-    private function runtimeButtonBlock(DOMElement $button): array
+    private function runtimeButtonBlock(DOMElement $button, bool $iconOnlyArtwork = false): array
     {
         if ($this->hasPlainCoreButtonLabel($button)) {
             return $this->plainCoreButton($button);
         }
 
         // SVG controls have no RichText label. Model their artwork as core
-        // images and containers rather than an opaque contentParts tree.
-        // Inline-only icons and CSS-painted controls still use the native
-        // authored button. Only block-container artwork needs a container tree;
-        // inline content already belongs to the button's editable label path.
-        if ('button' === strtolower($button->tagName) && SourceDom::isBoundCapturedDialogTrigger($button) && $button->getElementsByTagName('div')->length > 0 && $button->getElementsByTagName('svg')->length > 0 && $this->isCssDrawnControl($button)) {
-            return $this->cssDrawnControlGroup($button);
+        // images and containers rather than an opaque contentParts tree:
+        // block-container artwork of a bound dialog trigger, and a labelled
+        // icon-only control whose artwork is bare SVG or composed inside a
+        // painted box. Merely wrapped icons and artwork that is not CSS-drawn
+        // SVG still use the native authored button.
+        $containerArtwork = $iconOnlyArtwork || (SourceDom::isBoundCapturedDialogTrigger($button) && $button->getElementsByTagName('div')->length > 0);
+        if ('button' === strtolower($button->tagName) && $containerArtwork && $button->getElementsByTagName('svg')->length > 0 && $this->isCssDrawnControl($button)) {
+            $group = $this->cssDrawnControlGroup($button);
+            // No captured runtime owns this control's box, so the editor's
+            // selectable group must publish as the native button itself.
+            if ($iconOnlyArtwork && !SourceDom::isBoundCapturedDialogTrigger($button)) {
+                $group['attrs']['metadata']['blocksEngineControlTagName'] = 'button';
+            }
+            return $group;
         }
 
         $generator = new AuthoredButtonBlockGenerator();
@@ -712,10 +769,87 @@ final class AuthoredFormControlBlockConverter
         return true;
     }
 
+    /**
+     * Whether a captured dialog's opener is drawn only by icon elements (an
+     * icon font's glyph hosts, CSS-painted bars), with at most a text label
+     * beside them. Its open and closed icons are siblings an ancestor's state
+     * class swaps, so each must stay an element of its own: core/button's
+     * RichText label drops an element that holds no text. A source <button>
+     * is not taken: its saved markup must stay a native button.
+     */
+    private function isIconDrawnDialogOpener(DOMElement $element): bool
+    {
+        if (!in_array(strtolower($element->tagName), array('div', 'span'), true)
+            || '' === trim(SourceDom::attr($element, 'aria-label'))
+            || !SourceDom::isBoundCapturedDialogTrigger($element)) return false;
+        $icons = 0;
+        foreach (SourceDom::subtreeElements($element) as $node) {
+            if (array() !== SourceDom::eventMetadata($node)) return false;
+            if ($node === $element) continue;
+            if (!in_array(strtolower($node->tagName), self::ICON_BOX_TAGS, true)) return false;
+            if (0 === SourceDom::childElementCount($node) && '' === trim($node->textContent)) ++$icons;
+        }
+
+        return 0 < $icons;
+    }
+
+    /**
+     * An icon-drawn control as core containers that publish as the source
+     * elements: {@see \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RuntimeAttributesRuntime}
+     * restores each box's tag and attributes, so the dialog's view script, the
+     * authored icon swap and assistive technology meet the source control.
+     *
+     * @return array<string, mixed>
+     */
+    private function iconControlBox(DOMElement $element): array
+    {
+        $tagName = strtolower($element->tagName);
+        $children = array();
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement) {
+                // The editor draws the box as a div, where a rule for the
+                // source tag (`.toggle i`) needs the block's own marker.
+                $this->session->authorSelectorProjectionState()->adoptAsSemanticBlock($child->getNodePath() ?? '');
+                $children[] = $this->iconControlBox($child);
+            } elseif ($child instanceof DOMText && '' !== trim($child->textContent)) {
+                // Published as the bare label text, editable in the editor.
+                $children[] = $this->createBlock->createBlock('core/paragraph', array(
+                    'content' => $this->runtime->escapeHtml((string) preg_replace('/\s+/', ' ', $child->textContent)),
+                    'metadata' => array('blocksEngineControlLabel' => true),
+                ));
+            }
+        }
+        $attributes = array();
+        foreach ($element->attributes as $attribute) {
+            $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
+        }
+        // The part is a block now, addressed by its semantic marker.
+        unset($attributes['data-blocks-engine-richtext-marker']);
+        $className = SourceDom::attr($element, 'class');
+        if (array() === $children) {
+            // The box paints a glyph and has nothing to insert into: the
+            // editor withholds core's empty-group layout picker over it.
+            $className = SourceDom::mergeClassNames($className, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS);
+            $this->session->runtimeBehaviorState()->markEmptyVisualGroupGenerated();
+        }
+        $metadata = array('blocksEngineControlBox' => $attributes);
+        if ('div' !== $tagName) $metadata['blocksEngineControlTagName'] = $tagName;
+
+        return $this->createBlock->createBlock('core/group', array(
+            'tagName' => 'div',
+            'className' => $className,
+            'metadata' => $metadata,
+        ), $children, $element);
+    }
+
     /** Each source box is independently selectable in the core container tree. */
     private function cssDrawnControlGroup(DOMElement $element): array
     {
         if ('svg' === strtolower($element->tagName)) {
+            // Resolve artwork at the image leaf, not at the control boundary,
+            // so the image keeps the SVG's own size and position.
+            $image = null === $this->materializeControlArtwork ? null : ($this->materializeControlArtwork)($element);
+            if (null !== $image) return $image;
             $svg = SourceDom::outerHtml($element);
             $src = 'data:image/svg+xml;base64,' . base64_encode($svg);
             return $this->createBlock->createBlock('core/image', array(
@@ -754,7 +888,7 @@ final class AuthoredFormControlBlockConverter
         if ( ! in_array($type, array( 'button', 'reset', 'submit' ), true) ) {
             $type = 'submit';
         }
-        $projected = $this->projectedControlContent($button);
+        $projected = $this->projectedControlContent($button, true);
         $parts = AuthoredButtonBlockGenerator::contentParts($projected);
         $safeAttributes = AuthoredButtonBlockGenerator::sourceSafeAttributes($button);
         $ariaLabel = SourceDom::attr($button, 'aria-label');
@@ -791,9 +925,10 @@ final class AuthoredFormControlBlockConverter
      * The control's saved source markup: its descendants keep their source
      * classes plus their author-selector tag markers.
      */
-    private function projectedControlContent(DOMElement $control): DOMElement
+    private function projectedControlContent(DOMElement $control, bool $runtime = false): DOMElement
     {
-        $projected = ($this->projectSourceTags)($control);
+        $project = $runtime ? ($this->projectRuntimeControlContent ?? $this->projectSourceTags) : $this->projectSourceTags;
+        $projected = $project($control);
         // Keep serialization changes off the source DOM.
         if (!$projected instanceof DOMElement || $projected->isSameNode($control)) {
             $projected = $control->cloneNode(true);

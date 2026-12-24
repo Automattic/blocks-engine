@@ -5,7 +5,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -106,6 +108,9 @@ final class WrapperDecision
 
     public const STAGES = array(self::STAGE_GEOMETRY, self::STAGE_IDENTITY, self::STAGE_RESTATEMENT);
 
+    /** An author rule could read other siblings once the child takes the wrapper's place. */
+    public const NEIGHBOUR_RULE_CHANGED = 'neighbour_rule_changed';
+
     /**
      * The decision paths a single-child wrapper can fold through. Each
      * refusal on one of them is recorded in the {@see WrapperRefusalLedger}
@@ -142,8 +147,28 @@ final class WrapperDecision
      */
     public function decide(DOMElement $wrapper, array $childBlock): WrapperDisposition
     {
-        return $this->preflight($wrapper, $childBlock)
+        return $this->neighbourRules($wrapper, $childBlock)
+            ?? $this->preflight($wrapper, $childBlock)
             ?? $this->resolve($wrapper, $childBlock)['disposition'];
+    }
+
+    /**
+     * Keeps the wrapper when an author rule could read other neighbours once
+     * its child takes its place, whichever path would fold it (#9254):
+     * `.inner + .note` would start to match, `.inner:only-child` would stop.
+     * `detail` names the selector.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function neighbourRules(DOMElement $wrapper, array $childBlock): ?WrapperDisposition
+    {
+        $selector = $this->signals->neighbourRuleChangedByFold($wrapper, $childBlock);
+
+        return null === $selector ? null : $this->refuse(
+            self::PATH_SINGLE_CHILD_COALESCING,
+            $wrapper,
+            WrapperDisposition::preserve(self::NEIGHBOUR_RULE_CHANGED, self::STAGE_RESTATEMENT)->withDetail($selector)
+        );
     }
 
     /**
@@ -163,6 +188,32 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'child_is_published_native_control', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineControlTagName'])),
             array(self::STAGE_GEOMETRY, 'layout_geometry_corrective_target', fn (): bool => $this->signals->isLayoutGeometryCorrectiveTarget($wrapper)),
         ));
+    }
+
+    /**
+     * Whether a preflight refusal rests only on attributes of the child that
+     * do not depend on its wrapper: the classes a script had added at
+     * capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}), kept for chrome
+     * comparison; the original id hash links name
+     * ({@see CaptureEvidence::RESPONSIVE_FRAGMENT}), which the runtime only
+     * scrolls to: the fold keeps the child and its box, so a link still lands
+     * there; and an authored `data-*` attribute only author CSS reads
+     * ({@see RestatedWrapperIdentity::isReadByAuthorCssOnly()}), which the
+     * child keeps, and whose selectors the fold proves with every other. None
+     * restores an entrance or interaction state. Every other preflight guard
+     * must still pass without them.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity): bool
+    {
+        if ('child_has_runtime_attributes' !== $refusal->reason) return false;
+        foreach ($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] as $name => $value) {
+            if (! in_array($name, array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT), true)
+                && ! (is_string($value) && $identity->isReadByAuthorCssOnly((string) $name, $value))) return false;
+        }
+        unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
+        return null === $this->preflight($wrapper, $childBlock);
     }
 
     /**
@@ -410,6 +461,7 @@ final class WrapperDecision
             array(self::STAGE_GEOMETRY, 'inert_hidden_capture_iframe', fn (): bool => 'iframe' === $tagName && $signals->isInertHiddenCaptureIframe($element)),
             array(self::STAGE_GEOMETRY, 'measurement_copy', fn (): bool => $signals->isCascadedMeasurementCopy($element)),
             array(self::STAGE_GEOMETRY, 'hidden_presentation_scaffolding', fn (): bool => $signals->isHiddenPresentationScaffolding($element)),
+            array(self::STAGE_GEOMETRY, 'off_canvas_measuring_copy', fn (): bool => $signals->isOffCanvasMeasuringCopy($element)),
             array(self::STAGE_IDENTITY, 'inert_live_region_scaffolding', fn (): bool => $signals->isInertLiveRegionScaffolding($element)),
             array(self::STAGE_GEOMETRY, 'inert_empty_custom_element', fn (): bool => str_contains($tagName, '-') && $signals->isInertEmptyCustomElement($element)),
             array(self::STAGE_GEOMETRY, 'inert_empty_container', fn (): bool => 'div' === $tagName && $signals->isInertEmptyContainer($element)),
@@ -564,6 +616,7 @@ final class WrapperDecision
                 'inert_hidden_capture_iframe' => self::STAGE_GEOMETRY,
                 'measurement_copy' => self::STAGE_GEOMETRY,
                 'hidden_presentation_scaffolding' => self::STAGE_GEOMETRY,
+                'off_canvas_measuring_copy' => self::STAGE_GEOMETRY,
                 'inert_live_region_scaffolding' => self::STAGE_IDENTITY,
                 'inert_empty_custom_element' => self::STAGE_GEOMETRY,
                 'inert_empty_container' => self::STAGE_GEOMETRY,
@@ -729,9 +782,8 @@ final class WrapperDecision
 
     /**
      * May a padded wrapper absorb its render-neutral child (the child's box
-     * disappears, the wrapper's stays)? Formerly the inlined `if` chains of
-     * `WrapperCoalescer::absorbedNeutralChild()`, in the same order and with
-     * the same input gates: the wrapper's author declarations are read only
+     * disappears, the wrapper's stays)? The wrapper keeps its own id and
+     * attributes, which its box still carries. Reads its inputs in stages: the wrapper's author declarations are read only
      * once the wrapper guards pass, the source child only once the wrapper's
      * box qualifies, and the child's declarations only once the child does.
      *
@@ -748,10 +800,12 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'child_is_binding_anchor', fn (): bool => $this->signals->isBindingAnchor($childBlock)),
             array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($element)),
             array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($element)),
-            array(self::STAGE_IDENTITY, 'has_id_attribute', fn (): bool => '' !== SourceDom::attr($element, 'id')),
             array(self::STAGE_IDENTITY, 'has_role_attribute', fn (): bool => '' !== SourceDom::attr($element, 'role')),
             array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($element)),
-            array(self::STAGE_IDENTITY, 'has_data_attributes', fn (): bool => array() !== SourceDom::safeDataAttributes($element)),
+            // Generated stylesheets address each element by its own attribute
+            // value. Such a wrapper is a candidate for every one of those
+            // rules, so proving it would cost elements times rules (#8557).
+            array(self::STAGE_IDENTITY, 'data_attribute_is_rule_subject', fn (): bool => $this->signals->hasRuleSubjectDataAttribute($element)),
             array(self::STAGE_GEOMETRY, 'structural_layout_element', fn (): bool => $this->signals->isStructuralLayoutElement($element)),
         ));
         if (null !== $refusal) {
@@ -794,11 +848,12 @@ final class WrapperDecision
         // their selector carriers share a host. Keep these two box owners
         // separate rather than letting carrier specificity choose geometry.
         $childDeclarations = $this->signals->matchingAuthorDeclarations($child);
+        $childBoxDeclarations = fn (): array => $this->signals->declarationsWrapperLacks($element, $child, $childDeclarations);
         $refusal = $this->firstRefusal(self::PATH_NEUTRAL_CHILD_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'child_text_cascade_moves_onto_box', fn (): bool => $this->signals->childTextCascadeMovesOntoBox((string) $name, $parentDeclarations, $childDeclarations)),
             array(self::STAGE_GEOMETRY, 'box_sizing_conflict', fn (): bool => $this->signals->boxSizingConflicts($parentDeclarations, $childDeclarations)),
-            array(self::STAGE_GEOMETRY, 'spacing_owners_overlap', fn (): bool => $this->signals->spacingOwnersOverlap($parentDeclarations, $childDeclarations)),
-            array(self::STAGE_GEOMETRY, 'border_owners_overlap', fn (): bool => $this->signals->borderOwnersOverlap($parentDeclarations, $childDeclarations)),
+            array(self::STAGE_GEOMETRY, 'spacing_owners_overlap', fn (): bool => $this->signals->spacingOwnersOverlap($parentDeclarations, $childBoxDeclarations())),
+            array(self::STAGE_GEOMETRY, 'border_owners_overlap', fn (): bool => $this->signals->borderOwnersOverlap($parentDeclarations, $childBoxDeclarations())),
             // Paragraphs have UA block margins even without author declarations.
             array(self::STAGE_GEOMETRY, 'paragraph_user_agent_margins', fn (): bool => 'core/paragraph' === $name && $this->signals->hasUserAgentParagraphMargins($child)),
         ));
@@ -945,11 +1000,12 @@ final class WrapperDecision
      * nothing (`restates_nothing`), so it folds into a child that cannot take
      * a class or that a binding replaces, which comes back unchanged.
      *
-     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>} $prove
+     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
-     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, restates_nothing: bool}
+     * @param bool $linkRestated The wrapper is a link whose destination the child's content already carries: only its box is left.
+     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, restates_nothing: bool}
      */
-    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge): array
+    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
     {
         $sourceChild = null;
         $attrs = array();
@@ -987,19 +1043,27 @@ final class WrapperDecision
         // the child block comes back unchanged.
         $restatesNothing = false;
         $carriesNothing = null;
-        $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, &$carriesNothing): bool {
+        $inlineShell = function () use ($evidence, $wrapper): bool {
+            $child = $this->signals->soleElementChildOf($wrapper);
+            return $child instanceof DOMElement && array('inline') === array_values(array_unique($evidence->usedValues($wrapper, 'display') ?? array()))
+                && $evidence->isTransparent($wrapper, $child);
+        };
+        $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, $linkRestated, &$carriesNothing): bool {
             if (null !== $carriesNothing) return $carriesNothing;
             if ('' !== $wrapperId || array() !== SourceDom::classNames($wrapper)) return $carriesNothing = false;
             foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                 $name = strtolower($attribute->nodeName);
                 if (in_array($name, array('class', 'id'), true)) continue;
-                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false)[0]) return $carriesNothing = false;
+                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false, $linkRestated)[0]) return $carriesNothing = false;
             }
             return $carriesNothing = true;
         };
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
-            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName)),
+            // A span takes part when it is an inline box around one block: the group
+            // it would become is a box its source never had. So does an element
+            // name HTML does not define: it means and renders nothing by itself.
+            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! $linkRestated && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
             // Any child block whose saved root takes a class can carry the wrapper's.
             array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;
@@ -1019,11 +1083,11 @@ final class WrapperDecision
             // Besides the class and the id, an inert attribute is dropped, a
             // read one moves, and one only author CSS reads is projected to
             // an engine-owned class; any other keeps the wrapper.
-            array(self::STAGE_IDENTITY, 'unrestatable_wrapper_attribute', static function () use ($wrapper, $identity, &$movedAttributes, &$projectedAttributes, &$detail): bool {
+            array(self::STAGE_IDENTITY, 'unrestatable_wrapper_attribute', static function () use ($wrapper, $identity, $linkRestated, &$movedAttributes, &$projectedAttributes, &$detail): bool {
                 foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                     $name = strtolower($attribute->nodeName);
                     if (in_array($name, array('class', 'id'), true)) continue;
-                    [$use, $useDetail] = $identity->attributeUse($wrapper, $name);
+                    [$use, $useDetail] = $identity->attributeUse($wrapper, $name, true, $linkRestated);
                     if (RestatedWrapperIdentity::DROP === $use) continue;
                     if (RestatedWrapperIdentity::PROJECT === $use) {
                         $projectedAttributes[$name] = (string) $attribute->nodeValue;
@@ -1064,10 +1128,11 @@ final class WrapperDecision
             }, 'child_block_not_from_sole_child'),
             // A moved attribute lands only where the child does not already
             // carry a different value of it.
-            array(self::STAGE_IDENTITY, 'child_has_moved_attribute', static function () use (&$sourceChild, &$movedAttributes, &$detail): bool {
+            array(self::STAGE_IDENTITY, 'child_has_moved_attribute', static function () use ($wrapper, $identity, &$sourceChild, &$movedAttributes, &$detail): bool {
                 foreach ($movedAttributes as $name => $value) {
                     if (! $sourceChild->hasAttribute($name)) continue;
-                    if ($value === $sourceChild->getAttribute($name)) {
+                    if ($value === $sourceChild->getAttribute($name)
+                        || (CaptureEvidence::RESPONSIVE_FRAGMENT === $name && null === $identity->fragmentReference($wrapper, $value))) {
                         unset($movedAttributes[$name]);
                         continue;
                     }
@@ -1115,16 +1180,27 @@ final class WrapperDecision
             }, 'no_box_tree_evidence'),
             // A flex, grid or flow-root wrapper is a formatting context its
             // child is laid out in, even when their boxes coincide.
-            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', static function () use ($evidence, $wrapper, &$detail): bool {
-                foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $display) {
+            array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
+                if ($inlineShell()) return false;
+                // The declaration proof decides whether a column of one block dissolves.
+                $item = $this->signals->soleElementChildOf($wrapper);
+                if ($item instanceof DOMElement && $evidence->isColumnOfOneBlock($wrapper, $item)) return false;
+                foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
                     if ('block' === $display) continue;
+                    // Hidden, it is laid out as the peer that is shown.
+                    if ('none' === $display) {
+                        $child = $this->signals->soleElementChildOf($wrapper);
+                        $peer = $child instanceof DOMElement ? $evidence->shownPeer($wrapper, $child, (string) $viewport) : null;
+                        if (null !== $peer && 'block' === ($evidence->usedValues($peer, 'display')[$viewport] ?? '')) continue;
+                    }
                     $detail = '' === $display ? 'unobserved' : $display;
                     return true;
                 }
                 return false;
             }, 'no_box_tree_evidence'),
-            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, &$attrs, &$detail): bool {
-                $attrs = $this->styleResolver->presentationAttributes($wrapper);
+            array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, $evidence, &$sourceChild, &$attrs, &$detail): bool {
+                // A frame that only fills its parent leaves with its sizes.
+                $attrs = $sourceChild instanceof DOMElement && $evidence->isPassThroughFrame($wrapper, $sourceChild) ? array() : $this->styleResolver->presentationAttributes($wrapper);
                 $extra = array_diff(array_keys($attrs), array('className', 'anchor', 'style'));
                 if (array() === $extra) return false;
                 $detail = implode(',', $extra);
@@ -1135,7 +1211,7 @@ final class WrapperDecision
             $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure), self::UNTIL_FIRST_REFUSAL);
         }
         $kept = function (WrapperDisposition $disposition, array $refusing = array()) use ($wrapper, &$sourceChild, &$attrs): array {
-            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
+            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'exclusions' => array(), 'restates_nothing' => false);
         };
         // The first refusal decides; the guards after it run for the ledger
         // only (#8254), as in firstRefusal(), and what the decision returns
@@ -1173,8 +1249,8 @@ final class WrapperDecision
         }
         // Restating nothing leaves no carrier for wrapper geometry or for the
         // selector arms that would name the child.
-        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'])) {
-            return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : 'selector_arms'));
+        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'] || array() !== $proven()['exclusions'])) {
+            return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : (array() !== $proven()['arms'] ? 'selector_arms' : 'declaration_exclusions')));
         }
 
         return array(
@@ -1186,6 +1262,7 @@ final class WrapperDecision
             'folded_chain' => $chain['elements'],
             'attrs' => $attrs,
             'arms' => $proven()['arms'],
+            'exclusions' => $proven()['exclusions'],
             'restates_nothing' => $restatesNothing,
         );
     }
@@ -1234,11 +1311,12 @@ final class WrapperDecision
      * {@see EmptyVisualRetentionPolicy::preservesScriptStateWrapper()}. The
      * attribute guards run per attribute, in source attribute order. With
      * `$coreCarriesHidden`, the question is whether the state needs a layout
-     * shell: a Core block keeps a native `hidden` in its runtime attribute
-     * metadata and its `id` and `class` as attributes, so a wrapper carrying
-     * nothing else does not. `$coreCarriesDevice` (default: the same as
-     * `$coreCarriesHidden`) asks only about a folded device variant's tag,
-     * which every Core block carries, whatever becomes of `hidden`.
+     * shell: a Core block keeps a native `hidden` (with the wrapper's
+     * `aria-*`) in its runtime attribute metadata and its `id` and
+     * `class` as attributes, so a wrapper carrying nothing else does not.
+     * `$coreCarriesDevice` (default: the same as `$coreCarriesHidden`) asks
+     * only about a folded device variant's tag, which every Core block
+     * carries, whatever becomes of `hidden`.
      */
     public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false, ?bool $coreCarriesDevice = null): WrapperDisposition
     {
@@ -1247,10 +1325,14 @@ final class WrapperDecision
         // alone does not need a layout shell.
         // A captured document root still does, and so does a variant holding
         // a page landmark: shared chrome pairs those variants by their shell.
+        // Once it has, the site plan lowers the ones it left in place
+        // (DeviceVariantGroups). A variant inside a header or footer that is
+        // a variant itself is placed with it, and pairs nothing of its own:
+        // it stays a shell only for what a Group would lose.
         $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
-            && !self::holdsGlobalShellLandmark($element);
+            && !($signals->pairsLandmarkVariants() && self::holdsGlobalShellLandmark($element) && !self::isGroupInsideVariantLandmark($element));
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));
@@ -1266,17 +1348,29 @@ final class WrapperDecision
         // An author data attribute no script reads is not state: a Core block
         // drops it unless author CSS selects it, which the render filter then
         // restores (RuntimeIslandAnalyzer::runtimeAttributesCarriedBy()), as
-        // it does on a wrapper without `hidden`.
+        // it does on a wrapper without `hidden`. Its `aria-*` (a live region
+        // or a labelled control pad the script reveals) ride
+        // with `hidden` in the Group's runtime metadata (BlockMaterializer).
         $runtimeTarget = $signals->isRuntimeDomTarget($element);
-        $coreCarried = $coreCarriesHidden
+        // A Core block carries a native `inert` too, with the `role` and
+        // `aria-*` beside it, and treats its `style` and data attributes as
+        // on any other wrapper: a carousel slide its script left inert needs
+        // no layout shell.
+        $inert = $element->hasAttribute('inert');
+        $coreCarriedAttribute = static fn (string $name): bool => ! $runtimeTarget && (
+            BlockMaterializer::isHiddenCarriedAriaAttribute($name)
+            || ( $inert && ( 'role' === $name || 'style' === $name || str_starts_with($name, 'data-') ) )
+            || ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') )
+        );
+        $coreCarried = $coreCarriesHidden && ! ( $inert && $runtimeTarget )
             && array() === array_filter(
-                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
-                static fn (string $name): bool => $runtimeTarget || ! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-')
+                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, array( 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
+                static fn (string $name): bool => ! $coreCarriedAttribute($name)
             );
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
-                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && 'hidden' === $name )),
+                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && in_array($name, BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, true) )),
                 array(self::STAGE_IDENTITY, 'runtime_target_state_attribute', fn (): bool => $signals->isRuntimeDomTarget($element) && ( str_starts_with($name, 'data-') || str_starts_with($name, 'aria-') || 'role' === $name )),
             ), WrapperDisposition::preserve(...));
             if (null !== $preserve) {
@@ -1285,6 +1379,34 @@ final class WrapperDecision
         }
 
         return WrapperDisposition::fold('no_script_state', self::STAGE_IDENTITY);
+    }
+
+    /**
+     * Whether a header or footer that shared chrome pairs as a device variant
+     * already holds the element, and a Group carries all it states: a dialog's
+     * `role` or `aria-modal` would be lost, a nav's name is the Group's label.
+     */
+    private static function isGroupInsideVariantLandmark(DOMElement $element): bool
+    {
+        foreach ($element->attributes ?? array() as $attribute) {
+            $name = strtolower($attribute->nodeName);
+            if (!str_starts_with($name, 'data-') && !in_array($name, array('id', 'class', 'style'), true)
+                && !('tabindex' === $name && '-1' === trim((string) $attribute->nodeValue))
+                && !('dir' === $name && strtolower(trim((string) $attribute->nodeValue)) === self::inheritedDirection($element))
+                && !('aria-label' === $name && 'nav' === strtolower($element->tagName))) return false;
+        }
+        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            if (in_array(strtolower($ancestor->tagName), array('header', 'footer'), true) && SourceDom::isDeviceVisibilityCarrier($ancestor)) return true;
+        }
+        return false;
+    }
+
+    private static function inheritedDirection(DOMElement $element): string
+    {
+        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            if ($ancestor->hasAttribute('dir')) return strtolower(trim($ancestor->getAttribute('dir')));
+        }
+        return 'ltr';
     }
 
     private static function holdsGlobalShellLandmark(DOMElement $element): bool
@@ -1311,6 +1433,10 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'source_comment', fn (): bool => XML_COMMENT_NODE === $node->nodeType),
             array(self::STAGE_GEOMETRY, 'inert_hidden_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isInertHiddenEmptyElement($node)),
             array(self::STAGE_GEOMETRY, 'display_none_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isExplicitlyDisplayNoneEmptyElement($node)),
+            // An empty flow box the empty-visual policy drops emits no block
+            // (an app's unused toast live region beside its root, #8742): the
+            // wrapper already holds only its other child in WordPress.
+            array(self::STAGE_GEOMETRY, 'dropped_empty_flow_element', fn (): bool => $node instanceof DOMElement && $signals->isDroppedEmptyFlowElement($node)),
         ), WrapperDisposition::drop(...))?->reason;
     }
 
@@ -1362,10 +1488,9 @@ final class WrapperDecision
                 'child_is_binding_anchor' => self::STAGE_IDENTITY,
                 'runtime_dom_target' => self::STAGE_IDENTITY,
                 'has_motion_structure_token' => self::STAGE_IDENTITY,
-                'has_id_attribute' => self::STAGE_IDENTITY,
                 'has_role_attribute' => self::STAGE_IDENTITY,
                 'has_interactive_attributes' => self::STAGE_IDENTITY,
-                'has_data_attributes' => self::STAGE_IDENTITY,
+                'data_attribute_is_rule_subject' => self::STAGE_IDENTITY,
                 'structural_layout_element' => self::STAGE_GEOMETRY,
                 'wrapper_has_no_padded_box' => self::STAGE_GEOMETRY,
                 'paragraph_wrapper_paints_no_background' => self::STAGE_GEOMETRY,
@@ -1467,6 +1592,7 @@ final class WrapperDecision
                 'source_comment' => self::STAGE_IDENTITY,
                 'inert_hidden_empty_element' => self::STAGE_GEOMETRY,
                 'display_none_empty_element' => self::STAGE_GEOMETRY,
+                'dropped_empty_flow_element' => self::STAGE_GEOMETRY,
             ),
         );
     }
@@ -1612,7 +1738,6 @@ final class WrapperDecision
     {
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'not_unknown_or_custom_element', fn (): bool => ! RichTextInlineTags::isUnknownHtmlElement($element) && ! str_contains(strtolower($element->tagName), '-')),
-            array(self::STAGE_IDENTITY, 'shadow_insertion_point', fn (): bool => in_array(strtolower($element->tagName), array( 'content', 'shadow' ), true)),
             // Motion topology names alone do not make static content runtime-owned.
             array(self::STAGE_IDENTITY, 'runtime_media_surface', fn (): bool => $signals->isRuntimeMediaSurfaceElement($element)),
             array(self::STAGE_IDENTITY, 'unsafe_transparent_custom_element', fn (): bool => ! $signals->isSafeTransparentCustomElement($element)),
@@ -1973,7 +2098,6 @@ final class WrapperDecision
             ),
             'transparent_unknown_element' => array(
                 'not_unknown_or_custom_element' => self::STAGE_IDENTITY,
-                'shadow_insertion_point' => self::STAGE_IDENTITY,
                 'runtime_media_surface' => self::STAGE_IDENTITY,
                 'unsafe_transparent_custom_element' => self::STAGE_IDENTITY,
                 'widget_role_or_accessible_name' => self::STAGE_IDENTITY,
@@ -2128,9 +2252,8 @@ final class WrapperDecision
     {
         return self::firstMatch(array(
             array(self::STAGE_GEOMETRY, 'positioned_control', fn (): bool => $participation->positioned),
-            // An inline control that fills an aligned line alone keeps the
-            // wrapper's flex box: it is the only box left to hold the
-            // restated justifyContent.
+            // A lone inline control on an aligned line keeps a wrapper box
+            // to carry source alignment, either as flex or as a line box.
             array(self::STAGE_GEOMETRY, 'inline_control_without_aligned_line', fn (): bool => $participation->isInline() && ! $participation->ownsAlignedLine),
             array(self::STAGE_GEOMETRY, 'native_control_layout_item', fn (): bool => self::innerSaveWrapper($participation)->isCssOwned()),
         ), WrapperDisposition::cssOwned(...))
@@ -2266,7 +2389,8 @@ final class WrapperDecision
      * May a styling-hook span that wraps a block's whole RichText content be
      * hoisted onto the block (`fold`, its classes and declarations restated
      * there)? A list item with block content keeps its topology, and a span
-     * whose identity must stay on the saved carrier is kept (`preserve`).
+     * whose identity must stay on the saved carrier is kept (`preserve`), as is
+     * one with a text metric no block support can hold (`font-kerning`).
      * Formerly inlined in {@see RichTextStylingHookNormalizer::hoistContentWrappingSpans()}.
      *
      * @param array<string, string> $declarations
@@ -2277,6 +2401,7 @@ final class WrapperDecision
         return self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'rich_text_safe_identity', $hasSafeIdentity),
             array(self::STAGE_IDENTITY, 'rich_text_marker_declaration', fn (): bool => isset($declarations['--blocks-engine-richtext-marker'])),
+            array(self::STAGE_RESTATEMENT, 'text_metric_without_block_support', static fn (): bool => array() !== array_intersect_key($declarations, RichTextMaterializer::TEXT_METRIC_INITIALS)),
         ), WrapperDisposition::preserve(...))
             ?? WrapperDisposition::fold('content_wrapping_span_hoisted', self::STAGE_RESTATEMENT);
     }
@@ -2355,6 +2480,7 @@ final class WrapperDecision
                 'list_item_has_block_content' => self::STAGE_RESTATEMENT,
                 'rich_text_safe_identity' => self::STAGE_IDENTITY,
                 'rich_text_marker_declaration' => self::STAGE_IDENTITY,
+                'text_metric_without_block_support' => self::STAGE_RESTATEMENT,
                 'content_wrapping_span_hoisted' => self::STAGE_RESTATEMENT,
             ),
         );

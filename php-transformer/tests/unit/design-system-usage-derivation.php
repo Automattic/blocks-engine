@@ -73,7 +73,9 @@ foreach (array(false, true) as $responsive) {
     $assert(false !== $heroSlug, 'reduced headings: the largest rendered size is a preset, including breakpoint-only sizes');
     foreach (array('h1' => array('60px', '800', '1'), 'h2' => array('36px', '700', '2.5rem'), 'h3' => array('20px', '700', null)) as $level => [$size, $weight, $lineHeight]) {
         $type = $headingTheme['styles']['elements'][$level]['typography'] ?? array();
-        $expectedSize = $responsive && 'h1' === $level ? null : 'var:preset|font-size|' . array_search($size, $sizes, true);
+        $expectedSize = 'var:preset|font-size|' . array_search($size, $sizes, true);
+        // A phone size is part of the element's size: WordPress prints no viewport state for an element.
+        if ($responsive && 'h1' === $level) $expectedSize = 'clamp(32px, calc(-12.5033px + 9.2715vw), 60px)';
         $assert($expectedSize === ($type['fontSize'] ?? null) && $weight === ($type['fontWeight'] ?? null) && $lineHeight === ($type['lineHeight'] ?? null), 'reduced headings: ' . $level . ' exposes its rendered size, weight and line height: ' . json_encode($type));
     }
     $headingCss = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? null) ? ($asset['content'] ?? '') : '', $headingPlan['assets']));
@@ -92,8 +94,8 @@ $neutralElements = $neutralTheme['styles']['elements'];
 $assert(!isset($neutralElements['h1']['typography']['lineHeight']) && !str_starts_with($neutralElements['h1']['typography']['fontSize'] ?? '', 'var:preset|') && !isset($neutralElements['h1']['typography']['fontWeight']), 'contextual heading: no dominant sibling typography leaks into an inherited heading');
 $assert(!isset($neutralElements['h3']['typography']['lineHeight']), 'class-owned size does not prove ownership of inherited line height');
 
-// Solved-site promotion regression: baseline presets are byte-identical to
-// trunk; h1's matched .hero h1 rule alone proves weight and leading.
+// Solved-site promotion regression: baseline steps keep their slug, name and
+// size. Steps no block carries give their place to sizes blocks do. h1's matched .hero h1 rule alone proves weight and leading.
 $solvedRoot = dirname(__DIR__, 3) . '/fixtures/solved/89-static-site-importer-architecture';
 $solvedFiles = array();
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($solvedRoot)) as $file) {
@@ -104,14 +106,16 @@ $trunkSizes = array();
 foreach (array('xx-small' => '12.48px', 'x-small' => '13.12px', 'small' => '13.76px', 'medium' => '16px', 'large' => '16.8px', 'x-large' => '18.72px', 'xx-large' => '20px', 'xxx-large' => '24px') as $slug => $size) {
     $trunkSizes[] = array('slug' => $slug, 'name' => ucwords(str_replace('-', ' ', preg_replace_callback('/^x+(?=-)/', static fn(array $m): string => strtoupper($m[0]), $slug))), 'size' => $size);
 }
-$assert(json_encode($trunkSizes) === json_encode(array_slice($solvedTheme['settings']['typography']['fontSizes'], 0, 8)), 'solved architecture: original body presets remain byte-identical to trunk');
+$solvedSizes = $solvedTheme['settings']['typography']['fontSizes'];
+$keptSteps = array_values(array_filter($trunkSizes, static fn(array $size): bool => in_array($size['slug'], array('x-small', 'small', 'medium', 'xx-large'), true)));
+$assert(8 === count($solvedSizes) && json_encode($keptSteps) === json_encode(array_slice($solvedSizes, 0, 4)), 'solved architecture: the baseline steps that keep a place are unchanged: ' . json_encode($solvedSizes));
 $solvedTypography = array();
 foreach ($solvedTheme['styles']['elements'] as $level => $element) {
     if (1 !== preg_match('/^h[1-6]$/', $level)) continue;
     $fields = array_intersect_key($element['typography'] ?? array(), array_flip(array('fontSize', 'fontWeight', 'lineHeight')));
     if (array() !== $fields) $solvedTypography[$level] = $fields;
 }
-$assert(array('h1' => array('fontWeight' => '500', 'lineHeight' => '.92')) === $solvedTypography, 'solved architecture: only the h1 declarations shared by every heading of that level become element fields');
+$assert(array('h1' => array('fontWeight' => '500', 'lineHeight' => '.92', 'fontSize' => 'clamp(3.5rem, 7.2vw, 7.2rem)'), 'h2' => array('fontSize' => 'clamp(2.5rem, 5vw, 5.1rem)')) === $solvedTypography, 'solved architecture: the values most pages render for a heading level become element fields: ' . json_encode($solvedTypography));
 
 // Rendered stacks need no @font-face to become editable role presets (#3302).
 $systemStackCss = ':root{--font-body:ui-sans-serif,system-ui,sans-serif;--font-display:Georgia,serif}'
@@ -389,6 +393,21 @@ $lightning['files']['style.css'] = ':root{' . implode('', array_map(static fn(st
     . '@supports (color:lab(0% 0 0)){:root{' . implode('', array_map(static fn(string $hex, string $token): string => "$token:{$labOf[$hex]};", array_keys($tokens), $tokens)) . '}}'
     . strtr($lightning['files']['style.css'], array_map(static fn(string $token): string => "var($token)", $tokens));
 $assert('#e63946' === CssColor::hex('lch(52.8521% 75.4618 28.3423)') && '#e63946' === CssColor::hex('lab(52.8521 53.13% 28.66%)') && '#e6394680' === CssColor::hex('lab(52.8521% 66.4167 35.8209 / 0.5)'), 'CIE lch(), percentage lab() channels and lab() alpha parse to sRGB');
+// A colour mixed with `transparent` (Tailwind v4's `bg-white/10`) is that
+// colour at the mixed alpha in any interpolation space; other mixes stay
+// unparsed. A block or class painting such a tint binds the palette tint.
+$assert('#ffffff1a' === CssColor::hex('color-mix(in oklab, #fff 10%, transparent)') && '#0f172b99' === CssColor::hex('color-mix(in srgb, transparent, #0f172b 60%)') && '#ffffff80' === CssColor::hex('color-mix(in oklch longer hue, #fff, transparent)') && '#ffffff4d' === CssColor::hex('color-mix(in srgb, #fff 30%, transparent 30%)') && null === CssColor::parse('color-mix(in srgb, red 50%, blue)') && null === CssColor::parse('color-mix(in srgb, #fff 10%, transparent, red)'), 'color-mix() with transparent parses as the colour at the mixed alpha');
+[$glassPlan, $glassTheme] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><style>:root{--white:#fff}body{margin:0;background:#fff;color:#111;font-family:sans-serif}.band{background:#0f766e;color:#fff;padding:40px}.glass{background-color:color-mix(in srgb,#fff 10%,transparent);padding:24px}@supports (color:color-mix(in lab,red,red)){.glass{background-color:color-mix(in oklab,var(--white) 10%,transparent)}}</style></head><body><main><p>Body copy in the main text colour. Body copy in the main text colour.</p><section class="band"><h2>On teal</h2><div class="glass"><p>Tinted panel.</p></div><a class="glass" href="#more" style="color:#fff">Read more</a></section></main></body></html>')));
+$glassPalette = array_column($glassTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
+$glassMarkup = implode('', array_column($glassPlan['pages'] ?? array(), 'canonical_block_markup'));
+preg_match_all('/<!-- wp:(group|button) (\{[^\n]*?\}) -->/', $glassMarkup, $glassBlocks, PREG_SET_ORDER);
+$glassBackgrounds = array();
+foreach ($glassBlocks as [, $name, $json]) {
+    $attributes = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    if ('group' === $name && 'glass' !== ($attributes['className'] ?? null)) continue;
+    $glassBackgrounds[] = $name . ':' . ($attributes['backgroundColor'] ?? json_encode($attributes['style']['color']['background'] ?? null));
+}
+$assert('color-mix(in srgb, var(--wp--preset--color--base) 10%, transparent)' === ($glassPalette['base-alpha-10'] ?? null) && array('group:base-alpha-10', 'button:base-alpha-10') === $glassBackgrounds && !str_contains($glassMarkup, 'color-mix('), 'a color-mix() tint of a palette colour binds its palette tint on the group and the button (' . json_encode(array('backgrounds' => $glassBackgrounds, 'palette' => $glassPalette)) . ')');
 $hexPalette = array_column($plans['plain-css'][1]['settings']['color']['palette'] ?? array(), 'color', 'slug');
 $labPalette = array_column($compile($lightning)[1]['settings']['color']['palette'] ?? array(), 'color', 'slug');
 ksort($hexPalette);
@@ -496,9 +515,11 @@ $assert(str_contains($once, '"fontFamily":"') && str_contains($once, 'var:preset
 $refused = array(
     'elements with the class list disagree' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('!')))),
     'a breakpoint gives another token' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('#e11d48;#111111')))),
-    'the value is not a token' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('#00ff00')))),
+    'a breakpoint changes a value that is not a token' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('#00ff00;#111111')))),
 );
 foreach ($refused as $why => $rows) $assert($plain === (new PresetBinding($bindSystem, array(), $classUsage($rows)))->bind($plain), "class-driven colour is not bound when $why");
+$literalColor = (new PresetBinding($bindSystem, array(), $classUsage(array(array('classes' => 'text-rose', 'properties' => array('color' => array('#00ff00')))))))->bind($plain);
+$assert(str_contains($literalColor, '"style":{"color":{"text":"#00ff00"}}') && str_contains($literalColor, 'has-text-color') && !str_contains($literalColor, '"textColor"'), 'a class-driven colour that is no token is stated as the block\'s own colour: ' . $literalColor);
 $sameToken = (new PresetBinding($bindSystem, array(), $classUsage(array(array('classes' => 'text-rose', 'properties' => array('color' => array('#e11d48;#e11d48')))))))->bind($plain);
 $assert(str_contains($sameToken, '"textColor":"' . $slug . '"'), 'a breakpoint value that matches the same token does not block binding');
 $roseUsage = $classUsage(array(array('classes' => 'text-rose', 'properties' => array('color' => array('#e11d48')))));
@@ -511,6 +532,17 @@ $sourcePadded = $bgRows(array('padding-top' => array('0px'), 'padding-right' => 
 $assert(str_contains((new PresetBinding($bindSystem, array(), $classUsage($sourcePadded)))->bind($bgParagraph), '"backgroundColor":"' . $slug . '"'), 'a class-driven background binds when the source sets every padding side');
 $bgGroup = '<!-- wp:group {"className":"bg-rose"} --><div class="wp-block-group bg-rose"></div><!-- /wp:group -->';
 $assert(str_contains((new PresetBinding($bindSystem, array(), $classUsage($bgRows(array()))))->bind($bgGroup), '"backgroundColor":"' . $slug . '"'), 'a class-driven background binds on a block core does not pad');
+// A `*{padding:0}` reset does not set the class's padding: core's
+// `:root :where(p.has-background)` outranks it, so the avatar would widen.
+// A rule naming the class does set it.
+$avatarPage = static fn(string $avatarCss): string => '<!doctype html><html><head><style>*{margin:0;padding:0}body{color:#222;background:#fff}.who{display:flex;align-items:center;gap:12px}.av{width:36px;height:36px;border-radius:50%;background:#e9dfcf;display:flex;align-items:center;justify-content:center}' . $avatarCss . '</style></head><body><main>'
+    . str_repeat('<div class="card"><p>Quote</p><div class="who"><span class="av">A</span>Guest</div></div>', 3) . '</main></body></html>';
+$avatarParagraph = static function (string $avatarCss) use ($compile, $avatarPage): string {
+    [$plan] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $avatarPage($avatarCss))));
+    return preg_match('/<!-- wp:paragraph \{"className":"av [^>]*-->/', implode('', array_column($plan['pages'], 'canonical_block_markup')), $match) ? $match[0] : '';
+};
+$assert(!str_contains($avatarParagraph(''), '"backgroundColor"'), 'a universal padding reset does not let a class-driven background add core padding: ' . $avatarParagraph(''));
+$assert(str_contains($avatarParagraph('.av{padding:0}'), '"backgroundColor"'), 'a class rule that sets the padding still lets the background bind');
 foreach (array(
     'an !important rule reaches the block' => '.text-rose{color:#e11d48!important}',
     'a hover rule restyles it' => '.text-rose:hover{color:#111}',
@@ -684,11 +716,14 @@ $classColors = array('g1' => '#1a1a1a', 'g1b' => '#212121', 'g2' => '#3a3a3a', '
 $literalBindings = array();
 foreach ($classColors as $class => $hex) {
     preg_match('/"className":"' . $class . '","textColor":"([a-z0-9-]+)"/', $accentMarkup, $bound);
-    // A grey with no token of its own names its derived near-shade token,
-    // which paints its exact value at the default palette.
-    $expected = in_array($hex, $accentLiterals, true) ? (string) array_key_first(array_filter($accentPalette, static fn(string $color, string $slug): bool => $derivedShade($slug, $color) && $hex === $paint($color, $accentPalette), ARRAY_FILTER_USE_BOTH)) : (string) array_search($hex, $accentPalette, true);
+    // Twelve distinct colours fill the palette, so a near grey names no
+    // preset: its class rule derives it from its representative.
+    $expected = in_array($hex, $accentLiterals, true) ? null : (string) array_search($hex, $accentPalette, true);
     if (($bound[1] ?? null) !== $expected) $literalBindings[$class] = array('expected' => $expected, 'bound' => $bound[1] ?? null);
 }
+$accentDerived = array_values(array_map(static fn(string $color): ?string => $paint($color, $accentPalette), $accentSystem['derived_colors'] ?? array()));
+sort($accentDerived);
+$assert(12 === count($accentPalette) && array('#212121', '#424242', '#646464', '#858585', '#a6a6a6', '#cbcbcb') === $accentDerived, 'near-duplicate-neutrals-small-accent: the six near greys are derived outside the full palette (' . json_encode($accentSystem['derived_colors'] ?? null) . ')');
 $assert(array() === $literalBindings, 'near-duplicate-neutrals-small-accent: each grey binds to the token of its exact value, and a grey with no token keeps its literal (' . json_encode($literalBindings) . ')');
 $accentCss = implode('', array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($accentPlan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
 $assert(str_contains($accentCss, '--cyan:var(--wp--preset--color--' . $cyan . ',#22d3ee)') && 1 === preg_match('/(?:\\.dot|\\.' . EngineMarker::subjectClassClass('dot') . ')[^{]*\\{color:var\\(--wp--preset--color--' . $cyan . ',var\\(--cyan\\)\\)/', $accentCss), 'near-duplicate-neutrals-small-accent: the authored --cyan custom property reads the accent token, so every rule using it follows the palette');
@@ -697,13 +732,13 @@ $assert(str_contains($accentCss, '--cyan:var(--wp--preset--color--' . $cyan . ',
 // distinct accents. Those accents retain their original preset slots.
 [$heavyPlan, $heavyTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/heavy-near-shade-tiny-accents.php');
 $heavyPalette = array_column($heavyTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
-$assert('#2f855a' === ($heavyPalette['accent-2'] ?? null) && '#34d399' === ($heavyPalette['accent-9'] ?? null) && '#80a690' === ($heavyPalette['accent-10'] ?? null) && !isset($heavyPalette['accent-1']), 'omitting white reserves accent-1; surviving preset slugs retain their original slots');
+$assert('#2f855a' === ($heavyPalette['accent-2'] ?? null) && '#34d399' === ($heavyPalette['accent-9'] ?? null) && !isset($heavyPalette['accent-1']), 'omitting white reserves accent-1; surviving preset slugs retain their original slots');
 $heavySystem = $heavyPlan['theme']['design_system'] ?? array();
 $heavyLiterals = $heavySystem['literal_colors'] ?? array();
 sort($heavyLiterals);
-$assert('#f7fafc' === ($heavyPalette['base'] ?? null) && 13 === count($independent($heavyPalette)) && (CssColor::distance('#ffffff', '#f7fafc') ?? INF) <= DesignSystem::COLOR_CONSOLIDATION_DISTANCE, 'heavy-near-shade-tiny-accents: the palette omits white, a near shade of base (' . json_encode($heavyPalette) . ')');
+$assert('#f7fafc' === ($heavyPalette['base'] ?? null) && 12 === count($heavyPalette) && (CssColor::distance('#ffffff', '#f7fafc') ?? INF) <= DesignSystem::COLOR_CONSOLIDATION_DISTANCE, 'heavy-near-shade-tiny-accents: the palette omits white, a near shade of base (' . json_encode($heavyPalette) . ')');
 $assert(false === array_search('#ffffff', $heavyPalette, true), 'heavy-near-shade-tiny-accents: the heavily painted near shade of base does not get a duplicate token (' . json_encode($heavyPalette) . ')');
-$assert(array('#ffffff') === $heavyLiterals && 1 === ($heavySystem['metrics']['literal_color_count'] ?? null), 'heavy-near-shade-tiny-accents: only white stays local; tiny distinct accents still receive tokens (' . json_encode($heavySystem['literal_colors'] ?? null) . ')');
+$assert(array('#ffffff') === $heavyLiterals && 1 === ($heavySystem['metrics']['literal_color_count'] ?? null), 'heavy-near-shade-tiny-accents: only white stays local; tiny distinct accents still fill the twelve palette slots (' . json_encode($heavySystem['literal_colors'] ?? null) . ')');
 $heavyMarkup = implode('', array_column($heavyPlan['pages'], 'canonical_block_markup'));
 preg_match_all('/<!-- wp:group (\{.*?\}) -->/', $heavyMarkup, $heavyGroups);
 $cardColors = array();
@@ -822,7 +857,11 @@ $displayFamilies = array_column($displayTheme['settings']['typography']['fontFam
 $assert(str_contains((string) ($displayFamilies['heading'] ?? ''), 'Fraunces') && str_starts_with((string) ($displayFamilies['body'] ?? ''), '-apple-system'), 'system-stack-display-headings: heading is the webfont headings render, body the system stack (' . json_encode($displayFamilies) . ')');
 $displayMarkup = implode('', array_column($displayPlan['pages'], 'canonical_block_markup'));
 $assert(!preg_match('/<!-- wp:heading \{"className":"text-xl","level":3[^}]*"fontFamily"/', $displayMarkup), 'system-stack-display-headings: system-stack headings do not bind to the display family');
-$assert('inherit' === ($displayTheme['styles']['elements']['heading']['typography']['fontFamily'] ?? null), 'system-stack-display-headings: inherited minority families prevent a display heading default');
+// The system-stack headings are every `h3`, so that level states the inherited
+// face itself and the webfont can still be the shared heading default.
+$displayElements = $displayTheme['styles']['elements'] ?? array();
+$assert('var:preset|font-family|heading' === ($displayElements['heading']['typography']['fontFamily'] ?? null) && !isset($displayElements['h1']['typography']['fontFamily']) && !isset($displayElements['h2']['typography']['fontFamily']), 'system-stack-display-headings: the display webfont is the one heading default (' . json_encode($displayElements) . ')');
+$assert('var:preset|font-family|body' === ($displayElements['h3']['typography']['fontFamily'] ?? null), 'system-stack-display-headings: the level that inherits the system stack keeps it (' . json_encode($displayElements) . ')');
 $assert(!str_contains($displayMarkup, '"fontFamily":"sans-serif"'), 'system-stack-display-headings: ordinary headings do not pin a literal family');
 $unanimous = $displayFixture;
 $unanimous['files']['contact.html'] = str_replace('<h3 class="text-xl">', '<h3 class="font-display text-xl">', $unanimous['files']['contact.html']);
@@ -867,7 +906,7 @@ $assert($inline('<mark style="color:var(--wp--preset--color--' . $slug . ')">b</
 [$nestedPlan, $nestedTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/nested-inline-accent.php');
 $nestedSlug = (string) array_search('#35c9f0', array_column($nestedTheme['settings']['color']['palette'] ?? array(), 'color', 'slug'), true);
 $nestedMarkup = implode('', array_column($nestedPlan['pages'], 'canonical_block_markup'));
-$assert('' !== $nestedSlug && 2 === preg_match_all('/<mark style="background-color:rgba\(0, 0, 0, 0\);background:transparent;letter-spacing:\.2em;--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]+-0" class="has-inline-color has-' . $nestedSlug . '-color text-\[color:var\(--cyan\)\] blocks-engine-role-richtext blocks-engine-subject [^"]*">(?:Studio|Process)<\/mark>/', $nestedMarkup), 'nested-inline-accent: each highlighted word is one mark carrying the token it renders (' . $nestedSlug . ')');
+$assert('' !== $nestedSlug && 2 === preg_match_all('/<mark style="background-color:rgba\(0, 0, 0, 0\);background:transparent;letter-spacing:\.2em;--blocks-engine-richtext-marker:1" class="has-inline-color has-' . $nestedSlug . '-color text-\[color:var\(--cyan\)\] blocks-engine-role-richtext blocks-engine-subject [^"]*">(?:Studio|Process)<\/mark>/', $nestedMarkup), 'nested-inline-accent: each highlighted word is one mark carrying the token it renders (' . $nestedSlug . ')');
 $assert(!preg_match('/style="[^"]*(?<![-\w])color:var\(--cyan\)/', $nestedMarkup) && !preg_match('/<mark[^>]*><mark[^>]*>(?:Studio|Process)/', $nestedMarkup), 'nested-inline-accent: no literal colour and no wrapping mark is left on the bound words');
 $assert(1 === preg_match('/<mark class="blocks-engine-role-richtext blocks-engine-subject [^"]*" style="color:(?:#93a8ce|var\(--wp--preset--color--[a-z0-9-]+\));letter-spacing:\.2em;--blocks-engine-richtext-marker:[^"]*"><mark class="text-\[color:var\(--glow\)\]" style="[^"]*color:var\(--glow\)[^"]*">Soon<\/mark><\/mark>/', $nestedMarkup) && 1 === ($nestedPlan['theme']['design_system']['metrics']['refusal_reasons']['unresolved_value'] ?? null), 'nested-inline-accent: a word whose colour is no token keeps its markup and counts one refusal');
 $carrier = static fn(string $inner): string => $inline('<mark style="color:#111111;letter-spacing:.2em;--blocks-engine-richtext-marker:blocks-engine-richtext-0a-0">' . $inner . '</mark>');
@@ -922,7 +961,17 @@ $assert(1.0 === ($displayMetrics['restyle_coverage'] ?? null), 'system-stack-dis
 // attributes replace the colour their class rendered ($sourceByClass), and
 // theme.json root and element styles replace the value every document
 // rendered ($sourceStyles, keyed by path).
-$colorBindings = static function (array $plan, array $theme, array $sourceByClass = array(), array $sourceStyles = array()): array {
+// What a near-shade derivation (`rgb(from var(--wp--preset--color--base)
+// calc(r - 5) …)`) paints at the given palette, as hex; null for any other value.
+$derivationPaint = static function (string $value, array $palette): ?string {
+    if (1 !== preg_match('/^rgb\(from var\(--wp--preset--color--([a-z0-9-]+)\)((?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3})\)$/', $value, $match)) return null;
+    $base = CssColor::parse($palette[$match[1]] ?? '');
+    preg_match_all('/([rgb])|calc\(([rgb]) ([+-]) (\d+)\)/', $match[2], $parts, PREG_SET_ORDER);
+    $rgb = array();
+    foreach ($parts as $i => $part) $rgb[] = (int) round($base[$i] ?? 0) + ('' === ($part[3] ?? '') ? 0 : ('+' === $part[3] ? 1 : -1) * (int) $part[4]);
+    return vsprintf('#%02x%02x%02x', $rgb);
+};
+$colorBindings = static function (array $plan, array $theme, array $sourceByClass = array(), array $sourceStyles = array()) use ($derivationPaint): array {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $bindings = array();
     $resolve = static function (string $value): ?string {
@@ -965,7 +1014,9 @@ $colorBindings = static function (array $plan, array $theme, array $sourceByClas
                 if (!is_string($attributes[$key] ?? null)) continue;
                 $source = null;
                 foreach ($classes as $class) $source ??= $sourceByClass[$class][$property] ?? null;
-                $bindings[] = array('where' => "$name.$key " . implode(' ', $classes), 'preset' => $palette[$attributes[$key]] ?? null, 'source' => null === $source ? null : CssColor::hex($source));
+                // A derived near-shade token paints its derivation.
+                $preset = $palette[$attributes[$key]] ?? null;
+                $bindings[] = array('where' => "$name.$key " . implode(' ', $classes), 'preset' => null === $preset ? null : $derivationPaint($preset, $palette) ?? $preset, 'source' => null === $source ? null : CssColor::hex($source));
             }
         }
     }
@@ -978,23 +1029,18 @@ $colorBindings = static function (array $plan, array $theme, array $sourceByClas
 };
 // Each near-shade derivation in the stylesheets, evaluated at the default
 // palette: `rgb(from var(--wp--preset--color--base) calc(r - 5) …)` => hex.
-$nearShadePaint = static function (array $plan, array $theme): array {
+$nearShadePaint = static function (array $plan, array $theme) use ($derivationPaint): array {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $css = implode('', array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
-    preg_match_all('/rgb\(from var\(--wp--preset--color--([a-z0-9-]+)\)((?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3})\)/', $css, $matches, PREG_SET_ORDER);
+    preg_match_all('/rgb\(from var\(--wp--preset--color--[a-z0-9-]+\)(?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3}\)/', $css, $matches);
     $paint = array();
-    foreach ($matches as [$derivation, $slug, $channels]) {
-        $base = CssColor::parse($palette[$slug] ?? '');
-        preg_match_all('/([rgb])|calc\(([rgb]) ([+-]) (\d+)\)/', $channels, $parts, PREG_SET_ORDER);
-        $rgb = array();
-        foreach ($parts as $i => $part) $rgb[] = (int) round($base[$i] ?? 0) + ('' === ($part[3] ?? '') ? 0 : ('+' === $part[3] ? 1 : -1) * (int) $part[4]);
-        $paint[$derivation] = vsprintf('#%02x%02x%02x', $rgb);
-    }
+    foreach ($matches[0] as $derivation) $paint[$derivation] = $derivationPaint($derivation, $palette);
     return $paint;
 };
 $repainted = static fn(array $bindings): array => array_values(array_filter($bindings, static fn(array $binding): bool => null === $binding['preset'] || $binding['preset'] !== $binding['source']));
 
-// (a) Distinct white binds; near-white surfaces keep exact local paint.
+// (a) Distinct white binds; each near-white surface block, which carries its
+// colour inline (masking the class rule), names the derived near-shade token.
 [$surfacePlan, $surfaceTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/painted-surface-shades.php');
 $surfacePalette = array_column($surfaceTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
 $surfaceMarkup = implode('', array_column($surfacePlan['pages'] ?? array(), 'canonical_block_markup'));
@@ -1009,7 +1055,7 @@ $boundTo = static function (string $class, string $markup): array {
 };
 $surfaceSlugs = $boundTo('bg-surface', $surfaceMarkup);
 $cardSlugs = $boundTo('bg-white', $surfaceMarkup);
-$assert(array(null, null, null) === $surfaceSlugs && !in_array('#f6f8fa', $surfacePalette, true) && array('#ffffff') === array_map(static fn(?string $slug): ?string => $surfacePalette[(string) $slug] ?? null, $cardSlugs), 'painted-surface-shades: white binds exactly while near-white sections stay local (' . json_encode(array('surfaces' => $surfaceSlugs, 'card' => $cardSlugs, 'palette' => $surfacePalette)) . ')');
+$assert(array('base-shade-pgpipk', 'base-shade-pgpipk', 'base-shade-pgpipk') === $surfaceSlugs && !in_array('#f6f8fa', $surfacePalette, true) && array('#ffffff') === array_map(static fn(?string $slug): ?string => $surfacePalette[(string) $slug] ?? null, $cardSlugs), 'painted-surface-shades: white binds exactly and near-white sections name the derived shade token (' . json_encode(array('surfaces' => $surfaceSlugs, 'card' => $cardSlugs, 'palette' => $surfacePalette)) . ')');
 // (b) No block or stylesheet colour differs from its source value.
 $surfaceBindings = $colorBindings($surfacePlan, $surfaceTheme, array('bg-surface' => array('background' => '#f6f8fa'), 'bg-white' => array('background' => '#ffffff')), array('color.text' => '#000000', 'color.background' => '#ffffff', 'elements.heading.color.text' => '#000000', 'elements.link.color.text' => '#000000'));
 $assert(array() !== $surfaceBindings && array() === $repainted($surfaceBindings), 'painted-surface-shades: every block and stylesheet colour binding reads a token equal to its source colour (' . json_encode($repainted($surfaceBindings)) . ')');
@@ -1022,7 +1068,7 @@ $assert(str_contains($surfaceCss, '@supports (color:rgb(from red r g b)){.bg-sur
 $assert(array('#f6f8fa' => '#ffffff') === ($surfacePlan['theme']['design_system']['near_shades'] ?? null), 'painted-surface-shades: the report names the near shade and its representative');
 $surfaceSystem = $surfacePlan['theme']['design_system'] ?? array();
 $surfaceMetrics = $surfaceSystem['metrics'] ?? array();
-$assert(array('#f6f8fa') === ($surfaceSystem['literal_colors'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds'] ?? null) && 1 === ($surfaceMetrics['restyle_backgrounds_preset'] ?? null) && 3 === ($surfaceMetrics['literal_value_count'] ?? null), 'painted-surface-shades: only distinct white follows the palette; three near-white backgrounds stay local (' . json_encode($surfaceMetrics) . ')');
+$assert(array('#f6f8fa') === ($surfaceSystem['literal_colors'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds_preset'] ?? null) && 0 === ($surfaceMetrics['literal_value_count'] ?? null), 'painted-surface-shades: every background follows the palette; no block keeps a near-white literal (' . json_encode($surfaceMetrics) . ')');
 
 // (c) The navigation-anchor-subject fixture: the local `#fafafa` header and every
 // other bound colour keep their source value, so the header paints 1:1.

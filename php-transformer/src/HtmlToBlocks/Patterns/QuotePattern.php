@@ -46,7 +46,10 @@ final class QuotePattern implements PatternRecognizerInterface
                 }
             }
         }
-        if ($footer instanceof DOMElement && preg_match(self::STRUCTURAL_CONTENT_PATTERN, $attribution)) {
+        // A footer that lays out its children (a rule beside the name) is a
+        // layout container too. A bare RichText cite drops that layout and
+        // the footer's own font, so the name falls back to quote defaults.
+        if ($footer instanceof DOMElement && (preg_match(self::STRUCTURAL_CONTENT_PATTERN, $attribution) || $quotes->attributionOwnsLayout($footer))) {
             $fallbacks = array();
             $children = $converter->children($element, $fallbacks, true);
             foreach ($children as &$child) {
@@ -87,7 +90,7 @@ final class QuotePattern implements PatternRecognizerInterface
         }
 
         $citation = $quotes->citationFromElement($element);
-        $value = $quotes->quotationContent($element, SourceDom::innerHtmlWithoutTags($element, array( 'cite', 'footer' )));
+        $value = $quotes->quotationContent($element);
         if ( ! $this->runtime->hasVisibleText($value) ) {
             // Hand-made pages indent images with a bare blockquote. Keep the
             // lowered children; only a blockquote that lowers to nothing is dropped.
@@ -178,7 +181,7 @@ final class QuotePattern implements PatternRecognizerInterface
             }
         }
 
-        $value = $quotes->quotationContent($blockquote, SourceDom::innerHtmlWithoutTags($blockquote, array( 'cite', 'footer' )));
+        $value = $quotes->quotationContent($blockquote);
         if ( ! $this->runtime->hasVisibleText($value) ) {
             return null;
         }

@@ -12,16 +12,21 @@ $html = '<!doctype html><html><head><meta charset="utf-8"><title>Notice</title>
 </div></main></body></html>';
 $transformer = new HtmlTransformer();
 $control = $transformer->transform(str_replace('control-wrapper', 'span', $html))->toArray();
-if ( ! str_contains($control['serialized_blocks'] ?? '', 'wp:custom/authored-button') || ! str_contains($control['serialized_blocks'] ?? '', '<svg') ) {
+if ( ! str_contains($control['serialized_blocks'] ?? '', '"aria-label":"Close"},"blocksEngineControlTagName":"button"') || ! str_contains($control['serialized_blocks'] ?? '', 'blocksEngineInlineSvg') ) {
     fwrite(STDERR, "FAIL: reference span must retain the native icon button\n");
     exit(1);
 }
+// An SVG file records the source element it came from, which names the wrapper.
+$assets = static fn (array $result): array => array_map(
+    static fn (array $asset): array => array_diff_key($asset, array('selector' => true, 'component_occurrences' => true)),
+    $result['assets'] ?? array()
+);
 foreach ( array($html, str_replace(' data-control=""', '', $html), str_replace('control-wrapper', 'action-container', $html)) as $source ) {
     $result = $transformer->transform($source)->toArray();
     $unsupported = array_filter($result['fallbacks'] ?? array(), static fn (array $finding): bool => 'html_unsupported_element' === ($finding['diagnostic_code'] ?? ''));
     if ( array() !== $unsupported
         || ($result['serialized_blocks'] ?? '') !== $control['serialized_blocks']
-        || ($result['assets'] ?? array()) !== ($control['assets'] ?? array())
+        || $assets($result) !== $assets($control)
     ) {
         fwrite(STDERR, "FAIL: neutral control wrapper must match span blocks and geometry CSS without unsupported fallback\n" . json_encode($result, JSON_PRETTY_PRINT) . "\n");
         exit(1);

@@ -47,6 +47,10 @@ final class UnreachableSelectorPruner
     /** @var list<string> */
     private array $livePrefixes = array();
     private string $evidenceText;
+    /** @var list<string> Every non-stylesheet text, kept for the lazily built chunk index. */
+    private array $evidenceTexts;
+    /** Each distinct whitespace- and quote-delimited chunk of the evidence, one per line; shared by page clones. */
+    private \stdClass $evidenceChunks;
     /** @var array<string, bool> */
     private array $typeNamed = array();
     /** @var array<string, bool> */
@@ -61,6 +65,8 @@ final class UnreachableSelectorPruner
     public function __construct(array $texts, private bool $pruneTypes = false, ?array $stylesheets = null)
     {
         $this->evidenceText = implode("\n", $texts);
+        $this->evidenceTexts = $texts;
+        $this->evidenceChunks = new \stdClass();
         // Source documents that are not WordPress output never receive
         // WordPress's runtime state classes before conversion.
         if ($pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText)) $this->wordPressStates = 1 === preg_match(self::WORDPRESS_OUTPUT, $this->evidenceText);
@@ -83,6 +89,37 @@ final class UnreachableSelectorPruner
         // otherwise keep every reset token (and its registration) alive.
         // Readers are judged with the most conservative arm pruning (IDs kept).
         if (null !== $stylesheets) $this->propertyPruner = new UnusedCustomPropertyPruner(array_map(fn (string $css): string => $this->withoutUnreachableArms($css, true), $stylesheets), $texts);
+    }
+
+    /**
+     * Evidence that answers like the given texts, with JSON reduced to its
+     * distinct values. Capture reports repeat the same class lists and styles
+     * for every element of every page: tens of megabytes hold a few hundred
+     * kilobytes of distinct strings, and each page worker reads all of it.
+     *
+     * Every question put to the evidence is whether a name or a substring
+     * occurs in it, so a second copy of a string never changes the answer.
+     * String literals stay whole, with their quotes and escapes, so names,
+     * prefixes and phrases inside one are found as before. A match that
+     * needed JSON punctuation between two values names nothing. A text that
+     * holds a complete document is judged by its markup and stays whole.
+     *
+     * @param list<string> $texts
+     * @return list<string>
+     */
+    public static function condensedEvidence(array $texts): array
+    {
+        $condensed = $values = array();
+        foreach ($texts as $text) {
+            if (1 !== preg_match('/^\s*[\[{]/', $text) || 1 === preg_match('/<html\b/i', $text) || !json_validate($text)
+                || !preg_match_all('/"(?:[^"\\\\]++|\\\\.)*+"|[^\s",:\[\]{}]++/', $text, $matches)) {
+                $condensed[] = $text;
+                continue;
+            }
+            foreach ($matches[0] as $value) $values[$value] = true;
+        }
+        if (array() !== $values) $condensed[] = implode("\n", array_keys($values));
+        return $condensed;
     }
 
     /**
@@ -262,10 +299,35 @@ final class UnreachableSelectorPruner
     /**
      * Whether any evidence contains a substring. Memoized: evidence can be
      * many megabytes and the same keys recur across thousands of arms.
+     *
+     * A needle without whitespace or a double quote can only occur inside one
+     * whitespace- and quote-delimited chunk, so it is searched in the distinct
+     * chunks alone. Evidence repeats the same class lists, attribute values
+     * and identifiers across every document and box tree: tens of megabytes
+     * reduce to a few hundred kilobytes, and each distinct escaped utility no
+     * longer scans the whole site.
+     *
+     * Markup spells `&`, `<`, `>` and quotes in an attribute value as character
+     * references: the class `[&_svg]:size-4` reads `[&amp;_svg]:size-4`. Such a
+     * chunk is evidence for its decoded name too.
      */
     private function evidenceContains(string $needle): bool
     {
-        return $this->evidenceContains[$needle] ??= str_contains($this->evidenceText, $needle);
+        if (isset($this->evidenceContains[$needle])) return $this->evidenceContains[$needle];
+        if (1 === preg_match('/\s/', $needle)) return $this->evidenceContains[$needle] = str_contains($this->evidenceText, $needle);
+        if (str_contains($needle, '"') && str_contains($this->evidenceText, $needle)) return $this->evidenceContains[$needle] = true;
+        if (!isset($this->evidenceChunks->text)) {
+            $chunks = array();
+            foreach ($this->evidenceTexts as $text) {
+                $chunks += array_flip(preg_split('/[\s"]++/', $text, -1, PREG_SPLIT_NO_EMPTY) ?: array());
+            }
+            foreach (array_keys($chunks) as $chunk) {
+                $decoded = str_contains((string) $chunk, '&') ? html_entity_decode((string) $chunk, ENT_QUOTES | ENT_HTML5, 'UTF-8') : (string) $chunk;
+                if ($decoded !== (string) $chunk) $chunks[$decoded] = true;
+            }
+            $this->evidenceChunks->text = implode("\n", array_keys($chunks));
+        }
+        return $this->evidenceContains[$needle] = str_contains($this->evidenceChunks->text, $needle);
     }
 
     /** @param bool $classOrId Whether the token must name a class or id rather than an attribute. */

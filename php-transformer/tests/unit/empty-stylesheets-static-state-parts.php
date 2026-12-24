@@ -10,7 +10,8 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\StylesheetScopes;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeAssetWrites;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
-$shared = array('.paint{color:red}', '.paint{color:blue}');
+// Long enough for each repeated run to earn its own file.
+$shared = array('.paint{color:red}' . str_repeat('.paint{top:0}', 200), '.paint{color:blue}' . str_repeat('.paint{left:0}', 200));
 $pages = $assets = array();
 foreach (array('index.html', 'page-1.html') as $i => $source) {
     $scope = array('kind' => 'page', 'source_path' => $source, 'post_type' => 'page', 'slug' => 'page-' . $i, 'reconciliation_identity' => 'page:' . $source, 'route_path' => '/' . $i);

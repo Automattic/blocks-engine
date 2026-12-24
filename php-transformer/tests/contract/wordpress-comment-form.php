@@ -18,6 +18,10 @@ $assert(!str_contains($markup, '987654') && !str_contains($markup, 'secret-nonce
 foreach ($converted['diagnostics'] as $diagnostic) $assert(!str_starts_with($diagnostic['code'], 'wp_block_validity_'), 'valid block serialization');
 $loggedIn = (new HtmlTransformer())->transform('<form class="comment-form" action="https://example.test/blog/wp-comments-post.php"><textarea name="comment"></textarea><input type="hidden" name="comment_post_ID" value="123"></form>')->toArray();
 $assert(str_contains($loggedIn['serialized_blocks'], 'wp:post-comments-form'), 'logged-in form and subdirectory endpoint recognized');
+// A security plugin can rename the endpoint; Core's form id and reply field remain.
+$renamed = '<form id="commentform" action="/comments/"><textarea name="comment"></textarea><input type="hidden" name="comment_post_ID" value="123"><input type="hidden" name="comment_parent" value="0"></form>';
+$assert(str_contains((new HtmlTransformer())->transform($renamed)->toArray()['serialized_blocks'], 'wp:post-comments-form'), 'renamed endpoint recognized by the form contract');
+$assert(!str_contains((new HtmlTransformer())->transform(str_replace('id="commentform"', 'id="feedback" class="comment-form"', $renamed))->toArray()['serialized_blocks'], 'wp:post-comments-form'), 'another form with an unknown endpoint is not claimed');
 foreach (array(str_replace('/wp-comments-post.php', '/contact', $form), str_replace('name="comment"', 'name="message"', $form)) as $other) {
     $result = (new HtmlTransformer())->transform($other)->toArray();
     $assert(!str_contains($result['serialized_blocks'], 'wp:post-comments-form'), 'non-WordPress form remains unaffected');

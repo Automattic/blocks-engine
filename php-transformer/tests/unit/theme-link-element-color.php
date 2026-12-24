@@ -57,6 +57,31 @@ foreach (array(
 [$theme, $colors] = $compile('body{margin:0;background:#faf8f2;color:#192b2b}a{color:#772f3b}@media (max-width:600px){a{color:#123456}}');
 if (!isset($colors['a'])) throw new RuntimeException('A screen-conditional link colour must stay source-owned');
 
+// `a:link` and `a:visited` stating one colour give every link that colour, as
+// a bare `a` rule does, so they are the link element default too. A state arm
+// also outranks rules a bare `a` does not: links such a rule selects keep it.
+$pinned = static fn(array $colors, string $class): array => array_keys(array_filter($colors, static fn(string $selector): bool => 1 === preg_match('/^a:(?:link|visited)(?![^{]*' . preg_quote($class, '/') . ')/', $selector), ARRAY_FILTER_USE_KEY));
+[$theme, $colors] = $compile('body{margin:0;background:#faf8f2;color:#192b2b}.note{color:#0a5c36}a:link{color:#772f3b;text-decoration:none}a:visited{color:#772f3b}a:hover{color:#0a5c36}');
+$link = $theme['styles']['elements']['link']['color']['text'] ?? null;
+if (is_string($link) && 1 === preg_match('/^var:preset\|color\|([a-z0-9-]+)$/', $link, $slug)) $link = $palette($theme)[$slug[1]] ?? $link;
+if ('#772f3b' !== $link) throw new RuntimeException('states: one colour for :link and :visited is the link element default, got ' . json_encode($link));
+if (isset($colors['a']) || array() !== $pinned($colors, '.note')) throw new RuntimeException('states: plain links must yield to Global Styles, kept ' . json_encode($colors));
+if (array() === array_filter(array_keys($colors), static fn(string $selector): bool => str_starts_with($selector, 'a:link') && str_contains($selector, '.note'))) throw new RuntimeException('states: a link a weaker class rule selects keeps the state colour, got ' . json_encode($colors));
+if (!isset($colors['a:hover'])) throw new RuntimeException('states: the hover colour stays source-owned');
+foreach (array('one state' => 'a:link{color:#772f3b}', 'two colours' => 'a:link{color:#772f3b}a:visited{color:#123456}', 'another bare colour' => 'a{color:#123456}a:link,a:visited{color:#772f3b}') as $case => $rule) {
+    [, $colors] = $compile('body{margin:0;background:#faf8f2;color:#192b2b}' . $rule);
+    if (array() === $pinned($colors, '.wp-element-button')) throw new RuntimeException("states, $case: the state rule stays as authored, got " . json_encode($colors));
+}
+
+// The restated rule names the rules it keeps its colour for, a hover state and
+// a box's own links among them. It styles links only, so the box around them
+// keeps its text colour as a block setting.
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><link rel="stylesheet" href="style.css"><main><h1>Title</h1><p>Text <a href="/x">link</a></p></main><aside><div class="box"><h2>Links</h2><ul><li><a href="/y">More</a></li></ul></div></aside>',
+    'style.css' => 'body{background:#eee;color:#574f47}a:link{color:#000}a:visited{color:#000}a:hover{color:#83776b}.box{color:#574f47;padding:4px}.box a:link{color:#000}',
+)))->sourceReports['wordpress_site_plan'];
+if (1 !== preg_match('/<!-- wp:group \{[^>]*"className":"box"[^>]*"textColor":/', stripslashes((string) json_encode($plan)))) throw new RuntimeException('states: a box around links keeps its text colour control');
+
 // A link that becomes a button block on one route splits the bare rule into
 // complementary route-gated arms (`:where(:root:is(.be-r-…)) a:not(…)` and
 // `:where(:root:not(.be-r-…)) a`). Together they still state the link

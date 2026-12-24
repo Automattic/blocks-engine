@@ -46,3 +46,12 @@ $state->appendRule($b, '@media(max-width:600px){.' . $b . ':hover{width:80px}}')
 $state->appendRule($c, '@media(max-width:600px){.' . $c . ':focus{width:80px}}');
 $map = $state->canonicalizeCarriers();
 $assert($map[$a] === $map[$b] && $map[$a] !== $map[$c], 'Complete appended conditional and pseudo rules determine identity');
+
+// A link and its image each carry `display:block`; the figure takes both carriers.
+$linked = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><html><body><main><a href="/" style="display:block"><img src="https://example.com/a.png" alt="Logo" width="80" height="20" style="display:block"></a></main></body></html>',
+)))->toArray();
+$assert(1 === preg_match('/<figure class="([^"]*)"/', $linked['serialized_blocks'], $figure), 'The linked image is one figure');
+$classes = explode(' ', $figure[1]);
+$assert(array() !== preg_grep('/^be-inline-geometry-/', $classes) && $classes === array_values(array_unique($classes)), 'The figure names a shared carrier once: ' . $figure[1]);
+$assert(!in_array('wp_block_validity_duplicate_class_token', array_column($linked['diagnostics'], 'code'), true), 'No duplicate class diagnostic is reported');

@@ -31,6 +31,8 @@ $source = '<!doctype html><html><head><style>body{margin:0}'
     . '.row{padding:20px;text-align:center;background:#fff}.row .badge{display:inline-block;width:60px;filter:drop-shadow(10px 10px 0 #000)}'
     // Control: core lays out a gallery's image figures as flex boxes.
     . '.pair{text-align:center}.duo{width:60px;filter:drop-shadow(10px 10px 0 #000)}'
+    // A link sits between the box-less figure and its image.
+    . '.linked{padding:20px;text-align:center;background:#fff}.icon{width:60px;filter:drop-shadow(10px 10px 0 #000);opacity:.9}'
     . '@keyframes bob{50%{transform:rotate(3deg)}}'
     . '</style></head><body><div class="hero">'
     . '<img class="shadow" src="' . $box('#36c') . '" alt="shadow">'
@@ -39,6 +41,7 @@ $source = '<!doctype html><html><head><style>body{margin:0}'
     . '<img class="boxed" src="' . $box('#999') . '" alt="boxed">'
     . '</div><div class="line"><img class="tint" src="' . $box('#c3c') . '" alt="strut"></div>'
     . '<div class="row"><img class="badge" src="' . $box('#cc3') . '" alt="badge"><span>Badge</span></div>'
+    . '<div class="linked"><a href="/profile"><img class="icon" src="' . $box('#63c') . '" alt="linked"></a></div>'
     . '<div class="pair"><img class="duo" src="' . $box('#3cc') . '" alt="duo"><img class="duo" src="' . $box('#c33') . '" alt="duo"></div></body></html>';
 // Control: an authored-carousel slide restores the inline figure's box.
 $slides = '';
@@ -130,7 +133,7 @@ if ( '' !== $chrome && function_exists('imagecreatefrompng') ) {
     $written = array();
     $probe = '<script>addEventListener("load",()=>{const initial={filter:"none",mixBlendMode:"normal",clipPath:"none",maskImage:"none",boxShadow:"none",backdropFilter:"none",isolation:"auto",animationName:"none",opacity:"1"};'
         . 'document.body.dataset.paint=JSON.stringify([...document.querySelectorAll("img")].map(i=>{const paint={};for(const p in initial){const boxes=[];'
-        . 'for(let n=i;n&&n!==document.body;n=n.parentElement){const c=getComputedStyle(n);if("contents"!==c.display&&c[p]!==initial[p])boxes.push([n.tagName,c[p]]);if(n.matches(".hero,.line,.row,.pair,.carousel-inner"))break}paint[p]=boxes}'
+        . 'for(let n=i;n&&n!==document.body;n=n.parentElement){const c=getComputedStyle(n);if("contents"!==c.display&&c[p]!==initial[p])boxes.push([n.tagName,c[p]]);if(n.matches(".hero,.line,.row,.linked,.pair,.carousel-inner"))break}paint[p]=boxes}'
         . 'const r=i.getBoundingClientRect(),f=i.closest("figure");return {alt:i.alt,paint,img:{filter:getComputedStyle(i).filter,animation:getComputedStyle(i).animationName+" "+getComputedStyle(i).animationDuration,origin:getComputedStyle(i).transformOrigin},figure:f?getComputedStyle(f).display:"-",rect:[r.left,r.top,r.right,r.bottom]}}))});</script>';
     $render = static function (string $name, string $html) use ($chrome, $directory, $probe, &$written): array {
         $file = $written[] = $directory . '/' . $name . '.html';
@@ -151,7 +154,7 @@ if ( '' !== $chrome && function_exists('imagecreatefrompng') ) {
         [$outputPaint, $outputPng] = $render('output', $page($css, $markup));
         [$editorPaint] = $render('editor', $page($css . $editorCss, '<div class="editor-styles-wrapper">' . $markup . '</div>'));
         [$carouselPaint] = $render('carousel', $page($carouselCss, $carouselMarkup));
-        $assert(8 === count($sourcePaint) && 8 === count($outputPaint) && 8 === count($editorPaint), 'Chrome measures every image: ' . json_encode(array( $sourcePaint, $outputPaint, $editorPaint )));
+        $assert(9 === count($sourcePaint) && 9 === count($outputPaint) && 9 === count($editorPaint), 'Chrome measures every image: ' . json_encode(array( $sourcePaint, $outputPaint, $editorPaint )));
 
         foreach ( $sourcePaint as $index => $image ) {
             $out = $outputPaint[$index] ?? null;
@@ -182,7 +185,7 @@ if ( '' !== $chrome && function_exists('imagecreatefrompng') ) {
         // down paints black just past its bottom right corner.
         if ( false !== $sourcePng && false !== $outputPng ) {
             foreach ( $sourcePaint as $index => $image ) {
-                if ( ! in_array($image['alt'], array( 'shadow', 'boxed', 'strut', 'badge', 'duo' ), true) || ! isset($outputPaint[$index]) ) {
+                if ( ! in_array($image['alt'], array( 'shadow', 'boxed', 'strut', 'badge', 'linked', 'duo' ), true) || ! isset($outputPaint[$index]) ) {
                     continue;
                 }
                 $shadow = array();

@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedDialogBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
@@ -24,6 +25,13 @@ final class CapturedDialogProjector
 {
     use \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDocumentScopes;
 
+    /**
+     * Evidence one snapshot of a panel can hold without the other, and that
+     * says nothing about how the panel looks: a node's number, a control's
+     * recorded value, and the binding of a control that closes the dialog.
+     */
+    private const ONE_COPY_EVIDENCE = array(BoxTree::NODE_ATTRIBUTE, CaptureEvidence::NATIVE_CONTROL_STATE, CaptureEvidence::DIALOG_CLOSE);
+
     private const MAX_STATES_PER_PAGE = 8;
     // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
     private const MAX_DIALOG_STATES_PER_PAGE = 16;
@@ -31,6 +39,7 @@ final class CapturedDialogProjector
     private const MAX_DIALOG_BYTES = 65536;
     /** The viewport overlay the capture disclosure runtime opens a modal panel as. */
     private const MODAL_OVERLAY_STYLE = 'display:block;position:fixed;inset:0;z-index:2147483646;overflow:auto;background:#fff';
+    private const MODAL_OVERLAY_BOX_STYLE = 'width:auto;height:auto;max-width:none;max-height:none;margin:0;transform:none';
 
     /** @var list<DOMElement> Panels proven by the existing complete gallery contract. */
     private array $nativeGalleryPanels = array();
@@ -105,34 +114,52 @@ final class CapturedDialogProjector
                         if (1 !== count($roots)) continue;
                         $root = $roots[0];
                         $show = $component['slideshow'] ?? array();
+                        if ($this->rootHoldsContentBeyondSlides($scope, $root, $show)) {
+                            $diagnostics[] = $this->diagnostic('captured_slideshow_root_content', 'warning', 'A captured slideshow was not projected because its root holds visible content outside its slots and navigation controls.', array('source_path' => $path, 'selector' => $selector));
+                            continue;
+                        }
                         $native = $document->createElement('div');
                         $slides = array();
                         $missing = array();
+                        $hasImages = $resolvedAny = false;
                         $initial = 0;
                         foreach ($show['frames'] ?? array() as $index => $frame) {
                             if ($this->isCloneFrame($frame)) continue;
                             $item = $document->createElement('div');
+                            $prefix = str_repeat('../', max(0, substr_count($file['path'], '/')));
                             $paths = array();
                             foreach ($frame['media'] ?? array() as $media) {
                                 $assetPath = $assets[$media['asset'] ?? ''] ?? null;
                                 if (null === $assetPath) continue;
-                                $paths[] = str_repeat('../', max(0, substr_count($file['path'], '/'))) . $assetPath;
+                                $paths[] = $prefix . $assetPath;
                             }
-                            if (count($paths) < count($frame['media'] ?? array()) || !$paths) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
-                            if (!$paths) continue;
-                            // Preserve editable captions and other frame content, but not the
-                            // capture's translated/hidden geometry or source media URLs.
+                            // Preserve editable captions and other frame content with the
+                            // source's presentation (classes, author custom properties), but
+                            // not the capture's translated/hidden geometry or source media URLs.
                             $snapshot = HtmlSerialization::parseDocument('<html><body>' . SourceDom::safeFallbackHtmlString(substr((string) ($frame['html'] ?? ''), 0, 524288)) . '</body></html>');
+                            // A frame whose capture recorded no media (a lazy image still showing
+                            // its placeholder) resolves each image by the frame's own source URL.
+                            $own = array() === ($frame['media'] ?? array()) ? $this->frameImagePaths($snapshot, $assets, $prefix, (string) ($page['sourceUrl'] ?? '')) : array();
+                            $resolved = array() !== $paths || array() !== array_filter($own);
+                            $hasImages = $hasImages || array() !== ($frame['media'] ?? array()) || array() !== $own;
+                            $resolvedAny = $resolvedAny || $resolved;
+                            if (count($paths) < count($frame['media'] ?? array()) || in_array(null, $own, true) || !$resolved) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
+                            // Unresolved media omits an image-only frame; a frame with its own
+                            // text (a review or testimonial card) stays without that image.
+                            if (!$resolved && '' === trim((string) $snapshot->getElementsByTagName('body')->item(0)?->textContent)) continue;
+                            $slot = is_string($show['slots'][$index] ?? null) ? $this->selectorMatches($scope, array('selector' => $show['slots'][$index])) : array();
+                            if (1 === count($slot)) $this->takeSettledClasses($snapshot, $slot[0]);
                             $used = 0;
+                            $ownIndex = 0;
                             foreach (iterator_to_array($snapshot->getElementsByTagName('*')) as $node) {
-                                foreach (iterator_to_array($node->attributes) as $attribute) {
-                                    if (!in_array($attribute->name, array('alt', 'title', 'href'), true)) $node->removeAttribute($attribute->name);
-                                }
+                                $this->keepFramePresentation($node);
                                 if (in_array(strtolower($node->tagName), array('script', 'style', 'iframe', 'source', 'video', 'audio'), true)) {
                                     $node->parentNode?->removeChild($node);
                                 } elseif ('img' === strtolower($node->tagName)) {
-                                    if (!isset($paths[$used])) $node->parentNode?->removeChild($node);
-                                    else $node->setAttribute('src', $paths[$used++]);
+                                    $imagePath = array() !== $own ? $own[$ownIndex++] ?? null : $paths[$used] ?? null;
+                                    if (null === $imagePath) $node->parentNode?->removeChild($node);
+                                    else $node->setAttribute('src', $imagePath);
+                                    if (array() === $own && null !== $imagePath) ++$used;
                                 }
                             }
                             $body = $snapshot->getElementsByTagName('body')->item(0);
@@ -147,13 +174,18 @@ final class CapturedDialogProjector
                             $slides[] = $item;
                         }
                         if ($missing) $diagnostics[] = $this->diagnostic('captured_slideshow_partial', 'warning', 'Slideshow unresolved slots: ' . implode(', ', $missing), array('slots' => $missing));
-                        if (!$slides) continue;
+                        // Asset evidence that resolves none of the images cannot say which
+                        // are missing: the source slider still holds them, so it stays.
+                        if (!$slides || ($hasImages && !$resolvedAny)) continue;
                         $modes = array_column($show['navigation'] ?? array(), 'mode');
                         $attributes = array('presentation' => 'slideshow', 'itemsPerView' => 1, 'slideCount' => count($slides), 'initialSlide' => $initial,
                             'showArrows' => !$modes || in_array('arrows', $modes, true), 'showDots' => in_array('dots', $modes, true),
                             'keyboard' => in_array('keyboard', $modes, true), 'swipe' => in_array('swipe', $modes, true), 'capturedViews' => $show['views'] ?? array());
                         foreach ($show['navigation'] ?? array() as $mode) if ('autoplay' === ($mode['mode'] ?? '') && ($mode['intervalMs'] ?? 0) > 0) $attributes['autoplayInterval'] = (int) $mode['intervalMs'];
                         $native->setAttribute('data-blocks-engine-slideshow', json_encode($attributes, JSON_THROW_ON_ERROR));
+                        // Slider CSS can hide the slides until their root carries a ready
+                        // class. The slides keep their classes, so the root does too.
+                        if ($root->hasAttribute('class')) $native->setAttribute('class', $root->getAttribute('class'));
                         foreach ($slides as $slide) $native->appendChild($slide);
                         $root->parentNode?->replaceChild($native, $root);
                         $changed = true;
@@ -217,6 +249,127 @@ final class CapturedDialogProjector
         }
         $proofs = CapturedComponentStates::omitScripts($files, $retired);
         return array('files' => $files, 'diagnostics' => $diagnostics, 'projected_count' => $count, 'native_runtime_replacements' => $proofs);
+    }
+
+    /**
+     * Each frame image's portable path, matched by the image's own source URLs
+     * (`src` and lazy-loading `data-src`/`data-lazy-src`) against included assets.
+     * Same-origin URLs arrive rebased to a root path, so they match by the page origin.
+     *
+     * @param array<string, string> $assets
+     * @return list<?string>
+     */
+    private function frameImagePaths(DOMDocument $snapshot, array $assets, string $prefix, string $sourceUrl): array
+    {
+        $origin = preg_match('~^[a-z][a-z0-9+.-]*://[^/?#]+~i', $sourceUrl, $match) ? $match[0] : '';
+        $paths = array();
+        foreach ($snapshot->getElementsByTagName('img') as $image) {
+            $path = null;
+            foreach (array('src', 'data-src', 'data-lazy-src') as $attribute) {
+                $url = trim($image->getAttribute($attribute));
+                if (str_starts_with($url, '/') && !str_starts_with($url, '//')) $url = $origin . $url;
+                if ('' !== $url && isset($assets[$url])) {
+                    $path = $prefix . $assets[$url];
+                    break;
+                }
+            }
+            $paths[] = $path;
+        }
+        return $paths;
+    }
+
+    /**
+     * A captured frame keeps what styles it as authored: its classes, its
+     * accessible names and the inline declarations that are not the slider
+     * runtime's paging geometry or a source media URL. Author CSS keyed on the
+     * frame's classes and custom properties (`--rating`) then still applies.
+     */
+    private function keepFramePresentation(DOMElement $node): void
+    {
+        foreach (iterator_to_array($node->attributes) as $attribute) {
+            $name = strtolower($attribute->name);
+            if ('style' === $name) {
+                $kept = array();
+                foreach (SourceDeclarations::verbatim($attribute->value) as $property => $value) {
+                    if (self::isFramePagingDeclaration(strtolower($property), $value)) continue;
+                    $kept[] = $property . ':' . $value;
+                }
+                if ($kept) $node->setAttribute('style', SourceDeclarations::attributeText(implode(';', $kept)));
+                else $node->removeAttribute('style');
+                continue;
+            }
+            if (!in_array($name, array('alt', 'title', 'href', 'class', 'role', 'aria-label', 'width', 'height'), true)) $node->removeAttribute($attribute->name);
+        }
+    }
+
+    /**
+     * A frame can be recorded before the page's own scripts settle, such as a
+     * caption still carrying a load-time class that hides it until a reveal
+     * script swaps it for another. When the frame's slot in the resting page
+     * has the same element structure, the content inside the frame takes the
+     * classes the settled page gave it. The frame root keeps its own classes:
+     * they carry the slider's per-frame state.
+     */
+    private function takeSettledClasses(DOMDocument $snapshot, DOMElement $slot): void
+    {
+        $frame = iterator_to_array($snapshot->getElementsByTagName('body')->item(0)?->getElementsByTagName('*') ?? array());
+        $settled = array_merge(array($slot), iterator_to_array($slot->getElementsByTagName('*')));
+        if (count($frame) !== count($settled)) return;
+        foreach ($frame as $index => $node) if (strtolower($node->tagName) !== strtolower($settled[$index]->tagName)) return;
+        foreach (array_slice($frame, 1, null, true) as $index => $node) {
+            if ($settled[$index]->hasAttribute('class')) $node->setAttribute('class', $settled[$index]->getAttribute('class'));
+            else $node->removeAttribute('class');
+        }
+    }
+
+    /**
+     * Paging state the slider runtime wrote on a captured frame: its offset,
+     * its visibility, its sized position in the track, and any source media URL.
+     */
+    private static function isFramePagingDeclaration(string $property, string $value): bool
+    {
+        if (str_starts_with($property, '--')) return 1 === preg_match('/\burl\s*\(/i', $value);
+        return 1 === preg_match('/\burl\s*\(/i', $value)
+            || 1 === preg_match('/^(?:transform|translate|rotate|scale|position|inset|top|right|bottom|left|z-index|display|visibility|opacity|transition(?:-[a-z]+)?|(?:min-|max-)?(?:width|height)|margin(?:-[a-z]+)*|flex(?:-basis)?)$/', $property);
+    }
+
+    /**
+     * A slideshow replaces its root with the frames alone, so the root may hold
+     * only what the frames carry: the captured slots, their loop clones, and
+     * the navigation controls (arrows, dot buttons, a numeric status). Visible
+     * text or media anywhere else in the root is content the slides would
+     * discard, so the source DOM stays as authored. Without slot evidence the
+     * frames themselves are the root's content.
+     *
+     * @param array<string, mixed> $show
+     */
+    private function rootHoldsContentBeyondSlides(DOMElement $scope, DOMElement $root, array $show): bool
+    {
+        $slots = array_values(array_filter(is_array($show['slots'] ?? null) ? $show['slots'] : array(), 'is_string'));
+        if (array() === $slots) return false;
+        $carried = array();
+        foreach (array_merge($slots, array($show['next'] ?? null, $show['previous'] ?? null)) as $selector) {
+            if (!is_string($selector) || '' === $selector) continue;
+            foreach ($this->selectorMatches($scope, array('selector' => $selector)) as $element) {
+                if (SourceDom::elementContains($element, $root)) return true;
+                if (SourceDom::elementContains($root, $element)) $carried[] = $element;
+            }
+        }
+        $isCarried = static function (DOMNode $node) use ($root, $carried): bool {
+            for ($node = $node instanceof DOMElement ? $node : $node->parentNode; $node instanceof DOMElement && !$node->isSameNode($root); $node = $node->parentNode) {
+                if (in_array(strtolower($node->tagName), array('script', 'style', 'template', 'noscript', 'button'), true) || 'button' === SourceDom::role($node)
+                    || 1 === preg_match('/(?:^|\s)(?:slick-cloned|swiper-slide-duplicate)(?:\s|$)/', $node->getAttribute('class'))
+                    || $node->hasAttribute('data-clone') || 'true' === $node->getAttribute('data-cloned') || 'clone' === $node->getAttribute('aria-roledescription')) return true;
+                foreach ($carried as $element) if ($element->isSameNode($node)) return true;
+            }
+            return false;
+        };
+        foreach ((new DOMXPath($root->ownerDocument ?? new DOMDocument()))->query('.//text()[normalize-space()] | .//img | .//picture | .//video | .//iframe', $root) ?: array() as $node) {
+            if ($node instanceof DOMElement || 1 === preg_match('/\p{L}/u', (string) $node->textContent)) {
+                if (!$isCarried($node)) return true;
+            }
+        }
+        return false;
     }
 
     /** @param array<string, mixed> $frame */
@@ -483,7 +636,7 @@ final class CapturedDialogProjector
         $diagnostics = array();
         $this->nativeGalleryPanels = array();
         $galleryCount = $this->prepareGalleries($document, $states, $sourcePath, $diagnostics);
-        $adoption = $this->adoptWiredPanels($document, $sourcePath);
+        $adoption = $this->adoptWiredPanels($document, $sourcePath, $states);
         $adopted = $adoption['triggers'];
         $projected = $adoption['count'];
         $handledNavigationDropdown = false;
@@ -565,7 +718,10 @@ final class CapturedDialogProjector
                 }
                 $triggerIds[] = $triggerId;
             }
-            $dialogElement = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, 'dropdown' === strtolower(trim((string) ($dialog['presentation'] ?? ''))));
+            $dropdown = 'dropdown' === strtolower(trim((string) ($dialog['presentation'] ?? '')));
+            $modalId = ! $dropdown && empty($dialog['restingInline']) && $fragment['native'] ? $fragment['id'] : '';
+            $dialogElement = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, modalId: $modalId);
+            $this->carryStateNodeIds($dialogElement, array(ArrayField::string($dialog, CapturedInteractionReport::STAMPED_MARKUP)));
             $this->consumeMatchedCloseHelper($document, $triggers, $dialogElement);
             ++$projected;
         }
@@ -697,14 +853,21 @@ final class CapturedDialogProjector
     }
 
     /**
-     * @param array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool} $fragment
+     * @param array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool, native:bool} $fragment
      * @param array<int, DOMElement> $triggers
      * @param array<int, string> $triggerIds
-     * @param array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, hidden?:bool} $resting
+     * @param array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true, hidden?:bool} $resting
      */
-    private function appendProjectedDialog(DOMDocument $document, array $fragment, array $triggers, array $triggerIds, string $identity, bool $dropdown, ?DOMElement $sourcePlace = null, bool $scopedPanel = false, array $resting = array()): DOMElement
+    private function appendProjectedDialog(DOMDocument $document, array $fragment, array $triggers, array $triggerIds, string $identity, bool $dropdown, ?DOMElement $sourcePlace = null, bool $scopedPanel = false, array $resting = array(), string $modalId = '', ?DOMElement $envelope = null): DOMElement
     {
         $dialogId = 'blocks-engine-dialog-' . $identity;
+        // A modal takes its source id back unless an element that stays in the
+        // document holds it, so links that name the modal keep their target.
+        $ownsModalId = '' !== $modalId && ! $this->documentHoldsId($document, $modalId, $envelope);
+        if ($ownsModalId) $dialogId = $modalId;
+        // The overlay is not the source dialog's box. With the dialog's id it
+        // would also take the size and offset author rules give that id.
+        if ($ownsModalId && isset($resting['opened'])) $resting['opened']['style'] = trim((string) $resting['opened']['style'] . ';' . self::MODAL_OVERLAY_BOX_STYLE, ';');
         // A panel adopted with its resting presentation becomes the dialog
         // itself, in its source place: the sanitized panel, at rest, carries
         // the dialog bindings. No element is added around it, so its parent,
@@ -715,7 +878,7 @@ final class CapturedDialogProjector
         if ($dialogElement instanceof DOMElement && $sourcePlace instanceof DOMElement) {
             // The panel keeps its source id; one without an id takes the
             // dialog's, so its triggers still name what they control.
-            if ('' === trim($dialogElement->getAttribute('id'))) $dialogElement->setAttribute('id', $dialogId);
+            if ($ownsModalId || '' === trim($dialogElement->getAttribute('id'))) $dialogElement->setAttribute('id', $dialogId);
             $dialogId = $dialogElement->getAttribute('id');
             foreach ($triggers as $trigger) if ($trigger->hasAttribute('aria-controls')) $trigger->setAttribute('aria-controls', $dialogId);
             $dialogElement->setAttribute('data-blocks-engine-captured-dialog', 'true');
@@ -723,9 +886,10 @@ final class CapturedDialogProjector
             $dialogElement->setAttribute('data-blocks-engine-presentation', 'dropdown');
             $dialogElement->setAttribute('data-blocks-engine-placement', 'in-place');
             $dialogElement->setAttribute('data-blocks-engine-resting', ! empty($resting['hidden']) ? 'hidden' : 'authored');
-            $dialogElement->setAttribute('data-blocks-engine-resting-state', json_encode(array('closed' => $resting['closed'] ?? null, 'opened' => $resting['opened'] ?? null), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            $dialogElement->setAttribute('data-blocks-engine-resting-state', json_encode(array_diff_key($resting, array('hidden' => true)), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
             $ancestorState = $this->triggerAncestorState($triggers);
             if (array() !== $ancestorState) $dialogElement->setAttribute('data-blocks-engine-ancestor-state', json_encode($ancestorState, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            if ('' !== $modalId) $dialogElement->setAttribute('data-blocks-engine-dialog-fragment', $modalId);
             $sourcePlace->parentNode?->replaceChild($dialogElement, $sourcePlace);
             return $dialogElement;
         }
@@ -743,6 +907,7 @@ final class CapturedDialogProjector
         $dialogElement->setAttribute('data-blocks-engine-captured-dialog', 'true');
         $dialogElement->setAttribute('data-blocks-engine-triggers', implode(' ', $triggerIds));
         if (is_string($fragment['class']) && '' !== $fragment['class']) $dialogElement->setAttribute('class', $fragment['class']);
+        if ($fragment['native']) $dialogElement->setAttribute('data-blocks-engine-native-dialog', 'true');
         // The dialog copies a source panel whose id another element of the
         // document still holds (the capture's own hidden copy), so it cannot
         // take that id. Author rules that name the panel by id (its width,
@@ -764,6 +929,7 @@ final class CapturedDialogProjector
         }
         $ancestorState = $this->triggerAncestorState($triggers);
         if (array() !== $ancestorState) $dialogElement->setAttribute('data-blocks-engine-ancestor-state', json_encode($ancestorState, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        if ('' !== $modalId) $dialogElement->setAttribute('data-blocks-engine-dialog-fragment', $modalId);
         if (is_string($fragment['aria_label']) && '' !== $fragment['aria_label']) $dialogElement->setAttribute('aria-label', $fragment['aria_label']);
         if (is_string($fragment['aria_labelledby']) && '' !== $fragment['aria_labelledby']) $dialogElement->setAttribute('aria-labelledby', $fragment['aria_labelledby']);
         if (is_string($fragment['aria_describedby']) && '' !== $fragment['aria_describedby']) $dialogElement->setAttribute('aria-describedby', $fragment['aria_describedby']);
@@ -791,6 +957,22 @@ final class CapturedDialogProjector
         }
         $mount->appendChild($dialogElement);
         return $dialogElement;
+    }
+
+    /**
+     * The id of the source's own native `<dialog>` in a modal capture panel.
+     * It rests hidden, so the browser has nothing to scroll to for its
+     * fragment. A panel of any other kind may rest in the page, where a link
+     * to it is an ordinary jump.
+     *
+     * @param array{hidden?:bool} $resting
+     */
+    private function modalPanelDialogId(DOMElement $panel, array $resting, bool $placed): string
+    {
+        if ($placed || 'true' !== strtolower(trim($panel->getAttribute('aria-modal'))) || (array() !== $resting && empty($resting['hidden']))) return '';
+        $dialog = 'dialog' === strtolower($panel->tagName) ? $panel : $this->soleElementChild($panel);
+
+        return $dialog instanceof DOMElement && 'dialog' === strtolower($dialog->tagName) ? SourceDom::safeAnchor($dialog->getAttribute('id')) : '';
     }
 
     /**
@@ -836,9 +1018,10 @@ final class CapturedDialogProjector
      * its trigger, so the wiring runtime is retired like any other projected
      * dialog instead of leaving an unbound trigger target behind.
      *
+     * @param array<int, array<string, mixed>> $states The page's captured dialog states.
      * @return array{triggers:array<int, DOMElement>, count:int}
      */
-    private function adoptWiredPanels(DOMDocument $document, string $sourcePath): array
+    private function adoptWiredPanels(DOMDocument $document, string $sourcePath, array $states): array
     {
         $xpath = new DOMXPath($document);
         $adopted = array();
@@ -889,10 +1072,25 @@ final class CapturedDialogProjector
                     }
                 }
                 $resting = $this->restingPresentation($panel);
+                // The capture's modal envelope around the source's own closed
+                // `<dialog>` is not a source panel. The projected dialog is
+                // that `<dialog>`, so the browser and the author's rules paint
+                // it, not the envelope's full-screen overlay.
+                $nativeDialogHtml = array() !== $resting ? $this->restingNativeDialog($document, $panel, $resting, $triggers[0]) : null;
+                if (null !== $nativeDialogHtml) {
+                    $resting = array();
+                    $html = $nativeDialogHtml;
+                }
                 // A panel with a resting snapshot is adopted whole: the panel
                 // itself, at its resting presentation, becomes the dialog.
                 $fragment = array() !== $resting ? $this->safeDialogFragment('<div>' . $this->restPanel($document, $panel, $resting, $triggers[0]) . '</div>') : $this->safeDialogFragment($html, (string) $key);
                 if (null === $fragment) continue;
+                // A control the capture saw close the source dialog is its close
+                // control whatever its label, so none is added beside it.
+                if (null !== $nativeDialogHtml && ! $fragment['has_close_control']) {
+                    $closers = (new DOMXPath(HtmlSerialization::parseFragment($nativeDialogHtml)))->query('//button[@' . CaptureEvidence::DIALOG_CLOSE . '=' . $this->xpathLiteral((string) $key) . '][not(@hidden)]');
+                    $fragment['has_close_control'] = $closers && 0 < $closers->length;
+                }
                 if (array() !== $resting && (1 !== count($fragment['nodes']) || ! $fragment['nodes'][0] instanceof DOMElement)) continue;
                 $identity = self::dialogIdentity($key . "\n" . $scopeIndex . "\n" . self::identityHtml($html));
                 $triggerIds = array();
@@ -910,15 +1108,18 @@ final class CapturedDialogProjector
                 // The producer marks an in-place dropdown panel with `data-blocks-engine-capture-dropdown`.
                 // A panel the source already rendered in place (an existing-panel
                 // snapshot) is a dropdown too, whatever it rests as.
-                $dropdown = array() !== $resting || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS);
+                $placed = $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS);
+                $dropdown = array() !== $resting || $placed;
                 // The producer placed a dropdown panel where the source rendered
                 // it (`data-blocks-engine-capture-observed-placement`); the dialog stays there.
                 $scopedPanel = array() === $resting && $nativeScopedWiring && $scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && $dropdown;
                 $sourcePlace = array() !== $resting || ($dropdown && ($scopedPanel || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT))) || $this->isNativeGalleryPanel($panel) ? $panel : null;
-                $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting);
+                $stamped = $this->stampedMarkup($document, $states, $triggers);
+                $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting, $this->modalPanelDialogId($panel, $resting, $placed), $panel);
+                $this->carryStateNodeIds($dialog, $stamped);
                 // The resting panel now holds the opened snapshot as its open
                 // content, so the trigger's copy of it is spent capture evidence.
-                if (array() !== $resting) {
+                if (array() !== $resting || null !== $nativeDialogHtml) {
                     foreach ($triggers as $trigger) $trigger->removeAttribute(CaptureEvidence::DIALOG_PANEL_STATE);
                 }
                 if ($scopedPanel) {
@@ -948,23 +1149,29 @@ final class CapturedDialogProjector
         return array('triggers' => $adopted, 'count' => $count);
     }
 
-    /** Each document's generated bindings must have local, bounded native endpoints. */
+    /**
+     * Each document's generated bindings must have local, bounded native
+     * endpoints, and no script but the published capture runtimes may drive
+     * them. A page whose scripts were all removed before compilation (an
+     * inert client-script policy) keeps the wiring evidence with nothing
+     * left to drive it: its panels would ship in their captured opened
+     * state, so the native dialog replaces that wiring as it does when the
+     * published runtime is present.
+     */
     private function canReplaceScopedDisclosure(DOMDocument $document, DOMElement $scope): bool
     {
-        $known = false;
         foreach ($document->getElementsByTagName('script') as $script) {
             if ($script->hasAttribute(CaptureEvidence::DISCLOSURE_RUNTIME)) {
                 if (!self::isRecognizedRuntimeScript($script, CaptureEvidence::DISCLOSURE_RUNTIME)) return false;
-                $known = true;
             } elseif ($script->hasAttribute(CaptureEvidence::GALLERY_RUNTIME)) {
                 if (!self::isRecognizedRuntimeScript($script, CaptureEvidence::GALLERY_RUNTIME)) return false;
             } elseif (!$script->hasAttribute(CaptureEvidence::NATIVE_CONTROL_RUNTIME)
+                && !self::isUninvolvedCaptureScript($script)
                 && \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentScripts::isExecutableType($script->getAttribute('type'), 'module' === $script->getAttribute('type'))
             ) {
                 return false;
             }
         }
-        if (!$known) return false;
         $xpath = new DOMXPath($document);
         $triggers = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope);
         if (!$triggers || $triggers->length > self::MAX_STATES_PER_PAGE) return false;
@@ -993,6 +1200,25 @@ final class CapturedDialogProjector
             if (isset($snapshots[$key]) && $snapshots[$key] !== $snapshot) return false;
             $snapshots[$key] = $snapshot;
         }
+        return true;
+    }
+
+    /**
+     * A script the capture itself adds to select a device document, resolve
+     * fragments or replay entrances. It is not author code and does not drive
+     * panels. The marker alone does not prove that, so a body that names the
+     * disclosure wiring still counts as a possible driver.
+     */
+    private static function isUninvolvedCaptureScript(DOMElement $script): bool
+    {
+        $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR);
+        if (array() === array_filter($markers, static fn(string $marker): bool => $script->hasAttribute($marker))) return false;
+
+        // Every dialog wiring attribute starts with the dialog marker.
+        foreach (array(CaptureEvidence::DIALOG_CLASS, CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DROPDOWN_CLASS, 'aria-controls', 'aria-expanded') as $wiring) {
+            if (str_contains($script->textContent ?? '', $wiring)) return false;
+        }
+
         return true;
     }
 
@@ -1038,7 +1264,7 @@ final class CapturedDialogProjector
      * opens; the snapshot only decides how it presents while closed. Without
      * an opened snapshot, the exported panel (captured open) stands for it.
      *
-     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, hidden?:bool}
+     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true, hidden?:bool}
      */
     private function restingPresentation(DOMElement $panel): array
     {
@@ -1050,14 +1276,45 @@ final class CapturedDialogProjector
         // opened by the capture runtime as a viewport overlay. Its content
         // (a fixed drawer without insets, say) is laid out against that
         // overlay, so the adopted panel opens with the same geometry.
-        if ('true' === strtolower(trim($panel->getAttribute('aria-modal'))) && ! SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) && ! $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) && is_array($opened)) {
+        $modal = 'true' === strtolower(trim($panel->getAttribute('aria-modal'))) && ! SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) && ! $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT);
+        if ($modal) {
             $opened['style'] = trim(rtrim(trim((string) ($opened['style'] ?? '')), ';') . ';' . self::MODAL_OVERLAY_STYLE, ';');
         }
-        $state = CapturedDialogBlockGenerator::restingState(array('closed' => $resting, 'opened' => $opened));
+        $state = CapturedDialogBlockGenerator::restingState(array('closed' => $resting, 'opened' => $opened, 'modal' => $modal));
         if (array() === $state) return array();
         $state['hidden'] = true === ($resting['hidden'] ?? null);
 
         return $state;
+    }
+
+    /**
+     * The source's own closed `<dialog>` when the panel is only the capture's
+     * modal envelope around it, holding both observed states of its content.
+     * Null when the panel is anything else.
+     *
+     * @param array{closed?:array{class:?string, style:?string}} $resting
+     */
+    private function restingNativeDialog(DOMDocument $document, DOMElement $panel, array $resting, DOMElement $trigger): ?string
+    {
+        if (! SourceDom::hasClass($panel, CaptureEvidence::DIALOG_CLASS) || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT)) return null;
+        $closedHtml = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting']['html'] ?? null;
+        if (! is_string($closedHtml)) return null;
+        $envelope = HtmlSerialization::parseFragment('<div data-dialog-root="true">' . $closedHtml . '</div>');
+        $root = (new DOMXPath($envelope))->query('//*[@data-dialog-root="true"]')?->item(0);
+        $native = $root instanceof DOMElement ? $this->soleElementChild($root) : null;
+        if (! $native instanceof DOMElement || 'dialog' !== strtolower($native->tagName) || $native->hasAttribute('open')) return null;
+        $content = HtmlSerialization::parseFragment($this->restPanel($document, $panel, $resting, $trigger));
+        $rest = (new DOMXPath($content))->query('//*[@id=' . $this->xpathLiteral($panel->getAttribute('id')) . ']')?->item(0);
+        if (! $rest instanceof DOMElement) return null;
+        // A closed `<dialog>` shows nothing, so the class it has while open is
+        // the only one that paints it.
+        $opened = json_decode($trigger->getAttribute(CaptureEvidence::DIALOG_PANEL_STATE), true)['html'] ?? null;
+        $openedClass = is_string($opened) ? $this->safeDialogFragment('<div>' . $opened . '</div>')['class'] ?? '' : '';
+        if ('' !== $openedClass) $native->setAttribute('class', $openedClass);
+        while ($native->firstChild) $native->removeChild($native->firstChild);
+        foreach ($rest->childNodes as $child) $native->appendChild($envelope->importNode($child, true));
+
+        return '<div>' . $envelope->saveHTML($native) . '</div>';
     }
 
     /**
@@ -1099,13 +1356,153 @@ final class CapturedDialogProjector
                     $closedContent->appendChild($document->importNode($child, true));
                 }
             }
+            // Only the report proves an opened state's numbers; a replay copy's
+            // must not keep it apart from the resting copy the page numbered.
+            foreach ($openedContent->getElementsByTagName('*') as $element) {
+                if ('' !== BoxTree::stateNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE))) $element->removeAttribute(BoxTree::NODE_ATTRIBUTE);
+            }
             $this->carryNativeControlState($closedContent, $openedContent);
-            $copy->appendChild($closedContent);
-            $copy->appendChild($openedContent);
+            if ($this->mergeCaptureEvidence($closedContent, $openedContent, false)) {
+                // Opening changed nothing the page shows:
+                // one copy is both states, and needs no state wrapper.
+                $this->mergeCaptureEvidence($closedContent, $openedContent, true);
+                while ($closedContent->firstChild) $copy->appendChild($closedContent->firstChild);
+            } else {
+                $copy->appendChild($closedContent);
+                $copy->appendChild($openedContent);
+            }
         }
         foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $copy->removeAttribute($attribute);
 
         return (string) $document->saveHTML($copy);
+    }
+
+    /**
+     * Whether two copies of one panel's content are the same source markup:
+     * equal elements, text and attributes. Evidence that shows no visible
+     * difference (ONE_COPY_EVIDENCE) may be on one copy only, but where both
+     * record it, it must agree. With `$apply`, the resting copy also takes
+     * the evidence only the opened copy has.
+     */
+    private function mergeCaptureEvidence(DOMElement $resting, DOMElement $opened, bool $apply): bool
+    {
+        $restingChildren = $this->contentNodes($resting);
+        $openedChildren = $this->contentNodes($opened);
+        if (count($restingChildren) !== count($openedChildren)) return false;
+        foreach ($restingChildren as $index => $child) {
+            $other = $openedChildren[$index];
+            if (! $child instanceof DOMElement || ! $other instanceof DOMElement) {
+                if ($child->nodeType !== $other->nodeType || $child->textContent !== $other->textContent) return false;
+                continue;
+            }
+            if ($child->tagName !== $other->tagName) return false;
+            foreach (array(array($child, $other), array($other, $child)) as [$from, $to]) {
+                foreach ($from->attributes as $attribute) {
+                    if (in_array($attribute->name, self::ONE_COPY_EVIDENCE, true) && ! $to->hasAttribute($attribute->name)) continue;
+                    if (! $to->hasAttribute($attribute->name) || $to->getAttribute($attribute->name) !== $attribute->value) return false;
+                }
+            }
+            if ($apply) {
+                foreach ($other->attributes as $attribute) $child->setAttribute($attribute->name, $attribute->value);
+            }
+            if (! $this->mergeCaptureEvidence($child, $other, $apply)) return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * The verified markup of each captured state these triggers open.
+     *
+     * @param array<int, array<string, mixed>> $states
+     * @param array<int, DOMElement> $triggers
+     * @return list<string>
+     */
+    private function stampedMarkup(DOMDocument $document, array $states, array $triggers): array
+    {
+        $stamped = array();
+        foreach ($states as $state) {
+            $markup = is_array($state['dialog'] ?? null) ? ArrayField::string($state['dialog'], CapturedInteractionReport::STAMPED_MARKUP) : '';
+            if ('' === $markup || ! is_array($state['trigger'] ?? null)) continue;
+            $opens = $this->matchesAdoptedTrigger($triggers, $state['trigger']);
+            foreach ($this->findTriggers($document, $state['trigger'])['elements'] as $element) $opens = $opens || $this->isAdopted($triggers, $element);
+            if ($opens) $stamped[] = $markup;
+        }
+
+        return $stamped;
+    }
+
+    /**
+     * Number a projected dialog's content as its opened state was observed,
+     * where it is the same markup as that state. The content usually comes
+     * from the page's own replay copy, which the capture does not number. A
+     * page id stays in front of the state's: each names its own evidence.
+     *
+     * @param list<string> $stamped Verified markup, one entry per captured state.
+     */
+    private function carryStateNodeIds(DOMElement $dialog, array $stamped): void
+    {
+        $target = $this->openedContent($dialog);
+        $matches = array();
+        foreach (array_unique(array_filter($stamped, static fn (string $markup): bool => '' !== $markup)) as $markup) {
+            // The dialog holds the source panel itself, or takes its place.
+            foreach (array('<div>' . $markup . '</div>', $markup) as $html) {
+                $nodes = $this->safeDialogFragment($html)['nodes'] ?? array();
+                $content = $nodes[0]->ownerDocument?->createElement('div') ?? null;
+                if (! $content instanceof DOMElement) continue;
+                foreach ($nodes as $node) $content->appendChild($node);
+                if (! $this->sameMarkup($target, $content)) continue;
+                $matches[] = $content;
+                break;
+            }
+        }
+        // Two states with this markup leave open which one was observed.
+        if (1 !== count($matches)) return;
+        $numbered = iterator_to_array($matches[0]->getElementsByTagName('*'));
+        foreach (iterator_to_array($target->getElementsByTagName('*')) as $index => $element) {
+            $id = BoxTree::stateNodeId($numbered[$index]->getAttribute(BoxTree::NODE_ATTRIBUTE));
+            if ('' !== $id) $element->setAttribute(BoxTree::NODE_ATTRIBUTE, trim(BoxTree::pageNodeId($element->getAttribute(BoxTree::NODE_ATTRIBUTE)) . ' ' . $id));
+        }
+    }
+
+    /** The element holding a projected dialog's opened content. */
+    private function openedContent(DOMElement $dialog): DOMElement
+    {
+        foreach ($dialog->childNodes as $child) {
+            if ($child instanceof DOMElement && 'captured-dialog-open-content' === $child->getAttribute('class')) return $child;
+        }
+
+        return $dialog;
+    }
+
+    /** Whether two elements hold the same source markup, whatever evidence and close marks either copy carries. */
+    private function sameMarkup(DOMElement $one, DOMElement $other): bool
+    {
+        $children = $this->contentNodes($one);
+        $others = $this->contentNodes($other);
+        if (count($children) !== count($others)) return false;
+        $authored = static function (DOMElement $element): array {
+            $attributes = array();
+            foreach ($element->attributes as $attribute) {
+                if (! in_array($attribute->name, array(...self::ONE_COPY_EVIDENCE, 'data-blocks-engine-dialog-close'), true)) $attributes[$attribute->name] = $attribute->value;
+            }
+            ksort($attributes);
+            return $attributes;
+        };
+        foreach ($children as $index => $child) {
+            $match = $others[$index];
+            if (! $child instanceof DOMElement || ! $match instanceof DOMElement) {
+                if ($child->nodeType !== $match->nodeType || $child->textContent !== $match->textContent) return false;
+            } elseif ($child->tagName !== $match->tagName || $authored($child) !== $authored($match) || ! $this->sameMarkup($child, $match)) return false;
+        }
+
+        return true;
+    }
+
+    /** @return list<DOMNode> */
+    private function contentNodes(DOMElement $element): array
+    {
+        return array_values(array_filter(iterator_to_array($element->childNodes), static fn (DOMNode $node): bool => XML_COMMENT_NODE !== $node->nodeType));
     }
 
     /**
@@ -1343,13 +1740,15 @@ final class CapturedDialogProjector
      * now, and the panel no longer carries its existing-panel snapshot, so the
      * runtime would set `hidden` on it wherever the trigger is concealed.
      * Release such triggers from the kept runtime; the dialog binds them by id.
+     * A native `<dialog>` likewise opens and closes itself: the runtime would
+     * miss its closing and hide it when its trigger is pressed again.
      */
     private function releaseRestingPanelTriggers(DOMDocument $document): void
     {
         $xpath = new DOMXPath($document);
         $runtimes = $xpath->query('//script[@' . CaptureEvidence::DISCLOSURE_RUNTIME . ']');
         if (!$runtimes || 0 === $runtimes->length) return;
-        foreach ($xpath->query('//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-resting-state]') ?: array() as $dialog) {
+        foreach ($xpath->query('//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-resting-state or @data-blocks-engine-native-dialog]') ?: array() as $dialog) {
             if (!$dialog instanceof DOMElement) continue;
             foreach (SourceDom::tokens($dialog->getAttribute('data-blocks-engine-triggers')) as $id) {
                 foreach ($xpath->query('//*[@id=' . $this->xpathLiteral($id) . ']') ?: array() as $trigger) {
@@ -1794,7 +2193,7 @@ final class CapturedDialogProjector
         return false;
     }
 
-    /** @return array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool}|null */
+    /** @return array{nodes:array<int, \DOMNode>, class:string, id:string, aria_label:string, aria_labelledby:string, aria_describedby:string, has_close_control:bool, self_positioned:bool, native:bool}|null */
     private function safeDialogFragment(string $html, string $panelId = ''): ?array
     {
         $document = HtmlSerialization::parseFragment('<div data-dialog-root="true">' . $html . '</div>');
@@ -1857,6 +2256,7 @@ final class CapturedDialogProjector
             'aria_labelledby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-labelledby')) : '',
             'aria_describedby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-describedby')) : '',
             'has_close_control' => $hasCloseControl,
+            'native' => $sourceRoot instanceof DOMElement && 'dialog' === strtolower($sourceRoot->tagName),
             'self_positioned' => $sourceRoot instanceof DOMElement && (
                 1 === preg_match('/(?:^|\s)(?:absolute|fixed|sticky)(?:\s|$)/', $sourceRoot->getAttribute('class'))
                 || in_array(CssValueInspector::declared(SourceDeclarations::inline($sourceRoot), 'position'), array( 'absolute', 'fixed', 'sticky' ), true)
@@ -1867,13 +2267,16 @@ final class CapturedDialogProjector
     /**
      * Whether a source element still holds the id. The capture's own panel
      * envelope does not count: its id is the wiring key, not the source
-     * panel's identity, and no author rule names it.
+     * panel's identity, and no author rule names it. Neither does anything in
+     * the envelope the caller is about to replace.
      */
-    private function documentHoldsId(DOMDocument $document, string $id): bool
+    private function documentHoldsId(DOMDocument $document, string $id, ?DOMElement $replaced = null): bool
     {
-        $matches = (new DOMXPath($document))->query('//*[@id=' . $this->xpathLiteral($id) . '][not(@' . CaptureEvidence::DIALOG_PANEL . ')]');
+        foreach ((new DOMXPath($document))->query('//*[@id=' . $this->xpathLiteral($id) . '][not(@' . CaptureEvidence::DIALOG_PANEL . ')]') ?: array() as $holder) {
+            if (! $replaced instanceof DOMElement || ! $holder instanceof DOMElement || ! SourceDom::elementContains($replaced, $holder)) return true;
+        }
 
-        return $matches instanceof \DOMNodeList && 0 < $matches->length;
+        return false;
     }
 
     /** @param array<int, array<string, mixed>> $files @return array<string, mixed>|null */

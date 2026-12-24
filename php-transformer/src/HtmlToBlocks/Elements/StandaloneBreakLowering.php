@@ -11,9 +11,13 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use DOMElement;
+use DOMNode;
 
 final class StandaloneBreakLowering
 {
+    /** A spacer standing for the empty lines of a `<br>` run. */
+    public const LINE_SPACER_CLASS = 'blocks-engine-line-spacer';
+
     public function __construct(
         private readonly SourceBlockCreator $blocks,
         private readonly StyleResolver $styleResolver
@@ -74,7 +78,7 @@ final class StandaloneBreakLowering
         if ( null !== $fontPx && is_numeric($leading) ) $height = (float) $leading * $fontPx;
         if ( null !== $fontPx && 1 === preg_match('/^([\d.]+)%$/', $leading, $match) ) $height = (float) $match[1] * $fontPx / 100;
         if ( null !== $height && $height >= 0 ) {
-            return array($this->blocks->createBlock('core/spacer', array('height' => CssLength::format($height * $count))));
+            return array($this->blocks->createBlock('core/spacer', array('height' => CssLength::format($height * $count), 'className' => self::LINE_SPACER_CLASS)));
         }
         $blocks = array();
         // These paragraphs stand for line boxes, not source paragraph boxes.
@@ -83,6 +87,35 @@ final class StandaloneBreakLowering
             'style' => array('spacing' => array('margin' => array('top' => '0', 'bottom' => '0'))),
         ));
         return $blocks;
+    }
+
+    /**
+     * The text run a flex or grid parent wraps in one anonymous item: a `<br>`
+     * does not end the item, it breaks a line inside it. Null when the run
+     * starting at `$first` holds no break or no text.
+     *
+     * @return array{texts: list<string>, last: DOMNode}|null
+     */
+    public function itemRun(DOMNode $first): ?array
+    {
+        $parent = $first->parentNode;
+        if ( ! $parent instanceof DOMElement || ! $this->styleResolver->breakContinuesItem($parent) ) {
+            return null;
+        }
+        $lines = array('');
+        $last = $first;
+        for ( $node = $first; null !== $node; $node = $node->nextSibling ) {
+            if ( XML_TEXT_NODE === $node->nodeType ) {
+                $lines[count($lines) - 1] .= $node->textContent ?? '';
+            } elseif ( $node instanceof DOMElement && 'br' === strtolower($node->tagName) ) {
+                $lines[] = '';
+            } elseif ( XML_COMMENT_NODE !== $node->nodeType ) {
+                break;
+            }
+            $last = $node;
+        }
+        $lines = array_map(trim(...), $lines);
+        return 1 === count($lines) || '' === implode('', $lines) ? null : array( 'texts' => $lines, 'last' => $last );
     }
 
     /**

@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
@@ -407,7 +408,7 @@ final class SourceElementClassifier
     public function isInlineSourceElement(string $tagName): bool
     {
         return $this->isInlineContentElement($tagName)
-            || in_array($tagName, array( 'a', 'audio', 'bdi', 'bdo', 'button', 'canvas', 'data', 'dfn', 'img', 'input', 'label', 'meter', 'output', 'picture', 'progress', 'q', 'select', 'svg', 'textarea', 'video' ), true);
+            || in_array($tagName, array( 'a', 'audio', 'button', 'canvas', 'data', 'dfn', 'img', 'input', 'label', 'meter', 'output', 'picture', 'progress', 'q', 'select', 'svg', 'textarea', 'video' ), true);
     }
 
     public function hasBlockContentChildren(DOMElement $element): bool
@@ -723,11 +724,12 @@ final class SourceElementClassifier
         if ( $image instanceof DOMElement ) {
             $path = parse_url(SourceDom::attr($image, 'src'), PHP_URL_PATH);
             $extension = strtolower((string) pathinfo(is_string($path) ? $path : '', PATHINFO_EXTENSION));
-            $imageType = array('jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'avif' => 'image/avif', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif')[$extension] ?? '';
+            $imageType = array('jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'avif' => 'image/avif', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', 'svg' => 'image/svg+xml')[$extension] ?? '';
         }
         // Native image metadata can replay viewport selection without proving
         // equal crops. Keep format negotiation on the companion path: the
-        // fallback must be a known raster and explicit types must match it.
+        // fallback must be a known image type (a raster or SVG, which
+        // core/image renders alike) and explicit types must match it.
         $replayable = '' !== $imageType;
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( str_contains($parent->tagName, '-') ) {
@@ -1019,17 +1021,25 @@ final class SourceElementClassifier
             return true;
         }
 
-        // Capture duplicates are alternatives, not independent gallery items.
-        // Keep the existing boundary for the capture variant ID convention.
+        // Capture duplicates are alternatives, not independent gallery items,
+        // unless each copy names its device: a core image carries that itself.
         foreach ( $element->getElementsByTagName('*') as $child ) {
             if ( $child instanceof DOMElement
                 && str_contains(SourceDom::attr($child, 'id'), CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX)
+                && ! $this->isDeviceScopedImage($child)
                 && $this->hasResponsiveImageSources($element) ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private function isDeviceScopedImage(DOMElement $element): bool
+    {
+        return 'img' === strtolower($element->tagName)
+            && '' !== trim(SourceDom::attr($element, CaptureEvidence::DEVICE_ONLY) . SourceDom::attr($element, CaptureEvidence::DEVICE_HIDE))
+            && EngineMarker::deviceVisibilityIsClassCarried($element);
     }
 
     public function hasResponsiveImageSources(DOMElement $element): bool
@@ -1100,6 +1110,18 @@ final class SourceElementClassifier
         return ! $hasDisplayWidth();
     }
 
+    /** Whether every candidate is described by a positive resource width. */
+    public function hasWidthDescriptorFamily(DOMElement $image): bool
+    {
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        foreach ( $candidates as $candidate ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) ) {
+                return false;
+            }
+        }
+        return array() !== $candidates;
+    }
+
     /**
      * A w-descriptor srcset whose every candidate is the image's own `src`:
      * one resource, so the selected descriptor changes only its density.
@@ -1112,11 +1134,16 @@ final class SourceElementClassifier
             return false;
         }
         foreach ( $candidates as $candidate ) {
-            if ( 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor']) || $src !== trim($candidate['url']) ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) || $src !== trim($candidate['url']) ) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static function isWidthDescriptor(string $descriptor): bool
+    {
+        return 1 === preg_match('/^[1-9]\d*w$/i', $descriptor);
     }
 
     public function hasCapturedMediaContent(DOMElement $element): bool

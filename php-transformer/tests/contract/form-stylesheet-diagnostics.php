@@ -58,7 +58,7 @@ FormPresentationGraphBuilder::assertElement($element);
 // Pin complete transform output except diagnostics and timings, including styles,
 // provenance, responsive variants and compiled blocks (not just selected values).
 $withoutDiagnostics = static function (array $value) use (&$withoutDiagnostics): array {
-    unset($value['diagnostics'], $value['metrics']);
+    unset($value['diagnostics'], $value['unsupported_rules'], $value['metrics']);
     foreach ($value as &$item) if (is_array($item)) $item = $withoutDiagnostics($item);
     return $value;
 };
@@ -66,7 +66,10 @@ $hash = hash('sha256', json_encode($withoutDiagnostics($result), JSON_THROW_ON_E
 // Includes form intent metadata, native Groups, single-page selector compaction
 // and the generated layout-shell editor script (its anchors cancel canvas
 // navigation, its inner-blocks carrier is marked) with its carrier rule.
-// Also includes the shared helpers in the input, textarea and button scripts.
-$assert('152fd8514e24672fac77c501a63cf7b903707c3bee95c0cd0e2faf2619ea969f' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
+// Also includes the shared helpers in the input, textarea and button scripts,
+// the native submit's UA chrome in the presentation graph (stated as paint
+// values, not reverts), the input script's size attribute, and what each
+// wrapper holds besides controls.
+$assert('4654b042753bd24e3b873d43b03cd424b344fc4e3c2d9864b29a009bbe4a766a' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
 fwrite(STDOUT, 'fixture layout graph bytes: ' . strlen(json_encode($layout, JSON_THROW_ON_ERROR)) . PHP_EOL);
 exit($failures ? 1 : 0);

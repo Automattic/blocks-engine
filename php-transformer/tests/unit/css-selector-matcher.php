@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 
@@ -40,6 +42,32 @@ foreach ( array( '[data-value]', '[DATA-VALUE="alpha beta"]', '[DaTa-VaLuE~=beta
 }
 $result = $match('[\\44 ATA-VALUE="alpha beta"]', $byId('one'));
 $assert($result['supported'] && $result['matches'], 'decodes and normalizes escaped HTML attribute names');
+
+$byId('target')->setAttribute('class', 'final final blocks-engine-editor-anchor-one');
+$indexedElements = iterator_to_array($dom->getElementsByTagName('*'));
+$candidateIndex = new CssElementCandidateIndex($indexedElements);
+foreach (array('P', '#one', '.outer > .item.a', '.outer > :is(.final,.a)', ':is(.final,*)', ':not(.item)', '[data-value]', '.item:hover', '.absent') as $selector) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
+foreach (array(
+    ':where(p[data-value*=beta])' => array('one'),
+    ':is(span.final)' => array('target'),
+    ':where(p[data-value*=beta],input[type=text])' => array('one', 'control'),
+    ':is(:where(.final, #one), section > p):not(.unused)' => array('one', 'two', 'target'),
+    ':is(.final, [data-language-missing], *)' => array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $indexedElements),
+) as $selector => $expected) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $candidates = $candidateIndex->candidates($parsed);
+    $assert($expected === array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $candidates), "candidate buckets for {$selector}");
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
+$byId('target')->setAttribute('class', 'final');
+
+$xml = new DOMDocument();
+$xml->loadXML('<!DOCTYPE item [<!ATTLIST item status CDATA "ready">]><item/>');
+$xmlIndex = new CssElementCandidateIndex($xml->getElementsByTagName('*'));
+$assert(array($xml->documentElement) === $xmlIndex->matching(CssSelectorMatcher::parse('[status=ready]')), 'attribute buckets do not hide DTD defaults');
 
 $result = $match('div section > p + p', $byId('two'));
 $assert($result['supported'] && $result['matches'], 'matches adjacent sibling through a comment');
@@ -429,6 +457,40 @@ $neutralNative = CssSelectorMatcher::parse(':root :where(.space-y-8>:not(:last-c
 $assert($neutralNative['supported'], 'a complex neutral native path can carry external specificity shims');
 $assert(21 === CssSelectorMatcher::specificity($neutralNative), 'only the native scope and external class/type shims contribute weight');
 $assert(CssSelectorMatcher::matches($spacingItem('first'), $neutralNative)['matches'] && !CssSelectorMatcher::matches($spacingItem('last'), $neutralNative)['matches'], 'external specificity shims preserve the wrapped source relationship');
+
+// What the compounds left of the subject require of the elements they stand
+// for, when the selector reads nothing else beside its subject.
+$requirements = static fn (string $selector): ?array => CssSelectorMatcher::relativeRequirements(CssSelectorMatcher::parse($selector));
+$assert(array() === $requirements('p.a:not(.b):first-child'), 'a lone compound requires nothing of another element');
+$assert(array(array(array('.a'), array('[data-x'), array('<div')), array(array('#b', '.' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass('b')))) === $requirements('DIV.a[data-x="1"] > #b .c'), 'each compound left of the subject lists its type, id, classes and attributes');
+$assert(array(array()) === $requirements(':is(.a, .b) .c'), 'a compound matching any of a list requires no one token');
+$assert(array(array(array('.a'))) === $requirements('.a:nth-child(2) + .c:empty'), 'sibling position and emptiness are the element\'s own');
+foreach ( array('.a:has(.b) .c', '.a .c:has(.b)', '.a .c:not(.b .c)', '.a :is(.b > .c, .d)', '.a::before .c') as $relational ) {
+    $assert(null === $requirements($relational), $relational . ' reads elements its compounds do not name');
+}
+
+// What a selector targets once every negation is removed.
+foreach ( array(
+    'empty selector' => array('', ''),
+    'no negation' => array('.a > .b:hover', '.a > .b:hover'),
+    'only a negation' => array(':not(.a)', ''),
+    'text on both sides' => array('.a:not(.b) > .c', '.a > .c'),
+    'empty negation' => array('.a:not().b', '.a.b'),
+    'nested parentheses' => array('.a:not(:is(.b, :nth-child(2n + 1))) .c', '.a .c'),
+    'nested negation' => array('.a:not(.b:not(.c)).d', '.a.d'),
+    'mixed case keeps surrounding case' => array('.Aa:NOT(.B):nOt(.C) .Dd', '.Aa .Dd'),
+    'adjacent negations' => array('.a:not(.b):not(.c).d', '.a.d'),
+    'negation inside another function' => array(':is(.a:not(.b), .c)', ':is(.a, .c)'),
+    'unclosed negation' => array('.a:not(.b > .c', '.a'),
+    'unclosed nested parenthesis' => array('.a:not(:is(.b) .c', '.a'),
+    'negation opened at the end' => array('.a:not(', '.a'),
+    'name without a parenthesis' => array('.a:not .b:not', '.a:not .b:not'),
+    'unmatched closing parentheses' => array('.a):not(.b)).c', '.a)).c'),
+    'removal joins a new negation' => array(':no:not(.a)t(.b)', ':not(.b)'),
+    'multibyte text' => array('.é:not(.ü).ñ', '.é.ñ'),
+) as $case => list($selector, $expected) ) {
+    $assert($expected === CssSelectorCompoundInspector::positiveSelector($selector), "positive selector: {$case}");
+}
 
 if ( $failures > 0 ) {
     fwrite(STDERR, "CssSelectorMatcher unit tests: {$failures} failed, {$passes} passed\n");

@@ -7,11 +7,14 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutGeometryState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RichTextRoundTrip;
+use Closure;
 use DOMElement;
 
 /**
@@ -28,7 +31,8 @@ final class TableAttributesBuilder
         private readonly StyleResolver $styleResolver,
         private readonly NavigationToggleSuppressor $navigationToggleSuppressor,
         private readonly HtmlTransformerSession $session,
-        private readonly ?\Closure $ownedTextColorMarkup = null
+        private readonly ?\Closure $ownedTextColorMarkup = null,
+        private readonly ?\Closure $svgImageContent = null
     ) {
     }
 
@@ -37,6 +41,118 @@ final class TableAttributesBuilder
     {
         $this->sourceStyles()->invalidateSelectorMatches();
         $this->navigationToggleSuppressor->forgetCoreNavigationRecognitions();
+    }
+
+    /**
+     * A cell element with no text that RichText cannot keep (an empty `<div>`
+     * or `<span>`) would make core/table save different markup from what was
+     * stored. An element that renders nothing is removed; one that a
+     * pseudo-element paints gets a character RichText wraps, which keeps the
+     * element and its author rules. Probe the changed clones first so a table
+     * that still fails keeps all its original markup.
+     *
+     * @param Closure(DOMElement): bool $isPseudoPainted
+     * @param Closure(DOMElement): bool $keepsElement
+     * @param Closure(DOMElement, Closure(DOMElement, DOMElement): void): bool $cellsRoundTrip
+     */
+    public function reconcileTextlessCellElements(DOMElement $table, Closure $isPseudoPainted, Closure $keepsElement, Closure $cellsRoundTrip): bool
+    {
+        // A detached core/html island fragment has no author styles that
+        // could prove what an element renders.
+        if ( $this->session->usesFallbackReductionMode() ) {
+            return false;
+        }
+
+        $drops = array();
+        $painted = array();
+        $prepare = static function (DOMElement $cell, DOMElement $clone) use ($isPseudoPainted, $keepsElement, &$drops, &$painted): void {
+            // The canonical clone keeps source element order until we change it.
+            $sourceElements = SourceDom::subtreeElements($cell);
+            $savedElements = SourceDom::subtreeElements($clone);
+            foreach ( RichTextRoundTrip::lossyElements($clone) as $lossy ) {
+                foreach ( SourceDom::subtreeElements($lossy) as $saved ) {
+                    $index = array_search($saved, $savedElements, true);
+                    if ( false !== $index && $isPseudoPainted($sourceElements[$index]) ) {
+                        self::holdOpen($saved);
+                        $painted[] = $sourceElements[$index];
+                    }
+                }
+            }
+            foreach ( RichTextRoundTrip::lossyElements($clone) as $lossy ) {
+                $index = array_search($lossy, $savedElements, true);
+                if ( false === $index ) {
+                    continue;
+                }
+                $element = $sourceElements[$index];
+                if ( null !== SourceDom::ancestorElement($element, 'svg') || $keepsElement($element) ) {
+                    continue;
+                }
+                self::removeRenderlessElement($lossy);
+                $drops[] = $element;
+            }
+        };
+        if ( ! $cellsRoundTrip($table, $prepare) || ( array() === $drops && array() === $painted ) ) {
+            return false;
+        }
+
+        // Markers are keyed by source path, which a removed sibling shifts.
+        foreach ( $painted as $element ) {
+            $this->carrySemanticClasses($element);
+        }
+        foreach ( $painted as $element ) {
+            self::holdOpen($element);
+        }
+        foreach ( $drops as $element ) {
+            self::removeRenderlessElement($element);
+        }
+        $this->onSourceMarkupMutated();
+
+        return true;
+    }
+
+    /**
+     * Author rules may be projected onto an element's semantic marker, which a
+     * block made from it would carry. A cell makes no such block, so the icon
+     * and the elements around it carry their own markers.
+     */
+    private function carrySemanticClasses(DOMElement $element): void
+    {
+        $projections = $this->authorSelectorProjections();
+        for ( $node = $element; $node instanceof DOMElement && ! in_array(strtolower($node->tagName), array( 'td', 'th' ), true); $node = $node->parentNode ) {
+            $path = SourceDom::sourceElementIdentity($node);
+            $marker = $projections->semanticMarker($path);
+            if ( '' !== $marker ) {
+                $node->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($node, 'class'), ...$projections->semanticCarrierClasses($marker, $path)));
+            }
+        }
+    }
+
+    /**
+     * RichText saves a textless element as a start tag alone, so the next edit
+     * would pull the following text into it. A word joiner is invisible, has no
+     * width and is not announced. Out of flow it adds no line box either, so
+     * the element keeps the size and baseline its author rules gave it empty.
+     */
+    private static function holdOpen(DOMElement $element): void
+    {
+        $document = $element->ownerDocument;
+        if ( ! $document instanceof \DOMDocument ) {
+            return;
+        }
+        $joiner = $document->createElement('mark', "\u{2060}");
+        $joiner->setAttribute('style', 'position:absolute');
+        $joiner->setAttribute('role', 'none');
+        $element->appendChild($joiner);
+    }
+
+    private static function removeRenderlessElement(DOMElement $element): void
+    {
+        // Whitespace inside the element may be the only space between text runs.
+        if ( '' !== $element->textContent && $element->ownerDocument instanceof \DOMDocument ) {
+            $element->parentNode?->replaceChild($element->ownerDocument->createTextNode(' '), $element);
+        } else {
+            $element->parentNode?->removeChild($element);
+        }
     }
 
     /**
@@ -144,9 +260,23 @@ final class TableAttributesBuilder
         $tablePresentation = array();
         foreach ( array( 'border-collapse', 'border-spacing', 'width' ) as $property ) {
             $value = trim((string) ($tableDeclarations[$property] ?? ''));
+            if ( 'width' === $property && str_ends_with($value, '%') ) {
+                // The figure takes the source classes, and with them this
+                // width. The table inside fills it: a second share of the
+                // share would be too narrow.
+                $rules[] = '.' . $marker . '{width:' . $value . '}';
+                $value = '100%';
+            }
             if ( '' !== $value ) {
                 $tablePresentation[] = $property . ':' . $value;
             }
+        }
+        // In a collapsed table the table's border and its cells' are one line.
+        // On the figure, which takes the source classes, it is a second one.
+        $border = $this->collapsedTableBorder($table, $tableDeclarations);
+        if ( array() !== $border ) {
+            array_push($tablePresentation, ...$border);
+            $rules[] = str_repeat('.' . $marker, 3) . '{border:0}';
         }
         // Core's unlayered `.wp-block-table table{width:100%}` beats the layered
         // `width` hint. Unless author CSS sets the width, roll core back to the
@@ -232,9 +362,42 @@ final class TableAttributesBuilder
     }
 
     /**
-     * Whether the table's visible caption renders above it. `caption-side`
-     * inherits and defaults to `top`, so the nearest declared value from the
-     * caption outward decides.
+     * The border author rules give a `border-collapse:collapse` table, as
+     * declarations; none when a condition or inline style also decides it.
+     *
+     * @param array<string, string> $declarations
+     * @return list<string>
+     */
+    private function collapsedTableBorder(DOMElement $table, array $declarations): array
+    {
+        if ( 'collapse' !== strtolower(CssValueInspector::withoutImportant($declarations['border-collapse'] ?? '')) ) {
+            return array();
+        }
+        $isBorder = static fn (string $property): bool => 1 === preg_match('/^border(?:-(?:top|right|bottom|left|width|style|color))*$/', $property);
+        if ( array() !== array_filter(array_keys(SourceDeclarations::inline($table)), $isBorder) ) {
+            return array();
+        }
+        foreach ( $this->sourceStyles()->matchingRules($table, 'conditional') as $rule ) {
+            foreach ( $rule['declarations'] as $property => $value ) {
+                // A print rule that repeats `collapse` (Bootstrap) changes nothing.
+                $collapses = 'collapse' === strtolower(CssValueInspector::withoutImportant((string) $value));
+                if ( $isBorder((string) $property) || ('border-collapse' === $property && ! $collapses) ) {
+                    return array();
+                }
+            }
+        }
+        $border = array();
+        foreach ( $declarations as $property => $value ) {
+            if ( $isBorder($property) && '' !== trim($value) ) {
+                $border[] = $property . ':' . trim(CssValueInspector::withoutImportant($value));
+            }
+        }
+
+        return $border;
+    }
+
+    /**
+     * Whether the table's visible caption renders above it.
      */
     private function captionRendersAtTop(DOMElement $table): bool
     {
@@ -245,18 +408,10 @@ final class TableAttributesBuilder
         ) {
             return false;
         }
-        for ( $node = $caption; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $side = strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($node)['caption-side'] ?? '')));
-            $side = trim((string) preg_replace('/\s*!important$/', '', $side));
-            if ( '' === $side || 'inherit' === $side || 'unset' === $side ) {
-                continue;
-            }
-            return ! in_array($side, array( 'bottom', 'block-end' ), true);
-        }
-        return true;
+        return ! $this->styleResolver->captionRendersBelow($caption);
     }
 
-    /** `width`, `height` and `bgcolor` are hints, not inline styles: keep the entire selector at zero specificity. */
+    /** `width`, `height`, `bgcolor` and `align` are hints, not inline styles: keep the entire selector at zero specificity. */
     private function registerTablePresentationalHints(DOMElement $table): void
     {
         $rules = array();
@@ -303,6 +458,10 @@ final class TableAttributesBuilder
             if ( null !== $rowBackground ) {
                 $rules[$rowSelector][] = $rowBackground;
             }
+            $rowAlign = $this->alignHint($row);
+            if ( null !== $rowAlign ) {
+                $rules[$rowSelector][] = $rowAlign;
+            }
             $column = 0;
             $cellIndex = 0;
             foreach ( $row->childNodes as $cell ) {
@@ -328,6 +487,10 @@ final class TableAttributesBuilder
                 if ( null !== $cellBackground ) {
                     $rules[$cellSelector][] = $cellBackground;
                 }
+                $cellAlign = $this->alignHint($cell);
+                if ( null !== $cellAlign ) {
+                    $rules[$cellSelector][] = $cellAlign;
+                }
                 for ( $i = 0; $i < $colspan; ++$i ) {
                     $occupied[$section][$column++] = $rowIndex + $rowspan - 1;
                 }
@@ -350,6 +513,16 @@ final class TableAttributesBuilder
     {
         $color = CssColor::legacy($element->getAttribute('bgcolor'));
         return null === $color ? null : 'background-color:' . $color;
+    }
+
+    /** Null where author CSS aligns the element: the hint layer can outrank a layered author rule. */
+    private function alignHint(DOMElement $element): ?string
+    {
+        if ( array() !== $this->styleResolver->authorDeclaredPropertyValues($element, array( 'text-align' )) ) {
+            return null;
+        }
+        $align = strtolower(trim($element->getAttribute('align')));
+        return in_array($align, array( 'left', 'center', 'right', 'justify' ), true) ? 'text-align:' . $align : null;
     }
 
     private static function widthHint(DOMElement $element): ?string
@@ -479,12 +652,15 @@ final class TableAttributesBuilder
      * inline elements moves to an inline colour mark, so the cell's text
      * colour has a native owner instead of a stylesheet rule that silently
      * overrides the colour control of the block around the table.
+     * An inline SVG becomes the image object RichText keeps.
      */
     private function cellContent(DOMElement $cell): string
     {
-        return null === $this->ownedTextColorMarkup
+        $content = null === $this->ownedTextColorMarkup
             ? SourceDom::innerHtml($cell)
             : (string) ($this->ownedTextColorMarkup)($cell, false, true);
+
+        return null === $this->svgImageContent ? $content : (($this->svgImageContent)($cell, $content) ?? $content);
     }
 
     private function layoutGeometry(): LayoutGeometryState

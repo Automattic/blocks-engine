@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -34,9 +35,9 @@ final class PresetCascade
     private const KNOWN_ATTRIBUTES = 'attrs:known';
     private const STATE_PSEUDO = '/:(?:hover|focus-visible|focus-within|focus|active)\b/i';
 
-    /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool}>> `!important` rules per property family. */
+    /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool,values:list<string>}>> `!important` rules per property family, with the values they declare. */
     private array $importantRules = array();
-    /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool}>> Style-text readers by property family. */
+    /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool,side:string|null}>> Style-text readers by property family. */
     private array $styleTextRules = array();
     /** @var array<string,array<string,list<int>>> Per-family buckets for decidable readers. */
     private array $styleReaderBuckets = array();
@@ -49,15 +50,20 @@ final class PresetCascade
     private const STYLE_MEMO_KEY_BYTES = 512;
     /** @var array<string,bool|null> Bounded, run-local results, oldest first. */
     private array $styleReaderMemo = array();
-    /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button box family (`border-radius`, `padding`), the declarations of rules naming each control marker. */
+    /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button family (`border-radius`, `padding`, `color`), the declarations of rules naming each control marker. */
     private array $controlBoxRules = array();
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,compound?:array<string,mixed>}>> Subjects of interaction-state rules, per family. */
     private array $stateTokens = array();
     /** @var array<string,array<string,string>> Authored class list => property => the one observation every element agreed on, or `!`. */
     public readonly array $classStyles;
+    /** @var array<string,array<string,string>> Document source path => authored class list => the one text colour its elements agree on there, where documents disagree. */
+    private array $documentClassColors = array();
+    private ?string $source = null;
 
     /** @var array<string,array<string,list<string>>> Unconditional single-class colour and font-size declarations. */
     private array $classColors = array();
+    /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
+    private array $deviceClassColors = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
     private array $subjectBuckets = array();
 
@@ -68,6 +74,30 @@ final class PresetCascade
     public function __construct(array $usageBySource)
     {
         $this->classStyles = self::mergeClassStyles($usageBySource);
+        if (count($usageBySource) < 2) return;
+        foreach ($usageBySource as $source => $usage) {
+            foreach (self::mergeClassStyles(array($source => $usage)) as $key => $properties) {
+                $color = $properties['color'] ?? '!';
+                if ('!' !== $color && '!' === ($this->classStyles[$key]['color'] ?? null)) $this->documentClassColors[(string) $source][$key] = $color;
+            }
+        }
+    }
+
+    /** Select the document whose blocks are being bound, or null for markup no one document owns. */
+    public function selectDocument(?string $source): void
+    {
+        $this->source = $source;
+    }
+
+    /**
+     * The text colour observation of a paragraph's or heading's class list.
+     * Where documents disagree, the document being bound answers for its own
+     * blocks when its elements agree.
+     */
+    public function textColorObservation(string $className): ?string
+    {
+        $key = self::authoredClassKey($className);
+        return $this->documentClassColors[$this->source ?? ''][$key] ?? $this->classStyles[$key]['color'] ?? null;
     }
 
     /** @return array<string,list<array{0:string,1:string}>> */
@@ -115,6 +145,43 @@ final class PresetCascade
         }
     }
 
+    /**
+     * Record the text colour a device stylesheet gives a plain class.
+     *
+     * @param list<string> $ancestors
+     * @param array<string,array<string,true>> $devices Devices the stylesheet renders on, by document.
+     */
+    public function indexDeviceClassColors(string $prelude, string $body, array $ancestors, array $devices): void
+    {
+        $color = array() === $ancestors ? PresetValues::declared(PresetValues::declarationPairs($body), 'color') : null;
+        if (null === $color) return;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+            // Projection adds zero-specificity scopes and role conditions
+            // around the author's class.
+            if (1 !== preg_match('/^(?::where\([^()]*\)\s+)?\.([\w-]+)(?::where\([^()]*\)|:not\(:where\([^()]*\)\))*$/', trim($selector), $match)) continue;
+            foreach ($devices as $source => $named) {
+                foreach ($named as $device => $_) $this->deviceClassColors['class:' . $match[1]][$source][$device] = $color;
+            }
+        }
+    }
+
+    /**
+     * Whether the device stylesheets of some document give one of these
+     * classes different text colours, or only some of them give it one.
+     *
+     * @param array<string,true> $tokens
+     * @param array<string,array<string,true>> $devices Every captured device by document.
+     */
+    public function colorVariesByDevice(array $tokens, array $devices): bool
+    {
+        foreach (array_intersect_key($this->deviceClassColors, $tokens) as $documents) {
+            foreach ($documents as $source => $colors) {
+                if (1 !== count(array_unique($colors)) || array() !== array_diff_key($devices[$source] ?? array(), $colors)) return true;
+            }
+        }
+        return false;
+    }
+
     public function safe(string $property, array $tokens, array $addedClasses, bool $staysInline = false, bool $addsDeclaration = false, ?string &$reason = null, bool $statesRendered = false, bool $preservesStyleText = false): bool
     {
         $finalClasses = $tokens;
@@ -126,39 +193,69 @@ final class PresetCascade
             $reason = 'style_selector';
             // A class-only handoff leaves style="..." byte-for-byte intact,
             // including the presence/absence tested by reset selectors.
-            if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
+            if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $property, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
             if ($staysInline) continue;
             $reason = 'important';
-            foreach ($this->importantRules[$family] ?? array() as $rule) {
-                // Binding adds only single-class preset rules. An `!important`
-                // rule that outranks them wins over the bound value exactly as
-                // it won over the inline literal, wherever it applies.
-                if (array() !== $addedClasses && $rule['outranks_preset_class']) continue;
-                $tags = array_values(array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'tag:')));
-                if (array() !== $tags && array() === array_intersect_key(array_flip($tags), $tokens)) continue;
-                if (array() !== $rule['tokens'] && array() === array_intersect_key(array_flip($rule['tokens']), $tokens)) continue;
-                // A compound subject (`.a.b`) applies only where every one of
-                // its classes stands; sharing one class is not enough.
-                $classes = array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'class:'));
-                if (array() !== array_diff_key(array_flip($classes), $finalClasses)) continue;
-                if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
-                if (isset($tokens[self::KNOWN_ATTRIBUTES])) {
-                    foreach ($rule['attributes'] as [$name, $value]) {
-                        if (in_array($name, array('class', 'style'), true)) continue;
-                        if (!isset($tokens['attr:' . $name . (null === $value ? '' : '=' . $value)])) continue 2;
-                    }
-                }
-                return false;
-            }
+            foreach ($this->reachingImportantRules($family, $tokens, $addedClasses) as $_) return false;
         }
         $reason = null;
         return true;
     }
 
     /**
-     * A rule body's button box declarations per family, as the longhands the
-     * theme button element is compared on (`border-radius` per corner value,
-     * `padding-<side>`), with the rule's own custom properties substituted
+     * The values of the `!important` rules that keep a preset class off an
+     * element with these tokens (see safe()), without the flag.
+     *
+     * @param array<string,true> $tokens
+     * @param list<string> $addedClasses
+     * @return list<string>
+     */
+    public function importantValues(string $property, array $tokens, array $addedClasses): array
+    {
+        $values = array();
+        foreach (self::families($property) as $family) {
+            foreach ($this->reachingImportantRules($family, $tokens, $addedClasses) as $rule) array_push($values, ...$rule['values']);
+        }
+        return $values;
+    }
+
+    /**
+     * @param array<string,true> $tokens
+     * @param list<string> $addedClasses
+     * @return \Generator<int,array<string,mixed>>
+     */
+    private function reachingImportantRules(string $family, array $tokens, array $addedClasses): \Generator
+    {
+        $finalClasses = $tokens;
+        foreach ($addedClasses as $class) $finalClasses['class:' . $class] = true;
+        foreach ($this->importantRules[$family] ?? array() as $rule) {
+            // Binding adds only single-class preset rules. An `!important`
+            // rule that outranks them wins over the bound value exactly as
+            // it won over the inline literal, wherever it applies.
+            if (array() !== $addedClasses && $rule['outranks_preset_class']) continue;
+            $tags = array_values(array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'tag:')));
+            if (array() !== $tags && array() === array_intersect_key(array_flip($tags), $tokens)) continue;
+            if (array() !== $rule['tokens'] && array() === array_intersect_key(array_flip($rule['tokens']), $tokens)) continue;
+            // A compound subject (`.a.b`) applies only where every one of
+            // its classes stands; sharing one class is not enough.
+            $classes = array_filter($rule['tokens'], static fn(string $token): bool => str_starts_with($token, 'class:'));
+            if (array() !== array_diff_key(array_flip($classes), $finalClasses)) continue;
+            if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
+            if (!self::classTextMayMatch($rule['class_text'], $finalClasses)) continue;
+            if (isset($tokens[self::KNOWN_ATTRIBUTES])) {
+                foreach ($rule['attributes'] as [$name, $value]) {
+                    if (in_array($name, array('class', 'style'), true)) continue;
+                    if (!isset($tokens['attr:' . $name . (null === $value ? '' : '=' . $value)])) continue 2;
+                }
+            }
+            yield $rule;
+        }
+    }
+
+    /**
+     * A rule body's button box and text colour declarations per family, as
+     * the longhands the theme button element is compared on (`border-radius`
+     * per corner value, `padding-<side>`, `color`), with the rule's own custom properties substituted
      * (`.btn{--edge:15px;padding-inline:var(--edge)}`).
      *
      * @return array<string,list<array{0:string,1:string}>>
@@ -179,6 +276,10 @@ final class PresetCascade
         foreach ($declarations as [$property, $value]) {
             for ($depth = 0; $depth < 5 && str_contains($value, 'var('); $depth++) {
                 $value = (string) preg_replace_callback('/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/', static fn(array $match): string => $locals[$match[1]] ?? $match[0], $value);
+            }
+            if ('color' === $property) {
+                $boxes['color'][] = array('color', $value);
+                continue;
             }
             $values = CssValueSplitter::splitTopLevelWhitespace($value) ?: array($value);
             $values = array_values(array_filter(array_map('trim', $values), static fn(string $part): bool => '' !== $part));
@@ -229,15 +330,14 @@ final class PresetCascade
                     if (2 !== count($parts)) continue;
                     foreach (self::families(strtolower(trim($parts[0]))) as $family) {
                         $declared[$family] = true;
-                        if (1 === preg_match('/!\s*important\s*$/i', $parts[1])) $important[$family] = true;
+                        if (PresetValues::isImportant($parts[1])) $important[$family][] = PresetValues::withoutImportant($parts[1]);
                     }
                 }
-            } elseif (1 === preg_match(self::STATE_PSEUDO, (string) $part['prelude'])) {
-                // A nested interaction state (`&:hover{…}`, Tailwind v4)
-                // restyles the parent rule's subject.
-                foreach (self::families(self::nestedProperties((string) $part['body'])) as $family) $this->indexState($prelude, $family);
             }
         }
+        // A nested interaction state (`&:hover{…}`, or Tailwind v4's
+        // `@media (hover:hover){&:hover{…}}`) restyles the parent rule's subject.
+        foreach (self::families(self::nestedStateProperties($nested)) as $family) $this->indexState($prelude, $family);
         $boxFamilies = array();
         foreach ($nested as $part) {
             if (!isset($part['declarations'])) continue;
@@ -268,8 +368,8 @@ final class PresetCascade
             if (array() === $important) continue;
             $subject = self::subjectTokens($selector);
             if (null === $subject) continue;
-            $rule = $subject + array('attributes' => self::subjectAttributes($selector), 'outranks_preset_class' => self::outranksPresetClass($selector));
-            foreach ($important as $family => $_) $this->importantRules[$family][] = $rule;
+            $rule = $subject + array('attributes' => self::subjectAttributes($selector), 'class_text' => self::subjectClassText($selector), 'outranks_preset_class' => self::outranksPresetClass($selector));
+            foreach ($important as $family => $values) $this->importantRules[$family][] = $rule + array('values' => $values);
         }
     }
 
@@ -297,10 +397,14 @@ final class PresetCascade
     private static function stateSubjectApplies(array $subject, array $tokens): bool
     {
         if (isset($subject['compound']) && !self::stateSubjectMatches($subject['compound'], $tokens)) return false;
+        // A type is always required, also in a selector the matcher cannot
+        // read (`a:link:where(.box a)`), whose other tokens are alternatives.
+        foreach ($subject['tokens'] as $token) if (str_starts_with($token, 'tag:') && !isset($tokens[$token])) return false;
         // The tokens of a link block hold its wrapper's className as well as
         // the link's own classes: a wrapper class the rule's parent requires
         // and the block lacks means the rule styles another control's link.
         foreach ($subject['link_parent_classes'] ?? array() as $class) if (!isset($tokens['class:' . $class])) return false;
+        if (isset($subject['link_parent_any']) && array() === array_intersect_key(array_flip($subject['link_parent_any']), $tokens)) return false;
         if (array() !== array_intersect_key(array_flip($subject['negated']), $tokens)) return false;
         if (array() !== $subject['tokens'] && array() === array_intersect_key(array_flip($subject['tokens']), $tokens)) return false;
         if (isset($tokens[self::KNOWN_ATTRIBUTES])) {
@@ -400,10 +504,18 @@ final class PresetCascade
                 // state rule for every other button link.
                 $count = count($parsed['compounds']);
                 if ($count > 1 && '>' === ($parsed['combinators'][$count - 2] ?? null) && in_array('wp-block-button__link', $subject['compound']['classes'] ?? array(), true)) {
+                    $parent = $parsed['compounds'][$count - 2];
                     $subject['link_parent_classes'] = array_values(array_filter(
-                        $parsed['compounds'][$count - 2]['classes'] ?? array(),
+                        $parent['classes'] ?? array(),
                         static fn(string $class): bool => 1 !== preg_match('/^(?:wp-|has-|is-)/', $class)
                     ));
+                    // A rule shared by several controls names their parents
+                    // as alternatives (`:is(.control-a,.control-b) > link`):
+                    // the link's wrapper must carry one of those classes.
+                    $alternatives = array() === $subject['link_parent_classes'] ? self::requiredSubjectTokens($parent) : null;
+                    if (null !== $alternatives && array() === array_filter($alternatives, static fn(string $token): bool => 1 !== preg_match('/^class:(?!(?:wp-|has-|is-))/', $token))) {
+                        $subject['link_parent_any'] = $alternatives;
+                    }
                 }
             }
             $this->stateTokens[$family][] = $subject + array('attributes' => self::subjectAttributes($selector));
@@ -433,6 +545,24 @@ final class PresetCascade
             if (!$possible) return false;
         }
         return true;
+    }
+
+    /**
+     * Properties a nested interaction state declares, also inside nested
+     * conditional at-rules.
+     *
+     * @param list<array<string,mixed>> $parts
+     */
+    private static function nestedStateProperties(array $parts): string
+    {
+        $properties = array();
+        foreach ($parts as $part) {
+            if (isset($part['declarations'])) continue;
+            $prelude = (string) $part['prelude'];
+            if (1 === preg_match(self::STATE_PSEUDO, $prelude)) $properties[] = self::nestedProperties((string) $part['body']);
+            elseif ('' !== (string) ($part['at_rule'] ?? '')) $properties[] = self::nestedStateProperties((new CssStylesheetTransformer())->splitStyleRuleBody((string) $part['body']));
+        }
+        return implode(' ', $properties);
     }
 
     /** Property names declared anywhere in a nested rule body, through further nesting and conditions. */
@@ -485,12 +615,16 @@ final class PresetCascade
         // One selector may read several fragments of a family. It blocks an
         // inline handoff if any of those fragments tests more than presence.
         $families = array();
+        $sides = array();
         foreach ($fragments as $fragment) {
             $lower = strtolower($fragment);
             $trimmed = trim($lower, ' :;');
             $presenceOnly = 1 === preg_match('/^[a-z-]*:?$/', trim($lower, ' ;'));
+            $sides[$trimmed] = true;
             foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
-                if (str_contains($lower, $family) || str_contains($family, $trimmed)) {
+                // `border-color` or `background-color` names another property;
+                // a `color` declaration can neither add nor remove that text.
+                if (1 === preg_match('/(?<![a-z-])' . preg_quote($family, '/') . '/', $lower) || str_contains($family, $trimmed)) {
                     $families[$family] = ($families[$family] ?? true) && $presenceOnly;
                 }
             }
@@ -503,6 +637,10 @@ final class PresetCascade
         $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($selector) : null;
         $tokens = $subject['tokens'] ?? array();
         $tags = array_values(array_filter($tokens, static fn(string $token): bool => str_starts_with($token, 'tag:')));
+        // `:where(p,h1)` names the only types an untyped subject can have.
+        if (null !== $subject && array() === $tags && 1 === preg_match('/:(?:where|is)\(\s*([a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*)\s*\)/i', $compound, $types)) {
+            $tags = array_map(static fn(string $type): string => 'tag:' . strtolower(trim($type)), explode(',', $types[1]));
+        }
         $fallback = array() === $tags ? array_values(array_unique($tokens)) : $tags;
         $parsed = null === $subject ? null : self::parseStyleReader($compound);
         $required = null === $parsed ? null : self::requiredSubjectTokens($parsed['compounds'][0], true);
@@ -510,9 +648,11 @@ final class PresetCascade
         // after the selector matcher's shared parse cache evicts them.
         $matchData = null === $parsed ? null : serialize(array('supported' => true, 'compounds' => $parsed['compounds'], 'combinators' => array()));
         $reader = array('id' => $this->nextStyleReader++, 'parsed' => $matchData, 'negated' => array_flip($subject['negated'] ?? array()));
+        // `[style*="padding-top"]` cannot see another side being added.
+        $side = 1 === count($sides) && 1 === preg_match('/^(?:padding|margin)-(?:top|right|bottom|left)$/', (string) array_key_first($sides)) ? (string) array_key_first($sides) : null;
         foreach ($families as $family => $presenceOnly) {
             $index = count($this->styleTextRules[$family] ?? array());
-            $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly);
+            $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly, 'side' => $side);
             foreach ($fallback ?: array('') as $token) {
                 if (null === $parsed) $this->styleFallbackBuckets[$family][$token][] = $index;
                 else $this->styleReaderFallbackBuckets[$family][$token][] = $index;
@@ -540,7 +680,7 @@ final class PresetCascade
      * @param array<string,true> $finalClasses
      * @param array{?\DOMElement,?\DOMElement,array<string,true>,?string,?string}|null $elements Matched elements and memo keys shared across property families.
      */
-    private function styleTextBlocks(string $family, array $tokens, array $finalClasses, bool $allowsPresenceTest, ?array &$elements): bool
+    private function styleTextBlocks(string $family, string $property, array $tokens, array $finalClasses, bool $allowsPresenceTest, ?array &$elements): bool
     {
         $exact = $this->styleReaderBuckets[$family] ?? array();
         if (array() !== $exact && null === $elements) {
@@ -567,7 +707,7 @@ final class PresetCascade
         // gives the same reason, so the buckets need not be sorted.
         foreach ($indexes as $index => $_) {
             $rule = $this->styleTextRules[$family][$index];
-            if ($allowsPresenceTest && $rule['presence_only']) continue;
+            if ($rule['presence_only'] && ($allowsPresenceTest || (null !== $rule['side'] && $rule['side'] !== $property && str_starts_with($property, $family . '-')))) continue;
             $reads = null;
             if (null !== $rule['parsed'] && null !== $before) {
                 $reads = $this->styleReaderMatches($rule['id'], $rule['parsed'], $before, $beforeKey);
@@ -706,6 +846,58 @@ final class PresetCascade
         return $attributes;
     }
 
+    /**
+     * What a selector's subject compound requires of the class attribute's
+     * text (`[class^="w-icon-"]`, `[class*=" w-icon-"]`), one entry per
+     * predicate: the lowercased words the text has to contain, and the
+     * classes that satisfy the predicate instead, in the form
+     * ClassAttributeSelectorProjection gives it (`:is([class^="…"],.a)`).
+     * Other functional pseudo-classes and escaped values are not read, so
+     * they never rule an element out.
+     *
+     * @return list<array{words:list<string>,classes:list<string>}>
+     */
+    private static function subjectClassText(string $selector): array
+    {
+        $attribute = '\[\s*class\s*[*^$~|]?=\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([\w-]+))\s*(?:[is]\s*)?\]';
+        $predicates = array();
+        $read = static function (string $value, string $classes) use (&$predicates): void {
+            preg_match_all('/\.((?:\\\\.|[\w-])+)/', $classes, $names);
+            $predicates[] = array(
+                'words' => preg_split('/\s+/', strtolower($value), -1, PREG_SPLIT_NO_EMPTY) ?: array(),
+                'classes' => array_map(static fn(string $name): string => 'class:' . stripslashes($name), $names[1]),
+            );
+        };
+        $compound = ClassAttributeSelectorProjection::withoutEngineFree(self::subjectCompound($selector));
+        $compound = (string) preg_replace_callback('/:[\w-]+(\((?:[^()]++|(?1))*\))/', static function (array $pseudo) use ($attribute, $read): string {
+            if (1 === preg_match('/^:is\(\s*' . $attribute . '((?:\s*,\s*\.(?:\\\\.|[\w-])+)*)\s*\)$/i', $pseudo[0], $match)) $read($match[1] . $match[2] . $match[3], $match[4]);
+            return '';
+        }, $compound);
+        if (preg_match_all('/' . $attribute . '/i', $compound, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) $read($match[1] . ($match[2] ?? '') . ($match[3] ?? ''), '');
+        }
+        return $predicates;
+    }
+
+    /**
+     * Whether an element with these classes, in any order, can satisfy every
+     * class text predicate. No class name holds a space, so each word has to
+     * stand inside one class.
+     *
+     * @param list<array{words:list<string>,classes:list<string>}> $predicates
+     * @param array<string,true> $tokens
+     */
+    private static function classTextMayMatch(array $predicates, array $tokens): bool
+    {
+        if (array() === $predicates) return true;
+        $classes = strtolower(implode(' ', array_map(static fn(string $token): string => substr($token, 6), array_filter(array_map('strval', array_keys($tokens)), static fn(string $token): bool => str_starts_with($token, 'class:')))));
+        foreach ($predicates as $predicate) {
+            if (array() !== array_intersect_key(array_flip($predicate['classes']), $tokens)) continue;
+            foreach ($predicate['words'] as $word) if (!str_contains($classes, $word)) return false;
+        }
+        return true;
+    }
+
     /** @return array<string,true> */
     public function tagTokens(string $html, string $classes, bool $startTagKnown = false): array
     {
@@ -742,7 +934,7 @@ final class PresetCascade
      * @param array<string,array<string,mixed>> $usageBySource
      * @return array<string,array<string,string>>
      */
-    private static function mergeClassStyles(array $usageBySource): array
+    public static function mergeClassStyles(array $usageBySource): array
     {
         ksort($usageBySource, SORT_STRING);
         $observations = array();
@@ -750,7 +942,12 @@ final class PresetCascade
             foreach (ArrayField::array($usage, 'class_styles') as $row) {
                 $key = self::authoredClassKey((string) ($row['classes'] ?? ''));
                 if ('' === $key) continue;
+                $undeclared = array() === ArrayField::array($row, 'properties');
                 foreach (self::CLASS_STYLE_PROPERTIES as $property) {
+                    // Text colour is bound per document where documents
+                    // disagree. A page that declares nothing for the class
+                    // list must not split chrome it shares with one that does.
+                    if ($undeclared && 'color' === $property) continue;
                     foreach ((array) ($row['properties'][$property] ?? array('')) as $observation) $observations[$key][$property][(string) $observation] = true;
                 }
             }

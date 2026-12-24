@@ -7,6 +7,8 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
@@ -18,6 +20,9 @@ use DOMElement;
 final class HiddenStateResolver
 {
     private ?ClosedStateNormalizer $closedStateNormalizer = null;
+
+    /** @var \WeakMap<\DOMDocument, array<string, bool>>|null */
+    private ?\WeakMap $repairsOpeningKeptHidden = null;
 
     /** @var \WeakMap<\DOMDocument, list<DOMElement>>|null */
     private ?\WeakMap $unrepairableElements = null;
@@ -86,6 +91,30 @@ final class HiddenStateResolver
      */
     public function stripFrozenHiddenState(DOMElement $element, array $declarations): array
     {
+        $normalized = $this->openedState($element, $declarations);
+        if ( array() !== $normalized['stripped'] ) {
+            $this->session->transformationEvidenceState()->recordFrozenHiddenState(array(
+                'tag'          => strtolower($element->tagName),
+                'selector'     => SourceDom::elementSelector($element),
+                'editor_selector' => $this->repairSelector($element, $normalized['stripped']),
+                'declarations' => $normalized['stripped'],
+                'placed'       => ($this->inlineStyle)()->hasInlinePlacementTransform($element),
+                'offset'       => ! in_array(CssValueInspector::declared($declarations, 'transform'), array( '', 'none' ), true),
+            ));
+        }
+
+        return $normalized['declarations'];
+    }
+
+    /**
+     * The element's declarations without the closed state the import cannot
+     * reopen, and the hidden declarations that were dropped.
+     *
+     * @param array<string, string> $declarations
+     * @return array{declarations: array<string, string>, stripped: list<string>}
+     */
+    private function openedState(DOMElement $element, array $declarations): array
+    {
         if (
             array() === $declarations
             || $this->isDecorativeHiddenElement($element)
@@ -95,10 +124,11 @@ final class HiddenStateResolver
             || $this->hasKeyboardFocusReveal($element, $declarations)
             || $this->session->authorSelectorProjectionState()->isRuntimeAttributePath(SourceDom::sourceElementIdentity($element))
             || $this->hasRetainedCaptureDialogTrigger($element)
+            || CapturedDialogConverter::isAdoptedPanel($element)
             || $this->isNativeNavigationDropdownPanel($element)
             || ($this->declaresHiddenState($declarations) && $this->hasRevealedTwin($element))
         ) {
-            return $declarations;
+            return array( 'declarations' => $declarations, 'stripped' => array() );
         }
 
         $responsiveDisplay = null;
@@ -124,18 +154,8 @@ final class HiddenStateResolver
         if ( null !== $responsiveDisplay ) {
             $normalized['declarations']['display'] = $responsiveDisplay;
         }
-        if ( array() !== $normalized['stripped'] ) {
-            $this->session->transformationEvidenceState()->recordFrozenHiddenState(array(
-                'tag'          => strtolower($element->tagName),
-                'selector'     => SourceDom::elementSelector($element),
-                'editor_selector' => $this->repairSelector($element),
-                'declarations' => $normalized['stripped'],
-                'placed'       => ($this->inlineStyle)()->hasInlinePlacementTransform($element),
-                'offset'       => ! in_array(CssValueInspector::declared($declarations, 'transform'), array( '', 'none' ), true),
-            ));
-        }
 
-        return $normalized['declarations'];
+        return $normalized;
     }
 
     /** @param array<string, string> $declarations */
@@ -184,8 +204,10 @@ final class HiddenStateResolver
      * that also matches an element the source keeps hidden, or one whose
      * viewport entrance replays from its hidden pose, would reveal that element
      * too, so such a repair targets this element alone.
+     *
+     * @param list<string> $stripped
      */
-    private function repairSelector(DOMElement $element): string
+    private function repairSelector(DOMElement $element, array $stripped): string
     {
         $selector = $this->editorStaticStateSelector($element);
         if ( ! str_starts_with($selector, '.') ) {
@@ -196,8 +218,50 @@ final class HiddenStateResolver
                 return '.' . $this->session->authorSelectorProjectionState()->ensureSemanticMarker($element->getNodePath() ?? '');
             }
         }
+        if ( $this->opensElementKeptHidden($element, $selector, $stripped) ) {
+            return '.' . $this->session->authorSelectorProjectionState()->ensureSemanticMarker($element->getNodePath() ?? '');
+        }
 
         return $selector;
+    }
+
+    /**
+     * Whether the repair would open another element the selector matches: one
+     * hidden by a declaration the repair overrides, with no way to open it at
+     * the source. A footer list that reuses the header submenu's class outside
+     * the menu whose hover opens it is the common case. A shared shell cannot
+     * see the rest of its pages, so its repair is always taken to reach one.
+     *
+     * @param list<string> $stripped
+     */
+    private function opensElementKeptHidden(DOMElement $element, string $selector, array $stripped): bool
+    {
+        $document = $element->ownerDocument;
+        if ( null === $document || ! in_array('display:none', $stripped, true) ) {
+            return false;
+        }
+        if ( $this->session->compilesSharedShell() ) {
+            return true;
+        }
+        $this->repairsOpeningKeptHidden ??= new \WeakMap();
+        $known = $this->repairsOpeningKeptHidden[$document] ?? array();
+        if ( ! isset($known[$selector]) ) {
+            $known[$selector] = false;
+            foreach ( $document->getElementsByTagName('*') as $candidate ) {
+                if ( ! $this->session->sourceStyleResolutionState()->matches($candidate, $selector) ) {
+                    continue;
+                }
+                $declarations = $this->hiddenStateDeclarations($candidate);
+                if ( 'none' === CssValueInspector::declared($declarations, 'display')
+                    && ! in_array('display:none', $this->openedState($candidate, $declarations)['stripped'], true) ) {
+                    $known[$selector] = true;
+                    break;
+                }
+            }
+            $this->repairsOpeningKeptHidden[$document] = $known;
+        }
+
+        return $known[$selector];
     }
 
     /** @return list<DOMElement> */
@@ -221,7 +285,11 @@ final class HiddenStateResolver
         return $this->unrepairableElements[$document];
     }
 
-    /** Source-wired capture panels remain reachable without dialog projection. */
+    /**
+     * Source-wired capture panels remain reachable without dialog projection.
+     * A panel adopted in place as the dialog is opened by the dialog runtime,
+     * which owns its closed rest (see CapturedDialogConverter::isAdoptedPanel).
+     */
     private function hasRetainedCaptureDialogTrigger(DOMElement $element): bool
     {
         $key = trim(SourceDom::attr($element, CaptureEvidence::DIALOG_PANEL));
@@ -501,13 +569,19 @@ final class HiddenStateResolver
             if ( ! $element instanceof DOMElement ) {
                 continue;
             }
-            $declarations = array();
-            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'hidden-state') as $rule ) {
-                $declarations = SourceDeclarations::merge($declarations, $rule['declarations']);
-            }
-            $declarations = SourceDeclarations::merge($declarations, SourceDeclarations::inline($element));
-            $this->stripFrozenHiddenState($element, $declarations);
+            $this->stripFrozenHiddenState($element, $this->hiddenStateDeclarations($element));
         }
+    }
+
+    /** @return array<string, string> */
+    private function hiddenStateDeclarations(DOMElement $element): array
+    {
+        $declarations = array();
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'hidden-state') as $rule ) {
+            $declarations = SourceDeclarations::merge($declarations, $rule['declarations']);
+        }
+
+        return SourceDeclarations::merge($declarations, SourceDeclarations::inline($element));
     }
 
     /** @return array<int, array{selector:string,declarations:array<string,string>}> */
@@ -598,8 +672,9 @@ final class HiddenStateResolver
      * - otherwise every state rule is a candidate.
      * A property is carried only when the rest cascade hides it, or moves the
      * panel a full panel or viewport out of view, and every chosen candidate
-     * that declares it agrees on one value that shows it. Anything else is
-     * left to the source rules.
+     * that declares it agrees on one value that shows it. A fixed panel parked
+     * off screen by its insets opens at that edge even when no rule says so.
+     * Anything else is left to the source rules.
      *
      * @return array<string, string>
      */
@@ -624,7 +699,7 @@ final class HiddenStateResolver
                 if ( array() !== $conditions ) {
                     return;
                 }
-                $declarations = array_intersect_key(SourceDeclarations::parse($body), $hidden);
+                $declarations = array_intersect_key(self::withInsetSides(SourceDeclarations::parse($body)), $hidden + self::PARKING_PROPERTIES);
                 if ( array() === $declarations ) {
                     return;
                 }
@@ -662,6 +737,10 @@ final class HiddenStateResolver
             : $state;
 
         $open = array();
+        $parked = self::parkedInsetEdges($resting);
+        foreach ( $parked as $property => $edge ) {
+            $hidden[$property] = static fn (string $value): bool => self::isParkedInset($value, null);
+        }
         foreach ( $hidden as $property => $isHidden ) {
             $restValue = CssValueInspector::comparable((string) ( $resting[$property] ?? '' ));
             if ( '' === $restValue || ! $isHidden($restValue) ) {
@@ -679,7 +758,80 @@ final class HiddenStateResolver
             }
         }
 
-        return $open;
+        // No rule states where a script-moved panel opens. It slides in from
+        // the edge it is parked behind, so it opens flush with that edge.
+        return array() === array_intersect_key($open, $parked) ? $open + $parked : $open;
+    }
+
+    /** Declarations that decide whether an inset parks a fixed panel off screen. */
+    private const PARKING_PROPERTIES = array('position' => true, 'top' => true, 'right' => true, 'bottom' => true, 'left' => true, 'width' => true, 'height' => true);
+
+    /**
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private static function withInsetSides(array $declarations): array
+    {
+        $expanded = array();
+        foreach ( $declarations as $property => $value ) {
+            if ( 'inset' !== $property ) {
+                $expanded[$property] = $value;
+                continue;
+            }
+            $sides = CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::withoutImportant($value));
+            $expanded['top'] = $sides[0] ?? 'auto';
+            $expanded['right'] = $sides[1] ?? $expanded['top'];
+            $expanded['bottom'] = $sides[2] ?? $expanded['top'];
+            $expanded['left'] = $sides[3] ?? $expanded['right'];
+        }
+
+        return $expanded;
+    }
+
+    /**
+     * Insets that open a panel its rest rules park wholly outside the viewport
+     * (`position:fixed;left:100%`, `right:-300px;width:300px`). Only a fixed
+     * panel qualifies: an absolute `left:100%` is a flyout beside its item. A
+     * transform may already bring the panel back into view, so it is left alone.
+     *
+     * @param array<string, string> $resting
+     * @return array<string, string>
+     */
+    private static function parkedInsetEdges(array $resting): array
+    {
+        if ( 'fixed' !== CssValueInspector::comparable($resting['position'] ?? '') || ! in_array(CssValueInspector::comparable($resting['transform'] ?? ''), array( '', 'none' ), true) ) {
+            return array();
+        }
+        $edges = array();
+        foreach ( array( array( 'left', 'right', 'width' ), array( 'top', 'bottom', 'height' ) ) as list($start, $end, $size) ) {
+            foreach ( array( array( $start, $end ), array( $end, $start ) ) as list($side, $opposite) ) {
+                $value = CssValueInspector::comparable($resting[$side] ?? '');
+                if ( ! self::isParkedInset($value, CssValueInspector::comparable($resting[$size] ?? '')) ) {
+                    continue;
+                }
+                // Offsets on both sides move a stretched panel: it fills the axis.
+                $stretched = self::isParkedInset(CssValueInspector::comparable($resting[$opposite] ?? ''), null) && in_array(CssValueInspector::comparable($resting[$size] ?? ''), array( '', 'auto' ), true);
+                $beforeEdge = str_starts_with($value, '-');
+                $edges[$side] = $stretched || $beforeEdge ? '0' : 'auto';
+                $edges[$opposite] = $stretched || ! $beforeEdge ? '0' : 'auto';
+                break;
+            }
+        }
+
+        return $edges;
+    }
+
+    /** Whether an inset is a full viewport away, or a panel's own pixel size before the edge. */
+    private static function isParkedInset(string $value, ?string $size): bool
+    {
+        if ( 1 === preg_match('/^-?(\d+(?:\.\d+)?)(?:%|vw|vh)$/', $value, $length) ) {
+            return 100.0 <= (float) $length[1];
+        }
+
+        return null !== $size
+            && 1 === preg_match('/^-(\d+(?:\.\d+)?)px$/', $value, $offset)
+            && 1 === preg_match('/^(\d+(?:\.\d+)?)px$/', $size, $extent)
+            && 0.0 < (float) $extent[1] && (float) $extent[1] <= (float) $offset[1];
     }
 
     /**

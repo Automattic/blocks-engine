@@ -63,6 +63,23 @@ final class TemplateSlugs
     }
 
     /**
+     * Keep each listed override's shell binding as it was in `$before` when a
+     * change to its generic template's placement would alter the binding the
+     * override inherits.
+     *
+     * @param array<string,mixed> $part @param array<string,mixed> $before @param list<string> $slugs
+     * @return array<string,mixed>
+     */
+    public static function withInheritedBindings(array $part, array $before, array $slugs): array
+    {
+        foreach ($slugs as $slug) {
+            $bound = self::partBindsTemplate($before, $slug);
+            if ($bound !== self::partBindsTemplate($part, $slug)) $part['placement'][$bound ? 'template_slugs' : 'excluded_template_slugs'][] = $slug;
+        }
+        return $part;
+    }
+
+    /**
      * A route override is cut from its generic template (`page`, `single` or
      * `single-<type>`), so it inherits only the shell that template binds. A
      * route variant bound to other routes' templates does not reach it.
@@ -102,7 +119,7 @@ final class TemplateSlugs
     /** Source-owned native templates share the taxonomy presentation path. */
     public static function forArchive(array $entity): string
     {
-        if ('date' === $entity['kind']) return 'date';
+        if ('date' === $entity['kind']) return DateArchives::templateSlug($entity['archive']);
         return ('author' === $entity['kind'] ? 'author-' : ('post_tag' === ($entity['taxonomy'] ?? null) ? 'tag-' : 'category-')) . $entity['slug'];
     }
 

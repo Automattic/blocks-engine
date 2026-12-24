@@ -6,10 +6,12 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AlternateLanguageLinks;
 
 /**
  * Provider-neutral schema.org `Product` and `ProductGroup` evidence read from JSON-LD in compiled
- * HTML documents (top-level, `@graph`, and `ItemList` -> `ListItem.item`).
+ * HTML documents (top-level, `@graph`, and `ItemList` -> `ListItem.item`). A product declared
+ * without an offer takes the one the same document states for it in microdata.
  */
 final class SchemaProductEvidence
 {
@@ -94,13 +96,11 @@ final class SchemaProductEvidence
         $defaults = array();
         foreach ($documents as $path => $content) {
             $page = self::routePath(self::entryRelative($path, $entryRoot));
-            foreach (HtmlMarkupParser::htmlMarkupNodes($content) as $node) {
-                if ('link' !== ($node['name'] ?? '')) continue;
-                $attrs = $node['attributes'] ?? array();
-                if (!in_array('alternate', explode(' ', strtolower($attrs['rel'] ?? '')), true) || empty($attrs['hreflang']) || empty($attrs['href'])) continue;
-                $target = self::urlRoute($attrs['href'], $path);
+            $links = array_filter(HtmlMarkupParser::htmlMarkupNodes($content), static fn(array $node): bool => 'link' === ($node['name'] ?? ''));
+            foreach (AlternateLanguageLinks::declared(array_column($links, 'attributes')) as $alternate) {
+                $target = self::urlRoute($alternate['href'], $path);
                 $alternates[$page][] = $target;
-                if ('x-default' === strtolower($attrs['hreflang'])) $defaults[$target] = true;
+                if ('x-default' === $alternate['hreflang']) $defaults[$target] = true;
             }
         }
         foreach ($documents as $path => $content) {
@@ -130,8 +130,10 @@ final class SchemaProductEvidence
             foreach ($schemas as $schema) $listing = $listing || array() !== self::typedNodes($schema, 'ItemList');
             // A detail page may declare its product twice; both declarations are one product.
             $pageClaims = array();
+            $microdataOffer = new MicrodataProductOffer($content);
             foreach ($schemas as $schema) {
                 foreach (self::typedNodes($schema, 'Product') as $product) {
+                    $product = $microdataOffer->complete($product);
                     if (!$listing) foreach ($pageClaims as $claimed) if (self::sameProduct($claimed, $product)) continue 2;
                     $pageClaims[] = $product;
                 }
@@ -333,7 +335,8 @@ final class SchemaProductEvidence
         if ('' === trim($url) && $isGroup) $url = '/' . $pagePath;
         $urlPath = (string) (parse_url($url, PHP_URL_PATH) ?: '');
         $segments = array_values(array_filter(explode('/', trim($urlPath, '/')), 'strlen'));
-        $productSlug = $slug($segments ? preg_replace('/\.html?$/i', '', (string) end($segments)) : $name);
+        if ($segments) $segments[] = (string) preg_replace('/\.html?$/i', '', (string) array_pop($segments));
+        $productSlug = $slug(RouteSlug::slashedName($segments, $name) ?? ($segments ? (string) end($segments) : $name));
         if ('' === $productSlug) return null;
         $fields = array('name' => $name, 'slug' => $productSlug, 'regular_price' => $regularPrice, 'source_path' => $path);
         $fields['url'] = '' !== $url ? $url : '/' . $pagePath;

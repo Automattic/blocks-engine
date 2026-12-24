@@ -26,6 +26,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverStyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\ResponsiveMediaBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use DOMElement;
 
@@ -34,7 +35,17 @@ final class ImageLowering
     public const RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS = 'blocks-engine-responsive-image-source-size';
     public const BACKGROUND_IMAGE_CLASS = 'blocks-engine-background-image';
     public const BACKGROUND_IMAGE_HOST_CLASS = 'blocks-engine-background-image-host';
+    /** An unsized background's image, alone in flow inside its table cell host. */
+    public const BACKGROUND_IMAGE_CELL_CLASS = 'blocks-engine-background-image-cell';
     public const BACKGROUND_IMAGE_SCALE_CLASS_PREFIX = 'blocks-engine-background-image-';
+    /** A core/image figure that is its source background host's own box. */
+    public const BACKGROUND_IMAGE_FIGURE_HOST_CLASS = 'blocks-engine-background-image-figure-host';
+    /**
+     * Set on a host while a generated component converts it as one of its own
+     * boxes (a carousel slide): the component styles that box as a group, so
+     * the host keeps its group around the image instead of folding into it.
+     */
+    public const KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE = 'data-blocks-engine-keep-background-host-box';
 
     public function __construct(
         private readonly SourceBlockCreator $blocks,
@@ -126,28 +137,94 @@ final class ImageLowering
         return 'mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role');
     }
 
-    /** @return array<string, mixed>|null */
-    public function backgroundImageBlock(DOMElement $element): ?array
+    /**
+     * A box that paints a photo and holds nothing but an empty link stretched
+     * over it (`<div class="photo"><a href style="position:absolute;inset:0">`)
+     * is a linked image: the link is the photo's own destination, not text
+     * content over a hero.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function linkedBackgroundImageBlock(DOMElement $element): ?array
     {
+        $link = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( $link instanceof DOMElement || 'a' !== strtolower($child->tagName) ) {
+                    return null;
+                }
+                $link = $child;
+            } elseif ( $child instanceof \DOMText && '' !== trim($child->textContent) ) {
+                return null;
+            }
+        }
+        if ( ! $link instanceof DOMElement
+            || 0 < SourceDom::childElementCount($link)
+            || '' !== trim($link->textContent)
+            || '' !== SourceDom::attr($link, 'role')
+            || '' === LinkUrlSanitizer::sanitize(SourceDom::attr($link, 'href'))
+            || str_starts_with(trim(SourceDom::attr($link, 'href')), '#')
+            || ! $this->styleResolver->positionedLayerCoversContainingBlock($link)
+            || $this->styleResolver->generatesPseudoElementBox($link)
+            || '' !== $this->backgroundImageExtractor->urlFromStyle($this->styleResolver->mergedPresentationStyle($link)) ) {
+            return null;
+        }
+        // The link covers this box only when the box is its containing block.
+        $host = $this->styleResolver->resolvedPresentationDeclarations($element);
+        if ( in_array(CssValueInspector::declared($host, 'position'), array( '', 'static' ), true)
+            && in_array(CssValueInspector::declared($host, 'transform'), array( '', 'none' ), true) ) {
+            return null;
+        }
+
+        $block = $this->backgroundImageBlock($element, $link);
+        $image = 'core/group' === ($block['blockName'] ?? '') ? ($block['innerBlocks'][0] ?? null) : $block;
+
+        // Only a sized photo fills the box the link covers.
+        return null !== $block && '' !== (string) ($image['attrs']['href'] ?? '') ? $block : null;
+    }
+
+    /**
+     * @param DOMElement|null $link An empty link that covers the whole element.
+     * @return array<string, mixed>|null
+     */
+    public function backgroundImageBlock(DOMElement $element, ?DOMElement $link = null): ?array
+    {
+        $style = $this->styleResolver->mergedPresentationStyle($element);
+        $url = $this->backgroundImageExtractor->urlFromStyle($style);
+        if ( '' === $url ) {
+            return null;
+        }
+
+        $conditional = $this->styleResolver->conditionalStyle();
+        if ( array() !== $conditional->declaredPresentation($element, 'background-image')->conditional()
+            || array() !== $conditional->declaredPresentation($element, 'background')->conditional() ) {
+            // Leave the paint on the host so projected author CSS keeps the
+            // original cascade, including shorthand resets and no-image ranges.
+            $attrs = $this->styleResolver->presentationAttributes($element);
+            $attrs['className'] = SourceDom::mergeClassNames(
+                (string) ($attrs['className'] ?? ''),
+                $this->styleResolver->inlineStyle()->emptyElementBackgroundCarrierClassName($element, preserveCascade: true)
+            );
+            return $this->blocks->createBlock('core/group', $attrs, array(), $element);
+        }
+
+        // A `background` shorthand resets size and position, so whichever of
+        // it and the longhands comes last supplies them.
         $declarations = $this->styleResolver->presentationDeclarations($element);
+        $declarations = array_replace($declarations, self::backgroundGeometry($declarations));
         // The inline URL can be sized and positioned by author stylesheets,
         // including link/import media conditions active at the reference viewport.
         $author = $this->styleResolver->authorViewport->reference($element, array('background-size', 'background-position'));
         foreach (array('background-size', 'background-position') as $property) {
-            $value = $this->styleResolver->conditionalStyle()->declaredPresentation($element, $property)->resolvedValue();
+            $value = $conditional->declaredPresentation($element, $property)->resolvedValue();
             if ('' !== $value) {
                 $declarations[$property] = $value;
             } elseif (isset($author[$property])) {
                 $declarations[$property] = $author[$property];
             }
         }
-        $declarations = array_replace($declarations, array_intersect_key(SourceDeclarations::inline($element), array_flip(array('background-size', 'background-position'))));
-        $url = $this->backgroundImageExtractor->urlFromStyle($this->styleResolver->mergedPresentationStyle($element));
-        if ( '' === $url ) {
-            return null;
-        }
-
-        if ( (new CoverStyleResolver())->hasRepeatingBackground($this->styleResolver->mergedPresentationStyle($element)) ) {
+        $declarations = array_replace($declarations, self::backgroundGeometry(SourceDeclarations::inline($element)));
+        if ( (new CoverStyleResolver())->hasRepeatingBackground($style) ) {
             $attrs = $this->styleResolver->presentationAttributes($element);
             $attrs['style']['background'] = array_filter(array(
                 'backgroundImage'    => array( 'url' => $this->imageUrls->resolvedAssetUrl($url) ),
@@ -170,6 +247,26 @@ final class ImageLowering
                 break;
             }
         }
+        // A fixed background is sized and positioned against the viewport and
+        // stays put while its box scrolls; an image filling the box can do
+        // neither. Core's group background can, and keeps the photo
+        // replaceable. It holds one image and no link or alternative text, so
+        // a photo with any of those stays an image.
+        $attachment = $this->fixedAttachment($element, $style);
+        if ( null !== $attachment && null === $link && 1 === count($layers)
+            && '' === $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element)) ) {
+            $attrs = $this->styleResolver->presentationAttributes($element);
+            $attrs['style']['background'] = array_filter(array(
+                'backgroundImage'      => array( 'url' => $this->imageUrls->resolvedAssetUrl($url) ),
+                'backgroundRepeat'     => self::backgroundRepeat($declarations),
+                'backgroundSize'       => $declarations['background-size'] ?? 'auto',
+                'backgroundPosition'   => $declarations['background-position'] ?? '',
+                'backgroundAttachment' => $attachment,
+            ), static fn ($value): bool => '' !== $value);
+
+            return $this->blocks->createBlock('core/group', $attrs, array(), $element);
+        }
+
         // Layered backgrounds list one size and position per layer; the image
         // takes its own layer's values (the list repeats when it is shorter).
         if ( null !== $urlLayer ) {
@@ -187,6 +284,7 @@ final class ImageLowering
 
         $sized = in_array($scale, array( 'cover', 'contain' ), true);
         $className = self::BACKGROUND_IMAGE_CLASS;
+        $positionCarrier = '';
         if ( $sized ) {
             $className .= ' ' . self::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . $scale;
             $position = CssValueInspector::carriableDeclarationValue((string) ($declarations['background-position'] ?? ''));
@@ -199,6 +297,38 @@ final class ImageLowering
             $carrier = $this->session->layoutGeometryState()->allocateCarrier('background-image-position' . "\n" . $position);
             $this->session->layoutGeometryState()->registerRule($carrier, '.' . $carrier . '{object-position:' . $position . '}.' . $carrier . '>img,.' . $carrier . '>a>img{object-position:inherit}');
             $className .= ' ' . $carrier;
+            $positionCarrier = $carrier;
+        }
+
+        // An empty sized host whose box core/image can carry becomes the
+        // image figure itself (#4397): the figure takes the host's classes,
+        // anchor and source identity, so every author rule sizes, rounds and
+        // places it as it did the host, and its image fills it as the
+        // background did.
+        $alt = $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element));
+        $linkAttrs = array();
+        if ( $sized && $link instanceof DOMElement ) {
+            $linkAttrs = $this->imageLinkAttributes($link, false);
+            $alt = '' !== $alt ? $alt : $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($link));
+        }
+        $hostAttrs = $sized ? $this->styleResolver->presentationAttributes($element) : array();
+        if ( $sized
+            && ! $element->hasAttribute(self::KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE)
+            && self::hostFoldsIntoFigure($hostAttrs)
+            && ! $this->styleResolver->generatesPseudoElementBox($element) ) {
+            if ( null !== $urlLayer ) {
+                $layers[$urlLayer] = 'none';
+            }
+            $rule = '{background-image:' . implode(',', $layers) . ' !important}';
+            $paint = $this->session->layoutGeometryState()->allocateCarrier('materialized-background' . "\n" . $rule);
+            $this->session->layoutGeometryState()->registerRule($paint, ':root .' . $paint . $rule);
+            $hostAttrs['className'] = SourceDom::mergeClassNames((string) ($hostAttrs['className'] ?? ''), $paint, $positionCarrier, self::BACKGROUND_IMAGE_FIGURE_HOST_CLASS, self::BACKGROUND_IMAGE_FIGURE_HOST_CLASS . '-' . $scale);
+            $hostAttrs['url'] = $this->imageUrls->resolvedAssetUrl($url);
+            $hostAttrs['alt'] = $alt;
+            $hostAttrs['scale'] = $scale;
+            $hostAttrs = array_merge($hostAttrs, $linkAttrs);
+
+            return $this->blocks->createBlock('core/image', $hostAttrs, array(), $element);
         }
 
         // When the host survives below, only it owns the source identity.
@@ -206,16 +336,23 @@ final class ImageLowering
         // it is still a figure the source never had.
         if ( $sized ) {
             $className .= ' ' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS;
+        } elseif ( 'table-cell' === CssValueInspector::declared($declarations, 'display') ) {
+            $className .= ' ' . self::BACKGROUND_IMAGE_CELL_CLASS;
         }
         $image = $this->blocks->createBlock('core/image', array_filter(array(
             'url'       => $this->imageUrls->resolvedAssetUrl($url),
-            'alt'       => $this->backgroundImageExtractor->altFromAttributes(SourceDom::htmlAttributes($element)),
+            'alt'       => $alt,
             // A painted background never contributes intrinsic size, so the
             // materialized image resolves its box from the source element.
+            // A sized one sits inside that element and fills its padding box:
+            // restating the element's own width there would apply a percentage
+            // twice, and core pairs a lone width with an inline `height:auto`
+            // that lays the photo out at its intrinsic ratio.
             'className' => $className,
-            'width'     => ! in_array(strtolower($width), array( '', 'auto' ), true) ? $width : '',
-            'height'    => ! in_array(strtolower($height), array( '', 'auto' ), true) ? $height : '',
+            'width'     => ! $sized && ! in_array(strtolower($width), array( '', 'auto' ), true) ? $width : '',
+            'height'    => ! $sized && ! in_array(strtolower($height), array( '', 'auto' ), true) ? $height : '',
             'scale'     => $sized ? $scale : '',
+            ...$linkAttrs,
         ), static fn (string $value): bool => '' !== $value), array(), $sized ? null : $element);
 
         if ( ! $sized ) {
@@ -246,6 +383,101 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], $stack);
         }
         return $this->blocks->createBlock('core/group', $attrs, array( $image ), $element);
+    }
+
+    /**
+     * How a host fixes its background to the viewport: 'fixed' when it does
+     * at every width, '' when a media rule decides (the author stylesheet
+     * keeps matching the host, and an inline value would override it), or
+     * null when the background always scrolls.
+     */
+    private function fixedAttachment(DOMElement $element, string $style): ?string
+    {
+        $covers = new CoverStyleResolver();
+        $inline = SourceDeclarations::inline($element);
+        $inlineOwns = isset($inline['background']) || isset($inline['background-attachment']);
+        $conditional = array_filter(
+            $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'background-attachment')->conditional(),
+            // An inline declaration, or a shorthand's reset, beats every
+            // rule that is not important.
+            static fn (string $value, string $queries): bool => '' !== $queries && ( ! $inlineOwns || CssValueInspector::isImportant($value) ),
+            ARRAY_FILTER_USE_BOTH
+        );
+        $fixed = $covers->hasFixedBackgroundAttachment($style);
+        if ( array() === $conditional ) {
+            return $fixed ? 'fixed' : null;
+        }
+        foreach ( $conditional as $value ) {
+            $fixed = $fixed || 'fixed' === CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+        }
+
+        return $fixed ? '' : null;
+    }
+
+    /**
+     * The background repeat an ordered declaration list sets, from its
+     * longhand or a later `background` shorthand.
+     *
+     * @param array<string, string> $declarations
+     */
+    private static function backgroundRepeat(array $declarations): string
+    {
+        $repeat = 'repeat';
+        foreach ( $declarations as $property => $value ) {
+            if ( 'background-repeat' === $property ) {
+                $repeat = CssValueInspector::withoutImportant($value);
+            } elseif ( 'background' === $property ) {
+                $tokens = array_intersect(
+                    CssValueSplitter::splitTopLevelWhitespace(strtolower(CssValueInspector::withoutImportant($value))),
+                    array( 'repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'round', 'space' )
+                );
+                $repeat = array() !== $tokens ? implode(' ', $tokens) : 'repeat';
+            }
+        }
+
+        return $repeat;
+    }
+
+    /**
+     * The background size and position an ordered declaration list sets,
+     * from its longhands or a later `background` shorthand.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private static function backgroundGeometry(array $declarations): array
+    {
+        $geometry = array();
+        foreach ( $declarations as $property => $value ) {
+            if ( 'background' === $property ) {
+                $geometry = array_replace($geometry, CssBackgroundShorthand::geometry($value));
+            } elseif ( 'background-size' === $property || 'background-position' === $property ) {
+                $geometry[$property] = $value;
+            }
+        }
+        return $geometry;
+    }
+
+    /**
+     * Whether a background host's own block attributes are ones core/image
+     * saves on its figure: classes, an anchor, block metadata, and border,
+     * shadow or margin styles. Anything else (padding, colour, layout, a
+     * tag name other than the group's div) needs the group.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    public static function hostFoldsIntoFigure(array $attrs): bool
+    {
+        if ( array() !== array_diff(array_keys($attrs), array( 'className', 'anchor', 'metadata', 'style' )) ) {
+            return false;
+        }
+        $style = $attrs['style'] ?? array();
+        if ( ! is_array($style) || array() !== array_diff(array_keys($style), array( 'border', 'shadow', 'spacing' )) ) {
+            return false;
+        }
+        $spacing = $style['spacing'] ?? array();
+
+        return is_array($spacing) && array() === array_diff(array_keys($spacing), array( 'margin' ));
     }
 
     /**
@@ -363,6 +595,24 @@ final class ImageLowering
         }
 
         return false;
+    }
+
+    /** Whether core/image takes over the link as its lightbox. A hidden label in the link needs the link itself. */
+    private function imageLinkBecomesLightbox(DOMElement $link): bool
+    {
+        foreach ( $link->childNodes as $child ) {
+            if ( $child instanceof DOMElement && $this->isHiddenImageLinkLabel($child) ) {
+                return false;
+            }
+        }
+
+        return $this->imageLinkOpensNativeLightbox($link);
+    }
+
+    /** Whether core/image saves the source link around the image. */
+    private function imageKeepsLink(DOMElement $link): bool
+    {
+        return '' !== LinkUrlSanitizer::sanitize(SourceDom::attr($link, 'href')) && ! $this->imageLinkBecomesLightbox($link);
     }
 
     public function imageLinkOpensNativeLightbox(DOMElement $link): bool
@@ -549,7 +799,7 @@ final class ImageLowering
         return $this->imageLinkAccessibleName($link, $image) ?: $alt;
     }
 
-    private function imageLinkAccessibleName(DOMElement $link, DOMElement $image): string
+    public function imageLinkAccessibleName(DOMElement $link, DOMElement $image): string
     {
         $text = '';
         foreach ( $this->textNodesOutside($link, $image) as $node ) {
@@ -581,10 +831,12 @@ final class ImageLowering
 
     /**
      * @param array<int, string> $figureMarkers Engine classes the caller knows the figure needs.
+     * @param bool $keepsFrame The caller keeps the box between the figure and the image, so none of it folds into them.
      * @return array<string, mixed>|null
      */
-    public function convertImage(DOMElement $image, ?DOMElement $figure = null, ?DOMElement $picture = null, ?DOMElement $link = null, bool $nativeImage = false, array $figureMarkers = array()): ?array
+    public function convertImage(DOMElement $image, ?DOMElement $figure = null, ?DOMElement $picture = null, ?DOMElement $link = null, bool $nativeImage = false, array $figureMarkers = array(), bool $keepsFrame = false): ?array
     {
+        $foldedFrameFigure = $keepsFrame ? null : $figure;
         $this->imageDimensions->fillParentImageViewportPair($image);
         if ( null === $picture ) {
             $this->replayBoxFillOriginal($image);
@@ -593,8 +845,8 @@ final class ImageLowering
             return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
         }
         // Outside <picture>, HTML defines a w-descriptor srcset as one image at
-        // several resolutions, so core/image may regenerate candidates from its
-        // attachment. Preserve x families (whose rendered width depends on
+        // several resolutions, but real pages can list crops unlike src.
+        // Preserve x families (whose rendered width depends on
         // density without a known display width) and other non-lowerable sources.
         $hasDisplayWidth = fn (): bool => $this->imageDimensions->hasAuthorDisplayWidth($image);
         // Independent gallery figures are editable images, not responsive
@@ -604,8 +856,23 @@ final class ImageLowering
         $independentGalleryImage = $mediaParent instanceof DOMElement
             && $this->sourceElementClassifier->hasGalleryMediaItems($mediaParent)
             && ! $this->sourceElementClassifier->hasResponsiveMediaAlternatives($mediaParent);
-        if ( ! $nativeImage && ! $independentGalleryImage && $this->sourceElementClassifier->requiresResponsiveImageCarrier($image, $hasDisplayWidth) ) {
-            return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
+        $observedWidths = null;
+        $observedSource = '';
+        // Local query aliases keep their density selection even when the box
+        // evidence was captured before those URLs were made distinct.
+        $sharedFileWidthFamily = null === $picture && $this->imageUrls->hasSharedFileWidthFamily($image);
+        if ( ! $nativeImage && ! $independentGalleryImage && ! $sharedFileWidthFamily && $this->sourceElementClassifier->requiresResponsiveImageCarrier($image, $hasDisplayWidth) ) {
+            // Complete box evidence can replace the size a width family derived
+            // from candidate selection. The attachment can then own selection.
+            if ( null === $picture && '' !== trim(SourceDom::attr($image, 'src')) && $this->sourceElementClassifier->hasWidthDescriptorFamily($image) ) {
+                $observedWidths = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image);
+                if ( null !== $observedWidths ) {
+                    $observedSource = $this->imageUrls->observedWidthFamilySource($image, $observedWidths);
+                }
+            }
+            if ( '' === $observedSource ) {
+                return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
+            }
         }
         // core/image saves no <picture>. Without a source figure or link, its
         // <figure> is the box that stands in for the picture, so the picture's
@@ -617,13 +884,15 @@ final class ImageLowering
             $figure = $picture;
         }
 
-        $originalUrl = $this->imageUrls->sourceUrl($image);
+        $originalUrl = '' !== $observedSource ? $observedSource : $this->imageUrls->sourceUrl($image);
         $url = $this->imageUrls->resolvedAssetUrl($originalUrl);
         if ( '' === $url ) {
             return null;
         }
 
-        $attrs = $this->imagePresentationAttributes($image, $figure);
+        $positionedByLink = null === $figure && $link instanceof DOMElement && $link === $image->parentNode
+            && $this->imageKeepsLink($link) && $this->styleResolver->imageBox()->imageIsPositionedByLink($image);
+        $attrs = $this->imagePresentationAttributes($image, $figure, $positionedByLink);
         // Site-logo's rounded style belongs to its wrapper, not the source
         // image. Keep the native style, but also give the replacement figure
         // the wrapper's radius: projected logo rules make a/img inherit it and
@@ -676,7 +945,20 @@ final class ImageLowering
                 $height = $this->cssPixelValue($fixedSize['height']);
             }
         }
-        if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $figure) ) {
+        if ( '100%' === $width && $foldedFrameFigure instanceof DOMElement && $this->imageDimensions->fillsShrinkToFitFrame($image, $foldedFrameFigure) ) {
+            $width = 'auto';
+            $lineAlign = $link instanceof DOMElement ? '' : $this->imageDimensions->inlineFrameVerticalAlign($image, $foldedFrameFigure);
+            if ( '' !== $lineAlign ) {
+                // The frame sat on the figure's line, where `text-align`
+                // placed it. Its image takes that place; the projected block
+                // display would pin it to the start of the figure.
+                $geometry = $this->session->layoutGeometryState();
+                $carrier = $geometry->allocateCarrier('image-inline-frame' . "\n" . $lineAlign);
+                $geometry->registerRule($carrier, ':root figure.' . $carrier . '>img{display:inline-block!important;vertical-align:' . $lineAlign . '!important}');
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
+            }
+        }
+        if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $foldedFrameFigure) ) {
             // The folded frame derives height from its ratio. The source's
             // percentage height referred to the wrapper we no longer emit.
             $height = '';
@@ -759,29 +1041,38 @@ final class ImageLowering
             isset($lowered['aspectRatio']),
             '' === (string) ($attrs['width'] ?? '') && $this->imageDimensions->authorResolvesDimensionToAuto($image, 'width'),
             '' === (string) ($attrs['height'] ?? '') && $this->imageDimensions->authorResolvesDimensionToAuto($image, 'height'),
-            $figure
+            $foldedFrameFigure
         );
         if ( '' !== $boxCarrier ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $boxCarrier);
         }
 
-        $frameOverflow = $this->styleResolver->imageBox()->flattenedImageFrameOverflowClassName($image, $figure);
+        $paddedCap = $this->styleResolver->imageBox()->paddedFigureImageCapClassName($image);
+        if ( '' !== $paddedCap ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $paddedCap);
+        }
+
+        $frameOverflow = $this->styleResolver->imageBox()->flattenedImageFrameOverflowClassName($image, $foldedFrameFigure);
         if ( '' !== $frameOverflow ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $frameOverflow);
         }
 
-        // A srcset naming only `src` sizes the image by the selected density.
-        // The selection replays on the front end; the class undoes attachment
-        // dimension hints, and captured widths restate the size the editor,
-        // which has no srcset, cannot derive.
-        if ( null === $picture
-            && $this->sourceElementClassifier->hasSameResourceWidthFamily($image)
+        if ( null !== $observedWidths ) {
+            $attrs['className'] = SourceDom::mergeClassNames(
+                (string) ($attrs['className'] ?? ''),
+                $this->observedSourceSizeClassName($image, $observedWidths)
+            );
+        } elseif ( null === $picture
+            && ($sharedFileWidthFamily || $this->sourceElementClassifier->hasSameResourceWidthFamily($image))
             && $this->styleResolver->imageBox()->responsiveImageUsesSourceSize($image)
             && ! $hasDisplayWidth() ) {
+            // Let the browser's selected density size the image. For an
+            // identical-URL family, retain the existing captured-size carrier;
+            // for distinct queries it can override the corrected selection.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS,
-                $this->observedSourceSizeClassName($image)
+                $sharedFileWidthFamily ? '' : $this->observedSourceSizeClassName(null, $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
             );
         }
 
@@ -834,22 +1125,16 @@ final class ImageLowering
             // natively, so project it onto the image instead of leaving a link
             // that navigates away from the page. Core ignores its lightbox when
             // the image also carries a link, so the link attributes are dropped.
-            $hasHiddenLabel = false;
-            foreach ( $link->childNodes as $child ) {
-                if ( $child instanceof DOMElement && $this->isHiddenImageLinkLabel($child) ) {
-                    $hasHiddenLabel = true;
-                }
-            }
-            if ( ! $hasHiddenLabel && $this->imageLinkOpensNativeLightbox($link) ) {
+            if ( $this->imageLinkBecomesLightbox($link) ) {
                 $attrs['lightbox'] = array( 'enabled' => true );
-            } elseif ( '' !== LinkUrlSanitizer::sanitize(SourceDom::attr($link, 'href')) ) {
+            } elseif ( $this->imageKeepsLink($link) ) {
                 if ('' !== $this->session->authorStyleAnalysis()->combinedCss()) {
                     $projections = $this->session->authorSelectorProjectionState();
                     $path = $link->getNodePath() ?? '';
                     $marker = $projections->ensureSemanticMarker($path);
                     $projections->installInnerSubject($path, ':where(.' . $marker . ')', '', true);
                 }
-                $attrs = array_filter(array_merge($attrs, $this->imageLinkAttributes($link)), static fn ($value): bool => '' !== $value);
+                $attrs = array_filter(array_merge($attrs, $this->imageLinkAttributes($link, $positionedByLink)), static fn ($value): bool => '' !== $value);
                 if ( $figure instanceof DOMElement && SourceDom::elementContains($link, $figure) ) {
                     // The source link wrapped the container; core/image moves it
                     // inside. It must not insert a new containing block or line
@@ -894,7 +1179,7 @@ final class ImageLowering
             }
         }
 
-        $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture);
+        $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture, null === $observedWidths);
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
         }
@@ -903,7 +1188,8 @@ final class ImageLowering
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageMap' => $imageMap ));
         }
 
-        if ($figure instanceof DOMElement && $link instanceof DOMElement) {
+        // A figure the engine synthesized holds an image that sat outside one.
+        if ($figure instanceof DOMElement && ! in_array(SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS, SourceDom::tokens(SourceDom::attr($figure, 'class')), true)) {
             $imagePresentation = SourceDeclarations::inline($image);
             foreach (array('display', 'vertical-align') as $property) {
                 if (! isset($imagePresentation[$property])) {
@@ -955,7 +1241,7 @@ final class ImageLowering
             (string) ( $block['attrs']['className'] ?? '' ),
             (string) ( $block['attrs']['anchor'] ?? '' ),
             $link instanceof DOMElement,
-            $this->imageNeedsSeparateFigureBox($image, $figure)
+            $positionedByLink || $this->imageNeedsSeparateFigureBox($image, $figure)
                 ? $this->session->authorSelectorProjectionState()->imageWrapperMarker($image->getNodePath() ?? '') : '',
             (string) ( $block['attrs']['linkClass'] ?? '' )
         );
@@ -988,17 +1274,20 @@ final class ImageLowering
      *
      * @return array<string, mixed>
      */
-    private function authoredImageSelection(DOMElement $image, string $src, ?DOMElement $picture = null, bool $pictureIsFigure = false): array
+    private function authoredImageSelection(DOMElement $image, string $src, ?DOMElement $picture, bool $pictureIsFigure, bool $replayCandidates): array
     {
         $loading       = strtolower(trim(SourceDom::attr($image, 'loading')));
         $loading       = in_array($loading, array( 'lazy', 'eager' ), true) ? $loading : '';
         $fetchpriority = strtolower(trim(SourceDom::attr($image, 'fetchpriority')));
         $fetchpriority = in_array($fetchpriority, array( 'high', 'low', 'auto' ), true) ? $fetchpriority : '';
-        // A captured rendition is the browser's resolved selection: there is
-        // nothing left to replay but the loading hints.
+        // Captured renditions and observation-sized families don't replay
+        // candidates, but retain their authored loading hints.
         $rendered = null !== $picture && '' !== SourceDom::capturedPictureRendition($image);
-        if ( $rendered || (null === $picture && array() === SrcsetParser::parse(SourceDom::attr($image, 'srcset'))) ) {
-            if ( '' === $loading && '' === $fetchpriority ) {
+        if ( ! $replayCandidates || $rendered || (null === $picture && array() === SrcsetParser::parse(SourceDom::attr($image, 'srcset'))) ) {
+            // Keep src-only selection metadata for observed families even
+            // without loading hints: the single-source runtime otherwise
+            // suppresses WordPress's generated candidates.
+            if ( $replayCandidates && '' === $loading && '' === $fetchpriority ) {
                 return array();
             }
             return array_filter(array(
@@ -1094,10 +1383,11 @@ final class ImageLowering
     /**
      * @return array<string, string>
      */
-    private function imageLinkAttributes(DOMElement $link): array
+    private function imageLinkAttributes(DOMElement $link, bool $positionsImage): array
     {
         // The synthetic figure is display:contents; the link still owns its
-        // source box, including spacing that core/image cannot serialize.
+        // source box, including spacing that core/image cannot serialize and
+        // the float or clear that places it.
         $inline = SourceDeclarations::inline($link);
         $boxProperties = array_keys(array_filter($inline, NativeImageLeafPresentation::isBoxProperty(...), ARRAY_FILTER_USE_KEY));
         $attrs = array(
@@ -1108,11 +1398,11 @@ final class ImageLowering
             'linkClass'       => SourceDom::mergeClassNames(
                 SourceDom::attr($link, 'class'),
                 $this->styleResolver->inlineStyle()->inlineCustomPropertyCarrierClassName($link),
-                $this->styleResolver->inlineStyle()->inlineGeometryClassName($link, array_values(array_diff(
+                $this->styleResolver->inlineStyle()->inlineGeometryClassName($link, $positionsImage ? array() : array_values(array_diff(
                     array_keys($inline),
-                    array_merge(array('display'), $boxProperties)
+                    array_merge(array('display', 'float', 'clear'), $boxProperties)
                 )), $boxProperties),
-                ...$this->session->authorSelectorProjectionState()->semanticMarkersForPath($link->getNodePath() ?? '')
+                ...$this->session->authorSelectorProjectionState()->sourceProjectionMarkersForPath($link->getNodePath() ?? '')
             ),
         );
 
@@ -1179,7 +1469,7 @@ final class ImageLowering
     }
 
     /** @return array<string, string> */
-    private function imagePresentationAttributes(DOMElement $image, ?DOMElement $figure): array
+    private function imagePresentationAttributes(DOMElement $image, ?DOMElement $figure, bool $positionedByLink): array
     {
         $inlineImagePlacement = array_keys(array_filter(SourceDeclarations::inline($image), NativeImageLeafPresentation::isPlacementProperty(...), ARRAY_FILTER_USE_KEY));
         $link = $image->parentNode;
@@ -1191,7 +1481,17 @@ final class ImageLowering
         // imageBoxConstraintClassName() carries it on the painting leaf instead.
         // Inline background paint likewise rides the leaf
         // (imageLeafPlacementClassName()), not the figure's box.
-        $attrs = $this->styleResolver->presentationAttributes($figure ?? $image, $figure instanceof DOMElement ? array() : array_merge($inlineImagePlacement, $imageBoxProperties, array('aspect-ratio'), $this->styleResolver->imageBox()->imageLeafBackgroundProperties($image)));
+        // When the injected figure fills its container, its height belongs to
+        // that fill alone. The image keeps its own inline height on the leaf,
+        // so copying it onto the figure too would apply a percentage twice
+        // whenever the figure's geometry rule lands after the fill rule.
+        // An image its link positions stays inside that link's box, so the link
+        // is the box the figure has to give a height to.
+        $figureHeightClassName = $figure instanceof DOMElement ? '' : $this->styleResolver->imageBox()->injectedFigureHeightClassName($positionedByLink ? $link : $image);
+        $leafProperties = $positionedByLink
+            ? array_keys(SourceDeclarations::inline($image))
+            : array_merge($inlineImagePlacement, $imageBoxProperties, array('aspect-ratio'), '' === $figureHeightClassName ? array() : array('height'), $this->styleResolver->imageBox()->imageLeafBackgroundProperties($image));
+        $attrs = $this->styleResolver->presentationAttributes($figure ?? $image, $figure instanceof DOMElement ? array() : $leafProperties);
         if ( ! $figure instanceof DOMElement ) {
             // Native spacing is serialized on the figure even when geometry
             // excludes it. Source image margins are carried on the leaf instead.
@@ -1202,11 +1502,11 @@ final class ImageLowering
             // percentage box and crop still belong to the leaf inside that link.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
-                $this->styleResolver->inlineStyle()->inlineGeometryClassName($link),
+                $positionedByLink ? '' : $this->styleResolver->inlineStyle()->inlineGeometryClassName($link),
                 $this->styleResolver->imageBox()->syntheticFlexImageBoxClassName($image)
             );
         }
-        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->imageBox()->imageLeafPlacementClassName($image, $figure instanceof DOMElement));
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->imageBox()->imageLeafPlacementClassName($image, $figure instanceof DOMElement, $positionedByLink));
         if ( $figure instanceof DOMElement ) {
             // Separate source boxes must keep separate selector ownership. Only
             // inert identities retain the historical class transport.
@@ -1214,7 +1514,16 @@ final class ImageLowering
             $marker = $styledLeaf ? $this->session->authorSelectorProjectionState()->ensureImageWrapperMarker($image->getNodePath() ?? '') : '';
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->nonCoreImageFigureClassName($figure), $styledLeaf ? $marker : $this->nonCoreImageClassName($image), ...$this->session->authorSelectorProjectionState()->semanticMarkersForElement($image));
         } else {
-            $attrs['className'] = $this->styleResolver->mergePresentationClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->imageBox()->injectedFigureHeightClassName($image));
+            if ( $positionedByLink ) {
+                // Author rules follow the marker to the leaf; its classes on
+                // the figure would position that box as well.
+                $attrs['className'] = SourceDom::mergeClassNames(
+                    implode(' ', array_diff(SourceDom::tokens($attrs['className']), SourceDom::tokens($this->nonCoreImageClassName($image)))),
+                    $this->session->authorSelectorProjectionState()->ensureImageWrapperMarker($image->getNodePath() ?? ''),
+                    SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS
+                );
+            }
+            $attrs['className'] = $this->styleResolver->mergePresentationClassNames((string) ($attrs['className'] ?? ''), $figureHeightClassName);
         }
 
         return array_filter($attrs, static fn ($value): bool => is_array($value) ? array() !== $value : '' !== trim((string) $value));
@@ -1224,13 +1533,21 @@ final class ImageLowering
      * A carrier restating the captured border-box width of a density-sized
      * image as a share of each captured viewport, narrowest first. Viewports
      * whose observation the previous share already reproduces add no rule.
+     *
+     * The observations say nothing about viewports narrower than the first
+     * one. There an image whose candidates are distinct resources keeps the
+     * width its authored `sizes` slot gives it, as in the source. The first
+     * share covers them for a same-resource family (whose first fetch fixes
+     * its density) or when `sizes` cannot be restated as CSS.
+     *
+     * @param list<array{viewport: float, width: float, height: float}>|null $observations
      */
-    private function observedSourceSizeClassName(DOMElement $image): string
+    private function observedSourceSizeClassName(?DOMElement $slotSizedImage, ?array $observations): string
     {
-        $observations = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image);
-        if ( null === $observations ) {
+        if ( null === $observations || array() === $observations ) {
             return '';
         }
+        $slots = null === $slotSizedImage ? null : $this->sizesSlots(SourceDom::attr($slotSizedImage, 'sizes'));
         $ranges = array();
         $share = null;
         foreach ( $observations as $observation ) {
@@ -1238,11 +1555,15 @@ final class ImageLowering
                 continue;
             }
             $share = round($observation['width'] / $observation['viewport'] * 100, 4);
-            $ranges[] = array( array() === $ranges ? 0.0 : $observation['viewport'], $share );
+            $ranges[] = array( array() === $ranges && null === $slots ? 0.0 : $observation['viewport'], $share );
         }
         $geometry = $this->session->layoutGeometryState();
-        $carrier = $geometry->allocateCarrier('responsive-image-source-size' . "\n" . json_encode($ranges));
+        $carrier = $geometry->allocateCarrier('responsive-image-source-size' . "\n" . json_encode(array( $ranges, $slots )));
         $rules = array();
+        $below = '(max-width:' . $this->cssPixelValue($observations[0]['viewport'] - 0.02) . ')';
+        foreach ( $slots ?? array() as [ $condition, $value ] ) {
+            $rules[] = '@media ' . $below . ('' === $condition ? '' : ' and ' . $condition) . '{:root figure.' . $carrier . ' img{width:' . $value . '}}';
+        }
         foreach ( $ranges as [ $minWidth, $value ] ) {
             $rule = ':root figure.' . $carrier . ' img{width:' . rtrim(rtrim(sprintf('%.4F', $value), '0'), '.') . 'vw}';
             $rules[] = 0.0 === $minWidth ? $rule : '@media (min-width:' . $this->cssPixelValue($minWidth) . '){' . $rule . '}';
@@ -1250,6 +1571,33 @@ final class ImageLowering
         $geometry->registerRule($carrier, implode("\n", $rules));
 
         return $carrier;
+    }
+
+    /**
+     * An image `sizes` list as CSS width rules in cascade order: the default
+     * slot first and the first listed condition last, so it wins. Without
+     * `sizes` a width-descriptor family's slot is 100vw. Null when an entry
+     * is not a px or vw length under an `and`-joined media feature condition.
+     *
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private function sizesSlots(string $sizes): ?array
+    {
+        $slots = array();
+        $default = '100vw';
+        foreach ( '' === trim($sizes) ? array() : explode(',', $sizes) as $entry ) {
+            $feature = '\([a-z-]+\s*:\s*\d*\.?\d+(?:px|em|rem)\)';
+            if ( 1 !== preg_match('/^\s*(?:(' . $feature . '(?:\s+and\s+' . $feature . ')*)\s+)?(\d*\.?\d+(?:px|vw))\s*$/i', $entry, $match) ) {
+                return null;
+            }
+            if ( '' === $match[1] ) {
+                $default = $match[2];
+                break;
+            }
+            $slots[] = array( trim($match[1]), $match[2] );
+        }
+
+        return array_merge(array( array( '', $default ) ), array_reverse($slots));
     }
 
     private function cssPixelValue(float $pixels): string

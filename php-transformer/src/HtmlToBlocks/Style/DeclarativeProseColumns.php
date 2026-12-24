@@ -6,20 +6,27 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFluidLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 /**
  * Resolve only normal block flow, stretched single-column flex flow and
  * explicit fractional grids (`<n>fr` or `minmax(0, <n>fr)` tracks, items
  * auto-placed or placed by their start line); unknown layouts fail closed.
+ * Tracks and boxes start at the containing block's inline start edge, the
+ * right one in right-to-left text; every `left` is a physical offset.
  */
 final class DeclarativeProseColumns
 {
     /**
      * The widest body paragraph's column per viewport (`columns`, empty when
      * normal flow centers it), and every body paragraph's column
-     * (`candidates`), which tell which columns the page carries at all.
+     * (`candidates`), which tell which columns the page carries at all. A
+     * column also names the content box of each named element around it,
+     * outermost first (`wrappers`): a template framed by one of them already
+     * insets its content by that much. A candidate names them too, with the
+     * body's own content box (`page`).
      *
-     * @return array{columns:list<array{viewport:int,left:float,width:float}>,candidates:list<array{viewport:int,left:float,width:float}>}
+     * @return array{columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
      */
     public static function collect(DOMElement $body, StyleResolver $resolver): array
     {
@@ -30,12 +37,19 @@ final class DeclarativeProseColumns
         $bare = $body->ownerDocument?->createElement('p') ?: null;
         $rem = $resolver->typography()->documentRootFontSize($body);
         foreach (array(390, 1440) as $viewport) {
-            $best = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false) use (&$visit, &$best, &$candidates, $resolver, $viewport, $bare, $rem): void {
-                $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area');
+            $best = $page = null;
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false) use (&$visit, &$best, &$page, &$candidates, $body, $resolver, $viewport, $bare, $rem): void {
+                $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area', 'direction');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
+                // A length a custom property supplies (a site's max content
+                // width token) computes at this viewport; an unresolvable one
+                // stays unknown and fails closed below.
+                foreach ($s as $property => $value) if (str_contains($value, 'var(') && '' !== ($resolved = $resolver->customProperties->resolveAtViewport($value, $element, $viewport))) $s[$property] = $resolved;
                 $tag = strtolower($element->tagName);
                 if (in_array($tag, array('header', 'footer', 'nav', 'aside', 'form'), true) || $element->hasAttribute('hidden') || in_array($s['display'] ?? '', array('none', 'inline-flex'), true) || in_array($s['position'] ?? '', array('absolute', 'fixed'), true) || 'hidden' === ($s['visibility'] ?? '')) return;
+                // `$rtl` is the containing block's direction, which places this
+                // box; its own direction places its children.
+                $ownRtl = self::rightToLeft($element, $s, $rtl);
                 // A column flex container stretches each item across its inline
                 // size, as block flow does; any other flex layout is unknown.
                 $flex = 'flex' === ($s['display'] ?? '');
@@ -43,11 +57,11 @@ final class DeclarativeProseColumns
                 if ($flexItem && !in_array(strtolower(trim($s['align-self'] ?? '')), array('', 'auto', 'normal', 'stretch'), true)) return;
                 // A grid item starts at its track's start edge unless aligned
                 // elsewhere in it.
-                if ($gridItem && !in_array(strtolower(trim($s['justify-self'] ?? '')), array('', 'auto', 'normal', 'stretch', 'start', 'self-start', 'flex-start', 'left'), true)) return;
+                if ($gridItem && !in_array(strtolower(trim($s['justify-self'] ?? '')), array('', 'auto', 'normal', 'stretch', 'start', 'self-start', 'flex-start', $rtl ? 'right' : 'left'), true)) return;
                 // A contents box generates no box: its children lay out in
                 // the containing block it was given.
                 if ('contents' === ($s['display'] ?? '')) {
-                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem);
+                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem, $wrappers, $ownRtl);
                     return;
                 }
                 $length = static fn(string $value): ?float => CssFluidLength::evaluate($value, $viewport, 900, $available, null, $rem);
@@ -71,16 +85,22 @@ final class DeclarativeProseColumns
                     if (null === $max) return;
                     $width = min($width, $max);
                 }
-                $left += 'auto' === $ml ? max(0, ($available - $width) / 2) : ($length($ml) ?? 0);
+                // The end margin gives way when a box does not fill its
+                // containing block: the left one in right-to-left text.
+                if ($rtl && 'auto' !== $mr) $left += $available - $width - ($length($mr) ?? 0);
+                else $left += 'auto' === $ml ? max(0, ($available - $width) / 2) : ($length($ml) ?? 0);
                 $padding = preg_split('/\s+/', trim($s['padding'] ?? '0'));
                 $pl = $length($s['padding-left'] ?? ($padding[3] ?? $padding[1] ?? $padding[0])) ?? 0;
                 $pr = $length($s['padding-right'] ?? ($padding[1] ?? $padding[0])) ?? 0;
                 $left += $pl;
                 $width -= $pl + $pr;
+                if ($element->isSameNode($body)) $page = array('left' => $left, 'width' => $width);
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
-                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
-                    if ($width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid);
+                    $listed = self::isListed($element);
+                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => $listed);
+                    if (!$listed && $width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid) + (array() === $wrappers ? array() : array('wrappers' => $wrappers));
                 }
+                if (null !== ($wrapper = self::wrapper($element, $left, $width))) $wrappers[] = $wrapper;
                 $tracks = null;
                 if ('grid' === ($s['display'] ?? '')) {
                     $tracks = array();
@@ -96,7 +116,7 @@ final class DeclarativeProseColumns
                 $total = null === $tracks ? 0 : array_sum($tracks);
                 $auto = 0;
                 foreach ($children as $child) {
-                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex); continue; }
+                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex, false, $wrappers, $ownRtl); continue; }
                     // Auto-placed items fill the tracks in order, row by row;
                     // an item may name its start line.
                     $column = self::startLine($resolver->authorViewport->atViewport($child, array('grid-column-start', 'grid-column', 'grid-area'), $viewport));
@@ -104,11 +124,14 @@ final class DeclarativeProseColumns
                     if ($column < count($tracks) && $total > 0) {
                         $space = $width - $gap * (count($tracks) - 1);
                         $offset = array_sum(array_slice($tracks, 0, $column)) / $total * $space + $column * $gap;
-                        $visit($child, $left + $offset, $space * $tracks[$column] / $total, true, false, true);
+                        $track = $space * $tracks[$column] / $total;
+                        if ($ownRtl) $offset = $width - $offset - $track;
+                        $visit($child, $left + $offset, $track, true, false, true, $wrappers, $ownRtl);
                     }
                 }
             };
-            $visit($body, 0, $viewport);
+            $root = $body->parentNode;
+            $visit($body, 0, $viewport, rtl: $root instanceof DOMElement && self::rightToLeft($root, $resolver->authorViewport->atViewport($root, array('direction'), $viewport), false));
             if (null !== $best) $columns[] = $best;
         }
         // A wider centered normal-flow prose column already has native
@@ -118,6 +141,77 @@ final class DeclarativeProseColumns
         $positioned = array_filter($columns, static fn(array $column): bool => $column['grid'] || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
         if (array() === $positioned) return array('columns' => array(), 'candidates' => $candidates);
         return array('columns' => array_map(static function (array $column): array { unset($column['grid']); return $column; }, $columns), 'candidates' => $candidates);
+    }
+
+    /**
+     * Whether an element sits in an entry of a list (a blog index's post
+     * cards), whose entries each link their own title to a page of its own:
+     * its box is the card's, not the page's column.
+     */
+    public static function isListed(DOMElement $element): bool
+    {
+        for ($entry = $element; $entry->parentNode instanceof DOMElement; $entry = $entry->parentNode) {
+            if (null === self::titleTarget($entry)) continue;
+            $tag = strtolower($entry->tagName);
+            $entries = array_filter(SourceDom::elementElementChildren($entry->parentNode), static fn(DOMElement $sibling): bool => !in_array(strtolower($sibling->tagName), array('script', 'style', 'template'), true));
+            // Articles may stand beside their list's heading and pagination;
+            // elements that say less about themselves are entries together.
+            if ('article' === $tag) $entries = array_filter($entries, static fn(DOMElement $sibling): bool => 'article' === strtolower($sibling->tagName));
+            if (count($entries) < 2) continue;
+            $targets = array();
+            foreach ($entries as $sibling) {
+                if ($tag !== strtolower($sibling->tagName) || null === ($target = self::titleTarget($sibling))) continue 2;
+                $targets[$target] = true;
+            }
+            if (count($targets) > 1) return true;
+        }
+        return false;
+    }
+
+    /** The one target an element's title links lead to: links that hold a block of text, or that a heading holds. */
+    private static function titleTarget(DOMElement $element): ?string
+    {
+        $target = null;
+        foreach ($element->getElementsByTagName('a') as $link) {
+            $href = trim($link->getAttribute('href'));
+            if ('' === $href || '#' === $href[0] || '' === trim($link->textContent)) continue;
+            $title = 1 === preg_match('/^h[1-6]$/i', $link->parentNode->nodeName);
+            foreach (SourceDom::elementElementChildren($link) as $child) $title = $title || 1 === preg_match('/^(?:h[1-6]|div|p)$/i', $child->tagName);
+            if (!$title || $target === $href) continue;
+            if (null !== $target) return null;
+            $target = $href;
+        }
+        return $target;
+    }
+
+    /**
+     * An element around a column with its content box, named as a template's
+     * frame names the group it became. Null when nothing names it.
+     *
+     * @return array{tag:string,id:string,classes:list<string>,left:float,width:float}|null
+     */
+    public static function wrapper(DOMElement $element, float $left, float $width): ?array
+    {
+        $tag = strtolower($element->tagName);
+        $id = trim($element->getAttribute('id'));
+        $classes = preg_split('/\s+/', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        if ('body' === $tag || ('main' !== $tag && '' === $id && array() === $classes)) return null;
+        return array('tag' => $tag, 'id' => $id, 'classes' => $classes, 'left' => $left, 'width' => $width);
+    }
+
+    /**
+     * Whether an element's text runs right to left: its CSS `direction`, else
+     * its `dir` attribute, else its parent's direction.
+     *
+     * @param array<string,string> $s
+     */
+    private static function rightToLeft(DOMElement $element, array $s, bool $inherited): bool
+    {
+        foreach (array($s['direction'] ?? '', $element->getAttribute('dir')) as $direction) {
+            $direction = strtolower(trim($direction));
+            if (in_array($direction, array('ltr', 'rtl'), true)) return 'rtl' === $direction;
+        }
+        return $inherited;
     }
 
     /**

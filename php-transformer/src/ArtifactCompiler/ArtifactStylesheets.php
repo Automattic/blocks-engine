@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
@@ -48,6 +49,12 @@ final class ArtifactStylesheets
 
     /** Number of distinct source paths projected by the latest compose. */
     private int $authorStylesheetProjectionCount = 0;
+
+    /** Every file field that fileSelectorEvidence() and selectorStylesheets() read. */
+    private const SELECTOR_EVIDENCE_INPUTS = array('path', 'kind', 'role', 'content', 'content_base64', 'metadata');
+
+    /** @var array<string, array{inputs: list<mixed>, evidence?: list<string>, stylesheets?: list<string>}> Results by path, for the files of the latest call only. */
+    private array $selectorEvidenceByPath = array();
 
     /** @var array|null The subject and stylesheet evidence the pruner indexes. */
     private ?array $siteSelectorPrunerEvidence = null;
@@ -197,6 +204,7 @@ final class ArtifactStylesheets
                     $assets[] = array( 'path' => 'inline-style-' . $inlineIndex . '.css', 'source_path' => 'inline-style', 'content' => $content, 'source_hash' => hash('sha256', $content), 'media' => StyleTagScanner::authorMedia($attributes), 'type' => HtmlTagScanner::attribute($attributes, 'type') );
                 }
                 $assets[array_key_last($assets)]['capture_only'] = StyleTagScanner::isCaptureOnly($attributes);
+                $assets[array_key_last($assets)]['capture_devices'] = StyleTagScanner::captureDevices($attributes);
                 continue;
             }
             $tag = $tagRecord['tag'];
@@ -209,6 +217,7 @@ final class ArtifactStylesheets
             if ( is_array($file) ) {
                 $assets[] = array( 'path' => $path, 'source_path' => $sourcePathForLink, 'content' => $file['content'], 'source_hash' => (string) ($file['provenance']['hash'] ?? hash('sha256', $file['content']) ), 'media' => StyleTagScanner::authorMedia((string) $tag), 'type' => HtmlTagScanner::attribute((string) $tag, 'type') );
                 $assets[array_key_last($assets)]['stylesheet_activation'] = $activation[$tagRecord['offset']];
+                $assets[array_key_last($assets)]['capture_devices'] = StyleTagScanner::captureDevices((string) $tag);
             }
         }
         return $this->stylesheetOccurrenceCache[$cacheKey] = $assets;
@@ -329,7 +338,7 @@ final class ArtifactStylesheets
             $cascade = $this->compatibilityStylesheetContent($stylesheet['content'], $stylesheet['source_path'] ?? $stylesheet['path'], $files, array(), false, $imports, (string) ($stylesheet['media'] ?? ''));
             $assets[] = $stylesheet + array('cascade_content' => $cascade);
             foreach ($imports as $import) {
-                foreach (array('capture_only', 'stylesheet_activation') as $key) {
+                foreach (array('capture_only', 'capture_devices', 'stylesheet_activation') as $key) {
                     if (isset($stylesheet[$key])) $import[$key] = $stylesheet[$key];
                 }
                 // One file is one projection target. Repeated imports (such as
@@ -444,6 +453,8 @@ final class ArtifactStylesheets
      * @param array<int, array<string, mixed>> $projections
      * @param array<int, array<string, mixed>> $primaryProjections
      * @param string $primaryOwner The page that produced the primary projections, '' when they are site-wide.
+     * @param array<string, string> $pageMarkup Each route's own markup, without the shared parts.
+     * @param string $sharedMarkup Template-part markup every route may render, held once.
      * @return array<int, array<string, mixed>>
      */
     public function applyAuthorStylesheetProjections(array $files, array $projections, array $primaryProjections = array(), string $primaryOwner = '', array $pageMarkup = array(), array &$projectionDiagnostics = array(), string $sharedMarkup = '', ?\Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer = null): array
@@ -525,7 +536,7 @@ final class ArtifactStylesheets
             // Parse the lowered markup once per route, never once per arm or
             // stylesheet. Retain source root/body context just as projection
             // does; block comments are inert to the HTML parser.
-            $dom = HtmlSerialization::parseDocument('<html><body>' . $pageMarkup[$owner] . '</body></html>');
+            $dom = HtmlSerialization::parseDocument('<html><body>' . $pageMarkup[$owner] . "\n" . $sharedMarkup . '</body></html>');
             $attributes = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::metadataFromHtml((string) ($document['content'] ?? ''));
             foreach (array('html' => 'root_attributes', 'body' => 'body_attributes') as $tag => $key) {
                 $element = $dom->getElementsByTagName($tag)->item(0);
@@ -743,6 +754,32 @@ final class ArtifactStylesheets
         $this->preparedSelectorPruner = $prepared;
         $this->siteSelectorPruner = null;
         $this->siteSelectorPrunerEvidence = null;
+        $this->selectorEvidenceByPath = array();
+    }
+
+    /**
+     * Build one kind of evidence per file, reusing a file's result while every
+     * input it was built from is unchanged.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @param 'evidence'|'stylesheets' $kind
+     * @param \Closure(array<string, mixed>): list<string> $build
+     * @return list<string>
+     */
+    private function selectorEvidencePerFile(array $files, string $kind, \Closure $build): array
+    {
+        $entries = $texts = array();
+        foreach ($files as $file) {
+            $path = (string) ($file['path'] ?? '');
+            $inputs = array_map(static fn (string $key): mixed => $file[$key] ?? null, self::SELECTOR_EVIDENCE_INPUTS);
+            $entry = $this->selectorEvidenceByPath[$path] ?? null;
+            if (null === $entry || $inputs !== $entry['inputs']) $entry = array('inputs' => $inputs);
+            $entry[$kind] ??= $build($file);
+            $entries[$path] = $entry;
+            array_push($texts, ...$entry[$kind]);
+        }
+        $this->selectorEvidenceByPath = $entries;
+        return $texts;
     }
 
     /**
@@ -757,7 +794,7 @@ final class ArtifactStylesheets
             return $this->siteSelectorPruner ??= ($this->preparedSelectorPruner)();
         }
         $evidence = $this->selectorEvidence($files);
-        $stylesheets = self::selectorStylesheets($files);
+        $stylesheets = $this->selectorEvidencePerFile($files, 'stylesheets', static fn (array $file): array => self::selectorStylesheets(array($file)));
         $cacheEvidence = array($evidence, $stylesheets);
         if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
             $this->siteSelectorPrunerEvidence = $cacheEvidence;
@@ -841,41 +878,60 @@ final class ArtifactStylesheets
     /** @param array<int, array<string, mixed>> $files @return list<string> */
     public function selectorEvidence(array $files): array
     {
+        return $this->selectorEvidencePerFile($files, 'evidence', self::fileSelectorEvidence(...));
+    }
+
+    /** @param array<string, mixed> $file @return list<string> */
+    private static function fileSelectorEvidence(array $file): array
+    {
         $texts = array();
-        foreach ($files as $file) {
-            if ('css' === ($file['kind'] ?? '')) continue;
-            // The capture's custom-property inventory lists every property the
-            // source defines, read or not: it is the stylesheets' own
-            // definitions, not a consumer. Counting it keeps each one alive.
-            if (is_string($file['path'] ?? null) && 'css-variables.json' === basename($file['path'])) continue;
-            // Metadata carries captured interaction states.
-            if (is_array($file['metadata'] ?? null) && array() !== $file['metadata']) $texts[] = (string) json_encode($file['metadata']);
-            $text = $file['content'] ?? (in_array($file['kind'] ?? '', array('html', 'js', 'json', 'svg', 'text'), true) && is_string($file['content_base64'] ?? null) ? base64_decode($file['content_base64'], true) : null);
-            // A capture report describes the source as measured; it never
-            // reads a custom property. Its variable inventory (every property
-            // the source declared) would otherwise keep each unused token alive.
-            // BEM-style names such as `card--active` stay intact.
-            if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
-            // A complete document supplies subject evidence, not its style
-            // inventory. Otherwise an inline framework sheet keeps every one
-            // of its own unused selectors alive. Fragments remain conservative:
-            // their author rules may target subjects outside the supplied tree.
-            if ('html' === ($file['kind'] ?? '') && is_string($text) && preg_match('/<html\b/i', $text)) {
-                // Search tag boundaries rather than matching the entire body:
-                // captured sheets can exceed PCRE's backtracking limit. A null
-                // replacement would erase the document's subject evidence too.
-                $offset = 0;
-                while (preg_match('/<style\b[^>]*>/i', $text, $open, PREG_OFFSET_CAPTURE, $offset)) {
-                    $start = $open[0][1];
-                    $bodyStart = $start + strlen($open[0][0]);
-                    if (!preg_match('/<\/style\s*>/i', $text, $close, PREG_OFFSET_CAPTURE, $bodyStart)) break;
-                    $end = $close[0][1] + strlen($close[0][0]);
-                    $text = substr_replace($text, '', $start, $end - $start);
-                    $offset = $start;
+        if ('css' === ($file['kind'] ?? '')) return array();
+        // The capture's custom-property inventory lists every property the
+        // source defines, read or not: it is the stylesheets' own
+        // definitions, not a consumer. Counting it keeps each one alive.
+        if (is_string($file['path'] ?? null) && 'css-variables.json' === basename($file['path'])) return array();
+        // Metadata carries captured interaction states.
+        if (is_array($file['metadata'] ?? null) && array() !== $file['metadata']) $texts[] = (string) json_encode($file['metadata']);
+        $text = $file['content'] ?? (in_array($file['kind'] ?? '', array('html', 'js', 'json', 'svg', 'text'), true) && is_string($file['content_base64'] ?? null) ? base64_decode($file['content_base64'], true) : null);
+        // A capture report describes the source as measured; it never
+        // reads a custom property. Its variable inventory (every property
+        // the source declared) would otherwise keep each unused token alive.
+        // BEM-style names such as `card--active` stay intact.
+        if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
+        // A box tree's rule-match table lists every author rule, matched
+        // or not: its selector text is the sheets' own inventory. Only
+        // selectors that matched a captured element are subject evidence.
+        if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text) && is_array($tree = json_decode($text, true)) && null !== ($rules = BoxTree::ruleMatches($tree))) {
+            $matched = array();
+            foreach ($rules as $rule) {
+                foreach ($rule['selectors'] as $index => $selector) {
+                    foreach ($rule['matches'] as $ids) {
+                        if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
+                    }
                 }
             }
-            if (is_string($text) && '' !== $text) $texts[] = $text;
+            $tree['rule_matches'] = $matched;
+            $text = (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         }
+        // A complete document supplies subject evidence, not its style
+        // inventory. Otherwise an inline framework sheet keeps every one
+        // of its own unused selectors alive. Fragments remain conservative:
+        // their author rules may target subjects outside the supplied tree.
+        if ('html' === ($file['kind'] ?? '') && is_string($text) && preg_match('/<html\b/i', $text)) {
+            // Search tag boundaries rather than matching the entire body:
+            // captured sheets can exceed PCRE's backtracking limit. A null
+            // replacement would erase the document's subject evidence too.
+            $offset = 0;
+            while (preg_match('/<style\b[^>]*>/i', $text, $open, PREG_OFFSET_CAPTURE, $offset)) {
+                $start = $open[0][1];
+                $bodyStart = $start + strlen($open[0][0]);
+                if (!preg_match('/<\/style\s*>/i', $text, $close, PREG_OFFSET_CAPTURE, $bodyStart)) break;
+                $end = $close[0][1] + strlen($close[0][0]);
+                $text = substr_replace($text, '', $start, $end - $start);
+                $offset = $start;
+            }
+        }
+        if (is_string($text) && '' !== $text) $texts[] = $text;
         return $texts;
     }
 
@@ -1022,7 +1078,7 @@ final class ArtifactStylesheets
      * per-document support assets, so scan their final runtime selectors here.
      *
      * @param array<int, array<string, mixed>> $files
-     * @param array<string, string> $pageMarkup
+     * @param list<string> $pageMarkup
      * @return array<string, mixed>|null
      */
     public function projectedViewportChromeAsset(array $files, array $pageMarkup): ?array

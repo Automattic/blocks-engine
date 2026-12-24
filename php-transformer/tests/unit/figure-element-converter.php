@@ -122,7 +122,7 @@ $assert($emptyCaption->handled && null === $emptyCaption->block, 'empty-caption-
 
 $caption = $converter->convert($elementFrom('<figcaption>Caption <em>text</em></figcaption>'), 'figcaption', $fallbacks);
 $assert('core/paragraph' === ($caption->block['blockName'] ?? ''), 'caption-paragraph');
-$assert('caption' === ($caption->block['attrs']['className'] ?? ''), 'caption-presentation');
+$assert('caption blocks-engine-lowered-paragraph' === ($caption->block['attrs']['className'] ?? ''), 'caption-presentation');
 $assert(str_contains((string) ($caption->block['attrs']['content'] ?? ''), '<em>text</em>'), 'caption-html');
 $assert('figcaption' === ($caption->block['sourceTag'] ?? ''), 'caption-source');
 

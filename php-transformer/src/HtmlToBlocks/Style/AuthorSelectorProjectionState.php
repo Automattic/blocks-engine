@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Closure;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -72,6 +74,12 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
 
+    /** @var array<string, true> Source paths of card links whose destination moved onto the card's text. */
+    private array $stretchedLinkCards = array();
+
+    /** @var list<array{control: DOMElement, states: list<array<string, string>>}> */
+    private array $stateColorOwners = array();
+
     /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
     private array $compiledSelectorSources = array();
 
@@ -97,6 +105,8 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> */
     private array $attributeMarkers = array();
 
+    /** @var array<string, array<string, string>> Path => selector => marker its id-carrying matches share. */
+    private array $idSubjectMarkers = array();
     /** @var array<string, true> Paths an attribute-ancestry rule binds by their own id. */
     private array $idBoundPaths = array();
 
@@ -197,6 +207,19 @@ final class AuthorSelectorProjectionState
      * @var array<string, array<string, bool>>
      */
     private array $navigationSourcePaths = array();
+
+    /** @var array<string, true> */
+    private array $inlineFlowNavigationLists = array();
+
+    public function markInlineFlowNavigationList(string $path): void
+    {
+        $this->inlineFlowNavigationLists[$path] = true;
+    }
+
+    public function isInlineFlowNavigationList(string $path): bool
+    {
+        return isset($this->inlineFlowNavigationLists[$path]);
+    }
 
     /** @var array<string, true> Source menus whose navigation absorbed an equivalent device copy. */
     private array $mergedDeviceNavigationPaths = array();
@@ -482,12 +505,26 @@ final class AuthorSelectorProjectionState
 
     /**
      * A navigation subject while its item is the served route. Shared menus
-     * render every item on every route; WordPress marks the current one with
-     * aria-current, so a source current-state rule follows that hook rather
-     * than the item the source snapshot happened to select.
+     * render every item on every route; a source current-state rule follows
+     * WordPress's current-item markers rather than the item the source
+     * snapshot happened to select.
      */
     public static function currentNavigationSubject(string $subject): string
     {
+        // A shared subject can be a group of structural paths. Rewrite each
+        // path before rejoining it; a guard on the last item in the string
+        // would leave every earlier alternative unconditional.
+        if (str_starts_with($subject, ':is(')) {
+            $close = CssSyntaxScanner::matchingClose($subject, 3);
+            if (null !== $close) {
+                $arms = CssStylesheetTransformer::splitSelectorList(substr($subject, 4, $close - 4));
+                if (null !== $arms && array() !== $arms) {
+                    $suffix = substr($subject, $close + 1);
+                    $current = array_values(array_unique(array_map(static fn(string $arm): string => self::currentNavigationSubject(trim($arm) . $suffix), $arms)));
+                    return 1 === count($current) ? $current[0] : ':is(' . implode(',', $current) . ')';
+                }
+            }
+        }
         // The captured item's marker is not a runtime constraint: another
         // item must receive this paint when Core renders another route.
         // Source boxes restored around the anchor are not necessarily direct
@@ -508,7 +545,7 @@ final class AuthorSelectorProjectionState
         // Every route's served item reaches here with its own position; the
         // runtime current link already names the item, so no position stays.
         $subject = (string) preg_replace('/(\.wp-block-navigation-item)(?![\w-]):nth-child\(\d+\)/', '$1', $subject);
-        return (string) preg_replace('/\.wp-block-navigation-item(?![\w-])(?!.*\.wp-block-navigation-item(?![\w-]))/', '.wp-block-navigation-item:has(>.wp-block-navigation-item__content[aria-current="page"],>:not(.wp-block-navigation__submenu-container) .wp-block-navigation-item__content[aria-current="page"])', $subject, 1);
+        return (string) preg_replace('/\.wp-block-navigation-item(?![\w-])(?!.*\.wp-block-navigation-item(?![\w-]))/', '.wp-block-navigation-item:is(.current-menu-item,:has(>.wp-block-navigation-item__content[aria-current="page"],>:not(.wp-block-navigation__submenu-container) .wp-block-navigation-item__content[aria-current="page"]))', $subject, 1);
     }
 
     /**
@@ -554,6 +591,31 @@ final class AuthorSelectorProjectionState
         return array_keys($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array());
     }
 
+    /**
+     * Declarations a restated wrapper fold keeps off the folded child: the
+     * child carries `$marker`, and every rule with the authored `$selector`
+     * applies `$properties` to elements without it only. Keyed like
+     * {@see self::$restatedSelectorArms}.
+     *
+     * @var array<string, array<string, array<string, true>>> selector => property => marker
+     */
+    private array $restatedSelectorExclusions = array();
+
+    /** @param list<string> $properties */
+    public function addRestatedSelectorExclusion(string $selector, array $properties, string $marker): void
+    {
+        foreach ($properties as $property) $this->restatedSelectorExclusions[self::restatedSelectorKey($selector)][strtolower($property)][$marker] = true;
+    }
+
+    /** @return array<string, list<string>> property => markers of the elements the selector's rules must spare */
+    public function restatedSelectorExclusions(string $selector): array
+    {
+        if ( array() === $this->restatedSelectorExclusions ) {
+            return array();
+        }
+        return array_map(static fn (array $markers): array => array_keys($markers), $this->restatedSelectorExclusions[self::restatedSelectorKey($selector)] ?? array());
+    }
+
     private static function restatedSelectorKey(string $selector): string
     {
         return (string) preg_replace('/\s+/', ' ', trim($selector));
@@ -571,12 +633,48 @@ final class AuthorSelectorProjectionState
         return isset($this->consumedCoverBackgroundPaths[$path]);
     }
 
+    /**
+     * A control whose block owns its text colour in each state ({@see StateColorOwnership}).
+     *
+     * @param list<array<string, string>> $states The attributes each state renders.
+     */
+    public function recordStateColorOwner(DOMElement $control, array $states): void
+    {
+        $this->stateColorOwners[] = array( 'control' => $control, 'states' => $states );
+    }
+
+    /** @return list<array{control: DOMElement, states: list<array<string, string>>}> */
+    public function stateColorOwners(): array
+    {
+        return $this->stateColorOwners;
+    }
+
     /** A container block's link colour control owns the declared colour of the link at `$path`. */
     public function recordContainerOwnedLinkColor(string $path, string $value): void
     {
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** The card link at `$path` became a group; a generated link inside its text carries the destination. */
+    public function recordStretchedLinkCard(string $path): void
+    {
+        if ( '' !== $path ) {
+            $this->stretchedLinkCards[$path] = true;
+        }
+    }
+
+    /** Whether the element at `$path` is a stretched card link, or stands around or inside one. */
+    public function holdsStretchedLink(string $path): bool
+    {
+        foreach ( array_keys($this->stretchedLinkCards) as $card ) {
+            if ( '' !== $path && ( str_starts_with($card . '/', rtrim($path, '/') . '/') || str_starts_with($path, $card . '/') ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
@@ -692,6 +790,20 @@ final class AuthorSelectorProjectionState
     public function controlMarker(string $path): string
     {
         return $this->controlMarkers[$path] ?? '';
+    }
+
+    /**
+     * The source controls whose marker is among a carrier's class tokens.
+     *
+     * @param list<string> $classes
+     * @return list<DOMElement>
+     */
+    public function controlSourceElements(array $classes): array
+    {
+        return array_values(array_filter(array_map(
+            fn (int|string $path): ?DOMElement => $this->authorStyles?->sourceElementAtPath((string) $path),
+            array_keys(array_intersect($this->controlMarkers, $classes))
+        )));
     }
 
     /**
@@ -1357,7 +1469,27 @@ final class AuthorSelectorProjectionState
     }
 
     /**
-     * Records a subject that an attribute-ancestry rule binds by its own id
+     * The marker every id-carrying match of an attribute-ancestry rule shares.
+     *
+     * It is a class-only marker (sourceProjectionMarkersForPath()): these
+     * matches keep their id, so it must not change how they lower. It differs
+     * from the marker of the rule's matches without an id, which does take
+     * part in lowering, so that IdSubjectMarkers can tell whether each of its
+     * carriers is an element the ids reach.
+     */
+    public function ensureIdSubjectMarker(string $path, string $selector): void
+    {
+        // Hash input only, like parentAttributeIdentity().
+        $this->idSubjectMarkers[$path][$selector] ??= $this->allocateStableAttributeMarker("id-in\0" . $selector);
+    }
+
+    public function idSubjectMarker(string $path, string $selector): string
+    {
+        return $this->idSubjectMarkers[$path][$selector] ?? '';
+    }
+
+    /**
+     * Records a subject that an attribute-ancestry rule can bind by its own id
      * (`:where(#id)`) instead of by a marker class. The editor canvas renders
      * a block's id as `block-<clientId>`, so such a subject needs its editor
      * anchor class there whatever its tag.
@@ -1548,7 +1680,8 @@ final class AuthorSelectorProjectionState
     {
         return array_values(array_unique(array_filter(array_merge(
             $this->semanticMarkersForPath($path),
-            $this->attributeStateProjectionMarkers($path)
+            $this->attributeStateProjectionMarkers($path),
+            array_values($this->idSubjectMarkers[$path] ?? array())
         ))));
     }
 

@@ -31,8 +31,9 @@ final class CapturedDialogConverter implements ElementConverter
     /**
      * A source panel adopted in place with its resting presentation is itself
      * the dialog: it carries the bindings, whatever its tag. Claimed before
-     * any other converter, its shell wraps the panel converted as ordinary
-     * content, and renders no element of its own.
+     * any other converter, the panel converts as ordinary content. Its own
+     * Group holds the bindings; any other block gets a shell Group around it
+     * that renders no element of its own.
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
@@ -119,11 +120,12 @@ final class CapturedDialogConverter implements ElementConverter
      * `absolute` from its own author rules) drew its own box: the source panel
      * was not a `<dialog>`, so it had no user agent padding, border, auto
      * margins, insets or size caps. Mark it so the block stylesheet drops that
-     * geometry and the source rules alone place the panel.
+     * geometry and the source rules alone place the panel. A panel that was a
+     * native `<dialog>` in the source keeps that box, as it had it there.
      */
     private function modalPlacement(DOMElement $element): string
     {
-        if ( 'dialog' !== strtolower($element->tagName) || '' !== SourceDom::attr($element, 'data-blocks-engine-presentation') ) {
+        if ( 'dialog' !== strtolower($element->tagName) || '' !== SourceDom::attr($element, 'data-blocks-engine-presentation') || 'true' === SourceDom::attr($element, 'data-blocks-engine-native-dialog') ) {
             return '';
         }
 
@@ -179,6 +181,8 @@ final class CapturedDialogConverter implements ElementConverter
             if (isset($attrs[$key])) $opening .= ' ' . $attribute . '="' . $escape((string) $attrs[$key]) . '"';
         }
         if (isset($attrs['triggerIds'])) $opening .= ' data-blocks-engine-triggers="' . $escape(implode(' ', $attrs['triggerIds'])) . '"';
+        $modalFragment = trim(SourceDom::attr($element, 'data-blocks-engine-dialog-fragment'));
+        if ('' !== $modalFragment) $opening .= ' data-blocks-engine-dialog-fragment="' . $escape($modalFragment) . '"';
         if (isset($attrs['closerIds'])) $opening .= ' data-blocks-engine-closers="' . $escape(implode(' ', $attrs['closerIds'])) . '"';
         if (isset($attrs['gallerySelection'])) $opening .= ' data-blocks-engine-gallery-selection="' . $escape(json_encode($attrs['gallerySelection'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"';
         if (isset($attrs['ancestorState'])) $opening .= ' data-blocks-engine-ancestor-state="' . $escape(json_encode($attrs['ancestorState'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"';
@@ -195,6 +199,13 @@ final class CapturedDialogConverter implements ElementConverter
         }
         // An adopted panel's shell names no tag: it renders as the panel.
         $shell = $adopted ? array('adopt' => true, 'attributes' => $attributes) : array('tagName' => $tag, 'attributes' => $attributes, 'addCloseButton' => !empty($attrs['addCloseButton']));
+        if ( $adopted && 'core/group' === ($children[0]['blockName'] ?? null) && ! isset($children[0]['attrs']['metadata']['blocksEngineDialog']) ) {
+            // A panel that is itself a Group needs no shell around it: it is
+            // one editor level that renders the panel and holds its bindings.
+            $children[0]['attrs']['metadata']['blocksEngineDialog'] = array('adopt' => true, 'self' => true, 'attributes' => $attributes);
+
+            return $children[0];
+        }
         $groupAttrs = array('metadata' => array('blocksEngineDialog' => $shell));
         if (isset($attrs['className'])) $groupAttrs['className'] = $attrs['className'];
         // An adopted panel's block holds its anchor; the shell holds none.

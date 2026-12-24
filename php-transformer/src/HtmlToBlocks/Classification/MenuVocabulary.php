@@ -57,6 +57,17 @@ final class MenuVocabulary
      */
     public const MENU_TOKENS = array('nav', 'navbar', 'navigation', 'menu', 'links');
 
+    /** Words that name a control which closes the panel it sits in. */
+    public const CLOSE_WORDS = array('close', 'dismiss', 'cerrar', 'fechar', 'fermer', 'schließen', 'chiudi', 'sluiten', '×', '✕');
+
+    /** Whether an accessible name says the control closes something. */
+    public static function namesCloseAction(string $name): bool
+    {
+        $words = preg_split('/[^\p{L}\p{N}×✕]+/u', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY);
+
+        return array() !== array_intersect(false === $words ? array() : $words, self::CLOSE_WORDS);
+    }
+
     /**
      * Tokens that always indicate menu context, without conditional checks.
      *
@@ -146,6 +157,17 @@ final class MenuVocabulary
         $role = $element->hasAttribute('role') ? $element->getAttribute('role') : '';
 
         return 'header' === ShellLandmarkPolicy::landmarkKind($tagName, $role);
+    }
+
+    /**
+     * A listless source element that becomes the core/navigation root itself:
+     * a `<nav>` of bare links or a current-page link run. Its author rules reach
+     * that root, whose Core baseline they restate with `.wp-block-navigation`.
+     */
+    public static function isDirectNavigationHost(DOMElement $element): bool
+    {
+        return ( 'nav' === strtolower($element->tagName) && 0 === $element->getElementsByTagName('ul')->length && 0 === $element->getElementsByTagName('ol')->length )
+            || self::isCurrentPageLinkRun($element);
     }
 
     /**

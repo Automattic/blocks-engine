@@ -3,11 +3,13 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SchemaProductEvidence;
@@ -36,7 +38,8 @@ final class CommerceStructureRecognizer
         'checkout' => array( 'checkout' ),
         'order' => array( 'order' ),
         'compact' => array( 'addtocart', 'add-to-cart' ),
-        'close' => array( 'close', 'dismiss', 'cerrar', 'fechar', 'fermer', 'schließen', 'chiudi', 'sluiten', '×', '✕' ),
+        'empty' => array( 'empty', 'vacío', 'vacio', 'vacía', 'vacia', 'vazio', 'vazia', 'vide', 'leer', 'vuoto', 'leeg' ),
+        'close' => MenuVocabulary::CLOSE_WORDS,
     );
 
     /** @var SplObjectStorage<DOMElement, array<string, mixed>|null> Retains wrappers for stable native identity during this compilation. */
@@ -107,18 +110,109 @@ final class CommerceStructureRecognizer
      * an element the structure classifier already flags as grid_like. A lone
      * purchase-form card on a single-schema-product page is a detail layout,
      * not a listing (blocks-engine#6351).
+     * A row whose columns each wrap one card is the grid, whatever its own
+     * class says, and none of those columns is.
      */
     public function isProductGridContainer(DOMElement $element): bool
     {
         $tagName = strtolower($element->tagName);
-        if ( ! in_array($tagName, array( 'ul', 'ol' ), true) && ! $this->isGridLike($element) ) {
-            return false;
+        if ( ! in_array($tagName, array( 'ul', 'ol' ), true) ) {
+            if ( ! $this->isGridLike($element) ) {
+                return array() !== $this->singleCardColumns($element);
+            }
+            if ( $element->parentNode instanceof DOMElement && $this->isSingleCardColumn($element) ) {
+                if ( in_array(strtolower($element->parentNode->tagName), array( 'ul', 'ol' ), true) ) {
+                    return false;
+                }
+                foreach ( $this->singleCardColumns($element->parentNode) as $column ) {
+                    if ( $element->isSameNode($column) ) {
+                        return false;
+                    }
+                }
+            }
         }
 
         return ! $this->isSingleProductDetailContainer($element);
     }
 
-    /** A lone card containing the schema product's purchase form is a detail layout. */
+    /**
+     * The columns of one kind an element repeats, each around one product
+     * card. A single column is no repetition. A product loop replaces all the
+     * grid holds, so any other content beside the columns (a category heading,
+     * a note, a banner, a column of several products) leaves each of them a
+     * grid of its own.
+     *
+     * @return list<DOMElement>
+     */
+    private function singleCardColumns(DOMElement $row): array
+    {
+        if ( in_array(strtolower($row->tagName), array( 'html', 'body' ), true) ) {
+            return array();
+        }
+        $columns = array();
+        $kind = null;
+        foreach ( $row->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) {
+                if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                    return array();
+                }
+                continue;
+            }
+            $childKind = $this->gridClassKind($child);
+            if ( null !== $childKind && ( null === $kind || $kind === $childKind ) && $this->isSingleCardColumn($child) ) {
+                $kind = $childKind;
+                $columns[] = $child;
+            } elseif ( $this->rendersContent($child) ) {
+                return array();
+            }
+        }
+
+        return count($columns) > 1 ? $columns : array();
+    }
+
+    /** Whether an element shows text, media or a control, unlike an empty script target. */
+    private function rendersContent(DOMElement $element): bool
+    {
+        $tagName = strtolower($element->tagName);
+        if ( in_array($tagName, array( 'script', 'style', 'template', 'noscript' ), true) ) {
+            return false;
+        }
+        if ( in_array($tagName, array( 'img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'object', 'embed', 'input', 'select', 'textarea', 'button', 'hr' ), true) ) {
+            return true;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ? $this->rendersContent($child) : XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an element only wraps one product card, and nothing but its class
+     * suggests a grid. A list or a declared grid display is a grid of its own.
+     */
+    private function isSingleCardColumn(DOMElement $element): bool
+    {
+        if ( in_array(strtolower($element->tagName), array( 'ul', 'ol' ), true) || $this->declaresGrid($element) || null === $this->gridClassKind($element) ) {
+            return false;
+        }
+        $card = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( null !== $card ) {
+                    return false;
+                }
+                $card = $child;
+            } elseif ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return false;
+            }
+        }
+
+        return null !== $card && null !== $this->productCardData($card) && null !== $this->productCardData($element);
+    }
+
+    /** A lone card containing the schema product's purchase action is a detail layout. */
     private function isSingleProductDetailContainer(DOMElement $container): bool
     {
         $cards = array();
@@ -130,13 +224,39 @@ final class CommerceStructureRecognizer
         }
         if ( 1 !== count($cards) ) return false;
 
+        $action = $this->cartControlElement($cards[0]);
+        $hasPurchase = $action instanceof DOMElement && self::isAddToCartButton($action)
+            && $cards[0]->getElementsByTagName('h1')->length > 0;
         foreach ( $cards[0]->getElementsByTagName('form') as $form ) {
-            if ( 'commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form) ) continue;
-            $document = $container->ownerDocument;
-            if ( ! $document instanceof DOMDocument ) return false;
-            return self::$singleProductDocuments[$document] ??= SchemaProductEvidence::hasSingleProduct(HtmlSerialization::documentHtml($document) ?? '');
+            if ( 'commerce_add_to_cart' === FormRuntimeRequirementAnalyzer::formIntent($form) ) {
+                $hasPurchase = true;
+                break;
+            }
         }
-        return false;
+        $document = $container->ownerDocument;
+        if ( ! $hasPurchase || ! $document instanceof DOMDocument ) return false;
+        return self::$singleProductDocuments[$document] ??= SchemaProductEvidence::hasSingleProduct(HtmlSerialization::documentHtml($document) ?? '');
+    }
+
+    public static function isAddToCartButton(DOMElement $element): bool
+    {
+        return 'button' === strtolower($element->tagName)
+            && ($element->hasAttribute('data-add-cart') || $element->hasAttribute('data-add-to-cart'));
+    }
+
+    public static function purchaseActionKey(DOMElement $button): ?string
+    {
+        $keys = array_unique(array_filter(array(
+            trim($button->getAttribute('data-add-cart')),
+            trim($button->getAttribute('data-add-to-cart')),
+        ), 'strlen'));
+        if ( count($keys) > 1 ) return null;
+        return array() === $keys ? '' : hash('sha256', reset($keys));
+    }
+
+    public static function isLabelledCartButton(DOMElement $button): bool
+    {
+        return self::isAddToCartButton($button) && 1 === preg_match('/\p{L}/u', $button->textContent);
     }
 
     public function isPriceElement(DOMElement $element): bool
@@ -307,6 +427,12 @@ final class CommerceStructureRecognizer
             && $this->looksLikePriceText($prices['price'])
             && ! $this->isRecurringPriceCard($card);
         if ( ! $isSchemaProduct && ! $hasCart && ! $isCatalogImageCard && ! $isDeclaredProduct ) {
+            return null;
+        }
+        // "Buy" on a card priced per period starts a licence or signup flow.
+        // Only that label is this weak: a cart or checkout control, schema.org
+        // and a declared catalog each still name a shop product.
+        if ( ! $isSchemaProduct && ! $isDeclaredProduct && $hasCart && $this->hasPeriodPrice($card) && ! $this->namesCart($card) ) {
             return null;
         }
 
@@ -515,6 +641,46 @@ final class CommerceStructureRecognizer
     }
 
     /**
+     * Whether the card's first price is stated per period ("$29/mo", "$149"
+     * beside "/ per 30 days"). Reads only the price and what directly follows
+     * it, unlike `isRecurringPriceCard()`: this overrules a buy control, so a
+     * description that mentions a cadence must not count.
+     */
+    private function hasPeriodPrice(DOMElement $card): bool
+    {
+        $path = $this->priceElementPath($card);
+        $price = null === $path ? null : $this->elementAtPath($card, $path);
+        if ( null === $price ) {
+            return false;
+        }
+        $text = $this->collapsedText($price);
+        for ( $next = $price->nextSibling; null !== $next; $next = $next->nextSibling ) {
+            $following = $next instanceof DOMElement || $next instanceof \DOMText ? trim($next->textContent) : '';
+            if ( '' !== $following ) {
+                $text .= ' ' . $following;
+                break;
+            }
+        }
+
+        $unit = '(?:mo|months?|yr|years?|wk|weeks?|days?)';
+
+        return (bool) preg_match('/\d[\d.,]*\s*\p{Sc}?\s*(?:(?:\/\s*(?:per\s+)?|per\s+|every\s+)(?:\d+\s*)?' . $unit . '|\/?\s*(?:weekly|monthly|yearly|annually))\b/iu', $text);
+    }
+
+    /** Whether the card's purchase control names a cart or checkout, not only a buy action. */
+    private function namesCart(DOMElement $card): bool
+    {
+        $control = $this->cartControlElement($card);
+        if ( null === $control ) {
+            return false;
+        }
+        $groups = array( 'cart', 'container', 'checkout', 'compact' );
+        $label = implode(' ', array( $this->collapsedText($control), SourceDom::attr($control, 'value'), SourceDom::attr($control, 'aria-label'), implode(' ', SourceDom::safeDataAttributes($control)) ));
+
+        return self::hasCommerceWord($label, $groups) || $this->hasCommerceIdentity($control, $groups);
+    }
+
+    /**
      * The card's text with each leaf element's text joined by a space, unlike
      * raw `textContent` concatenation which abuts adjacent inline elements
      * with no separator (e.g. "$29/mo" immediately followed by "Get started"
@@ -593,8 +759,10 @@ final class CommerceStructureRecognizer
         }
     }
 
-    public function cartControlElement(DOMElement $card, bool $includeNavigation = false): ?DOMElement
+    public function cartControlElement(DOMElement $card, bool $includeNavigation = false, bool $includeKeys = true): ?DOMElement
     {
+        $markedButton = null;
+        $ambiguous = false;
         foreach ( $card->getElementsByTagName('*') as $descendant ) {
             if ( ! $descendant instanceof DOMElement ) {
                 continue;
@@ -624,16 +792,18 @@ final class CommerceStructureRecognizer
                 continue;
             }
 
-            $haystack = strtolower(implode(' ', array(
-                SourceDom::attr($descendant, 'class'),
-                SourceDom::attr($descendant, 'id'),
-                SourceDom::attr($descendant, 'name'),
-                SourceDom::attr($descendant, 'aria-label'),
-                SourceDom::attr($descendant, 'value'),
-                $includeNavigation ? SourceDom::attr($descendant, 'href') : '',
-                implode(' ', SourceDom::safeDataAttributes($descendant)),
-                $this->collapsedText($descendant),
-            )));
+            // A quantity stepper can carry the same key as the purchase button.
+            if ( $includeKeys && self::isLabelledCartButton($descendant) ) {
+                $key = self::purchaseActionKey($descendant);
+                // Store-wide evidence needs any action. Only a single purchase region needs a unique one.
+                if ( $includeNavigation && null !== $key && '' !== $key ) return $descendant;
+                if ( null === $key || '' === $key || (null !== $markedButton
+                    && ($key !== self::purchaseActionKey($markedButton) || $this->collapsedText($descendant) !== $this->collapsedText($markedButton))) ) {
+                    $ambiguous = true;
+                }
+                $markedButton ??= $descendant;
+            }
+            $haystack = $this->controlVocabulary($descendant, $includeNavigation);
 
             // A link that navigates to a cart or checkout page ("view cart") is
             // navigation unless it also names a purchase action.
@@ -661,7 +831,35 @@ final class CommerceStructureRecognizer
             }
         }
 
-        return null;
+        return $ambiguous ? null : $markedButton;
+    }
+
+    public function isCartSummaryControl(DOMElement $region, DOMElement $control): bool
+    {
+        // A shared summary may span a sibling product with its own total.
+        // The checkout control must belong to this region too.
+        if ( ! $this->isCartSummary($region, 1) ) {
+            return false;
+        }
+
+        // A buy box can show an order total too. Inside a named cart,
+        // actions such as adding an order note belong to the cart.
+        return $this->hasCommerceIdentity($region, array('cart'))
+            || ! self::hasCommerceWord($this->controlVocabulary($control, false), array('add', 'buy', 'compact'));
+    }
+
+    private function controlVocabulary(DOMElement $control, bool $includeNavigation): string
+    {
+        return strtolower(implode(' ', array(
+            SourceDom::attr($control, 'class'),
+            SourceDom::attr($control, 'id'),
+            SourceDom::attr($control, 'name'),
+            SourceDom::attr($control, 'aria-label'),
+            SourceDom::attr($control, 'value'),
+            $includeNavigation ? SourceDom::attr($control, 'href') : '',
+            implode(' ', SourceDom::safeDataAttributes($control)),
+            $this->collapsedText($control),
+        )));
     }
 
     private static function isTermArchiveLink(DOMElement $link): bool
@@ -797,10 +995,9 @@ final class CommerceStructureRecognizer
         if ( in_array(strtolower($element->tagName), array( 'html', 'body' ), true) ) {
             return false;
         }
-        $className = strtolower(trim(SourceDom::attr($element, 'class')));
-        $declarations = SourceDeclarations::inline($element);
-        if (!preg_match('/(?:^|[\s_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[\s_-])/', $className)
-            && 'grid' !== CssValueInspector::declared($declarations, 'display') && !isset($declarations['grid-template-columns'])) return false;
+        if ( null === $this->gridClassKind($element) && ! $this->declaresGrid($element) ) {
+            return false;
+        }
 
         // A document wrapper around a real grid is not itself another grid.
         if ( $element->parentNode instanceof DOMElement && 'body' === strtolower($element->parentNode->tagName) ) {
@@ -815,13 +1012,38 @@ final class CommerceStructureRecognizer
     }
 
     /**
+     * The tag and the class tokens that suggest a grid, or null without any.
+     * A marker the engine put on a source element (a captured collection's
+     * items carry `blocks-engine-collection-item-…`) is not an author class.
+     */
+    private function gridClassKind(DOMElement $element): ?string
+    {
+        $tokens = preg_grep(
+            '/(?:^|[_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[_-])/',
+            array_filter(
+                array_map('strtolower', SourceDom::classNames($element)),
+                static fn (string $class): bool => ! str_starts_with($class, 'blocks-engine-')
+            )
+        );
+        return array() === $tokens || false === $tokens ? null : strtolower($element->tagName) . ' ' . implode(' ', $tokens);
+    }
+
+    private function declaresGrid(DOMElement $element): bool
+    {
+        $declarations = SourceDeclarations::inline($element);
+        return 'grid' === CssValueInspector::declared($declarations, 'display') || isset($declarations['grid-template-columns']);
+    }
+
+    /**
      * The card's title link supplies its authored URL identity when available.
      * A link to a directory index names its directory ("/products/blue-shirt/index.html"
      * → "blue-shirt"), a page file names itself without its extension
      * ("/products/blue-shirt.html" → "blue-shirt"), and a bare directory names
      * itself ("/products/blue-shirt/" → "blue-shirt"). A path that reduces to
      * nothing ("/index.html" at the root) is skipped like an empty path so the
-     * next candidate link can still supply the slug.
+     * next candidate link can still supply the slug. A name's own slash can split
+     * its URL ("Ribbon 5000/Roll" at "/ribbon-5000/roll"); then both segments
+     * are the slug, because "roll" alone names no product.
      */
     private function productLinkSlug(DOMElement $card, string $name): ?string
     {
@@ -829,7 +1051,8 @@ final class CommerceStructureRecognizer
         if (null === $url) return null;
         $path = parse_url($url, PHP_URL_PATH);
         $directory = rtrim((string) preg_replace('/(?:^|\/)index\.(?:html?|php)$/i', '', rtrim((string) $path, '/')), '/');
-        return rawurldecode((string) preg_replace('/\.(?:html?|php)$/i', '', basename($directory)));
+        $directory = (string) preg_replace('/\.(?:html?|php)$/i', '', $directory);
+        return RouteSlug::slashedName(explode('/', trim($directory, '/')), $name) ?? rawurldecode(basename($directory));
     }
 
     private function productLinkUrl(DOMElement $card, string $name): ?string
@@ -896,7 +1119,7 @@ final class CommerceStructureRecognizer
             // Candidate order is preorder; any descendant candidate must
             // immediately follow this candidate or be preceded by one that does.
             if (isset($candidates[$index + 1]) && SourceDom::elementContains($candidate, $candidates[$index + 1])) continue;
-            return $this->collapsedText($candidate);
+            return $this->leadingProductLinkText($candidate, $card) ?? $this->collapsedText($candidate);
         }
 
         // A detail link may wrap a paragraph title alongside a price. Accept
@@ -915,6 +1138,64 @@ final class CommerceStructureRecognizer
             }
         }
         return 1 === count($linkedNames) ? (string) array_key_first($linkedNames) : '';
+    }
+
+    /**
+     * The name a title wrapper's product link states, when the wrapper also
+     * holds separate text such as a SKU line. The link must open the wrapper
+     * and be the card's product link: the image links to the same URL, or the
+     * card links nowhere else. Loose text beside the link, or a second link to
+     * the product, may continue the title, so the wrapper's text stands.
+     */
+    private function leadingProductLinkText(DOMElement $wrapper, DOMElement $card): ?string
+    {
+        $link = null;
+        foreach ( $wrapper->getElementsByTagName('a') as $anchor ) {
+            if ( '' !== $this->collapsedText($anchor) ) {
+                $link = $anchor;
+                break;
+            }
+        }
+        $url = null === $link ? null : $this->detailLinkUrl($link);
+        if ( null === $link || null === $url ) return null;
+
+        $urls = array();
+        $imageLinksToProduct = false;
+        foreach ( $card->getElementsByTagName('a') as $anchor ) {
+            $anchorUrl = $this->detailLinkUrl($anchor);
+            if ( null === $anchorUrl ) continue;
+            $urls[$anchorUrl] = true;
+            // A second text link to the product may hold the rest of its title.
+            if ( $anchorUrl === $url && $anchor !== $link && '' !== $this->collapsedText($anchor) && SourceDom::elementContains($wrapper, $anchor) ) return null;
+            if ( $anchorUrl === $url && $anchor->getElementsByTagName('img')->length > 0 ) $imageLinksToProduct = true;
+        }
+        if ( ! $imageLinksToProduct && 1 !== count($urls) ) return null;
+
+        $opened = false;
+        $separate = false;
+        foreach ( SourceDom::subtreeElements($wrapper) as $element ) {
+            if ( SourceDom::elementContains($link, $element) ) {
+                $opened = true;
+                continue;
+            }
+            foreach ( $element->childNodes as $child ) {
+                if ( ! $child instanceof \DOMText || '' === trim($child->data, " \t\r\n\f\u{00a0}") ) continue;
+                if ( ! $opened || SourceDom::elementContains($element, $link) ) return null;
+                $separate = true;
+            }
+        }
+
+        return $separate ? $this->collapsedText($link) : null;
+    }
+
+    /** A link's URL without query or fragment, unless it is a cart control or names no page. */
+    private function detailLinkUrl(DOMElement $link): ?string
+    {
+        $href = trim(SourceDom::attr($link, 'href'));
+        if ( '' === $href || preg_match('/^(?:#|javascript:|mailto:|tel:)/i', $href) || $this->hasCommerceIdentity($link, array( 'cart', 'buy' )) ) return null;
+        $url = rtrim((string) preg_replace('/[?#].*$/s', '', $href), '/');
+
+        return '' === $url ? null : $url;
     }
 
     private function linkContainsProductName(DOMElement $link, string $name): bool
@@ -1009,6 +1290,7 @@ final class CommerceStructureRecognizer
         $fallback = '';
         $hasPriorPrice = $this->hasPriorPrice($card);
         $presentation = array();
+        $whole = null;
 
         $schemaPrice = $this->firstDescendantWithItemprop($card, array( 'price' ));
         if ( null !== $schemaPrice ) {
@@ -1078,6 +1360,7 @@ final class CommerceStructureRecognizer
             }
             if (!$isSale && '' === $sale && ('' === $regular || SchemaProductEvidence::productPrice($regular) === SchemaProductEvidence::productPrice($formatted))) {
                 $presentation = $presentation ?: self::pricePresentation($text, $formatted);
+                $whole ??= self::showsWholeAmount($text, $formatted);
             }
             if ( $isSale ) {
                 $sale = '' === $sale ? $formatted : $sale;
@@ -1103,11 +1386,31 @@ final class CommerceStructureRecognizer
         $result = array( 'price' => $regular );
         if ( '' !== $sale && $sale !== $regular ) {
             $result['sale_price'] = $sale;
-        } elseif ($presentation) {
+        } elseif (array() !== ($presentation = self::withWholeAmount($presentation, true === $whole))) {
             $result['price_presentation'] = $presentation;
         }
 
         return $result;
+    }
+
+    /** Whether a text shows `$price` without decimals (`$150`), or null when it does not show that price. */
+    public static function showsWholeAmount(string $text, string $price): ?bool
+    {
+        if ('' === $price || !preg_match('/^[^\d]*?(\d+(?:[.,\s\x{a0}\x{202f}]\d+)*)[^\d]*$/uD', trim($text), $parts)
+            || (float) SchemaProductEvidence::productPrice($parts[1]) !== (float) SchemaProductEvidence::productPrice($price)) return null;
+        return 1 !== preg_match('/[.,]\d{1,2}$/D', $parts[1]);
+    }
+
+    /**
+     * A price presentation, plus the source's habit of dropping the decimals
+     * of a whole amount: `decimals` is 0 when it shows `$150`, not `$150.00`.
+     *
+     * @param array<string,mixed> $presentation
+     * @return array<string,mixed>
+     */
+    public static function withWholeAmount(array $presentation, bool $whole): array
+    {
+        return $whole ? $presentation + array('prefix' => '', 'suffix' => '', 'decimals' => 0) : $presentation;
     }
 
     /** Text surrounding one live amount, excluding the currency supplied by the provider. */
@@ -1222,15 +1525,104 @@ final class CommerceStructureRecognizer
     }
 
     /**
+     * The empty region of a cart page captured with nothing in the cart, one per
+     * captured device document.
+     *
+     * Such a page has no line items, totals or checkout control to recognize.
+     * Three signals together name it: the document's only `h1` is a cart title,
+     * a short text leaf says the cart is empty, and that leaf sits in an element
+     * whose class or id names a cart. Drawers, dialogs, page chrome and hidden
+     * copies are not the page's cart. The region is the largest one inside the
+     * cart element that leaves the page title in place.
+     *
+     * @return array<int, DOMElement>
+     */
+    public function emptyCartPageRegions(DOMElement $root): array
+    {
+        $titles = array();
+        foreach ( $root->getElementsByTagName('h1') as $heading ) {
+            if ( $heading instanceof DOMElement && $this->isPageContent($heading, $root) ) {
+                $titles[spl_object_id($this->capturedDocument($heading, $root))][] = $heading;
+            }
+        }
+        $titles = array_filter($titles, fn (array $headings): bool => 1 === count($headings)
+            && $this->isShortCartText($headings[0], 4) && ! self::hasCommerceWord($this->collapsedText($headings[0]), array( 'empty' )));
+        $regions = array();
+        foreach ( array() === $titles ? array() : $root->getElementsByTagName('*') as $element ) {
+            if ( ! $element instanceof DOMElement || SourceDom::childElementCount($element) > 0
+                || ! $this->isShortCartText($element, 10) || ! self::hasCommerceWord($this->collapsedText($element), array( 'empty' ))
+                || in_array(strtolower($element->tagName), array( 'a', 'button', 'option', 'script', 'style', 'template' ), true)
+                || ! $this->isPageContent($element, $root) ) {
+                continue;
+            }
+            $document = $this->capturedDocument($element, $root);
+            $id = spl_object_id($document);
+            if ( ! isset($titles[$id]) || isset($regions[$id]) ) {
+                continue;
+            }
+            $region = $element;
+            for ( $node = $element; $node instanceof DOMElement && $node !== $document; $node = $node->parentNode ) {
+                if ( 'main' === strtolower($node->tagName) || '' !== ShellLandmarkPolicy::landmarkKind($node->tagName, SourceDom::attr($node, 'role')) ) {
+                    break;
+                }
+                if ( ! SourceDom::elementContains($node, $titles[$id][0]) ) {
+                    $region = $node;
+                }
+                if ( $this->hasCommerceIdentity($node, array( 'cart', 'container' )) ) {
+                    $regions[$id] = $region;
+                }
+            }
+        }
+
+        return array_values($regions);
+    }
+
+    /** The captured document root holding the element, or the given root. */
+    private function capturedDocument(DOMElement $element, DOMElement $root): DOMElement
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) ) {
+                return $node;
+            }
+        }
+
+        return $root;
+    }
+
+    private function isShortCartText(DOMElement $element, int $maximumWords): bool
+    {
+        $text = $this->collapsedText($element);
+
+        return count(preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: array()) <= $maximumWords
+            && self::hasCommerceWord($text, array( 'cart', 'container' ));
+    }
+
+    /** Visible content of the page itself: no page chrome, dialog, aside or hidden copy. */
+    private function isPageContent(DOMElement $element, DOMElement $root): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement && $node !== $root; $node = $node->parentNode ) {
+            $role = strtolower(SourceDom::attr($node, 'role'));
+            if ( in_array(strtolower($node->tagName), array( 'header', 'footer', 'nav', 'aside', 'dialog', 'template' ), true)
+                || in_array($role, array( 'banner', 'contentinfo', 'navigation', 'complementary', 'dialog', 'alertdialog' ), true)
+                || 'true' === strtolower(SourceDom::attr($node, 'aria-modal')) || 'true' === strtolower(SourceDom::attr($node, 'aria-hidden'))
+                || $node->hasAttribute('hidden') || CssValueInspector::hidesBox(SourceDeclarations::inline($node)) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Whether `$element` is, or contains, a cart view's order summary. A grid
      * child that reads as an order summary is never a product card: its heading
      * names the summary and its amounts are cart totals, not a product price.
      */
-    public function isCartSummary(DOMElement $element): bool
+    public function isCartSummary(DOMElement $element, int $minimumAmounts = 2): bool
     {
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             if ( $descendant instanceof DOMElement && $this->isCheckoutControl($descendant) ) {
-                return $this->hasCartTotals($element);
+                return $this->hasCartTotals($element, $minimumAmounts);
             }
         }
 
@@ -1448,6 +1840,19 @@ final class CommerceStructureRecognizer
      */
     private function productDescriptionText(DOMElement $card, string $name): ?string
     {
+        $text = $this->descriptionParagraphs($card, $name)[0] ?? null;
+
+        return null !== $text && mb_strlen($text) > 280 ? mb_substr($text, 0, 277) . '...' : $text;
+    }
+
+    /**
+     * The card's paragraphs that may describe the product, in document order.
+     *
+     * @return list<string>
+     */
+    private function descriptionParagraphs(DOMElement $card, string $name): array
+    {
+        $paragraphs = array();
         foreach ( $card->getElementsByTagName('p') as $paragraph ) {
             if ( ! $paragraph instanceof DOMElement ) {
                 continue;
@@ -1466,10 +1871,37 @@ final class CommerceStructureRecognizer
                 }
             }
 
-            return mb_strlen($text) > 280 ? mb_substr($text, 0, 277) . '...' : $text;
+            $paragraphs[] = $text;
         }
 
-        return null;
+        return $paragraphs;
+    }
+
+    /**
+     * Take the texts every card of a grid shows ("Excl. tax") out of its
+     * products' descriptions: they are the card's own captions. No later text
+     * takes their place, as a stock count would. A lone product, or copies of
+     * one, cannot tell a caption from a description.
+     *
+     * @param list<array{0: DOMElement, 1: array<string, mixed>|null}> $cards
+     * @return array{cards: list<array{0: DOMElement, 1: array<string, mixed>|null}>, captions: list<string>}
+     */
+    public function withoutSharedCaptions(array $cards): array
+    {
+        $paragraphs = array();
+        $names = array();
+        foreach ( $cards as $index => [$card, $product] ) {
+            if ( null !== $product ) {
+                $paragraphs[$index] = $this->descriptionParagraphs($card, $product['name']);
+                $names[$product['name']] = true;
+            }
+        }
+        $captions = 1 < count($names) ? array_values(array_unique(array_intersect(...array_values($paragraphs)))) : array();
+        foreach ( $paragraphs as $index => $texts ) {
+            if ( in_array($texts[0] ?? null, $captions, true) ) $cards[$index][1]['description'] = null;
+        }
+
+        return array('cards' => $cards, 'captions' => $captions);
     }
 
     /**

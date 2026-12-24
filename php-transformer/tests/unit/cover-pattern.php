@@ -53,7 +53,7 @@ foreach ( array( 'block', 'flex', 'grid' ) as $display ) {
         if ( 'block' !== $display ) {
             $assertSame($position, $hero['attrs']['contentPosition'] ?? null, 'Source axes map to contentPosition.');
             if ( 'top left' === $position ) {
-                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background"'), 'Top-left hero saves custom position classes before the source class.');
+                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background blocks-engine-cover-inherit-color"'), 'Top-left hero saves custom position classes before the source class.');
             } else {
                 $assertTrue(! str_contains($result['serialized_blocks'], 'has-custom-content-position'), 'Centered hero omits custom position classes.');
             }
@@ -574,6 +574,15 @@ foreach ( array( 'literal display' => 'display:flex', 'custom-property display' 
     $assertSame('top center', $tokenCover['attrs']['contentPosition'] ?? null, $name . ' boxed hero keeps the stacked column position.');
     $assertTrue(str_contains((string) ($tokenCover['attrs']['className'] ?? ''), CoverPattern::FILL_CLASS), $name . ' boxed hero fills the cover so its growing row reaches the bottom.');
     $assertSame('vertical', $tokenCover['innerBlocks'][0]['attrs']['layout']['orientation'] ?? null, $name . ' stacked children sit in the vertical wrapper group that fills the inner container.');
+}
+
+// A fixed height a media query changes stays in the author stylesheet too,
+// while a min-height hero keeps its minHeight when only its height varies.
+foreach ( array( 'responsive height' => array( '.card{height:400px}@media (max-width:767px){.card{height:300px}}', null ), 'min-height with responsive height' => array( '.card{min-height:400px}@media (max-width:767px){.card{height:300px}}', 400 ) ) as $name => [$css, $minHeight] ) {
+    $heightResult = $transformHtml('<style>.card{background:url(https://example.com/card.jpg) center/cover}' . $css . '</style><div class="card"><h3>Name</h3></div>');
+    $heightCover = $heightResult['blocks'][0] ?? array();
+    $assertSame('core/cover', $heightCover['blockName'] ?? null, $name . ' card becomes core/cover.');
+    $assertSame($minHeight, $heightCover['attrs']['minHeight'] ?? null, $name . ' card minHeight attribute.');
 }
 
 echo "cover pattern ok\n";

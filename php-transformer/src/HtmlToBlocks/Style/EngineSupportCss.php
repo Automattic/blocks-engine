@@ -4,8 +4,10 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ElementConversionPrelude;
@@ -15,7 +17,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ButtonLinkDispa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RichTextElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 
 /**
@@ -47,8 +52,6 @@ final class EngineSupportCss
 
     private const SLIDESHOW_GALLERY_CLASS = 'blocks-engine-slideshow-gallery';
 
-    private const PROPAGATED_LINK_COLOR_CARRIER_CLASS = SourceBlockAttributeProjector::PROPAGATED_LINK_COLOR_CLASS;
-
     private const CSS_OWNED_LAYOUT_CLASS = AuthorLayoutOwnership::CSS_OWNED_LAYOUT_CLASS;
 
     private const CSS_OWNED_FLOW_CLASS = AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS;
@@ -60,7 +63,7 @@ final class EngineSupportCss
      * box-less synthetic figure ({@see self::boxlessImageFigurePaintRelay()}).
      * `mask` and `animation` are shorthands: `inherit` reaches every longhand.
      */
-    private const BOXLESS_FIGURE_RELAYED_PAINT = array(
+    public const BOXLESS_FIGURE_RELAYED_PAINT = array(
         'opacity', 'filter', 'backdrop-filter', 'mix-blend-mode', 'isolation',
         'clip-path', 'mask', 'box-shadow', 'animation', 'transform-origin',
     );
@@ -85,6 +88,7 @@ final class EngineSupportCss
      */
     private const DOCUMENT_ZERO_MARGIN_BOX_CLASSES = array(
         SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS,
+        SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS,
     );
 
     /**
@@ -96,7 +100,7 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,
             // including when core/image inserts an anchor around the image.
-            $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){max-width:100%}';
+            $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){display:block;max-width:100%}';
         }
         $sourceSizeClass = ImageLowering::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS;
         if (str_contains($serializedBlocks, $sourceSizeClass)) {
@@ -119,8 +123,13 @@ final class EngineSupportCss
             $parts[] = ':root .blocks-engine-accordion-panel[hidden]{display:none!important}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
-            $parts[] = ':root .blocks-engine-social-source-row{font-size:inherit;line-height:inherit}';
+            // A preset the owner chooses for icons at their files' sizes applies.
+            $parts[] = ':root .blocks-engine-social-source-row{line-height:inherit}'
+                . ':root .blocks-engine-social-source-row:where(:not(.' . SocialSourceStyleProjector::IMAGE_SIZE_CLASS . ':is(' . SocialSourceStyleProjector::SIZE_PRESETS . '))){font-size:inherit}';
             $parts[] = ':root .blocks-engine-social-source-row>:where(.wp-social-link)>a{line-height:inherit}';
+            // The list and its items have no box here, so core's flex anchors would
+            // stack in the source row. Authored displays still win.
+            $parts[] = ':root .blocks-engine-social-source-row:where(.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern::INLINE_ITEMS_CLASS . ')>:where(.wp-social-link)>a{display:inline}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
             // The paragraph stands for inline source content: an inline
@@ -138,7 +147,19 @@ final class EngineSupportCss
                 // carrier, whose margins do nothing as display:contents. The
                 // anchor it stands for takes them instead, as in the source.
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS . '))>a{margin:inherit}'
-                . "\n" . ':root :where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.has-text-color)>a{color:inherit}'
+                // In the editor canvas the boxless carrier is the RichText root,
+                // and an element with no box cannot take focus: a click on its
+                // text selected the group around it, so the text could not be
+                // edited (#5797). There it takes a block box: its link is a
+                // block, a flex or grid item the box becomes, or alone on its
+                // line. One attribute's weight outranks only the boxless
+                // defaults, so a carrier the front end boxes keeps that box.
+                // What the link owned as the item is restated on the box
+                // (SourceBlockAttributeProjector::withEditorCarrierBox()).
+                . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS . ',.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '):has(>a))[contenteditable="true"]{display:block}'
+                // The link takes the paragraph's text colour, unless the
+                // paragraph's own link colour control paints it.
+                . "\n" . ':root :where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.has-text-color:not(.has-link-color))>a{color:inherit}'
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ')>a{text-decoration:underline}'
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_UNDECORATED_CLASS . ')>a{text-decoration:none}'
                 // A source anchor blockified by a flex/grid parent resolved to
@@ -161,6 +182,30 @@ final class EngineSupportCss
                 // the carrier's strut no longer adds height around it
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
+        }
+        if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
+            // An absolutely positioned item without offsets sits where its
+            // flex or grid container's alignment puts it. As an inline box the
+            // carrier is an item instead: the container aligns that empty,
+            // zero-width item, and the element starts at its edge (a centred
+            // 20px icon 10px too far along). Boxless, the element is the
+            // container's own child again, in or out of flow.
+            $parts[] = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . '){display:contents}'
+                // In the editor canvas the carrier is the RichText root, which
+                // needs a box to take focus. That box repeats the container's
+                // layout and alignment, so the element keeps its position.
+                . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS . ')[contenteditable="true"]{display:inherit;flex-direction:inherit;justify-content:inherit;justify-items:inherit;align-content:inherit;align-items:inherit}';
+        }
+        if (str_contains($serializedBlocks, BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS)) {
+            // The author's own generated content separates these items, or
+            // nothing does; Core's character and its margins are not theirs.
+            $parts[] = '.wp-block-breadcrumbs.' . BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS . ' ol li::after{content:none;margin:0;opacity:1}';
+        }
+        if (str_contains($serializedBlocks, '<!-- wp:breadcrumbs ')) {
+            // Any other trail's separator is the block's own character. The
+            // rule that generated it in the source reaches Core's items too
+            // and would draw it a second time.
+            $parts[] = '.wp-block-breadcrumbs:not(.' . BreadcrumbTrailRecognizer::SOURCE_SEPARATOR_CLASS . ') ol li::before{content:none!important}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so
@@ -205,6 +250,11 @@ final class EngineSupportCss
                 // authored flex/grid layout and percentage sizing intact.
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
+                // A plain author `position` that is more specific still wins
+                // over that default, as it does on the front end. An
+                // `!important` one beats it whatever the specificity, so put
+                // only that figure in flow with an important reset (#8701).
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.' . SourceBlockAttributeProjector::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static!important}'
                 // A full-bleed source layer can sit underneath a later content
                 // group. A figure box alone cannot be clicked through that group.
                 // Put its immediate host in editor flow so both native blocks
@@ -216,6 +266,11 @@ final class EngineSupportCss
                 // the anchor fill the figure so the image resolves against it.
                 . ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.blocks-engine-linked-image-figure)>a{display:block;width:100%;height:100%}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS) ) {
+            // Gutenberg writes `display:inline` on the link it renders in the
+            // canvas. An inline link has no box for its image to fill.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::LINK_POSITIONED_IMAGE_FIGURE_CLASS . '>a{display:block!important}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS) ) {
             // The converse of a layer fill image: a later positioned layer
             // paints over the whole fill image. Put that layer in editor flow
@@ -223,6 +278,28 @@ final class EngineSupportCss
             // Other positioned siblings (a centered frame, a corner badge)
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS) ) {
+            // Core positions every canvas block, so the blocks beside a float
+            // cover it there. Stack the image above them, as the page paints it.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::FLOATED_BESIDE_CONTENT_IMAGE_FIGURE_CLASS . '.wp-block-image{position:relative!important;z-index:1}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS) ) {
+            // A layout layer stacked over an image takes every click in
+            // the canvas, where core gives each block `pointer-events:auto`.
+            // Its own box and its layout containers let clicks through to the
+            // image; the text, buttons and images inside keep core's value, as
+            // do a container with a background of its own (a panel hides the
+            // image beneath it) and an empty container's block appender.
+            $layer = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_LAYER_CLASS;
+            $parts[] = $layer . ',' . $layer . ' .block-editor-block-list__block.block-editor-block-list__layout:not(.has-background,.' . SourceBlockAttributeProjector::IMAGE_OVERLAY_PANEL_CLASS . '){pointer-events:none}'
+                . $layer . ' .block-list-appender{pointer-events:auto}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS) ) {
+            // Core's canvas puts most fixed layers in flow with
+            // `position:relative`, where the bottom offset lifts the layer over
+            // the blocks before it. Keep every such layer in its own place.
+            $parts[] = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS . '{position:relative!important;bottom:auto!important}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
             // An image layered behind its parent's later content is covered by
@@ -274,6 +351,11 @@ final class EngineSupportCss
                 // figure. Core covers any poster; restore the source fit.
                 . ':where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '){object-fit:contain}'
                 . '.wp-block-video.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '>video{object-fit:inherit}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS) ) {
+            // Core's `.wp-block-video video{vertical-align:middle}` closes the
+            // descent an inline source <video> leaves below its baseline.
+            $parts[] = '.wp-block-video:where(.' . SourceBlockAttributeProjector::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS . ')>video{vertical-align:baseline}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::FILL_EMBED_FIGURE_CLASS) ) {
             // The source frame covered its positioned containing block, which
@@ -336,6 +418,10 @@ final class EngineSupportCss
                 // editor-only override must also outrank those source carriers.
                 . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '){height:auto!important;min-height:0!important}'
                 . $inlineFigure . ' img{display:inline}'
+                // Undo core's `.wp-block-image img{vertical-align:bottom}` so the
+                // image, linked or not, sits on the source baseline. At the
+                // author image bridge's weight, a source alignment still wins.
+                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ') img{vertical-align:baseline}'
                 // A box-less figure positions nothing, so the image is the box
                 // that its source offsets (e.g. stacked icon layers pinned by
                 // `position:absolute;inset:0`) must move. Inherit them at zero
@@ -391,8 +477,11 @@ final class EngineSupportCss
             // above content that painted over the original background.
             // Paint is out of flow even when the host has only min-height.
             // Low specificity lets authored positioning keep its containing block.
+            // A host's corner radius clipped its own background but does not
+            // clip an absolute child, so the paint takes the radius and clips
+            // its image to it: a round host keeps a round photo.
             $parts[] = ':where(.' . ImageLowering::BACKGROUND_IMAGE_HOST_CLASS . '){position:relative}'
-                . "\n" . ':root .' . ImageLowering::BACKGROUND_IMAGE_HOST_CLASS . '>.' . ImageLowering::BACKGROUND_IMAGE_CLASS . '{position:absolute;inset:0;margin:0}'
+                . "\n" . ':root .' . ImageLowering::BACKGROUND_IMAGE_HOST_CLASS . '>.' . ImageLowering::BACKGROUND_IMAGE_CLASS . '{position:absolute;inset:0;margin:0;border-radius:inherit;overflow:hidden}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_CLASS . '){isolation:isolate!important}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_CLASS . ') img{max-width:100%}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover,.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain){width:100%;height:100%}'
@@ -403,8 +492,48 @@ final class EngineSupportCss
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover) img{width:100%;height:100%;object-fit:cover}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain) img{width:100%;height:100%;object-fit:contain}';
         }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CELL_CLASS) ) {
+            // An empty table cell takes no part in its row's baseline. The
+            // image that now fills it would, and would push the row's other
+            // cells down to its bottom edge. An authored alignment still wins.
+            $parts[] = ':where(:has(>.' . ImageLowering::BACKGROUND_IMAGE_CELL_CLASS . ')){vertical-align:top}';
+        }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
+            // The figure is the source background host's own box: author CSS
+            // sizes it, and its image fills that box out of flow, as the
+            // background painted it, clipped to the host's corners. Low
+            // specificity on the containing block lets authored positioning win.
+            $host = ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS;
+            $parts[] = ':where(.' . $host . '){position:relative}'
+                . "\n" . ':root .' . $host . '>img,:root .' . $host . '>a{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;margin:0;border-radius:inherit}'
+                . "\n" . ':root .' . $host . '>a>img{display:block;width:100%;height:100%;max-width:none;border-radius:inherit}'
+                . "\n" . ':root .' . $host . '-cover img{object-fit:cover}'
+                . "\n" . ':root .' . $host . '-contain img{object-fit:contain}';
+        }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
+            // The canvas writes `height:auto` inline on an image without saved
+            // dimensions and `display:inline` on its link, which would lay the
+            // photo out at its intrinsic ratio inside the box it covers. A
+            // size the owner sets there (`is-resized`) still wins.
+            $figures = array_map(
+                static fn (string $class): string => '.' . $class . 'cover,.' . $class . 'contain',
+                array( ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS . '-' )
+            );
+            $canvasFigure = ':root .editor-styles-wrapper figure:is(' . implode(',', $figures) . '):not(.is-resized)';
+            $parts[] = $canvasFigure . '>a{display:block!important}'
+                . $canvasFigure . '>img,' . $canvasFigure . '>a>img{height:100%!important}';
+        }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
-            $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS);
+            $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, $serializedBlocks);
+            // The editor's links are click-through, so neither a click nor
+            // hover reaches a boxless carrier around one (a card link around
+            // other elements): a click on its text selected the group around
+            // it (#8183). In the canvas that carrier takes a block box at
+            // rest: its content is a block, or a flex or grid item the box
+            // becomes. An inline box sent the caret for a second carrier
+            // around a block into the first. A carrier the block's own
+            // controls styled keeps its box.
+            $parts[] = ':where(:root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ',[style*=margin],[style*=padding],[style*=border]):has(>a))[contenteditable="true"]{display:block}';
             if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS) ) {
                 // A text-only link's carrier keeps an inline box, which a flex
                 // or grid parent blockifies into the same item, and which,
@@ -458,6 +587,20 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS) ) {
             $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS . '){display:contents}';
         }
+        foreach ( ButtonsPattern::HOST_FLOATS as $float ) {
+            $class = ButtonsPattern::FLOATED_HOST_CLASS_PREFIX . $float;
+            if ( str_contains($serializedBlocks, $class) ) {
+                $parts[] = '.wp-block-buttons.' . $class . '{float:' . $float . '}';
+            }
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BUTTONS_LINE_BOX_CLASS) ) {
+            // A solitary inline-block uses a normal line (including its strut
+            // and baseline), not the flex row implied by Core's layout support.
+            foreach ( array( 'left', 'center', 'right' ) as $alignment ) {
+                $class = SourceBlockAttributeProjector::BUTTONS_LINE_BOX_CLASS . '-' . $alignment;
+                $parts[] = '.wp-block-buttons.' . $class . '{display:block!important;text-align:' . $alignment . '}';
+            }
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTONS_CLASS) ) {
             // A synthesized core/buttons wrapper is required for validity, but it
             // did not exist in the source. Flatten it so the next real box is the
@@ -484,7 +627,13 @@ final class EngineSupportCss
                 '.' . $neutralButton => LayoutParticipation::transferredItemDeclarations(),
                 $flexContainers => LayoutParticipation::transferredFlexContainerDeclarations(),
             );
+            // A display stated only under a condition must outrank the inline
+            // default there. Like the conditional sizes below, the default then
+            // beats core and loses to the author projection.
+            $conditionalDisplay = $neutralButton . '-conditional-display';
             $buttonCss = ':where(.' . $neutralButton . '){display:contents!important}'
+                . ':where(.' . $neutralButton . ':not(.' . $conditionalDisplay . '))>.wp-block-button__link{display:inline!important}'
+                . ':where(.' . $neutralButton . '.' . $conditionalDisplay . ')>.wp-block-button__link.wp-block-button__link{display:inline}'
                 . LayoutParticipation::transferredFlexContainerPaddingRule($flexContainers);
             foreach ( $rules as $selector => $declarations ) {
                 $axisRules = '';
@@ -528,6 +677,10 @@ final class EngineSupportCss
             // must not cover native controls after its source runtime is absent.
             $parts[] = ':where(.' . HtmlCompilation::EMPTY_VISUAL_GROUP_CLASS . '){pointer-events:none!important}';
         }
+        if ( str_contains($serializedBlocks, RowlessTableLowering::EMPTY_TABLE_BOX_CLASS) ) {
+            // Zero specificity: the source's own display still wins.
+            $parts[] = ':where(.' . RowlessTableLowering::EMPTY_TABLE_BOX_CLASS . '){display:table}';
+        }
         if ( str_contains($serializedBlocks, self::CSS_OWNED_FLOW_CLASS) ) {
             // Cancel Core's author-origin flow margins, not the source's UA
             // margins (notably p's 1em). Author CSS follows and remains in
@@ -559,11 +712,12 @@ final class EngineSupportCss
             // class, so it cannot reach blocks a host adds later.
             $parts[] = ':root :where(.blocks-engine-source-code)>code{display:inline;overflow-wrap:normal;text-align:inherit;white-space:inherit;direction:inherit}';
         }
-        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS) ) {
+        foreach ( array( SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS => 'before', SourceBlockAttributeProjector::SYNTHETIC_TEXT_GAP_CLASS => 'after' ) as $gapClass => $side ) {
+            if ( ! str_contains($serializedBlocks, $gapClass) ) continue;
             // A collapsing space, not an estimated em/ch margin: the browser
             // measures it in the parent font and can discard it at a line edge.
-            $parts[] = ':root .' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS . '{font:inherit;letter-spacing:inherit;word-spacing:inherit}'
-                . ':root .' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS . '::before{content:" ";white-space:normal}';
+            $parts[] = ':root .' . $gapClass . '{font:inherit;letter-spacing:inherit;word-spacing:inherit}'
+                . ':root .' . $gapClass . '::' . $side . '{content:" ";white-space:normal}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::CSS_OWNED_INLINE_FLOW_CLASS) ) {
             // Block delimiters may acquire whitespace when Gutenberg saves the
@@ -597,7 +751,9 @@ final class EngineSupportCss
      * from the figure at zero weight, so a rule the author wrote for the
      * image itself still wins. Inheriting the figure's computed value
      * follows every rule that reaches the figure (conditional, `:hover`,
-     * transitions) without replaying each one on the leaf.
+     * transitions) without replaying each one on the leaf. An image inside a
+     * link inherits from the link instead, so its rules are replayed on it
+     * ({@see AuthorStylesheetProjector::linkedBoxlessImagePaintRule()}).
      *
      * Where the figure keeps a box it paints these itself, and the image
      * must not apply them a second time: Gutenberg's selectable figure, an
@@ -610,13 +766,18 @@ final class EngineSupportCss
      */
     private static function boxlessImageFigurePaintRelay(array $figures, bool $carousel, bool $gallery): string
     {
-        $exclusions = ':not(.editor-styles-wrapper *)'
-            . ( $carousel ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
-            . ( $gallery ? ':not(.wp-block-gallery *)' : '' );
-        $selectors = array_map(static fn (string $figure): string => '.' . $figure . $exclusions, $figures);
+        $selectors = array_map(static fn (string $figure): string => self::boxlessImageFigure($figure, $carousel, $gallery), $figures);
         $declarations = array_map(static fn (string $property): string => $property . ':inherit', self::BOXLESS_FIGURE_RELAYED_PAINT);
 
         return ':where(' . implode(',', $selectors) . ')>img{' . implode(';', $declarations) . '}';
+    }
+
+    /** A synthetic image figure where it has no box: not in the editor, an authored-carousel track or a core gallery. */
+    public static function boxlessImageFigure(string $figure, bool $carousel, bool $gallery): string
+    {
+        return '.' . $figure . ':not(.editor-styles-wrapper *)'
+            . ( $carousel ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
+            . ( $gallery ? ':not(.wp-block-gallery *)' : '' );
     }
 
     /**
@@ -628,12 +789,23 @@ final class EngineSupportCss
      * property the block sets, and the carrier takes a box to paint it on.
      * Imported carriers carry no such inline style, so they stay boxless.
      */
-    private static function inlineLayoutCarrierBoxCss(string $class): string
+    private static function inlineLayoutCarrierBoxCss(string $class, string $serializedBlocks): string
     {
         $carrier = 'p.' . $class;
         $rules = array(':where(' . $carrier . '){display:contents}');
+        // An addressable carrier is the source span itself, with its classes
+        // (ElementConversionPrelude), so its own padding and border paint as
+        // the span's did. Its margin stays reset: Core and the flow reverts
+        // give a paragraph margins a span lacks.
+        $ownBox = '';
+        foreach ( array('block', 'text') as $display ) {
+            if ( str_contains($serializedBlocks, 'blocks-engine-addressable-inline-' . $display) ) {
+                $ownBox .= ',.blocks-engine-addressable-inline-' . $display;
+            }
+        }
         foreach ( array('margin', 'padding', 'border') as $property ) {
-            $rules[] = ':where(' . $carrier . ':not([style*=' . $property . '])){' . $property . ':0!important}';
+            $own = 'margin' === $property ? '' : $ownBox;
+            $rules[] = ':where(' . $carrier . ':not([style*=' . $property . ']' . $own . ')){' . $property . ':0!important}';
         }
         $rules[] = ':where(' . $carrier . ':is([style*=margin],[style*=padding],[style*=border])){display:inline-block}';
         return implode("\n", $rules);
@@ -677,19 +849,28 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::EMBED_NORMAL_WHITESPACE_CLASS) ) {
             $parts[] = ':root :where(.' . SourceBlockAttributeProjector::EMBED_NORMAL_WHITESPACE_CLASS . ' > .wp-block-embed__wrapper){white-space:normal}';
         }
+        if ( str_contains($serializedBlocks, StandaloneBreakLowering::LINE_SPACER_CLASS) ) {
+            // Core clears every spacer; an empty line sits beside a float.
+            $parts[] = ':root :where(.' . StandaloneBreakLowering::LINE_SPACER_CLASS . '){clear:none}';
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             $parts[] = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '{margin:0}';
         }
-        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
-            // A transparent flex figure leaves the image nothing to fit, so the
+        $transparentFigures = array_values(array_filter(
+            SourceBlockAttributeProjector::TRANSPARENT_IMAGE_FIGURE_CLASSES,
+            static fn (string $figure): bool => str_contains($serializedBlocks, $figure)
+        ));
+        if ( array() !== $transparentFigures ) {
+            // A transparent figure leaves the image nothing to fit, so the
             // `max-width:100%` that core and the base support rule put on a
             // core/image <img> is not the source's: its percentage zeroes the
-            // replaced element's min-content contribution and lets the flex
-            // item shrink below its own width. Do not reset an authored
-            // max-width: a projected type selector cannot outrank this rule.
-            // Core's cap is unlayered, so with author layers this reset needs
-            // the unlayered bridge too; a layered copy alone always loses.
-            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image>img{max-width:none}';
+            // replaced element's min-content contribution, so a flex item or a
+            // shrink-to-fit column gets narrower than the image. Do not reset
+            // an authored max-width: a projected type selector cannot outrank
+            // this rule. Core's cap is unlayered, so with author layers this
+            // reset needs the unlayered bridge too; a layered copy alone
+            // always loses.
+            $parts[] = ':root :where(figure:is(.' . implode(',.', $transparentFigures) . '):not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image img{max-width:none}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS . '){margin:0}';
@@ -697,13 +878,18 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '){margin:0}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS) ) {
+            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS . '){margin:0}';
+        }
         if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_PARAGRAPH_CLASS) ) {
             $parts[] = ':root :where(p.' . HtmlCompilation::LOWERED_PARAGRAPH_CLASS . '){margin-block-start:0;margin-block-end:0}';
         }
-        // A stylesheet-painted source box has no padding of its own: Core's
-        // 1em cover padding must not fill the sides the author left unset.
-        if ( str_contains($serializedBlocks, CoverPattern::CONSUMED_BACKGROUND_CLASS) ) {
-            $parts[] = ':root :where(.wp-block-cover.' . CoverPattern::CONSUMED_BACKGROUND_CLASS . '){padding:0}';
+        // A painted source box has no padding of its own: Core's 1em cover
+        // padding must not fill the sides the author left unset.
+        foreach ( array( CoverPattern::CONSUMED_BACKGROUND_CLASS, CoverPattern::SOURCE_PADDING_CLASS ) as $marker ) {
+            if ( str_contains($serializedBlocks, $marker) ) {
+                $parts[] = ':root :where(.wp-block-cover.' . $marker . '){padding:0}';
+            }
         }
         // A layout shell's inner-blocks carrier keeps the source wrapper's own
         // position in the canvas; authored editor position copies still win.
@@ -721,6 +907,12 @@ final class EngineSupportCss
     public function coreOverrideCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, CoverPattern::INHERIT_COLOR_CLASS) ) {
+            // The source hero states no colour, so no author rule competes:
+            // its text keeps the inherited colour over core's white (and
+            // is-light black) cover text until an editor colour is chosen.
+            $parts[] = ':root .wp-block-cover.' . CoverPattern::INHERIT_COLOR_CLASS . ':not(.has-text-color){color:inherit}';
+        }
         if ( str_contains($serializedBlocks, ElementConversionPrelude::SCRIPT_NAVIGATION_CLASS) ) {
             // Core copies the menu's classes onto its list, so a script-set
             // state class on the menu would never reach the copy. A source
@@ -740,7 +932,14 @@ final class EngineSupportCss
             $parts[] = '.wp-block-navigation.blocks-engine-list-navigation{align-items:normal}'
                 . "\n" . '.wp-block-navigation:where(.blocks-engine-list-navigation) .wp-block-navigation-item{display:list-item;align-items:normal}'
                 . "\n" . '.wp-block-navigation:where(.blocks-engine-list-navigation:not(.blocks-engine-anchor-items-navigation)) .wp-block-navigation-item__content{display:inline}'
-                . "\n" . '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation .wp-block-navigation__container{display:flex;flex-direction:inherit;align-items:inherit;flex-wrap:var(--navigation-layout-wrap,wrap);list-style:none}';
+                . "\n" . (str_contains($serializedBlocks, 'blocks-engine-list-wrapper-navigation')
+                    // A root folded from a wrapper around the list is the
+                    // wrapper's box and the container is the list's own, so
+                    // the list's authored display (an inline-block row of
+                    // floats) lays the container out, not a flex row.
+                    ? '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation .wp-block-navigation__container{flex-direction:inherit;align-items:inherit;flex-wrap:var(--navigation-layout-wrap,wrap);list-style:none}'
+                        . "\n" . '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation:where(:not(.blocks-engine-list-wrapper-navigation)) .wp-block-navigation__container{display:flex}'
+                    : '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation .wp-block-navigation__container{display:flex;flex-direction:inherit;align-items:inherit;flex-wrap:var(--navigation-layout-wrap,wrap);list-style:none}');
             if (str_contains($serializedBlocks, 'blocks-engine-native-responsive-navigation')) {
                 $parts[] = '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation .wp-block-navigation__responsive-container:not(.is-menu-open) :where(.wp-block-navigation__responsive-close,.wp-block-navigation__responsive-dialog,.wp-block-navigation__responsive-container-content){flex-direction:inherit}'
                     . "\n" . '.wp-block-navigation.blocks-engine-list-navigation.blocks-engine-native-responsive-navigation .wp-block-navigation__responsive-container:not(.is-menu-open){flex-direction:inherit}';
@@ -779,6 +978,14 @@ final class EngineSupportCss
             $parts[] = $item . '>.wp-block-navigation__submenu-icon{display:none}'
                 . "\n" . $item . '>.wp-block-navigation-submenu__toggle{padding-right:0}'
                 . "\n" . '@media (hover:hover){' . $item . ':not(.is-menu-open *):hover>.wp-block-navigation__submenu-container{visibility:visible;overflow:visible;opacity:1;width:auto;height:auto;min-width:200px}}';
+        }
+        if (str_contains($serializedBlocks, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::NO_SUBMENU_ICON_CLASS)) {
+            // Gutenberg's submenu edit view treats every editing mode but the
+            // default as open-on-click, and then draws its icon whatever
+            // showSubmenuIcon says. Only that state is matched: in the default
+            // mode core honours the setting, so an owner's icon shows.
+            $parts[] = ':root .editor-styles-wrapper .wp-block-navigation.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::NO_SUBMENU_ICON_CLASS
+                . ' .wp-block-navigation-item.open-on-click>.wp-block-navigation__submenu-icon{display:none}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-non-list')) {
             // Lowering a div/span to ul must not introduce UA list margins.
@@ -826,6 +1033,9 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, self::LAYOUT_TABLE_COLUMNS_CLASS) ) {
             $parts[] = ':root .wp-block-columns.' . self::LAYOUT_TABLE_COLUMNS_CLASS . ':not(:where(.blocks-engine-layout-table-table,.blocks-engine-layout-table-row)){display:flex;flex-wrap:nowrap;gap:0;box-sizing:border-box}'
+                // A source table has no bottom margin; Core gives Columns a
+                // zero-specificity 1.75em. One class outranks only that default.
+                . "\n" . ':where(.wp-block-columns).' . self::LAYOUT_TABLE_COLUMNS_CLASS . '{margin-bottom:0}'
                 . "\n" . ':root .wp-block-columns.' . self::LAYOUT_TABLE_COLUMNS_CLASS . '>.wp-block-column:not(:where(.blocks-engine-layout-table-cell)){box-sizing:border-box;min-width:0}'
                 . "\n" . ':root .wp-block-columns.' . self::LAYOUT_TABLE_COLUMNS_CLASS . '>.wp-block-column[style*="flex-basis"]{flex-grow:0}'
                 . "\n" . ':where(.wp-block-columns.' . self::LAYOUT_TABLE_COLUMNS_CLASS . '>.wp-block-column){padding:1px}';
@@ -837,12 +1047,15 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-columns:where(.blocks-engine-layout-table-table),:root .wp-block-group:where(.blocks-engine-layout-table-table){display:table;margin:0}'
                 . "\n" . ':where(.blocks-engine-layout-table-table){border-collapse:separate;border-spacing:2px}'
                 . "\n" . ':root .wp-block-columns:where(.blocks-engine-layout-table-row){display:table-row;margin:0}'
+                // A caption box is as wide as its table and takes no column.
+                . "\n" . ':root .wp-block-columns:where(.' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '){display:table-caption;caption-side:bottom}'
+                . "\n" . ':root .' . LayoutTableLowering::LAYOUT_TABLE_SPANNING_ROW_CLASS . '>.blocks-engine-layout-table-cell{display:block}'
                 . "\n" . '.blocks-engine-layout-table-cell{display:table-cell;box-sizing:content-box;word-break:normal;overflow-wrap:normal}'
                 . "\n" . ':where(.blocks-engine-layout-table-cell){vertical-align:middle;padding:1px}'
                 . "\n" . ':root .blocks-engine-layout-table-cell .blocks-engine-synthetic-image-figure-inline{display:contents;margin:0}'
                 . "\n" . '.blocks-engine-layout-table-cell :where(.blocks-engine-synthetic-image-figure-inline) img{display:inline;max-width:none;vertical-align:baseline}';
         }
-        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS) ) {
+        if ( str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS) || str_contains($serializedBlocks, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
             // One shared rule per site, independent of the number of cards.
             // The card's own author position wins (zero specificity), and the
             // hitbox exists only on the front end so the editor keeps every
@@ -850,7 +1063,10 @@ final class EngineSupportCss
             $frontEnd = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) ';
             $link = '.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . '>a';
             $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS . '){position:relative}'
-                . $link . '{color:inherit;text-decoration:inherit}'
+                // The title shows its own text colour, until the block sets a
+                // link colour: core then paints the link at this weight.
+                . ':root :where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.has-link-color))>a{color:inherit}'
+                . $link . '{text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {
@@ -859,6 +1075,10 @@ final class EngineSupportCss
             // lays out those children directly; the link stays clickable
             // through them.
             $parts[] = ':root :where(.' . LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS . ')>a:only-child{display:contents}';
+            // The editor's box for a boxless synthetic carrier around such a
+            // link stands in for no source box: the link it holds has none to
+            // take margins, so neither does the box.
+            $parts[] = ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS . ',.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '):has(>a:only-child))[contenteditable="true"]{margin:0!important}';
         }
         if ( str_contains($serializedBlocks, FallbackEmitter::LINK_CONTENTS_CLASS) ) {
             // A source link restored around frozen component content adds only
@@ -882,12 +1102,15 @@ final class EngineSupportCss
             // would also roll back an unlayered author margin.
             $parts[] = 'body :where(.wp-block-jetpack-contact-form.is-layout-flex)>div.wp-block-group{margin:revert-layer}';
         }
-        if ( str_contains($serializedBlocks, self::PROPAGATED_LINK_COLOR_CARRIER_CLASS) ) {
-            // The source painted this text; the anchor around it only exists
-            // because a content-wrapping link was pushed into the block. It
-            // follows the author cascade so a later authored rule can still
-            // repaint the link deliberately.
-            $parts[] = ':root :where(.' . self::PROPAGATED_LINK_COLOR_CARRIER_CLASS . ')>a{color:inherit}';
+        foreach ( SourceBlockAttributeProjector::PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES as $property => $carrierClass ) {
+            if ( str_contains($serializedBlocks, $carrierClass) ) {
+                // The source styled this text; the anchor around it only exists
+                // because a content-wrapping link was pushed into the block. It
+                // follows the author cascade so a later authored rule can still
+                // restyle the link deliberately.
+                // A link colour set on the block itself wins over it.
+                $parts[] = ':root :where(.' . $carrierClass . ('color' === $property ? ':not(.has-link-color)' : '') . ')>a{' . $property . ':inherit}';
+            }
         }
 
         return array_map(
@@ -895,6 +1118,15 @@ final class EngineSupportCss
             $parts
         );
     }
+
+    /**
+     * Excludes content inside an editable rich text (the editor renders each
+     * RichText as a `contenteditable` element) from the editor device island
+     * rules. `:not()` with a complex argument adds the argument's specificity
+     * (0,1,0), and the block itself, the `contenteditable` element,
+     * still matches.
+     */
+    private const OUTSIDE_RICH_TEXT = ':not([contenteditable] *)';
 
     /**
      * Mirrors the capture device visibility sheet for native blocks carrying
@@ -908,12 +1140,18 @@ final class EngineSupportCss
         $editorVariants = array();
         foreach (array(CaptureEvidence::DESKTOP_ONLY_CLASS, CaptureEvidence::MOBILE_ONLY_CLASS) as $class) {
             if (str_contains($serializedBlocks, $class)) {
-                $editorVariants[$class] = ':root .editor-styles-wrapper .' . $class;
+                $editorVariants[$class] = ':root .editor-styles-wrapper .' . $class . self::OUTSIDE_RICH_TEXT;
             }
         }
         // Captured device islands remain separate editable content. Their
         // viewport visibility sheet belongs to the front end: hiding an island
         // in the editor makes its native blocks impossible to select or replace.
+        // A device run inside a block's rich text (a `<mark>` carrying one
+        // device's wording, a device-only line break) is not an island: its
+        // block is selectable either way. Exposing it as a block would break
+        // the text into extra lines, grow the block past its source box, and
+        // lay it over neighbouring layers, so rich text keeps the front-end
+        // visibility in the editor too.
         $editorCss = '';
         if (array() !== $editorVariants) {
             // Device copies often share absolute source coordinates. Once both
@@ -931,7 +1169,7 @@ final class EngineSupportCss
             // Both variants share one rule per target: this sheet ships on
             // every route, so a repeated declaration block is page weight.
             $list = static fn (string $suffix): string => implode(',', array_map(static fn (string $selector): string => $selector . $suffix, $editorVariants));
-            $ancestors = implode(',', array_map(static fn (string $class): string => ':root .editor-styles-wrapper .wp-block-group:has(.' . $class . ')', array_keys($editorVariants)));
+            $ancestors = implode(',', array_map(static fn (string $class): string => ':root .editor-styles-wrapper .wp-block-group:has(.' . $class . self::OUTSIDE_RICH_TEXT . ')', array_keys($editorVariants)));
             $editorCss = $list('') . '{display:block!important;position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;transform:none!important;container-type:normal!important}'
                 . $list(' figure.wp-block-image') . '{display:block!important;position:relative!important;inset:auto!important;height:auto!important}'
                 . $list(' img') . '{position:static!important;width:auto!important;height:auto!important;max-width:100%!important}'
@@ -977,9 +1215,19 @@ final class EngineSupportCss
                 . ':root .wp-block-social-links:where(.blocks-engine-social-source-cluster) .wp-social-link:not(:where(.blocks-engine-social-source-item))::after,'
                 . ':root .wp-block-social-links:where(.blocks-engine-social-source-cluster) .wp-social-link:not(:where(.blocks-engine-social-source-glyph))>a::before,'
                 . ':root .wp-block-social-links:where(.blocks-engine-social-source-cluster) .wp-social-link>a::after{content:none}';
-            // Font artwork is painted inside the source anchor, whose own
+            // Source artwork is painted inside the source anchor, whose own
             // background remains live. Core's service tile is an extra box.
             $parts[] = ':root .wp-block-social-links .wp-social-link.blocks-engine-social-source-glyph{background:transparent}';
+            if ( str_contains($serializedBlocks, SocialSourceStyleProjector::ARTWORK_CLASS) ) {
+                $parts[] = ':root .wp-block-social-links .wp-social-link.' . SocialSourceStyleProjector::ARTWORK_CLASS . '{background:transparent}';
+            }
+            if ( str_contains($serializedBlocks, SocialSourceStyleProjector::SOURCE_BOX_CLASS) ) {
+                // Core pads every link by .25em; a source link has only the
+                // padding its author gave it. One type above core's default and
+                // below every projected author rule. The class sits on the li on
+                // the front end and on the button in the editor.
+                $parts[] = ':root :where(.' . SocialSourceStyleProjector::SOURCE_BOX_CLASS . ')>a,:root button:where(.' . SocialSourceStyleProjector::SOURCE_BOX_CLASS . '){padding:0}';
+            }
             // The source cluster was an inline box, so its container's text
             // alignment placed it. core's list is a full-width flex row, which
             // packs the items at the start instead. An inline flex row resolves
@@ -1113,8 +1361,30 @@ final class EngineSupportCss
             // menu. Core's generated desktop submenu extends outside that
             // box, so release only converted Group ancestors that contain it.
             // Zero specificity lets an authored !important overflow remain
-            // authoritative, and leaves Core's mobile overlay untouched.
-            $parts[] = ':where(.wp-block-group:has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            // authoritative, and leaves Core's mobile overlay untouched. A
+            // landmark that scrolls its menu keeps its clip: released, the row
+            // widens the page. So does a wrapper that also holds <main>: it
+            // clips at the page edge, not at the menu, and the submenu opens
+            // inside it over the content.
+            $released = str_contains($serializedBlocks, NavigationPattern::SCROLLING_LANDMARK_CLASS)
+                ? '.wp-block-group:not(.' . NavigationPattern::SCROLLING_LANDMARK_CLASS . ')'
+                : '.wp-block-group';
+            $parts[] = ':where(' . $released . ':not(:has(main)):has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            if ( str_contains($serializedBlocks, NavigationPattern::UNCLIPPED_SUBMENU_CLASS) ) {
+                // Core positions the menu and its items, which would put the
+                // submenu's containing block inside the scrolling landmark and
+                // clip it. Leave them unpositioned, as in the source, so an
+                // open submenu takes its static place under the item. Core
+                // hides a closed submenu without removing its box: keep that
+                // box at the left edge, or an item scrolled out of view would
+                // widen the page. Nested submenus and Core's opened mobile
+                // overlay keep Core's positioning.
+                $landmark = '.' . NavigationPattern::UNCLIPPED_SUBMENU_CLASS . ':not(:has(.is-menu-open))';
+                $item = ' .wp-block-navigation__container>.wp-block-navigation-item';
+                $parts[] = $landmark . ',' . $landmark . ' :is(.wp-block-navigation,.wp-block-navigation__responsive-container,.wp-block-navigation__responsive-dialog,.wp-block-navigation__container),' . $landmark . $item . '{position:static!important}';
+                $parts[] = $landmark . $item . '>.wp-block-navigation__submenu-container{inset:auto!important}';
+                $parts[] = $landmark . $item . ':not(:hover,:focus-within,:has(>[aria-expanded="true"]))>.wp-block-navigation__submenu-container{left:0!important}';
+            }
         }
 
         return array_map(
@@ -1143,8 +1413,16 @@ final class EngineSupportCss
             $parts[] = ':root .wp-block-cover.' . CoverPattern::CONSUMED_BACKGROUND_CLASS . '{background-image:none!important}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::SOURCE_SIZED_CLASS) ) {
-            // The authored aspect-ratio/height sizes the hero, not core's 430px floor.
+            // The source content or stylesheet sizes the hero, not core's 430px floor.
             $parts[] = ':root .wp-block-cover.' . CoverPattern::SOURCE_SIZED_CLASS . '{min-height:0}';
+        }
+        if ( str_contains($serializedBlocks, CoverPattern::UNDER_GENERATED_CONTENT_CLASS) ) {
+            // A source background paints beneath the element's ::before and
+            // ::after; core's positioned media follows them in tree order.
+            // Stack it below them, inside a context the cover owns.
+            $under = ':root .wp-block-cover.' . CoverPattern::UNDER_GENERATED_CONTENT_CLASS;
+            $parts[] = $under . '{isolation:isolate}';
+            $parts[] = $under . '>.wp-block-cover__image-background,' . $under . '>.wp-block-cover__video-background,' . $under . '>.wp-block-cover__background,' . $under . '>.wp-block-cover__gradient-background{z-index:-1}';
         }
         if ( str_contains($serializedBlocks, CoverPattern::FILL_CLASS) ) {
             $fill = ':root .wp-block-cover.' . CoverPattern::FILL_CLASS . '>.wp-block-cover__inner-container';

@@ -16,7 +16,10 @@ final class ListingFieldProjection
         if (array_key_exists('excerpt', $metadata) && !is_string($metadata['excerpt'])) throw new InvalidArgumentException('Source-backed excerpts must be strings.');
         if (array_key_exists('featured_image', $metadata)) {
             $image = $metadata['featured_image'];
-            if (!is_array($image) || !is_string($image['asset_token'] ?? null) || '' === $image['asset_token'] || !is_string($image['alt'] ?? null) || (array_key_exists('target_path', $image) && (!is_string($image['target_path']) || '' === $image['target_path']))) throw new InvalidArgumentException('A featured image handoff names a plan asset token, its alt text and, once resolved, its theme target path.');
+            $valid = is_array($image) && is_string($image['alt'] ?? null) && (array_key_exists('source_url', $image)
+                ? PostBlocks::isRemoteImageUrl($image['source_url']) && !array_key_exists('asset_token', $image) && !array_key_exists('target_path', $image)
+                : is_string($image['asset_token'] ?? null) && '' !== $image['asset_token'] && (!array_key_exists('target_path', $image) || (is_string($image['target_path']) && '' !== $image['target_path'])));
+            if (!$valid) throw new InvalidArgumentException('A featured image handoff names its alt text and either a plan asset token, with its theme target path once resolved, or only an absolute http(s) source URL.');
         }
         if (!array_key_exists('post_meta', $metadata)) return;
         if (!is_array($metadata['post_meta'])) throw new InvalidArgumentException('Source-backed post metadata must be a string map.');
@@ -25,7 +28,8 @@ final class ListingFieldProjection
 
     /**
      * Name each featured-image handoff by its declared theme write, so the
-     * consumer attaches the same file the plan materializes.
+     * consumer attaches the same file the plan materializes. A remote image
+     * has no theme write and keeps its source URL.
      *
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array{token:string,source_path:string,target_path:string}> $tokens
@@ -36,7 +40,7 @@ final class ListingFieldProjection
         $targets = array_column($tokens, 'target_path', 'token');
         foreach ($pages as &$page) {
             $image = $page['metadata']['featured_image'] ?? null;
-            if (!is_array($image)) continue;
+            if (!is_array($image) || isset($image['source_url'])) continue;
             $target = $targets[$image['asset_token'] ?? ''] ?? null;
             if (is_string($target)) $page['metadata']['featured_image']['target_path'] = $target;
             else unset($page['metadata']['featured_image']);
@@ -112,6 +116,27 @@ final class ListingFieldProjection
         $opening = strstr($document->saveHTML($paragraph), '>', true) . '>';
         $attrs['metadata']['bindings']['content'] = array('source' => 'core/post-meta', 'args' => array('key' => $key));
         return '<!-- wp:paragraph ' . BlockAttributes::encode($attrs) . ' -->' . $opening . $content . '</p><!-- /wp:paragraph -->';
+    }
+
+    public static function optional(string $markup, string $key): string
+    {
+        return preg_replace_callback('/^<!-- wp:([^ ]+) (\{.*?\}) (\/?)-->/s', static function (array $match) use ($key): string {
+            $attrs = BlockAttributes::decodeComment('wp:' . $match[1] . ' ' . $match[2]);
+            $attrs['metadata']['blocksEngineOptionalListingField'] = $key;
+            return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . $match[3] . '-->';
+        }, $markup) ?? $markup;
+    }
+
+    public static function optionalBootstrap(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block', static function ( string $html, array $block, WP_Block $instance ): string {
+    $key = $block['attrs']['metadata']['blocksEngineOptionalListingField'] ?? null;
+    if ( ! is_string( $key ) ) return $html;
+    // core/group does not request postId; the post template sets the global post.
+    return '0' === get_post_meta( (int) ( $instance->context['postId'] ?? get_the_ID() ), $key, true ) ? '' : $html;
+}, 10, 3 );
+PHP;
     }
 
     /**

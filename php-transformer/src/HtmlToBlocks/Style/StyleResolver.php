@@ -136,6 +136,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->conditionalStyle()->conditionedCustomProperties(...),
             $this->stylesheetRuleAnalyzer()->cssDeclarationString(...),
             $this->authorNormalDeclarationSpecificity(...),
+            $this->authorImportantDeclarationSpecificity(...),
             $this->authorDeclaredPropertyValues(...),
             $this->geometryStructuralPath(...),
             $this->conditionalStyle()->conditionsApplyAtReferenceViewport(...)
@@ -261,7 +262,9 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $defaults = HostBlockGapEncoder::headingBoxDefaults(strtolower($element->tagName));
         foreach (array_keys($defaults) as $property) {
-            if (!$this->conditionalStyle()->declaredPresentation($element, $property)->isEmpty()) {
+            if (!$this->conditionalStyle()->declaredPresentation($element, $property)->isEmpty()
+                || (str_starts_with($property, 'margin-') && !$this->conditionalStyle()->declaredPresentation($element, 'margin')->isEmpty())
+            ) {
                 unset($defaults[$property]);
             }
         }
@@ -297,6 +300,9 @@ final class StyleResolver implements ElementPresentationResolver
             $this->resolvedAuthorPaintDeclarations($element, $declarations),
             fn (string $value): string => $this->customProperties->resolve($value, $element)
         );
+        if ( ! isset($mapped['style']['border']['width']) && $this->inlineStyleClearsAuthorBorder($element) ) {
+            $mapped['style']['border']['width'] = '0px';
+        }
         $forcedGeometryDeclarations = array() === $forcedGeometryProperties
             ? array()
             : SourceDeclarations::parse((string) ($this->styleAttributeMapper()->serialize($mapped['style'] ?? array())['style'] ?? ''));
@@ -577,33 +583,57 @@ final class StyleResolver implements ElementPresentationResolver
         // as markup; the served route restores its current item.
         $this->session->reusableComponentState()->withRestingNavigationEvidence($element, $clone);
         RouteStateProjector::withRestingNavigation($clone);
+        if ( $carrySemanticClasses ) {
+            $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
+            foreach (array_merge(array($element), iterator_to_array($element->getElementsByTagName('*'))) as $index => $source) {
+                if ( 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
+                    // Copy identity only: materializing these descendants would drop
+                    // decorative wrappers and could freeze class-owned CSS inline.
+                    $projections = $this->session->authorSelectorProjectionState();
+                    $path = SourceDom::sourceElementIdentity($source);
+                    $semantic = $projections->semanticMarker($path);
+                    if ( '' !== $semantic ) {
+                        $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
+                            SourceDom::attr($targets[$index], 'class'),
+                            implode(' ', $projections->semanticCarrierClasses($semantic, $path))
+                        ));
+                    }
+                }
+            }
+        }
+        $this->collapseUnpaintedWhitespace($element, $clone);
+        return $clone;
+    }
+
+    /**
+     * Give a RichText value's clone the white space its source paints.
+     *
+     * RichText stores a literal line ending as a line break, so one that
+     * follows a `<br>` would show the author a second break.
+     */
+    public function collapseUnpaintedWhitespace(DOMElement $element, DOMElement $clone): void
+    {
         // RichText parses literal line endings as spaces. Canonicalize collapsed
         // text before saving too, so the initial frontend and editable value
         // agree. Resolve against source ancestry, not the detached clone; pre
         // and pre-line content must retain its meaningful line endings.
         $sources = array_merge(array($element), iterator_to_array($element->getElementsByTagName('*')));
         $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
+        $paintsSpaces = new \SplObjectStorage();
         foreach ($sources as $index => $source) {
-            if ( $carrySemanticClasses && 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
-                // Copy identity only: materializing these descendants would drop
-                // decorative wrappers and could freeze class-owned CSS inline.
-                $projections = $this->session->authorSelectorProjectionState();
-                $path = SourceDom::sourceElementIdentity($source);
-                $semantic = $projections->semanticMarker($path);
-                if ( '' !== $semantic ) {
-                    $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
-                        SourceDom::attr($targets[$index], 'class'),
-                        implode(' ', $projections->semanticCarrierClasses($semantic, $path))
-                    ));
-                }
-            }
             $collapse = '';
             for ($ancestor = $source; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $declarations = $this->authorViewport->reference($ancestor, array('white-space', 'white-space-collapse'));
                 $collapse = CssValueInspector::comparable($declarations['white-space-collapse'] ?? $declarations['white-space'] ?? '');
                 if (!in_array($collapse, array('', 'inherit', 'unset'), true)) break;
             }
-            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) continue;
+            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
+                if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) {
+                    self::keepPaintedSpaceRuns($targets[$index]);
+                    $paintsSpaces[$targets[$index]] = true;
+                }
+                continue;
+            }
             $endsWithSpace = false;
             foreach ($targets[$index]->childNodes as $child) {
                 if ($child instanceof \DOMText) {
@@ -616,7 +646,94 @@ final class StyleResolver implements ElementPresentationResolver
                 }
             }
         }
-        return $clone;
+        if ($paintsSpaces->count() > 0) {
+            self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
+            self::keepPaintedBlankLine($clone, $paintsSpaces);
+        }
+    }
+
+    /**
+     * A paragraph or heading whose only content is a painted space is a blank
+     * line: the space gives it a line box, so it holds its line height between
+     * its neighbours. RichText drops that space as an empty value and the
+     * lines below move up. A no-break space keeps the line, as it does for a
+     * longer run ({@see self::keepPaintedSpaceRuns()}) and a lone break. An
+     * empty inline, a break or an image makes it more than a blank line.
+     *
+     * @param \SplObjectStorage<DOMElement, mixed> $paintsSpaces Elements whose own text keeps its spaces.
+     */
+    private static function keepPaintedBlankLine(DOMElement $root, \SplObjectStorage $paintsSpaces): void
+    {
+        if (1 !== preg_match('/^(?:p|h[1-6])$/i', $root->tagName) || 1 !== preg_match('/^ +$/', $root->textContent)) return;
+        $xpath = new \DOMXPath($root->ownerDocument);
+        if (0 < $xpath->query('.//*[not(node())]', $root)->length) return;
+        foreach ($xpath->query('.//text()[. != ""]', $root) ?: array() as $text) {
+            if ($text instanceof \DOMText && $text->parentNode instanceof DOMElement && isset($paintsSpaces[$text->parentNode])) {
+                $text->data = substr_replace($text->data, "\u{00A0}", 0, 1);
+                return;
+            }
+        }
+    }
+
+    /**
+     * RichText also drops a space that meets another space across an element
+     * boundary, even where the cascade paints both (two `pre-wrap` spans that
+     * hold one space each). Make the first a no-break space, so the editor
+     * keeps both. The second stays a space: a line that breaks in the gap must
+     * start at the next word, not with a painted no-break space. Two
+     * collapsible spaces stay as they are, since the front end paints one
+     * space for them, as RichText does. So does a gap that ends its line,
+     * whose spaces hang unpainted.
+     *
+     * @param \SplObjectStorage<DOMElement, mixed> $paintsSpaces Elements whose own text keeps its spaces.
+     */
+    private static function keepPaintedBoundarySpaces(DOMElement $root, \SplObjectStorage $paintsSpaces): void
+    {
+        $previous = null;
+        $meeting = array();
+        foreach ((new \DOMXPath($root->ownerDocument))->query('.//text()[. != ""] | .//*[not(node())]', $root) ?: array() as $node) {
+            if (!$node instanceof \DOMText) {
+                // A line break or an image: spaces on its two sides never meet.
+                $previous = null;
+                $meeting = array();
+                continue;
+            }
+            if ($previous instanceof \DOMText && str_ends_with($previous->data, ' ') && str_starts_with($node->data, ' ')) {
+                $previousPaints = $previous->parentNode instanceof DOMElement && isset($paintsSpaces[$previous->parentNode]);
+                if ($previousPaints || ($node->parentNode instanceof DOMElement && isset($paintsSpaces[$node->parentNode]))) {
+                    // A collapsible space with no word before it may itself be
+                    // unpainted (it can start the line); keep the painted one.
+                    $meeting[] = $previousPaints || '' !== rtrim($previous->data, ' ') ? array($previous, -1) : array($node, 0);
+                }
+            }
+            if ('' !== trim($node->data, ' ')) {
+                foreach ($meeting as [$text, $offset]) $text->data = substr_replace($text->data, "\u{00A0}", $offset, 1);
+                $meeting = array();
+            }
+            $previous = $node;
+        }
+    }
+
+    /**
+     * RichText collapses every run of spaces to one, and drops a space at the
+     * edge of its value, even where the cascade paints them (a `pre-wrap` gap
+     * between two words), so the editor would show less space than the front
+     * end. Alternate no-break spaces into each run, with one at an edge of the
+     * text: both views then paint every space, and the run still wraps.
+     */
+    private static function keepPaintedSpaceRuns(DOMElement $element): void
+    {
+        foreach ($element->childNodes as $child) {
+            $text = $child instanceof \DOMText ? (string) $child->nodeValue : '';
+            if (!str_contains($text, '  ')) continue;
+            $child->nodeValue = (string) preg_replace_callback('/ {2,}/', static function (array $run) use ($text): string {
+                $length = strlen($run[0][0]);
+                $atEnd = $run[0][1] + $length === strlen($text);
+                $spaces = '';
+                for ($i = 0; $i < $length; $i++) $spaces .= 0 === $i % 2 || ($atEnd && $i === $length - 1) ? "\u{00A0}" : ' ';
+                return $spaces;
+            }, $text, -1, $count, PREG_OFFSET_CAPTURE);
+        }
     }
 
     /**
@@ -651,19 +768,8 @@ final class StyleResolver implements ElementPresentationResolver
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
         $families = array();
-        foreach ( $authorStyles->styleRules() as $rule ) {
-            $set = array();
-            foreach ( array_keys(ArrayField::array($rule, 'declarations')) as $property ) {
-                $property = strtolower((string) $property);
-                foreach ( $propertyFamilies as $family => $pattern ) {
-                    if ( 1 === preg_match($pattern, $property) ) {
-                        $set[ $family ] = true;
-                    }
-                }
-            }
-            if ( array() === $set ) {
-                continue;
-            }
+        foreach ( $authorStyles->propertyFamilyRules($propertyFamilies) as $entry ) {
+            $rule = $entry['rule'];
             $matched = false;
             foreach ( ArrayField::array($rule, 'selectors') as $record ) {
                 $selector = (string) ( $record['selector'] ?? '' );
@@ -690,7 +796,7 @@ final class StyleResolver implements ElementPresentationResolver
                     $layered = true;
                 }
             }
-            foreach ( array_keys($set) as $family ) {
+            foreach ( $entry['families'] as $family ) {
                 $families[ $family ] = ( $families[ $family ] ?? true ) && $layered;
             }
         }
@@ -1061,6 +1167,21 @@ final class StyleResolver implements ElementPresentationResolver
     public function hasStateStyleFamily(DOMElement $element, string $family): bool
     {
         return isset($this->session->sourceStyleResolutionState()->stateStyleFamilies($element, $this->computeStateStyleFamilies(...))[$family]);
+    }
+
+    /**
+     * Whether an interaction-state rule matching the element gives the
+     * property a value that a block's own setting would override. An
+     * `!important` one still applies over the setting.
+     */
+    public function hasStateValueBlockSettingOverrides(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'state-families') as $rule ) {
+            if ( isset($rule['declarations'][ $property ]) && ! CssValueInspector::isImportant((string) $rule['declarations'][ $property ]) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -2109,12 +2230,16 @@ final class StyleResolver implements ElementPresentationResolver
         return $outranked;
     }
 
-    /** Carry media-owned image positions onto Core's image, not the emptied background wrapper. */
+    /**
+     * Carry the image positions Core's focal point cannot hold onto Core's
+     * image, not the emptied background wrapper: an offset by length, and the
+     * positions media rules own.
+     */
     public function responsiveCoverPositionClassName(DOMElement $element): string
     {
         $resolver = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverStyleResolver();
         $style = $this->coverPresentationStyle($element);
-        $base = $resolver->focalPointFromStyle($style);
+        $base = $resolver->objectPositionFromStyle($style);
         $sequence = $this->conditionalStyle()->declarationSequence($element, 'background-position');
         $inlinePosition = SourceDeclarations::inline($element)['background-position'] ?? null;
         $fact = self::stylesheetCascadeFact(...);
@@ -2133,19 +2258,27 @@ final class StyleResolver implements ElementPresentationResolver
         }
         usort($conditional, static fn (array $a, array $b): int => CssCascade::wins($fact($a), $fact($b)) ? (CssCascade::wins($fact($b), $fact($a)) ? 0 : 1) : -1);
         $rules = array();
+        // Core saves no inline position without a focal point, so an editor's
+        // focal point still wins over this rule.
+        if ('' !== $base && '50% 50%' !== $base && null === $resolver->focalPointFromStyle($style)) {
+            $rules[] = '.%s>.wp-block-cover__image-background{object-position:' . $base . '}';
+            // An offset by length can move the image off part of the box,
+            // where the source painted its background colour.
+            $color = $resolver->backgroundColorFromStyle($style);
+            if ('' !== $color) $rules[] = '.%s{background-color:' . $color . '}';
+        }
         foreach ($conditional as $entry) {
-            $position = $resolver->focalPointFromStyle($style . ';background-position:' . $entry['value']);
-            if (null === $position || $position === $base) continue;
+            $position = $resolver->objectPositionFromStyle($style . ';background-position:' . $entry['value']);
+            if ('' === $position || $position === $base) continue;
             // Core saves the base object-position inline, so the scoped override
             // must be important even when the source declaration is not.
-            $rule = '.%s>.wp-block-cover__image-background{object-position:'
-                . (int) round($position['x'] * 100) . '% ' . (int) round($position['y'] * 100) . '%!important}';
+            $rule = '.%s>.wp-block-cover__image-background{object-position:' . $position . '!important}';
             foreach (array_reverse($entry['queries']) as $query) $rule = $query . '{' . $rule . '}';
             $rules[] = $rule;
         }
         if (array() === $rules) return '';
         $className = 'blocks-engine-cover-position-' . substr(hash('sha256', serialize($rules)), 0, 12);
-        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s>', '.' . $className . '>', implode("\n", $rules)));
+        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s', '.' . $className, implode("\n", $rules)));
         return $className;
     }
 
@@ -2719,6 +2852,37 @@ final class StyleResolver implements ElementPresentationResolver
             || 'none' === CssValueInspector::declared($declarations, 'display');
     }
 
+    /**
+     * Whether the element's own inline style removes a border its stylesheet
+     * rules paint. The mapper omits a border that paints nothing, and those
+     * rules still reach the block, so the reset has to be stated.
+     */
+    private function inlineStyleClearsAuthorBorder(DOMElement $element): bool
+    {
+        if ( ! str_contains(strtolower(SourceDom::attr($element, 'style')), 'border') ) {
+            return false;
+        }
+        $paints = fn (array $declarations): bool => array() !== array_diff_key($this->styleAttributeMapper()->paintedBorder($declarations), array( 'radius' => true ));
+        if ( $paints($this->presentationDeclarations($element)) ) {
+            return false;
+        }
+        foreach ( array( 'static', 'static-conditional' ) as $collection ) {
+            $declarations = array();
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, $collection) as $rule ) {
+                foreach ( $rule['declarations'] as $property => $value ) {
+                    // A later declaration also moves behind the ones it follows.
+                    unset($declarations[ $property ]);
+                    $declarations[ $property ] = $value;
+                }
+            }
+            if ( $paints($declarations) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function hasAuthorClassSelector(string $className): bool
     {
         foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
@@ -2809,6 +2973,24 @@ final class StyleResolver implements ElementPresentationResolver
             $declarations[$property] = $resolved;
         }
         return $declarations;
+    }
+
+    /**
+     * Whether a table caption renders below its table. `caption-side`
+     * inherits and defaults to `top`, so the nearest declared value from the
+     * caption outward decides.
+     */
+    public function captionRendersBelow(DOMElement $caption): bool
+    {
+        for ( $node = $caption; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $side = strtolower(trim((string) ($this->structuralPresentationDeclarations($node)['caption-side'] ?? '')));
+            $side = trim((string) preg_replace('/\s*!important$/', '', $side));
+            if ( '' === $side || 'inherit' === $side || 'unset' === $side ) {
+                continue;
+            }
+            return in_array($side, array( 'bottom', 'block-end' ), true);
+        }
+        return false;
     }
 
     public function resolvedDeclaration(DOMElement $element, string $property): string
@@ -2915,18 +3097,29 @@ final class StyleResolver implements ElementPresentationResolver
 
     /**
      * Cascade-winning `::before` declarations at the desktop reference
-     * viewport: importance, then specificity, then source order.
+     * viewport.
      *
      * @return array<string, string> Values without their `!important` flag.
      */
     public function beforePseudoDeclarations(DOMElement $element): array
+    {
+        return $this->pseudoElementDeclarations($element, 'before');
+    }
+
+    /**
+     * Cascade-winning declarations of a pseudo-element at the desktop
+     * reference viewport: importance, then specificity, then source order.
+     *
+     * @return array<string, string> Values without their `!important` flag.
+     */
+    public function pseudoElementDeclarations(DOMElement $element, string $pseudo): array
     {
         $state = $this->session->sourceStyleResolutionState();
         $entries = array();
         $order = 0;
         foreach ($state->pseudoElementRules() as $rule) {
             ++$order;
-            if ('before' !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
+            if ($pseudo !== ($rule['pseudo'] ?? '') || !$state->matches($element, (string) $rule['selector'])) continue;
             if (!empty($rule['conditions']) && !$this->cascade->conditionsApplyAtViewport($rule['conditions'], self::DESKTOP_REFERENCE_WIDTH)) continue;
             $specificity = $this->cascade->specificity((string) $rule['selector']);
             foreach ($rule['declarations'] as $property => $value) {
@@ -2967,6 +3160,31 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether any author rule, under any condition, gives this element a
+     * `::before` or `::after` box, even one another rule removes elsewhere.
+     */
+    public function mayGeneratePseudoElementBox(DOMElement $element): bool
+    {
+        $state = $this->session->sourceStyleResolutionState();
+        foreach ($state->pseudoElementRules() as $rule) {
+            $content = $rule['declarations']['content'] ?? null;
+            if (is_string($content) && in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
+                && self::contentGeneratesBox($content) && $state->matches($element, (string) $rule['selector'])) return true;
+        }
+        return false;
+    }
+
+    private static function contentGeneratesBox(string $content): bool
+    {
+        return !in_array(self::comparableContent($content), array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit'), true);
+    }
+
+    private static function comparableContent(string $content): string
+    {
+        return strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', trim($content))));
+    }
+
+    /**
      * The winning `content` of each of the element's `::before`/`::after`, by
      * specificity then source order, lowercased, without `!important`, and
      * omitted when it generates no box.
@@ -2986,9 +3204,8 @@ final class StyleResolver implements ElementPresentationResolver
         }
         $generated = array();
         foreach ($winners as $pseudo => $winner) {
-            $content = strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', trim($winner['content']))));
-            if (!in_array($content, array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit'), true)) {
-                $generated[$pseudo] = $content;
+            if (self::contentGeneratesBox($winner['content'])) {
+                $generated[$pseudo] = self::comparableContent($winner['content']);
             }
         }
         return $generated;
@@ -3034,11 +3251,16 @@ final class StyleResolver implements ElementPresentationResolver
         return $declared;
     }
 
-    /** A `<br>` breaks a line only in flow: a flex or grid parent blockifies each run into its own item. */
+    /** Whether a `<br>` run in this parent belongs to the anonymous flex or grid item wrapping the text around it. */
+    public function breakContinuesItem(DOMElement $parent): bool
+    {
+        return in_array(strtolower($this->resolvedPresentationDeclarations($parent)['display'] ?? 'block'), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+    }
+
+    /** A `<br>` after an inline paragraph ends its line in flow; in a flex or grid parent that paragraph is an item of its own. */
     public function breakEndsInlineLine(DOMElement $break): bool
     {
         $parent = $break->parentNode;
-        $display = $parent instanceof DOMElement ? strtolower($this->resolvedPresentationDeclarations($parent)['display'] ?? 'block') : 'block';
-        return ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+        return ! $parent instanceof DOMElement || ! $this->breakContinuesItem($parent);
     }
 }

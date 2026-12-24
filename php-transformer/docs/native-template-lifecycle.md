@@ -8,7 +8,11 @@ as well as its captured pages. Canonical plans now supply single, archive, and
   posts. Captured post article chrome and captured body rendering remain
   authoritative where present.
 - **Archive:** contextual archive title, inherited query, pagination, and
-  no-results blocks. It does not substitute an unscoped post feed.
+  no-results blocks. It does not substitute an unscoped post feed. A
+  source-owned archive uses its captured chrome rather than borrowing the
+  default archive's shell. When its cards become an inherited Query Loop,
+  the generated theme sets that archive's main query page size before SQL so
+  the first page and the native pager use the same captured boundary.
 - **404:** a genuine missing-page heading and native search recovery, without
   an archive query loop.
 

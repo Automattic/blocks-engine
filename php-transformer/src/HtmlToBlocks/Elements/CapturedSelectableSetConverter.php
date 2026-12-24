@@ -3,13 +3,13 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
-use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedSelectableSetProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\PassiveInlineHtml;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -27,7 +27,8 @@ final class CapturedSelectableSetConverter implements ElementConverter
         private readonly SourceBlockCreator $createBlock,
         private readonly ElementPresentationResolver $presentation,
         private readonly PatternTreeConverter $tree,
-        private readonly HtmlTransformerSession $session
+        private readonly HtmlTransformerSession $session,
+        private readonly TabTriggerPresentation $triggers
     ) {
     }
 
@@ -166,10 +167,7 @@ final class CapturedSelectableSetConverter implements ElementConverter
         // (absent means the first member).
         $active = max(0, (int) SourceDom::attr($element, CapturedSelectableSetProjector::ACTIVE_TAB_ATTRIBUTE));
         if ($row instanceof DOMElement) {
-            $triggerClass = $this->triggerPresentationClass($row, $tabList, $active < count($panels) ? $active : 0, count($panels));
-            if ('' !== $triggerClass) {
-                $tabListAttributes['className'] = trim((string) ($tabListAttributes['className'] ?? '') . ' ' . $triggerClass);
-            }
+            $tabListAttributes = $this->withTriggerPresentation($tabListAttributes, $row, $tabList, $active < count($panels) ? $active : 0, count($panels));
         }
         $ariaLabel = trim(SourceDom::attr($tabList, 'aria-label'));
         if ('' !== $ariaLabel) {
@@ -277,13 +275,16 @@ final class CapturedSelectableSetConverter implements ElementConverter
      * core/tab-list renders its own flex row of plain buttons. Carry the source
      * trigger list's orientation and the trigger's box styling onto the
      * rendered tab-list, so a vertical stack of bordered rows stays one.
+     *
+     * @param array<string, mixed> $attributes
+     * @return array<string, mixed>
      */
-    private function triggerPresentationClass(DOMElement $row, DOMElement $tabList, int $selectedIndex, int $memberCount): string
+    private function withTriggerPresentation(array $attributes, DOMElement $row, DOMElement $tabList, int $selectedIndex, int $memberCount): array
     {
         $identity = trim(SourceDom::attr($tabList, self::TABLIST_ROW_ATTRIBUTE));
         $document = $tabList->ownerDocument;
         if ('' === $identity || ! $document instanceof \DOMDocument) {
-            return '';
+            return $attributes;
         }
         $triggers = array();
         foreach ((new \DOMXPath($document))->query('//*[@' . CapturedSelectableSetProjector::TRIGGER_ATTRIBUTE . '="' . $identity . '"]') ?: array() as $node) {
@@ -292,7 +293,7 @@ final class CapturedSelectableSetConverter implements ElementConverter
             }
         }
         if (array() === $triggers) {
-            return '';
+            return $attributes;
         }
 
         $rowDeclarations = $this->presentation->presentationDeclarations($row);
@@ -317,41 +318,6 @@ final class CapturedSelectableSetConverter implements ElementConverter
                 : in_array($itemTag, array('li', 'div', 'p', 'section', 'article'), true);
         }
 
-        // The source marks the selected trigger with state attributes its own CSS
-        // keys on (aria-selected, data-state). Carry the unselected look to every
-        // button and only the selected trigger's differences to the active one.
-        $active = null;
-        foreach ($triggers as $trigger) {
-            if ('true' === strtolower(trim(SourceDom::attr($trigger, 'aria-selected')))
-                || 'active' === strtolower(trim(SourceDom::attr($trigger, 'data-state')))) {
-                $active ??= $trigger;
-            }
-        }
-        // A source that marks selection only with classes (a JS toggle of
-        // `.on`) leaves no state attribute. The captured set still knows which
-        // member was visible at rest, so that member's trigger is the selected one.
-        if (null === $active && count($triggers) === $memberCount) {
-            $active = $triggers[$selectedIndex] ?? null;
-        }
-        $base = $triggers[0];
-        foreach ($triggers as $trigger) {
-            if (null === $active || ! $trigger->isSameNode($active)) {
-                $base = $trigger;
-                break;
-            }
-        }
-        $declarations = $this->safeDeclarations($this->triggerDeclarations($base));
-        $activeDeclarations = array();
-        if ($active instanceof DOMElement && ! $active->isSameNode($base)) {
-            $activeDeclarations = array_diff_assoc(
-                $this->safeDeclarations($this->triggerDeclarations($active)),
-                $declarations
-            );
-        }
-        // core/tab-list sets `flex-grow` and `flex-basis` on its buttons to
-        // `inherit !important`, so a source trigger that stretches (flex: 1) can
-        // only do so through the tab list element itself.
-        [$declarations, $listFlex] = $this->splitInheritedFlex($declarations);
         $gap = trim((string) ($rowDeclarations['row-gap'] ?? $rowDeclarations['gap'] ?? ''));
         if ('' === $gap && isset($items[1])) {
             $gap = trim((string) ($this->presentation->presentationDeclarations($items[1])['margin-top'] ?? ''));
@@ -360,211 +326,17 @@ final class CapturedSelectableSetConverter implements ElementConverter
         $conditionalWrap = array();
         if ($vertical) {
             $listRule = array('flex-direction' => 'column', 'flex-wrap' => 'nowrap', 'align-items' => 'stretch');
-            if ('' !== $gap && 1 === count($this->safeDeclarations(array('row-gap' => $gap)))) {
+            if ('' !== $gap && 1 === count(TabTriggerPresentation::safeDeclarations(array('row-gap' => $gap)))) {
                 $listRule['row-gap'] = $gap;
             }
         } elseif (str_contains($display, 'flex')) {
             // Core's tab list wraps by default; a source row that scrolled
             // sideways (`nowrap`, the flex initial value) must stay one row.
-            [$wrap, $conditionalWrap] = $this->rowFlexWrap($row, $rowDeclarations);
+            [$wrap, $conditionalWrap] = $this->triggers->rowFlexWrap($row, $rowDeclarations);
             $listRule['flex-wrap'] = $wrap;
         }
-        $listRule = array_merge($listRule, $listFlex);
-        if (array() === $listRule && array() === $declarations && array() === $activeDeclarations) {
-            return '';
-        }
-        // Core marks the selected tab with a `::before` underline the source's
-        // selected trigger never drew; a carried trigger look replaces it.
-        $hideUnderline = $active instanceof DOMElement && ! $this->drawsUnderline($active);
-        $body = static fn (array $rules): string => implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($rules), $rules));
-        $className = 'blocks-engine-tab-list-' . substr(md5($body($listRule) . '|' . serialize($conditionalWrap) . '|' . $body($declarations) . '|' . $body($activeDeclarations) . '|' . ($hideUnderline ? 'u' : '')), 0, 10);
-        $css = array();
-        if (array() !== $listRule) {
-            $css[] = '.wp-block-tab-list.' . $className . '{' . $body($listRule) . '}';
-        }
-        foreach ($conditionalWrap as $condition => $value) {
-            $css[] = $condition . '{.wp-block-tab-list.' . $className . '{flex-wrap:' . $value . '}' . str_repeat('}', substr_count($condition, '{') + 1);
-        }
-        if (array() !== $declarations) {
-            $css[] = '.wp-block-tab-list.' . $className . ' button{' . $body($declarations) . '}';
-        }
-        if (array() !== $activeDeclarations) {
-            $css[] = '.wp-block-tab-list.' . $className . ' button[aria-selected="true"]{' . $body($activeDeclarations) . '}';
-        }
-        if ($hideUnderline) {
-            $css[] = '.wp-block-tab-list.' . $className . ' button[aria-selected="true"]::before{display:none}';
-        }
-        $this->session->layoutGeometryState()->registerRule($className, implode("\n", $css));
 
-        return $className;
-    }
-
-    /**
-     * The source row's `flex-wrap`: its resting value plus every viewport
-     * query that changes it. An inline declaration wins over all of them.
-     *
-     * @param array<string, string> $rowDeclarations
-     * @return array{0: string, 1: array<string, string>}
-     */
-    private function rowFlexWrap(DOMElement $row, array $rowDeclarations): array
-    {
-        if (array() !== CssRuleAnalyzer::declarations(SourceDom::attr($row, 'style'), array('flex-wrap', 'flex-flow'))) {
-            return array($this->wrapToken((string) ($rowDeclarations['flex-wrap'] ?? ''), (string) ($rowDeclarations['flex-flow'] ?? '')), array());
-        }
-        $wrap = $this->presentation->conditionalStyle()->declaredPresentation($row, 'flex-wrap');
-        $flow = $this->presentation->conditionalStyle()->declaredPresentation($row, 'flex-flow');
-        if ($wrap->isEmpty() && $flow->isEmpty()) {
-            $base = $this->wrapToken((string) ($rowDeclarations['flex-wrap'] ?? ''), (string) ($rowDeclarations['flex-flow'] ?? ''));
-        } else {
-            $base = $this->wrapToken($wrap->base(), $flow->base());
-        }
-        $conditional = array();
-        foreach ($flow->conditional() as $condition => $value) {
-            $conditional[$condition] = $this->wrapToken('', $value);
-        }
-        foreach ($wrap->conditional() as $condition => $value) {
-            $conditional[$condition] = $this->wrapToken($value, '');
-        }
-        $conditional = array_filter(
-            $conditional,
-            static fn (string $value, string $condition): bool => 1 === preg_match('/^@(?:media|supports|container)\b[^;<>}]*$/i', $condition),
-            ARRAY_FILTER_USE_BOTH
-        );
-
-        return array($base, $conditional);
-    }
-
-    /** Resolve `flex-wrap` (or the `flex-flow` shorthand) to its keyword; unset is `nowrap`. */
-    private function wrapToken(string $wrap, string $flow): string
-    {
-        foreach (array($wrap, $flow) as $value) {
-            foreach (preg_split('/\s+/', CssValueInspector::comparable($value)) ?: array() as $token) {
-                if (in_array($token, array('nowrap', 'wrap', 'wrap-reverse'), true)) {
-                    return $token;
-                }
-            }
-        }
-
-        return 'nowrap';
-    }
-
-    /**
-     * Properties that size a trigger as a row item and keep its label on one
-     * line. The presentation cascade leaves them out as structural, but a tab
-     * button that loses them shrinks and wraps inside a scrolling row.
-     */
-    private const TRIGGER_ITEM_SIZING_PROPERTIES = array(
-        'white-space',
-        'white-space-collapse',
-        'text-wrap',
-        'text-wrap-mode',
-        'flex',
-        'flex-grow',
-        'flex-shrink',
-        'flex-basis',
-        'min-width',
-    );
-
-    /**
-     * The trigger's paint plus its source item sizing and text wrapping. The
-     * presentation value wins where both carry a property.
-     *
-     * @return array<string, string>
-     */
-    private function triggerDeclarations(DOMElement $trigger): array
-    {
-        $declarations = $this->presentation->presentationDeclarations($trigger);
-        $sizing = array_intersect_key(
-            $this->presentation->authorStructuralDeclarations($trigger),
-            array_flip(self::TRIGGER_ITEM_SIZING_PROPERTIES)
-        );
-        foreach ($sizing as $property => $value) {
-            $declarations[$property] ??= (string) $value;
-        }
-
-        return $declarations;
-    }
-
-    /** Does the source's selected trigger draw its own underline marker? */
-    private function drawsUnderline(DOMElement $trigger): bool
-    {
-        $declarations = $this->presentation->presentationDeclarations($trigger);
-        foreach (array('text-decoration', 'text-decoration-line') as $property) {
-            if (str_contains(strtolower((string) ($declarations[$property] ?? '')), 'underline')) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Split the flex sizing core/tab-list takes from its own element
-     * (`flex-grow`, `flex-basis`) from the declarations that stay on a button.
-     *
-     * @param array<string, string> $declarations
-     * @return array{0: array<string, string>, 1: array<string, string>}
-     */
-    private function splitInheritedFlex(array $declarations): array
-    {
-        $list = array();
-        if (isset($declarations['flex'])) {
-            $tokens = preg_split('/\s+/', strtolower(trim($declarations['flex']))) ?: array();
-            $grow = null;
-            $shrink = null;
-            $basis = null;
-            if (array('none') === $tokens) {
-                $grow = '0';
-                $shrink = '0';
-                $basis = 'auto';
-            } elseif (array('auto') === $tokens) {
-                $grow = '1';
-                $shrink = '1';
-                $basis = 'auto';
-            } elseif (isset($tokens[0]) && 1 === preg_match('/^[0-9.]+$/', $tokens[0])) {
-                $grow = $tokens[0];
-                $rest = array_slice($tokens, 1);
-                if (isset($rest[0]) && 1 === preg_match('/^[0-9.]+$/', $rest[0])) {
-                    $shrink = array_shift($rest);
-                }
-                $basis = array() === $rest ? '0%' : implode(' ', $rest);
-            }
-            if (null !== $grow) {
-                $list['flex-grow'] = $grow;
-                $list['flex-basis'] = $basis;
-                if (null !== $shrink) {
-                    $declarations['flex-shrink'] = $shrink;
-                }
-            }
-            unset($declarations['flex']);
-        }
-        foreach (array('flex-grow', 'flex-basis') as $property) {
-            if (isset($declarations[$property])) {
-                $list[$property] = $declarations[$property];
-                unset($declarations[$property]);
-            }
-        }
-
-        return array($declarations, $list);
-    }
-
-    /**
-     * @param array<string, string> $declarations
-     * @return array<string, string>
-     */
-    private function safeDeclarations(array $declarations): array
-    {
-        $safe = array();
-        foreach ($declarations as $property => $value) {
-            $property = strtolower(trim((string) $property));
-            $value = trim((string) $value);
-            if (1 !== preg_match('/^[a-z-]+$/', $property) || '' === $value || 1 === preg_match('/[{};<>\\\\]|url\(|expression\(|@import/i', $value)) {
-                continue;
-            }
-            $safe[$property] = $value;
-        }
-
-        return $safe;
+        return $this->triggers->withLook($attributes, $triggers, count($triggers) === $memberCount ? $selectedIndex : null, $listRule, $conditionalWrap);
     }
 
     private function triggerRowSource(DOMElement $tabList): ?DOMElement

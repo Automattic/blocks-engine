@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -33,6 +35,17 @@ final class AccordionPattern implements PatternRecognizerInterface
         $leadingElements = array();
         $itemElements = $this->accordionItemElements($element, $leadingElements);
         if ( array() === $itemElements ) {
+            return null;
+        }
+
+        // A flex or grid wrapper lays the item container out as one item. Folding
+        // the two would lay out the rows instead, so the container converts alone.
+        $container = $itemElements[0]->parentNode;
+        if ( $container instanceof DOMElement
+            && $element->isSameNode($container->parentNode)
+            && $this->isFlexOrGridItem($container, $context)
+            && array() !== $this->accordionItemElements($container)
+        ) {
             return null;
         }
 
@@ -68,6 +81,11 @@ final class AccordionPattern implements PatternRecognizerInterface
         if ( count($leftIcons) === count($items) ) {
             $attributes['iconPosition'] = 'left';
         }
+        // Core hides the icon for a whole accordion, so every row must draw its own.
+        $ownIcons = array_filter($items, static fn (array $item): bool => false === ( $item['innerBlocks'][0]['attrs']['showIcon'] ?? true ));
+        if ( count($ownIcons) === count($items) ) {
+            $attributes['showIcon'] = false;
+        }
         for ($node = $itemElements[0]->parentNode, $depth = 0; $node instanceof DOMElement && $depth < 8; $node = $node->parentNode, $depth++) {
             if ('true' === strtolower(SourceDom::attr($node, CaptureEvidence::EXCLUSIVE_DISCLOSURES))) {
                 $attributes['autoclose'] = true;
@@ -97,6 +115,24 @@ final class AccordionPattern implements PatternRecognizerInterface
             $createBlock('core/group', $withRootClasses($presentationAttributes($element)), $blocks, $element),
             $fallbacks
         );
+    }
+
+    /** Follows `display:inherit` up, which makes a wrapper the flex or grid its own parent is. */
+    private function isFlexOrGridItem(DOMElement $element, PatternContext $context): bool
+    {
+        for ( $item = $element; $item instanceof DOMElement; $item = $item->parentNode ) {
+            if ( in_array($context->layoutParticipation($item)?->context, array( LayoutParticipation::FLEX_ITEM, LayoutParticipation::GRID_ITEM ), true) ) {
+                return true;
+            }
+            $parent = $item->parentNode;
+            if ( ! $parent instanceof DOMElement
+                || ! in_array('inherit', array_map(CssValueInspector::comparable(...), $context->spacerAuthoredValues($parent)['display'] ?? array()), true)
+            ) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /** @param list<array<string, mixed>> $fallbacks */
@@ -146,7 +182,7 @@ final class AccordionPattern implements PatternRecognizerInterface
             }
         }
 
-        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml);
+        $titleHtml = $this->disclosureLabelHtml($control, $innerHtml, $toggle['iconElements']);
         if ( '' === trim(strip_tags($titleHtml)) ) {
             return null;
         }
@@ -177,6 +213,7 @@ final class AccordionPattern implements PatternRecognizerInterface
                 1 === preg_match('/^h[1-6]$/i', $title->tagName) ? '' : SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS
             ),
             'iconPosition' => $toggle['iconPosition'] ?? '',
+            'showIcon' => $toggle['labelDrawsIcon'] ? false : '',
             'metadata' => '' !== $toggle['iconSvg'] ? array('blocksEngineIcon' => $toggle['iconSvg']) : '',
         ), static fn ($value): bool => '' !== $value && array() !== $value);
 
@@ -621,12 +658,9 @@ final class AccordionPattern implements PatternRecognizerInterface
                 }
             }
         }
-        if ( '' !== $controlledId ) {
-            foreach ( $item->getElementsByTagName('*') as $candidate ) {
-                if ( $candidate instanceof DOMElement && $candidate->getAttribute('id') === $controlledId ) {
-                    return $candidate;
-                }
-            }
+        $controlled = SourceDom::controlledPanel($title, $item);
+        if ( $controlled instanceof DOMElement ) {
+            return $controlled;
         }
 
         $siblings = array();

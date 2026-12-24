@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeclaredContent;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use InvalidArgumentException;
 
@@ -63,28 +65,31 @@ final class ArchiveEntities
         return '/' !== $route && PageRoute::isCanonical($route) && !str_contains($route, '_');
     }
 
+    /** The most taxonomy terms a plan carries. */
+    public const MAX_TERMS = 256;
+
     public static function assertTerms(array $entities, array $pagesBySource): void
     {
         $seen = array();
         $byTerm = array();
         foreach ($entities as $entity) if (is_array($entity) && is_string($entity['taxonomy'] ?? null) && is_string($entity['slug'] ?? null)) $byTerm[$entity['taxonomy'] . ':' . $entity['slug']] = $entity;
-        if (count($entities) > 256) throw new InvalidArgumentException('WordPress site plan taxonomy entity count exceeds its bound.');
+        if (count($entities) > self::MAX_TERMS) throw new InvalidArgumentException('WordPress site plan taxonomy entity count exceeds its bound.');
         foreach ($entities as $entity) {
             if (!is_array($entity) || 'taxonomy_term' !== ($entity['kind'] ?? null) || !in_array($entity['taxonomy'] ?? null, array('category', 'post_tag'), true) || !is_string($entity['slug'] ?? null) || !RouteSlug::isPublicTermSlug($entity['slug']) || !is_string($entity['name'] ?? null) || '' === trim($entity['name'])) throw new InvalidArgumentException('WordPress site plan taxonomy entity is structurally invalid.');
             WordPressSitePlan::unique($seen, $entity['taxonomy'] . ':' . $entity['slug'], 'taxonomy term');
             $archive = $entity['archive'] ?? null;
             if (array_key_exists('archive', $entity)) {
             if (!is_array($archive) || !WordPressSitePlan::safePath($archive['source_path'] ?? null) || !is_string($archive['source_route'] ?? null) || !self::isTaxonomyArchiveRoute($archive['source_route']) || !self::validPresentation($archive) || ($archive['query'] ?? null) !== array('post_type' => 'post', 'taxonomy' => $entity['taxonomy'], 'term' => $entity['slug'])) throw new InvalidArgumentException('WordPress site plan taxonomy archive is structurally invalid.');
-            if (basename($archive['source_route']) !== $entity['slug']) throw new InvalidArgumentException('WordPress site plan taxonomy slug does not match its archive route.');
+            if (PageRoute::slug($archive['source_route']) !== $entity['slug']) throw new InvalidArgumentException('WordPress site plan taxonomy slug does not match its archive route.');
             if (array_key_exists('parent', $entity)) {
                 $parent = $entity['parent'];
                 if ('category' !== $entity['taxonomy'] || !is_string($parent) || !RouteSlug::isPublicTermSlug($parent) || $parent === $entity['slug']) throw new InvalidArgumentException('WordPress site plan taxonomy parent is structurally invalid.');
                 $parentEntity = $byTerm[$entity['taxonomy'] . ':' . $parent] ?? null;
-                if (!is_array($parentEntity) || ($parentEntity['archive']['source_route'] ?? null) !== dirname($archive['source_route'])) throw new InvalidArgumentException('WordPress site plan taxonomy parent is not a proven immediate ancestor.');
+                if (!is_array($parentEntity) || ($parentEntity['archive']['source_route'] ?? null) !== ArtifactPath::directory($archive['source_route'])) throw new InvalidArgumentException('WordPress site plan taxonomy parent is not a proven immediate ancestor.');
             } elseif ('category' === $entity['taxonomy'] && preg_match('~(?:^|/)category/[^/]+/[^/]+~', $archive['source_route'])) {
                 throw new InvalidArgumentException('WordPress site plan hierarchical category lacks its parent.');
             }
-            } elseif (('category' !== $entity['taxonomy'] && 'metadata:content_index' !== ($entity['provenance'] ?? null)) || isset($entity['parent'])) {
+            } elseif (('category' !== $entity['taxonomy'] && !in_array($entity['provenance'] ?? null, array(DeclaredContent::PROVENANCE, TaxonomyProjection::LINK_PROVENANCE), true)) || isset($entity['parent'])) {
                 throw new InvalidArgumentException('WordPress site plan section must be an unparented category.');
             }
             $members = $entity['membership_source_paths'] ?? null;
@@ -116,23 +121,38 @@ final class ArchiveEntities
     }
 
     /**
-     * An archive entity with captured presentation has exactly one per-entity
-     * template, from its own archive source and carrying that presentation. An
-     * archive that falls back to the template hierarchy has none.
+     * Captured presentation belongs to a source-owned template or a proven
+     * shared tag template. An archive with no captured presentation owns none.
      *
      * @param array<int,array<string,mixed>> $entities @param array<int,array<string,mixed>> $templates
      */
     public static function assertArchiveTemplates(array $entities, array $templates): void
     {
+        $shared = array();
+        foreach ($templates as $template) {
+            if (!array_key_exists('shared_tag_archives', $template)) continue;
+            $members = $template['shared_tag_archives'];
+            if ('tag' !== $template['slug'] || 'templates/tag.html' !== $template['target_path'] || !is_array($members) || !array_is_list($members) || count($members) < 2 || ($members[0]['source_path'] ?? null) !== ($template['source_path'] ?? null) || 0 === ArchivePageSizes::capturedSize($template['canonical_block_markup'])) throw new InvalidArgumentException('WordPress site plan shared tag template is invalid.');
+            foreach ($members as $member) {
+                if (!is_array($member) || !is_string($member['slug'] ?? null) || !WordPressSitePlan::safePath($member['source_path'] ?? null) || !is_int($member['page_size'] ?? null) || $member['page_size'] < 1 || isset($shared[$member['slug']])) throw new InvalidArgumentException('WordPress site plan shared tag member is invalid.');
+                $shared[$member['slug']] = $member['source_path'];
+            }
+        }
         foreach ($entities as $entity) {
             if (!isset($entity['archive'])) continue;
             $templateSlug = TemplateSlugs::forArchive($entity);
             $archiveTemplates = array_values(array_filter($templates, static fn(array $template): bool => $templateSlug === ($template['slug'] ?? null)));
+            if (array_key_exists('shared_template', $entity['archive'])) {
+                if ('post_tag' !== ($entity['taxonomy'] ?? null) || 'tag' !== $entity['archive']['shared_template'] || ($shared[$entity['slug']] ?? null) !== $entity['archive']['source_path'] || isset($entity['archive']['presentation_markup']) || array() !== $archiveTemplates) throw new InvalidArgumentException('WordPress site plan shared tag presentation is detached from its archive.');
+                unset($shared[$entity['slug']]);
+                continue;
+            }
             if (!array_key_exists('presentation_markup', $entity['archive'])) {
                 if (array() !== $archiveTemplates) throw new InvalidArgumentException('WordPress site plan fallback archive must not have a per-entity template.');
                 continue;
             }
             if (1 !== count($archiveTemplates) || ($archiveTemplates[0]['source_path'] ?? null) !== $entity['archive']['source_path'] || ($archiveTemplates[0]['canonical_block_markup'] ?? null) !== $entity['archive']['presentation_markup']) throw new InvalidArgumentException('WordPress site plan native archive entity lacks its source-owned archive template.');
         }
+        if ($shared) throw new InvalidArgumentException('WordPress site plan shared tag template names an unknown archive.');
     }
 }

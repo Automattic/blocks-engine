@@ -49,7 +49,7 @@ if ($roundtrip !== $value || 1 !== substr_count($source, "'unicode'")) throw new
 // Compile every emitted table initializer as a const: references or row-building
 // closures here would turn immutable data into optimizer-heavy executable code.
 $constants = array();
-$tables = array('style_sequences', 'presentation_scopes', 'presentation_styles', 'presentation_replay', 'document_attribute_bodies');
+$tables = array('style_files', 'style_sequences', 'presentation_scopes', 'presentation_files', 'presentation_slugs', 'presentation_replay', 'document_attribute_bodies');
 $contractSource = $bootstrap . "\n" . \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\BootstrapData::table('blocks_engine_document_attribute_bodies', array(array('lang' => 'en'), array('lang' => 'en')));
 foreach ($tables as $table) {
     if (!preg_match_all('/\\$blocks_engine_' . $table . '(?:_rows|_references)? = (.*?);\n/s', $contractSource, $matches)) throw new RuntimeException('Missing constant table: ' . $table);

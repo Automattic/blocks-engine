@@ -58,7 +58,8 @@ final class CssSpecificityShimCompactor
             // arms of the same rule from shedding their specificity padding.
             // The list scanner already accounts for escaped commas and comments.
             if (!self::hasOpaqueSyntax($arm)) {
-                $arm = self::complex($arm, $weightless) ?? $arm;
+                // The copies of one sheet written per route repeat most arms.
+                $arm = (string) CssRuleTreeCache::memo($weightless ? 'weightless-shims' : 'shims', $arm, static fn (): array => array(self::complex($arm, $weightless) ?? $arm))[0];
             }
             // Two arms the rewrite spells alike are one arm.
             if (!in_array($arm, $compacted, true)) $compacted[] = $arm;

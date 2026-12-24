@@ -7,6 +7,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
 
 /**
  * The core post blocks a source block becomes in a listing card or a post
@@ -37,24 +39,31 @@ final class PostBlocks
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
-    public static function date(string $slice, bool $listingCard = false): string
+    /** @param array<string,mixed> $post The viewed post, whose own date a labelled date element must name. */
+    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false, ?string $format = null, array $post = array()): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
-        $labelled = self::labelledDate($slice, $listingCard);
+        $labelled = self::labelledDate($slice, $listingCard, $format, $post);
         if (null !== $labelled) return $labelled;
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
-        if (true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
+        if ($linkToPost || true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
         if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
-        $format = PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
+        $format ??= PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
         if (null !== $format) {
             $attrs['format'] = $format;
         }
-        $className = self::preservedClassName($slice, array('wp-block-paragraph'));
-        if (null !== $className) {
-            $attrs['className'] = $className;
+        // A linked card date, or any unlinked date held in painted inline
+        // wrappers, renders inside its saved paragraph and wrappers.
+        $linked = !empty($attrs['isLink']);
+        $carrier = $listingCard || !$linked ? ListingReadMoreProjection::dateCarrier($slice, $linked) : array();
+        if (array() !== $carrier) {
+            $attrs['metadata'] = $carrier;
+        } else {
+            $className = self::preservedClassName($slice, array('wp-block-paragraph'));
+            if (null !== $className) $attrs['className'] = $className;
         }
         self::keepBlockVisibility($attrs, $blockAttrs);
         $encoded = array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs);
@@ -73,22 +82,104 @@ final class PostBlocks
         $block = static fn(\DOMElement $link): string => '<!-- wp:post-author-name ' . BlockAttributes::encode(array_filter(array('isLink' => true, 'className' => trim($link->getAttribute('class')) ?: null), static fn($value): bool => null !== $value)) . ' /-->';
         if (1 !== count($links)) return $slice;
         if (ListingExcerptProjection::text($slice) === trim($links[0]->textContent)) return $block($links[0]);
-        return self::splitAround($slice, $document, $links[0], $block($links[0]));
+        return self::splitAround($slice, $document, array(array($links[0], $block($links[0]))));
+    }
+
+    /**
+     * A byline that prints the author's name without a link, and nothing else
+     * but a short label, separators and the post's own date. Null for any
+     * other text, which stays literal.
+     *
+     * @param array<string,mixed> $post
+     */
+    public static function unlinkedAuthor(string $slice, string $name, array $post): ?string
+    {
+        $words = '/(?<![\p{L}\p{M}\p{N}])' . implode('\s+', array_map(static fn(string $word): string => preg_quote($word, '/'), preg_split('/\s+/u', $name) ?: array())) . '(?![\p{L}\p{M}\p{N}])/u';
+        if ('' === $name || 'paragraph' !== self::sourceBlockName($slice) || 1 !== preg_match_all($words, ListingExcerptProjection::text($slice))) return null;
+        $document = self::document($slice);
+        $xpath = new \DOMXPath($document);
+        $date = null;
+        foreach ($xpath->query('//time|//span|//mark') ?: array() as $element) {
+            if (!$element instanceof \DOMElement || ('time' !== $element->tagName && !PublicationDate::isVisibleElement($element->tagName, array('class' => $element->getAttribute('class'), 'id' => $element->getAttribute('id'))))) continue;
+            if (null === ($format = PublicationDate::ownFormat($element->textContent, $post))) continue;
+            $date = self::dateTarget($slice, $document, $element, false, $format);
+            break;
+        }
+        $copy = array('', '');
+        $author = null;
+        foreach ($xpath->query('//text()') ?: array() as $text) {
+            if (!$text instanceof \DOMText) continue;
+            for ($owner = $text->parentNode; null !== $owner && $owner !== ($date[0] ?? null); $owner = $owner->parentNode);
+            if (null !== $owner) continue;
+            if (null !== $author || !preg_match($words, $text->data, $match, PREG_OFFSET_CAPTURE)) {
+                $copy[null === $author ? 0 : 1] .= $text->data;
+                continue;
+            }
+            $copy[0] .= substr($text->data, 0, $match[0][1]);
+            $copy[1] = substr($text->data, $match[0][1] + strlen($match[0][0]));
+            $author = $text->splitText(mb_strlen(substr($text->data, 0, $match[0][1]), 'UTF-8'));
+            $author->splitText(mb_strlen($match[0][0], 'UTF-8'));
+        }
+        // Prose that mentions the author is not a byline.
+        if (null === $author || preg_match('/[\p{N}.!?]/u', $copy[0]) || preg_match('/[\p{L}\p{N}]/u', $copy[1]) || preg_match_all('/[\p{L}\p{M}]+/u', $copy[0]) > 4) return null;
+        for ($link = $author->parentNode; null !== $link; $link = $link->parentNode) if ('a' === $link->nodeName) return null;
+        $alone = null === $date && '' === trim($copy[0] . $copy[1]) && 0 === $xpath->query('//img|//svg')->length;
+        $block = self::unlinkedAuthorBlock($author, $alone ? self::sourceAttributes($slice) : array());
+        if ($alone) return $block;
+        $target = $document->createElement('span');
+        $author->parentNode->replaceChild($target, $author);
+        return self::splitAround($slice, $document, array_values(array_filter(array(array($target, $block), $date))));
+    }
+
+    /**
+     * The author block wearing the text paint of the name's inline ancestors.
+     *
+     * @param array<string,mixed> $source Attributes of a paragraph the block replaces whole.
+     */
+    private static function unlinkedAuthorBlock(\DOMText $name, array $source): string
+    {
+        $attrs = array_intersect_key($source, array_flip(array('style', 'textColor', 'backgroundColor', 'gradient', 'fontSize', 'fontFamily')));
+        $classes = (string) ($source['className'] ?? '');
+        $inline = array();
+        for ($element = $name->parentNode; $element instanceof \DOMElement && 'p' !== $element->tagName; $element = $element->parentNode) array_unshift($inline, $element);
+        foreach ($inline as $element) {
+            $classes .= ' ' . $element->getAttribute('class');
+            foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('color', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'line-height', 'text-decoration', 'text-transform')) as ['name' => $property, 'value' => $value]) {
+                if ('inherit' === $value) continue;
+                if ('color' !== $property) $attrs['style']['typography'][lcfirst(str_replace('-', '', ucwords($property, '-')))] = $value;
+                elseif (null !== ($hex = CssColor::hex($value))) $attrs['style']['color']['text'] = $hex;
+            }
+        }
+        $kept = array();
+        foreach (preg_split('/\s+/', $classes, -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+            if (!str_starts_with($class, 'has-')) $kept[$class] = true;
+            elseif (preg_match('/^has-(?!inline-|text-)(.+)(?<!-background)-color$/', $class, $preset)) $attrs['textColor'] = $preset[1];
+            elseif (preg_match('/^has-(.+)-font-size$/', $class, $preset)) $attrs['fontSize'] = $preset[1];
+        }
+        if (array() !== $kept) $attrs['className'] = implode(' ', array_keys($kept));
+        return '<!-- wp:post-author-name ' . (array() === $attrs ? '' : BlockAttributes::encode($attrs) . ' ') . '/-->';
     }
 
     /**
      * Keep inline ancestors balanced on either side of the dynamic date. The
      * outer paragraph becomes a row, so post-date is never nested in RichText.
      */
-    private static function labelledDate(string $slice, bool $listingCard): ?string
+    private static function labelledDate(string $slice, bool $listingCard, ?string $format, array $post): ?string
     {
-        if (!preg_match('/<time\b[^>]*datetime=/i', $slice)) return null;
+        $timed = 1 === preg_match('/<time\b[^>]*datetime=/i', $slice);
+        if (!$timed && !isset($post['publication_timestamp'])) return null;
         $document = self::document($slice);
         $times = $document->getElementsByTagName('time');
-        if (1 !== $times->length) return null;
-        $time = $times->item(0);
+        if ($timed && 1 !== $times->length) return null;
+        $time = $timed ? $times->item(0) : self::classedDate($document, $post);
         if (!$time instanceof \DOMElement) return null;
         if (ListingExcerptProjection::text($slice) === ListingExcerptProjection::text($document->saveHTML($time) ?: '')) return null;
+        return self::splitAround($slice, $document, array(self::dateTarget($slice, $document, $time, $listingCard, $format)));
+    }
+
+    /** @return array{0:\DOMElement,1:string} The date element, or the link around only it, and its block. */
+    private static function dateTarget(string $slice, \DOMDocument $document, \DOMElement $time, bool $listingCard, ?string $format): array
+    {
         $target = $time;
         if ($time->parentNode instanceof \DOMElement && 'a' === $time->parentNode->tagName
             && trim($time->parentNode->textContent) === trim($time->textContent)) $target = $time->parentNode;
@@ -97,19 +188,28 @@ final class PostBlocks
             if ($element->hasAttribute('class')) $dateClasses[] = $element->getAttribute('class');
         }
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
-        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard);
-        return self::splitAround($slice, $document, $target, $date);
+        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard, format: $format);
+        return array($target, $date);
     }
 
-    private static function document(string $slice): \DOMDocument
+    /** @param array<string,mixed> $post The inline element classed as a date that names the post's publication date. */
+    private static function classedDate(\DOMDocument $document, array $post): ?\DOMElement
     {
-        $document = new \DOMDocument();
-        @$document->loadHTML('<?xml encoding="UTF-8">' . $slice, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
-        return $document;
+        foreach ($document->getElementsByTagName('*') as $element) {
+            if (in_array($element->tagName, array('span', 'mark'), true)
+                && PublicationDate::isVisibleElement($element->tagName, array('class' => $element->getAttribute('class'), 'id' => $element->getAttribute('id')))
+                && PublicationDate::isPublication($element->textContent, $post)) return $element;
+        }
+        return null;
+    }
+
+    public static function document(string $slice): \DOMDocument
+    {
+        return HtmlSerialization::parseFragment($slice);
     }
 
     /** @return callable(\DOMNode):string */
-    private static function serializer(string $slice, \DOMDocument $document): callable
+    public static function serializer(string $slice, \DOMDocument $document): callable
     {
         // libxml < 2.14 URL-encodes braces in URI attributes on saveHTML().
         // Restore only plan tokens present in the input, never arbitrary URLs.
@@ -120,49 +220,48 @@ final class PostBlocks
     }
 
     /**
-     * The leaf as a wrapping row: its copy before the target, the dynamic
-     * block, then its copy after, each side keeping its inline ancestors.
+     * The leaf as a wrapping row: the copy around each target, keeping its
+     * inline ancestors, with the target's dynamic block in its place.
+     *
+     * @param list<array{0:\DOMElement,1:string}> $targets
      */
-    private static function splitAround(string $slice, \DOMDocument $document, \DOMElement $target, string $dynamic): string
+    private static function splitAround(string $slice, \DOMDocument $document, array $targets): string
     {
-        $root = $target;
+        $root = $targets[0][0];
         while ($root->parentNode instanceof \DOMElement) $root = $root->parentNode;
         $serialize = self::serializer($slice, $document);
-        $seen = false;
-        $split = static function (\DOMNode $node) use (&$split, &$seen, $target, $serialize): array {
-            if ($node === $target) {
-                $seen = true;
-                return array('', '');
-            }
-            $ancestor = $target->parentNode;
-            while (null !== $ancestor && $ancestor !== $node) $ancestor = $ancestor->parentNode;
-            if (null === $ancestor) return $seen ? array('', $serialize($node)) : array($serialize($node), '');
-            $parts = array('', '');
-            foreach ($node->childNodes as $child) {
+        // Copy at even positions, dynamic blocks at odd ones.
+        $join = static function (\DOMNode $parent) use (&$split): array {
+            $parts = array('');
+            foreach ($parent->childNodes as $child) {
                 $childParts = $split($child);
-                foreach (array(0, 1) as $side) $parts[$side] .= $childParts[$side];
+                $parts[count($parts) - 1] .= array_shift($childParts);
+                array_push($parts, ...$childParts);
             }
-            foreach ($parts as &$part) {
-                if ('' === trim($part)) continue;
-                $clone = $node->cloneNode(false);
-                $shell = $serialize($clone);
-                $end = strpos($shell, '>');
-                $part = (false === $end ? '' : substr($shell, 0, $end + 1)) . $part . '</' . $node->nodeName . '>';
+            return $parts;
+        };
+        $split = static function (\DOMNode $node) use ($join, $targets, $serialize): array {
+            foreach ($targets as [$target, $dynamic]) if ($node === $target) return array('', $dynamic, '');
+            $parts = $join($node);
+            if (1 === count($parts)) return array($serialize($node));
+            $shell = $serialize($node->cloneNode(false));
+            $end = strpos($shell, '>');
+            foreach ($parts as $position => $part) {
+                if (0 === $position % 2 && '' !== trim($part)) $parts[$position] = (false === $end ? '' : substr($shell, 0, $end + 1)) . $part . '</' . $node->nodeName . '>';
             }
             return $parts;
         };
         // Split children, leaving the source outer box to the group.
-        $parts = array('', '');
-        foreach ($root->childNodes as $child) {
-            $childParts = $split($child);
-            foreach (array(0, 1) as $side) $parts[$side] .= $childParts[$side];
-        }
+        $parts = $join($root);
         $attrs = self::sourceAttributes($slice);
-        $classes = self::preservedClassName($slice, array('wp-block-paragraph'));
+        // Classes inside the leaf stay on the inline elements that carry them.
+        $classes = self::preservedClassName(substr($slice, 0, (int) strpos($slice, '-->') + 3) . $serialize($root->cloneNode(false)), array('wp-block-paragraph'));
         if (null !== $classes) $attrs['className'] = $classes;
         $attrs['layout'] = array('type' => 'flex', 'flexWrap' => 'wrap');
         $paragraph = static fn(string $html): string => '' === trim($html) ? '' : '<!-- wp:paragraph --><p>' . $html . '</p><!-- /wp:paragraph -->';
-        return '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' --><div class="wp-block-group' . (null === $classes ? '' : ' ' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8')) . '">' . $paragraph($parts[0]) . $dynamic . $paragraph($parts[1]) . '</div><!-- /wp:group -->';
+        $row = '';
+        foreach ($parts as $position => $part) $row .= 0 === $position % 2 ? $paragraph($part) : $part;
+        return '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' --><div class="wp-block-group' . (null === $classes ? '' : ' ' . htmlspecialchars($classes, ENT_QUOTES, 'UTF-8')) . '">' . $row . '</div><!-- /wp:group -->';
     }
 
     /**
@@ -179,16 +278,16 @@ final class PostBlocks
             $slice = (string) preg_replace('/(<a\b[^>]*?)\s+href="[^"]*"/', '$1', $slice, 1);
             return (string) preg_replace_callback('/^<!-- wp:button(?: \{.*?\})? -->/s', static fn (): string => '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->', $slice, 1);
         }
-        if ('paragraph' !== $name || 1 !== preg_match('/^\s*<p\b[^>]*>\s*<a\b[^>]*>(.*?)<\/a>\s*<\/p>\s*$/s', (string) preg_replace('/^<!-- wp:paragraph(?: \{.*?\})? -->|<!-- \/wp:paragraph -->$/s', '', $slice), $match)) return null;
-        $readMore = array('content' => trim($match[1]));
-        foreach (array('className', 'style') as $key) if (isset($attrs[$key])) $readMore[$key] = $attrs[$key];
-        return '<!-- wp:read-more ' . BlockAttributes::encode($readMore) . ' /-->';
+        if ('paragraph' !== $name || 1 !== preg_match('/^\s*(<p\b[^>]*>\s*<a\b[^>]*>)(.*?)<\/a>\s*<\/p>\s*$/s', (string) preg_replace('/^<!-- wp:paragraph(?: \{.*?\})? -->|<!-- \/wp:paragraph -->$/s', '', $slice), $match)) return null;
+        $nodes = HtmlMarkupParser::htmlMarkupNodes($match[1]);
+        if ('p' !== ($nodes[0]['name'] ?? null) || 'a' !== ($nodes[1]['name'] ?? null)) return null;
+        return ListingReadMoreProjection::block(trim($match[2]), $nodes[0]['attributes'], $nodes[1]['attributes'], $attrs);
     }
 
-    public static function featuredImage(string $slice): string
+    public static function featuredImage(string $slice, bool $isLink = true): string
     {
         $source = self::sourceAttributes($slice);
-        $attrs = array('isLink' => true);
+        $attrs = array('isLink' => $isLink);
         foreach (array('width', 'height', 'scale', 'aspectRatio', 'style') as $key) {
             if (isset($source[$key]) && (is_string($source[$key]) || is_array($source[$key]))) $attrs[$key] = $source[$key];
         }
@@ -199,11 +298,40 @@ final class PostBlocks
     }
 
     /**
+     * The post's own featured image in a template: the first one outside a
+     * query loop, whose images belong to other posts.
+     *
+     * @return array{offset:int,length:int,attrs:array<string,mixed>}|null
+     */
+    public static function leadSlot(string $template): ?array
+    {
+        preg_match_all('/<!-- wp:post-featured-image (\{.*?\}) \/-->/s', $template, $slots, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        foreach ($slots as $slot) {
+            $before = substr($template, 0, $slot[0][1]);
+            if (substr_count($before, '<!-- wp:query ') !== substr_count($before, '<!-- /wp:query -->')) continue;
+            return array('offset' => $slot[0][1], 'length' => strlen($slot[0][0]), 'attrs' => (array) json_decode($slot[1][0], true));
+        }
+        return null;
+    }
+
+    /** The template with its lead image shown at each file's own size. */
+    public static function withIntrinsicLead(string $template): string
+    {
+        $slot = self::leadSlot($template);
+        if (null === $slot) return $template;
+        $attrs = array_diff_key($slot['attrs'], array('width' => true, 'height' => true));
+        $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . IntrinsicFeaturedImage::CLASS_NAME);
+        return substr_replace($template, '<!-- wp:post-featured-image ' . BlockAttributes::encode($attrs) . ' /-->', $slot['offset'], $slot['length']);
+    }
+
+    /**
      * @param array{taxonomy:string,slug:string,order_by:string}|null $relatedTerm
      *        The current post's term a related listing is scoped to, from
      *        ListingQueryLoops::relatedTermScopes().
+     * @param 'asc'|'desc' $order The date order the source listed its posts in.
+     * @param bool $excludeCurrent Whether the list leaves out the post it is shown on.
      */
-    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null): string
+    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc', bool $excludeCurrent = false): string
     {
         $attrs = array(
             'queryId' => 1,
@@ -212,7 +340,7 @@ final class PostBlocks
                 'pages' => 0,
                 'offset' => 0,
                 'postType' => 'post',
-                'order' => 'desc',
+                'order' => $order,
                 'orderBy' => 'date',
                 'author' => '',
                 'search' => '',
@@ -226,8 +354,8 @@ final class PostBlocks
         if (null !== $relatedTerm) {
             $attrs['query']['orderBy'] = $relatedTerm['order_by'];
             $attrs['query']['taxQuery'] = array('include' => array($relatedTerm['taxonomy'] => array('{{wordpress-site-plan:term:' . $relatedTerm['taxonomy'] . ':' . $relatedTerm['slug'] . '}}')));
-            $attrs['query']['excludeCurrent'] = true;
         }
+        if (null !== $relatedTerm || $excludeCurrent) $attrs['query']['excludeCurrent'] = true;
         $encoded = BlockAttributes::encode($attrs);
         $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit
             ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
@@ -249,10 +377,11 @@ final class PostBlocks
     }
 
     /**
-     * The single plan-owned image of a card slot, which the post owns as its
-     * featured image. Remote or ambiguous images stay out of the handoff.
+     * The single image of a card slot, which the post owns as its featured
+     * image: a plan asset, or the absolute http(s) URL of an image the plan
+     * does not own. Any other reference, or several images, is not handed off.
      *
-     * @return array{asset_token:string,alt:string}|null
+     * @return array{asset_token:string,alt:string}|array{source_url:string,alt:string}|null
      */
     public static function leadImage(string $slice): ?array
     {
@@ -261,9 +390,36 @@ final class PostBlocks
         if (1 !== count($images)) return null;
         $attributes = is_array($images[0]['attributes'] ?? null) ? $images[0]['attributes'] : array();
         $visibleImage = self::sourceAttributes($slice)['metadata']['blocksEngineVisibleImage']['url'] ?? null;
-        $url = is_string($visibleImage) ? $visibleImage : (string) ($attributes['src'] ?? '');
-        if (1 !== preg_match('/^' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '(asset-[0-9a-f]{16})\}\}$/', $url, $match)) return null;
-        return array('asset_token' => $match[1], 'alt' => html_entity_decode((string) ($attributes['alt'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $url = is_string($visibleImage) ? $visibleImage : html_entity_decode((string) ($attributes['src'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $alt = html_entity_decode((string) ($attributes['alt'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (1 === preg_match('/^' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '(asset-[0-9a-f]{16})\}\}$/', $url, $match)) return array('asset_token' => $match[1], 'alt' => $alt);
+        return self::isRemoteImageUrl($url) ? array('source_url' => $url, 'alt' => $alt) : null;
+    }
+
+    public static function isRemoteImageUrl(mixed $url): bool
+    {
+        return is_string($url) && 1 === preg_match('~^https?://[^\s/?#]~i', $url);
+    }
+
+    /**
+     * The size WordPress names a generated image file by (`photo-800x392.jpg`);
+     * null for any other URL, whose file the plan cannot measure.
+     *
+     * @return array{width:int,height:int}|null
+     */
+    public static function remoteFileSize(string $url): ?array
+    {
+        return 1 === preg_match('~-([1-9]\d{1,4})x([1-9]\d{1,4})\.[a-z]+$~i', (string) parse_url($url, PHP_URL_PATH), $match) ? array('width' => (int) $match[1], 'height' => (int) $match[2]) : null;
+    }
+
+    /**
+     * What a featured image names, in either form: its asset token or its URL.
+     *
+     * @param array<string,mixed>|null $image
+     */
+    public static function imageIdentity(?array $image): ?string
+    {
+        return $image['asset_token'] ?? $image['source_url'] ?? null;
     }
 
     /**

@@ -127,9 +127,8 @@ final class CustomBlockGenerator implements ElementConverter
     }
 
     /**
-     * Custom elements and static legacy content containers are presentation-only
-     * only when their host exposes no component API and every child can stand on
-     * its own as a native block.
+     * Custom elements are presentation-only only when their host exposes no
+     * component API and every child can stand on its own as a native block.
      * Explicit ARIA list topology is retained with semantic Group wrappers.
      *
      * @param array<int, array<string, mixed>> $fallbacks
@@ -156,8 +155,7 @@ final class CustomBlockGenerator implements ElementConverter
         $layoutShellBlockForElements = $this->layoutShellBlockForElements ?? throw new LogicException('CustomBlockGenerator was not wired for conversion.');
 
         $tagName = strtolower($element->tagName);
-        $isStaticContentContainer = 'content' === $tagName && ! $element->hasAttribute('select');
-        if ( (! str_contains($tagName, '-') && ! $isStaticContentContainer) || ! $isSafeTransparentCustomElement($element) ) {
+        if ( ! str_contains($tagName, '-') || ! $isSafeTransparentCustomElement($element) ) {
             return null;
         }
 
@@ -193,13 +191,24 @@ final class CustomBlockGenerator implements ElementConverter
             return null;
         }
 
+        // A phrasing-only child (`p`, `pre`) is itself the text block, not a
+        // wrapper that can hold blocks: retaining it as a shell wrapper around
+        // its own inline runs nests block paragraphs inside the source `<p>`,
+        // which the HTML parser breaks apart (#8570).
+        $phrasingLeaf = ! $isList && in_array(strtolower($children[0]->tagName), array( 'p', 'pre' ), true);
+        // An empty one has nothing to render as a text block either.
+        if ( $phrasingLeaf && '' === trim($children[0]->textContent ?? '') && null === $children[0]->firstElementChild ) {
+            return null;
+        }
+
         $converted = array();
         $childFallbacks = array();
         foreach ( $children as $child ) {
             if ( $isList && ! $isSafeTransparentCustomElement($child) ) {
                 return null;
             }
-            $childBlocks = $tree->children($child, $childFallbacks, true);
+            $childBlock = $phrasingLeaf ? $tree->element($child, $childFallbacks, true) : null;
+            $childBlocks = $phrasingLeaf ? (null === $childBlock ? array() : array( $childBlock )) : $tree->children($child, $childFallbacks, true);
             if ( array() === $childBlocks ) {
                 return null;
             }
@@ -215,6 +224,14 @@ final class CustomBlockGenerator implements ElementConverter
 
         if ( $isList ) {
             return $createBlock->createBlock('core/group', array_merge($presentationResolver->presentationAttributes($element), array( 'tagName' => 'ul' )), $converted, $element);
+        }
+
+        if ( $phrasingLeaf ) {
+            return $hasAuthorSemanticMarker($element)
+                ? $layoutShellBlockForElements(array( $element ), $converted, $element)
+                : (array() === $presentationResolver->presentationAttributes($element)
+                    ? $converted[0]
+                    : $createBlock->createBlock('core/group', $presentationResolver->presentationAttributes($element), $converted, $element));
         }
 
         if ( $hasAuthorSemanticMarker($element)

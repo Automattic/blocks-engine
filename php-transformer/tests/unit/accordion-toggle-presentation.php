@@ -225,6 +225,13 @@ $faqBlocks = (string) ( $faq['serialized_blocks'] ?? '' );
 $assert(1 === preg_match('/<span [^>]*data-blocks-engine-richtext-marker="(blocks-engine-richtext-[0-9a-f]+-\d+)"[^>]*>01<\/span>/', $faqBlocks, $indexMarker), 'the grid summary\'s index prefix stays an addressable RichText run in the title', $faqBlocks);
 $assert(1 === preg_match('/,\[data-blocks-engine-richtext-marker="' . preg_quote($indexMarker[1] ?? 'missing', '/') . '"\][^{]*\{color:#b99a5a;font:500 9px\/1 Arial,sans-serif\}/', $faqCss), 'the author rule for the index prefix reaches that run, not a carrier paragraph that is never emitted', $faqCss);
 
+// Core saves an `<hN>` around every toggle. A source toggle in a plain box had
+// no heading margins; one in a real heading keeps what its own rules give it.
+$boxed = $transform('<main><div class="w-full">' . str_replace(array( '<h3 class="flex">', '</h3>' ), array( '<div class="flex">', '</div>' ), $item('Question one', 'Answer one') . $item('Question two', 'Answer two')) . '</div></main>');
+$reset = '.wp-block-accordion-heading.blocks-engine-synthetic-heading{margin:0}';
+$assert(2 === substr_count((string) $boxed['serialized_blocks'], '<!-- wp:accordion-heading ') && 1 === substr_count($supportCss($boxed), $reset), 'a synthesized accordion heading adds no margins', (string) $boxed['serialized_blocks']);
+$assert(! str_contains($css, $reset), 'a source heading around the toggle gets no margin reset', $css);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "Accordion toggle presentation: {$failures} failed, {$passes} passed\n");
     exit(1);

@@ -23,6 +23,9 @@ final class DocumentTitles
     /** Display values that put an inline element on a line of its own. */
     private const BLOCK_LINE_DISPLAY = '/^(?:block|flex|grid|list-item|table)\b/i';
 
+    /** Display values that lay an element out as a box of its own. */
+    private const BOX_DISPLAY = '/^(?:inline-)?(?:block|flex|grid|table)\b|^list-item\b/i';
+
     /**
      * The site-name run a multi-page site repeats in every document title
      * ("About | Example", "Contact | Example" share the trailing "Example";
@@ -189,7 +192,7 @@ final class DocumentTitles
                 continue;
             }
             $route = ArtifactPath::routePath((string) ($file['path'] ?? ''));
-            if ( $route !== $section && dirname($route) !== $section ) {
+            if ( $route !== $section && ArtifactPath::directory($route) !== $section ) {
                 continue;
             }
             $html = (string) ($file['content'] ?? '');
@@ -273,6 +276,9 @@ final class DocumentTitles
             $titleHtml = str_replace("\u{00A0}", ' ', html_entity_decode(strip_tags($titleHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             // Zero-width spaces and other format characters render nothing.
             $titleHtml = preg_replace('/\p{Cf}+/u', '', $titleHtml) ?? $titleHtml;
+            // A stacked line holding only a full stop or comma ends the line
+            // before it; on one line it attaches to the previous word.
+            $titleHtml = preg_replace('/\s+([.,\x{2026}]+)(?=\s|$)/u', '$1', $titleHtml) ?? $titleHtml;
 
             return trim(preg_replace('/\s+/', ' ', $titleHtml) ?? '');
         };
@@ -292,6 +298,14 @@ final class DocumentTitles
             $documentTitle = null !== $titleDeclaration ? $normalize($titleDeclaration['content']) : '';
             if ( '' !== $documentTitle && in_array(mb_strtolower($documentTitle), array_map('mb_strtolower', $this->inboundPageLabels($files, $path)), true) ) {
                 return $documentTitle;
+            }
+            // A route titled like the front page carries only the site name.
+            // The site's own menu says what it calls that route.
+            if ( '' !== $documentTitle && $documentTitle === $normalize($entryDocumentTitle) ) {
+                $label = $this->navigationPageLabels($files, $entryPath)[ArtifactPath::routePath(rawurldecode($path))] ?? '';
+                if ( '' !== $label ) {
+                    return $label;
+                }
             }
             $html = $visibleHtml;
             if ( preg_match('/<main\b[^>]*>(.*?)<\/main\s*>/is', $html, $mainMatch) ) {
@@ -347,7 +361,7 @@ final class DocumentTitles
             }
             if ( array() !== $own && count($own) < count($segments) ) {
                 $route = ArtifactPath::routePath($path);
-                $brands = $this->sectionTitleBrands(dirname($route), $files, $siteNameSegments);
+                $brands = $this->sectionTitleBrands(ArtifactPath::directory($route), $files, $siteNameSegments);
                 $sectionLength = 0;
                 foreach ( $brands as $brand ) {
                     $sectionLength = max($sectionLength, self::siteNameEdgeRun($own, array($brand), true));
@@ -456,36 +470,55 @@ final class DocumentTitles
      * element's cascaded value at the desktop reference viewport, so a later
      * or more specific inline rule keeps an intentional split joined.
      *
+     * A button, or a link the author boxed into a control of its own (an
+     * `inline-flex` call to action beside the heading text), is not part of
+     * the heading's name, so it is removed while the heading keeps other
+     * text. A link that runs inline with the text stays.
+     *
      * @param list<array<string, mixed>> $stylesheets
      */
     private static function withStylesheetHeadingLineBreaks(string $html, array $stylesheets): string
     {
-        if ( array() === $stylesheets || ! preg_match('/<h[1-6]\b/i', $html) ) {
+        if ( ! preg_match('/<h[1-6]\b/i', $html) ) {
             return $html;
         }
-        $rules = AuthorStyleRules::declaring($stylesheets, array('display'));
-        $stacks = array_filter($rules, static fn (array $rule): bool => 1 === preg_match(self::BLOCK_LINE_DISPLAY, trim($rule['declarations']['display'])));
-        if ( array() === $stacks ) {
+        $rules = array() !== $stylesheets ? AuthorStyleRules::declaring($stylesheets, array('display')) : array();
+        $boxes = array_filter($rules, static fn (array $rule): bool => 1 === preg_match(self::BOX_DISPLAY, trim($rule['declarations']['display'])));
+        if ( array() === $boxes && ! preg_match('/<button\b|<a\b[^>]*\sstyle\s*=\s*["\'][^"\']*display\s*:\s*(?:inline-)?(?:block|flex|grid)/i', $html) ) {
             return $html;
         }
         $resolve = AuthorStyleRules::resolver($rules);
+        $display = static fn (DOMElement $element): string => trim($resolve($element, array('display'), StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '');
         $dom = HtmlSerialization::parseDocument($html);
+        $xpath = new DOMXPath($dom);
+        $headings = '//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]';
+        $changed = false;
+        $controls = array();
+        foreach ( $xpath->query($headings . '//*[self::a or self::button]') ?: array() as $control ) {
+            if ( $control instanceof DOMElement && ( 'button' === $control->nodeName || 1 === preg_match(self::BOX_DISPLAY, $display($control)) ) ) {
+                $controls[] = $control;
+            }
+        }
+        foreach ( $controls as $control ) {
+            $heading = $xpath->query('ancestor::*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][1]', $control)?->item(0);
+            if ( null !== $heading && null !== $control->parentNode && '' !== trim(str_replace($control->textContent, '', $heading->textContent)) ) {
+                $control->parentNode->removeChild($control);
+                $changed = true;
+            }
+        }
         $inline = 'self::span or self::a or self::em or self::strong or self::b or self::i or self::small or self::mark or self::label';
-        $elements = (new DOMXPath($dom))->query('//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]//*[' . $inline . ']');
-        $padded = false;
-        foreach ( $elements ?: array() as $element ) {
+        foreach ( $xpath->query($headings . '//*[' . $inline . ']') ?: array() as $element ) {
             if ( ! $element instanceof DOMElement || null === $element->parentNode ) {
                 continue;
             }
-            $display = $resolve($element, array('display'), StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '';
-            if ( 1 === preg_match(self::BLOCK_LINE_DISPLAY, trim($display)) ) {
+            if ( 1 === preg_match(self::BLOCK_LINE_DISPLAY, $display($element)) ) {
                 $element->parentNode->insertBefore($dom->createTextNode(' '), $element);
                 $element->parentNode->insertBefore($dom->createTextNode(' '), $element->nextSibling);
-                $padded = true;
+                $changed = true;
             }
         }
         $root = $dom->documentElement;
-        return $padded && $root instanceof DOMElement ? ($dom->saveHTML($root) ?: $html) : $html;
+        return $changed && $root instanceof DOMElement ? ($dom->saveHTML($root) ?: $html) : $html;
     }
 
     /** Remove heading candidates in comments/complementary/page-footer regions, forms, or after the entry body. */
@@ -607,6 +640,53 @@ final class DocumentTitles
         return $labels;
     }
 
+    /** @var array<string, array<string, string>> Menu labels by route, by site hash. */
+    private array $navigationPageLabels = array();
+
+    /**
+     * The first label the site's navigation gives each route it links to, read
+     * once per site. A fragment link names a section, not the page.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, string>
+     */
+    private function navigationPageLabels(array $files, string $entryPath): array
+    {
+        $site = self::siteKey($files);
+        if ( isset($this->navigationPageLabels[$site]) ) {
+            return $this->navigationPageLabels[$site];
+        }
+        $labels = array();
+        $read = array();
+        foreach ( $files as $file ) {
+            if ( 'html' !== ($file['kind'] ?? '') ) {
+                continue;
+            }
+            $sourcePath = (string) ($file['path'] ?? '');
+            foreach ( $this->navigationAnchors((string) ($file['content'] ?? '')) as $anchor ) {
+                $href = html_entity_decode($anchor['href'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $link = ArtifactPath::directory($sourcePath) . "\0" . $href;
+                if ( isset($read[$link]) || preg_match('#^(?:[a-z][a-z0-9+.-]*:|//|\#)#i', $href) || null !== parse_url($href, PHP_URL_FRAGMENT) ) {
+                    continue;
+                }
+                $read[$link] = true;
+                // A root-relative link starts at the front page's directory.
+                $target = ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : $sourcePath);
+                $labels[ArtifactPath::routePath($target)] ??= $anchor['label'];
+            }
+        }
+        if ( count($this->navigationPageLabels) >= 16 ) {
+            $this->navigationPageLabels = array();
+        }
+        return $this->navigationPageLabels[$site] = $labels;
+    }
+
+    /** @param array<int, array<string, mixed>> $files */
+    private static function siteKey(array $files): string
+    {
+        return hash('xxh128', implode("\0", array_map(static fn (array $file): string => (string) ($file['path'] ?? '') . ':' . strlen((string) ($file['content'] ?? '')), $files)));
+    }
+
     /** @var array<string, array<string, true>> Internal link labels by site hash. */
     private array $siteLinkLabels = array();
 
@@ -619,7 +699,7 @@ final class DocumentTitles
      */
     private function siteLinkLabels(array $files): array
     {
-        $key = hash('xxh128', implode("\0", array_map(static fn (array $file): string => (string) ($file['path'] ?? '') . ':' . strlen((string) ($file['content'] ?? '')), $files)));
+        $key = self::siteKey($files);
         if ( isset($this->siteLinkLabels[$key]) ) {
             return $this->siteLinkLabels[$key];
         }

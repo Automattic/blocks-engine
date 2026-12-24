@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
@@ -19,6 +20,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\AddressableInlineLayoutLeaf;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 use WeakMap;
 
@@ -47,6 +49,18 @@ final class AuthorSelectorProjector
     private ?string $loweredAnchorMarkup = null;
 
     private bool $loweredAnchorCarrier = false;
+
+    private ?string $navigationRootsMarkup = null;
+
+    private ?string $idSubjectMarkup = null;
+
+    private ?IdSubjectMarkers $idSubjectMarkers = null;
+
+    /** @var array<string, true> Ids whose rules the stylesheet also binds to their editor anchor class. */
+    private array $scopedAnchorIds = array();
+
+    /** @var list<list<string>> Navigation root class lists of $navigationRootsMarkup. */
+    private array $navigationRoots = array();
 
     /**
      * Arms already projected per projection context, keyed by selector and
@@ -256,7 +270,10 @@ final class AuthorSelectorProjector
                 return null;
             }
         }
-        $span = CssSelectorTokenizer::tokenize($selector)['compound_spans'][$index] ?? null;
+        // Spans line up with the parsed compounds only when measured on the
+        // text parse() read; a wholly `:where()`-wrapped selector shifts them.
+        $argument = CssSelectorMatcher::whollyZeroedArgument($selector) ?? array( 'selector' => $selector, 'offset' => 0 );
+        $span = CssSelectorTokenizer::tokenize($argument['selector'])['compound_spans'][$index] ?? null;
         if ( ! is_array($span) ) {
             return null;
         }
@@ -270,7 +287,7 @@ final class AuthorSelectorProjector
         if ( ! CssSelectorMatcher::matches($parent, $prefix)['matches'] ) {
             return null;
         }
-        return array( 'start' => (int) $span['start'], 'end' => (int) $span['end'] );
+        return array( 'start' => $argument['offset'] + (int) $span['start'], 'end' => $argument['offset'] + (int) $span['end'] );
     }
 
     /** Keep ancestor states intact when only the image link's identity moved. */
@@ -379,7 +396,8 @@ final class AuthorSelectorProjector
         }
         ++$this->selectorArmProjections;
         $diagnostics = count($context->evidence->conversionDiagnostics());
-        $arms = $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
+        $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
+        $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered = $this->projectedArms[$context] ?? array();
             $remembered[$key] = $arms;
@@ -387,6 +405,149 @@ final class AuthorSelectorProjector
         }
 
         return $arms;
+    }
+
+    /**
+     * Keep a link selector's arms off the link a card's text now holds.
+     *
+     * The source link stood around the card. Its destination moved onto a
+     * generated `<a>` inside the card's title ({@see LinkWrapperPropagator::propagateStretchedLink()}),
+     * where an author rule for links inside the card (`.panel a`) reaches it,
+     * although it painted nothing there in the source. A rule that matched
+     * the source link itself (`main section a`) still paints the group that
+     * link became. One constant zero-specificity guard covers every card.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutGeneratedCardLinks(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        if ( ! $this->reachesGeneratedCardLink($selector, $context) ) {
+            return $arms;
+        }
+        // An image under a covering link carries that source link itself.
+        $guard = ':not(:where(.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . ':not(.wp-block-image)>a))';
+        $link = '/^(?::is\(a,:where\(\.' . preg_quote(EngineMarker::subjectTagClass('a'), '/') . ':not\(\.blocks-engine-role-control\)\)\)|a(?![\w.-]))/i';
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $spans = CssSelectorTokenizer::tokenize($target)['compound_spans'];
+                $start = array() === $spans ? 0 : (int) $spans[count($spans) - 1]['start'];
+                $guarded[] = substr($target, 0, $start) . preg_replace($link, '$0' . $guard, substr($target, $start), 1);
+            }
+        }
+        return $guarded;
+    }
+
+    /**
+     * Whether a source selector for links would match a link inside the text
+     * of a stretched card, and outweigh the paint that link inherits.
+     *
+     * The generated link inherits at the weight of core's link colour control,
+     * so only a selector of at least that weight has to step aside. A bare
+     * `a`, with or without a state, is the site's link default and stays as
+     * authored. So do focus rules: the generated link is what takes focus.
+     */
+    private function reachesGeneratedCardLink(string $selector, AuthorStylesheetProjectionContext $context): bool
+    {
+        if ( ! str_contains($context->emittedMarkup, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
+            return false;
+        }
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $last = count($tokens['compounds']) - 1;
+        if ( $last < 1 || ! in_array($tokens['combinators'][$last - 1] ?? null, array( ' ', '>' ), true) ) {
+            return false;
+        }
+        $subject = CssSelectorMatcher::parse($tokens['compounds'][$last]);
+        $compound = $subject['compounds'][0] ?? array();
+        if ( ! ( $subject['supported'] ?? false ) || 'a' !== strtolower((string) ( $compound['type'] ?? '' ))
+            || array() !== ( $compound['classes'] ?? array() ) || array() !== ( $compound['ids'] ?? array() )
+            || array() !== array_diff(array_column($compound['attributes'] ?? array(), 'name'), array( 'href' ))
+        ) {
+            return false;
+        }
+        $container = rtrim(substr($selector, 0, (int) $tokens['compound_spans'][$last]['start']), " \t\n\r\f>");
+        $resting = preg_replace(self::STATE_PSEUDO_CLASS_PATTERN, '', $container) ?? $container;
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if ( ! ( $parsed['supported'] ?? false ) ) {
+            return false;
+        }
+        $weight = CssSelectorMatcher::specificityCounts($parsed);
+        if ( 0 === $weight['ids'] && 0 === $weight['classes'] && $resting === $container
+            && 0 === CssSelectorMatcher::specificityCounts($subject)['classes'] ) {
+            return false;
+        }
+        foreach ( $this->matchingSourceElements($resting, $parsed, $context) as $element ) {
+            if ( $context->selectorProjections->holdsStretchedLink($context->authorStyles->sourcePath($element)) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A replaced element renders no `::before`/`::after`, but the figure
+     * core/image wraps around it does, and that figure wears the image's
+     * classes and id. When a pseudo-element rule has a source image among its
+     * subjects, keep its arms off image figures, except one that is the box
+     * of a source wrapper (`<figure>`, `<picture>`) the rule can name. One
+     * constant zero-specificity guard covers them all, so the rule's other
+     * subjects keep it and the selector does not grow with the page.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutImageFigurePseudoElements(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $pseudoElement = '/:{1,2}(?:before|after)\s*$/i';
+        if ( ! str_contains($context->emittedMarkup, 'wp-block-image') || 1 !== preg_match($pseudoElement, $selector) ) {
+            return $arms;
+        }
+        $origin = (string) preg_replace(array( $pseudoElement, self::STATE_PSEUDO_CLASS_PATTERN ), '', $selector);
+        if ( 1 === preg_match('/(?:^|[\s>+~])$/', $origin) ) {
+            $origin .= '*';
+        }
+        $parsed = $context->sourceStyles->parsedSelector($origin);
+        if ( ! $parsed['supported'] ) {
+            return $arms;
+        }
+        // A universal reset (`*::before{box-sizing:…}`) draws nothing by
+        // itself: it matters only to an image some rule gives content.
+        $universal = self::hasBareUniversalSubject($parsed);
+        $matches = $this->matchingSourceElements($origin, $parsed, $context);
+        $reachesImageFigure = false;
+        foreach ( $matches as $element ) {
+            if ( in_array(strtolower($element->tagName), array( 'img', 'svg' ), true)
+                && '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '')
+                && ( ! $universal || $this->styleResolver->mayGeneratePseudoElementBox($element) ) ) {
+                $reachesImageFigure = true;
+                break;
+            }
+        }
+        if ( ! $reachesImageFigure ) {
+            return $arms;
+        }
+        $excluded = '.wp-block-image';
+        foreach ( $matches as $element ) {
+            if ( $element->getElementsByTagName('img')->length > 0 ) {
+                $excluded = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS
+                    . ':not(.' . SourceBlockAttributeProjector::GENERATED_CONTENT_IMAGE_HOST_CLASS . ')';
+                break;
+            }
+        }
+        $guard = ':not(:where(' . $excluded . '))';
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $compounds = CssSelectorMatcher::parse((string) preg_replace($pseudoElement, '', $target))['compounds'] ?? array();
+                $type = strtolower((string) (CssSelectorCompoundInspector::rightmost($compounds)['type'] ?? ''));
+                $guarded[] = in_array($type, array( '', 'figure' ), true)
+                    ? (string) preg_replace($pseudoElement, $guard . '$0', $target)
+                    : $target;
+            }
+        }
+        return $guarded;
     }
 
     /**
@@ -430,8 +591,8 @@ final class AuthorSelectorProjector
         }
         $entrancePose = $this->projectEntrancePoseSelector($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
         if ( null !== $entrancePose ) {
-            array_push($arms, ...$entrancePose);
-            return $arms;
+            array_push($arms, ...$entrancePose['arms']);
+            if ($entrancePose['complete']) return $arms;
         }
         $runtimeProjection = $this->projectRuntimeAttributeSelector($selector, $context);
         if ( null !== $runtimeProjection ) {
@@ -478,6 +639,7 @@ final class AuthorSelectorProjector
             }
         }
         if ( array() === $matches ) {
+            array_push($arms, ...$this->projectDeviceStateNavigation($selector, $context));
             $hostChildGuard = $this->innerHostChildGuard($hostChildArms, $context);
             $dormantControls = $this->projectDormantAncestorControlSelector($selector, $parsed, $context, $controlWrapper, $subjectArms, $hostChildGuard);
             if ( array() !== $dormantControls ) {
@@ -527,6 +689,8 @@ final class AuthorSelectorProjector
         $anchorAncestor = $this->projectParagraphAnchorAncestorSelector($selector, $parsed, $context);
         if (null !== $anchorAncestor) $arms[] = $anchorAncestor;
 
+        array_push($arms, ...$this->projectParagraphCarrierSiblingSelectors($selector, $parsed, $context));
+
         [$navigationArms, $matches] = $this->projectNavigationSubjects($selector, $parsed, $matches, $context);
         array_push($arms, ...$navigationArms);
         if ( array() === $matches ) {
@@ -539,9 +703,9 @@ final class AuthorSelectorProjector
             return $arms;
         }
 
-        $attributeAncestryProjection = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $matches, $context, $controlWrapper);
-        if ( null !== $attributeAncestryProjection ) {
-            array_push($arms, ...$attributeAncestryProjection);
+        [$attributeAncestryArms, $matches] = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $matches, $context, $controlWrapper);
+        array_push($arms, ...$attributeAncestryArms);
+        if ( array() === $matches ) {
             return $arms;
         }
         $attributeProjection = $this->projectSourceAttributeSelector($selector, $parsed, $matches, $context, $controlWrapper);
@@ -678,7 +842,12 @@ final class AuthorSelectorProjector
      * into an attribute-state marker.
      * Stylesheet selector arms can include whitespace before the brace.
      *
-     * @return array<int, string>|null
+     * A selector can also match subjects that never replay: a device copy
+     * whose document saw no entrance shares its rule with the copy that did.
+     * The live arms then name only the replay owners, and the caller still
+     * projects the captured pose of the others.
+     *
+     * @return array{arms: array<int, string>, complete: bool}|null
      */
     private function projectEntrancePoseSelector(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): ?array
     {
@@ -700,13 +869,15 @@ final class AuthorSelectorProjector
                 $state = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
                 return is_array($state) && array_key_exists($pose[2], $state['attributes'] ?? array());
             });
-            if (array() !== $driven && count($driven) === count($subjects)) {
+            if (array() !== $driven) {
+                $complete = count($driven) === count($subjects);
+                $owner = $complete ? '' : ':where([' . CaptureEvidence::VIEWPORT_ENTRANCE . '])';
                 $projected = $this->rewriteSelectorPreludeOnce($base, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
                 $arms = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($projected) ?? array() as $target) {
-                    $arms[] = $target . $pose[1];
+                    $arms[] = $target . $owner . $pose[1];
                 }
-                return $arms;
+                return array('arms' => $arms, 'complete' => $complete);
             }
         }
         return null;
@@ -796,8 +967,10 @@ final class AuthorSelectorProjector
         if ($parsed['supported'] && str_contains($selector, ':not(')) {
             $sourceMatches = $this->matchingSourceElements($selector, $parsed, $context);
             if (array() !== $sourceMatches) {
-                $attributeProjection = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $sourceMatches, $context, $controlWrapper)
-                    ?? $this->projectSourceAttributeSelector($selector, $parsed, $sourceMatches, $context, $controlWrapper);
+                [$ancestryArms, $remaining] = $this->projectSourceAttributeAncestrySelector($selector, $parsed, $sourceMatches, $context, $controlWrapper);
+                $attributeProjection = array() === $remaining
+                    ? $ancestryArms
+                    : $this->projectSourceAttributeSelector($selector, $parsed, $sourceMatches, $context, $controlWrapper);
                 if (null !== $attributeProjection) {
                     return $attributeProjection;
                 }
@@ -912,6 +1085,34 @@ final class AuthorSelectorProjector
     }
 
     /**
+     * Arms for a rule gated by a body class only one device's document wears
+     * (`:where([…-device-document="desktop"]).phone .menu a`).
+     *
+     * The capture's device runtime puts that class on the document's scope
+     * element after load, so the whole selector matches nothing here and its
+     * authored spelling stays live. A menu link's other rules move to Core's
+     * link through {@see projectNavigationSubjects()}, whose carrier baseline
+     * outranks any authored spelling. This rule has to follow them there, or
+     * the device state it describes never shows. The state stays a live
+     * predicate with its own weight.
+     *
+     * @return list<string>
+     */
+    private function projectDeviceStateNavigation(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        $attribute = '(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . ')';
+        if (1 !== preg_match('/^\s*(:where\(\[' . $attribute . '="[a-z]+"\]\))((?:\.-?[_a-zA-Z][\w-]*)+)\s+(?![>+~])(.+)$/sD', $selector, $gate)) return array();
+        $state = $context->sourceStyles->parsedSelector($gate[1] . $gate[2]);
+        $resting = $gate[1] . ' ' . $gate[3];
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if (! $state['supported'] || ! $parsed['supported']
+            || array() !== $this->matchingSourceElements($gate[1] . $gate[2], $state, $context)) return array();
+        [$arms] = $this->projectNavigationSubjects($resting, $parsed, $this->matchingSourceElements($resting, $parsed, $context), $context);
+
+        return array_map(static fn (string $arm): string => ':root ' . $gate[1] . $gate[2] . substr($arm, strlen(':root')), $arms);
+    }
+
+    /**
      * Match a host-child edge in the source, but leave the host selector live.
      * In particular, a state class on an ancestor may be absent at capture
      * time. Matching the local edge still identifies the native subject.
@@ -926,13 +1127,21 @@ final class AuthorSelectorProjector
         if ( array() === $children || '>' !== ($parsed['combinators'][$last - 1] ?? null) ) {
             return array();
         }
+        $shims = $this->selectorSpecificityShims($parsed, $context);
+        // parse() reads a wholly `:where()`-wrapped selector as its argument.
+        // Measure the edge on that same text; the prefix stays inside
+        // `:where()` below and $shims already score the source zero.
+        $argument = CssSelectorMatcher::whollyZeroedArgument($selector);
+        if ( null !== $argument ) {
+            $selector = $argument['selector'];
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+        }
         $spans = CssSelectorTokenizer::tokenize($selector)['compound_spans'];
         $host = $spans[$last - 1];
         $local = $context->sourceStyles->parsedSelector(substr($selector, $host['start']));
         $prefix = substr($selector, 0, $host['end']);
         $prefix = $this->rewriteSourceTagTypes($prefix, $context->sourceStyles->parsedSelector($prefix), $context);
         $suffix = isset($parsed['pseudo_state_suffix_span']) ? substr($selector, $parsed['pseudo_state_suffix_span']['start']) : '';
-        $shims = $this->selectorSpecificityShims($parsed, $context);
         $arms = array();
         foreach ( $children as $path => $child ) {
             if ( CssSelectorMatcher::matches($child['element'], $local, true)['matches'] ) {
@@ -1179,7 +1388,58 @@ final class AuthorSelectorProjector
         if ( $this->matchesOnlyNavigationSubmenuLists($matches, $parsed, $context) ) {
             return $this->rewriteSourceTagTypes($selector, $parsed, $context, ':where(:not(.wp-block-navigation__container))');
         }
+        // Every match is a wrapper around the menu list (a collapse panel
+        // a toggle targets) whose classes the same core/navigation carries.
+        // The wrapper is the `<nav>` root; core copies the classes onto the
+        // list's container too, so `.navbar-collapse{display:block!important}`
+        // would beat the list's own `display:inline-block`. Keep it on the root.
+        if ( $this->matchesOnlyMergedNavigationListWrappers($matches, $context) ) {
+            return $this->rewriteSourceTagTypes($selector, $parsed, $context, ':where(:not(.wp-block-navigation__container))');
+        }
         return null;
+    }
+
+    /**
+     * Whether every match is a non-list element around a source list that a
+     * core/navigation stands in for, and that navigation's root carries all of
+     * the element's classes (the wrapper was folded into the navigation).
+     *
+     * @param list<DOMElement> $matches
+     */
+    private function matchesOnlyMergedNavigationListWrappers(array $matches, AuthorStylesheetProjectionContext $context): bool
+    {
+        if ( array() === $matches || ! str_contains($context->emittedMarkup, 'wp:navigation ') ) {
+            return false;
+        }
+        foreach ( $matches as $element ) {
+            $classes = SourceDom::tokens(SourceDom::attr($element, 'class'));
+            if ( array() === $classes || in_array(strtolower($element->tagName), array( 'ul', 'ol', 'menu', 'li', 'a' ), true) ) {
+                return false;
+            }
+            $wrapsList = false;
+            foreach ( $element->getElementsByTagName('*') as $descendant ) {
+                if ( $context->selectorProjections->isNavigationSourcePath($descendant->getNodePath() ?? '', AuthorSelectorProjectionState::NAVIGATION_LIST_HOST) ) {
+                    $wrapsList = true;
+                    break;
+                }
+            }
+            if ( ! $wrapsList ) {
+                return false;
+            }
+            if ( $this->navigationRootsMarkup !== $context->emittedMarkup ) {
+                $this->navigationRootsMarkup = $context->emittedMarkup;
+                $this->navigationRoots = ( new NavigationContainerHostScope() )->navigationRootClassLists($context->emittedMarkup);
+            }
+            $merged = false;
+            foreach ( $this->navigationRoots as $tokens ) {
+                $merged = $merged || array() === array_diff($classes, $tokens);
+            }
+            if ( ! $merged ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1744,7 +2004,7 @@ final class AuthorSelectorProjector
         $rewritten = array();
         $spelled = array_flip(SelectorNameRuns::spelled($selector));
         foreach ( $context->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
-            if ( ! $element instanceof DOMElement || ! in_array(strtolower($element->tagName), array( 'a', 'button' ), true) ) {
+            if ( ! $element instanceof DOMElement || ('a' !== strtolower($element->tagName) && ! FormControlClassifier::isNativeButton($element)) ) {
                 continue;
             }
             // Ask for the control's path only when the selector can name it.
@@ -1809,14 +2069,22 @@ final class AuthorSelectorProjector
         return null;
     }
 
-    /** @param array<string, mixed> $parsed @param list<DOMElement> $matches @return list<string>|null */
-    private function projectSourceAttributeAncestrySelector(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context, bool $controlWrapper = false): ?array
+    /**
+     * Arms for a rule scoped by an ancestor's data attribute, which lowering
+     * drops, and the matches still left to the ordinary projection: all of
+     * them when this rule does not apply.
+     *
+     * @param array<string, mixed> $parsed
+     * @param list<DOMElement> $matches
+     * @return array{list<string>, list<DOMElement>}
+     */
+    private function projectSourceAttributeAncestrySelector(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context, bool $controlWrapper = false): array
     {
-        if (SourceAttributeSubjects::retainsDataPredicates($parsed, $context->authorStyles)) return null;
+        if (SourceAttributeSubjects::retainsDataPredicates($parsed, $context->authorStyles)) return array(array(), $matches);
         $rightmost = $parsed['rightmost_compound_span'] ?? null;
         $ancestry = is_array($rightmost) ? substr($selector, 0, (int) $rightmost['start']) : '';
         if ( null !== $parsed['pseudo_state_suffix_span'] || ! preg_match('/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i', $ancestry) ) {
-            return null;
+            return array(array(), $matches);
         }
         // Document attributes survive on their actual ancestors. Flattening a
         // route-owned predicate onto shared content would freeze one page's
@@ -1825,40 +2093,18 @@ final class AuthorSelectorProjector
             if (!\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector::containsDataAttribute($compound)) continue;
             $predicate = array_replace($parsed, array('compounds' => array($compound), 'combinators' => array()));
             for ($root = $context->authorStyles->sourceBody(); $root instanceof DOMElement; $root = $root->parentNode) {
-                if (CssSelectorMatcher::matches($root, $predicate)['matches']) return null;
+                if (CssSelectorMatcher::matches($root, $predicate)['matches']) return array(array(), $matches);
             }
         }
-        // A device gate survives lowering. If this arm still owns every
-        // source match, keep its live selector instead of binding the gate to
-        // one identity per element. A subset must retain the exclusions below.
-        $allMatches = $this->matchingSourceElements($selector, $parsed, $context);
-        $deviceOnly = true;
-        $hasDevice = false;
-        foreach ($parsed['compounds'] ?? array() as $compound) {
-            foreach ($compound['attributes'] ?? array() as $attribute) {
-                if (in_array($attribute['name'], array(CaptureEvidence::DEVICE_DOCUMENT, EngineMarker::DEVICE_SCOPE_ATTRIBUTE), true)) $hasDevice = true;
-                else $deviceOnly = false;
-            }
-        }
-        $plainSubjects = true;
-        foreach ($matches as $element) {
-            $path = $element->getNodePath() ?? '';
-            if ('' !== $context->selectorProjections->navigationSubject($path)
-                || '' !== $context->selectorProjections->controlMarker($path)
-                || '' !== $context->selectorProjections->imageWrapperMarker($path)
-                || null !== $context->selectorProjections->imageFigure($path)) $plainSubjects = false;
-        }
-        $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
-        // A data predicate nested in the subject's :is()/:where()/:not() is
-        // still a source attribute that lowering drops, so the live selector
-        // would stop matching; bind that subject to its marker like any other.
-        $resetSubject = array() === array_merge($subject['classes'] ?? array(), $subject['ids'] ?? array(), $subject['attributes'] ?? array())
-            && ! CssSelectorCompoundInspector::containsDataAttribute($subject);
-        foreach ($parsed['compounds'] as $compound) {
-            if (array() !== ($compound['ids'] ?? array())) $resetSubject = false;
-        }
-        if ($hasDevice && $deviceOnly && $plainSubjects && $resetSubject && $matches === $allMatches) {
-            return array($this->rewriteSourceTagTypes($selector, $parsed, $context));
+        // A device gate survives lowering. When it still selects every source
+        // match, those matches take the same projection as an ungated rule.
+        // Core's menu items keep their arm below: it names their menu, not
+        // each item, and restates the baseline that beats Core's defaults.
+        $live = array();
+        if (SourceAttributeSubjects::survivesDeviceGate($parsed)) {
+            $isMenuItem = static fn (DOMElement $element): bool => '' !== $context->selectorProjections->navigationSubject($element->getNodePath() ?? '');
+            $live = array_values(array_filter($matches, static fn (DOMElement $element): bool => !$isMenuItem($element)));
+            $matches = array_filter($matches, $isMenuItem);
         }
         $projected = array();
         $scope = '';
@@ -1894,7 +2140,8 @@ final class AuthorSelectorProjector
                 break;
             }
         }
-        foreach ( $matches as $element ) {
+        $sharedTargets = $this->sharedIdSubjectTargets($selector, $ancestry, $matches, '' !== $scope, $context, $controlWrapper);
+        foreach ( $matches as $key => $element ) {
             $navigationTarget = $context->selectorProjections->navigationSubject($element->getNodePath() ?? '');
             if ( '' !== $navigationTarget ) {
                 // This projection binds the subject to its element identity, so
@@ -1908,12 +2155,9 @@ final class AuthorSelectorProjector
                 continue;
             }
             $id = trim($element->getAttribute('id'));
-            $parent = $element->parentNode;
-            $parentMarker = $parent instanceof DOMElement && preg_match('/>\s*$/', trim($ancestry))
-                ? $context->selectorProjections->attributeMarker($parent->getNodePath() ?? '', AuthorSelectorProjectionState::parentAttributeIdentity($selector))
-                : '';
+            $parentMarker = $this->ancestryParentMarker($element, $selector, $ancestry, $context);
             if ( '' !== $parentMarker && preg_match('/^[a-z_][a-z0-9_-]*$/i', $id) ) {
-                $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(#' . $id . ')' . $this->selectorSpecificityShims($parsed, $context);
+                $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(' . ($sharedTargets[$key] ?? '#' . $id) . ')' . $this->selectorSpecificityShims($parsed, $context);
                 continue;
             }
             $hasId = 1 === preg_match('/^[a-z_][a-z0-9_-]*$/i', $id);
@@ -1928,10 +2172,11 @@ final class AuthorSelectorProjector
             } else {
                 $marker = $context->selectorProjections->attributeMarker($element->getNodePath() ?? '', $selector);
                 if ( '' === $marker ) {
-                    return null;
+                    return array(array(), array_merge($live, array_values($matches)));
                 }
                 $target = '.' . $marker;
             }
+            $target = $sharedTargets[$key] ?? $target;
             $shims = $this->selectorSpecificityShims($parsed, $context);
             if ( 'img' === strtolower($element->tagName)
                 && null !== $context->selectorProjections->imageFigure($element->getNodePath() ?? '') ) {
@@ -1958,9 +2203,78 @@ final class AuthorSelectorProjector
                 $projected[] = $base . '> :where(.wp-block-button)' . $this->buttonLinkTarget($context);
                 continue;
             }
-            $projected[] = $scope . ':where(' . $target . ('#' === $target[0] ? '' : $wrapperGuard) . ')' . $shims;
+            // A listless navigation root keeps the Core baseline its live arm
+            // and its other author rules restate (directNavigationHostRule),
+            // or a class rule this selector beat in the source would win.
+            $host = ! $hasId && \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)
+                ? '.wp-block-navigation.wp-block-navigation'
+                : '';
+            $projected[] = $scope . ':where(' . $target . ($hasId ? '' : $wrapperGuard) . ')' . $host . $shims;
         }
-        return array_values(array_unique($projected));
+        return array(array_values(array_unique($projected)), $live);
+    }
+
+    /** The marker on the parent of a direct-child subject whose parent matched a dropped attribute. */
+    private function ancestryParentMarker(DOMElement $element, string $selector, string $ancestry, AuthorStylesheetProjectionContext $context): string
+    {
+        $parent = $element->parentNode;
+        return $parent instanceof DOMElement && preg_match('/>\s*$/', trim($ancestry))
+            ? $context->selectorProjections->attributeMarker($parent->getNodePath() ?? '', AuthorSelectorProjectionState::parentAttributeIdentity($selector))
+            : '';
+    }
+
+    /**
+     * The shared-marker target of each id-carrying match that has one, by
+     * match key. The rest keep the id or control marker of their own.
+     *
+     * @param array<array-key, DOMElement> $matches
+     * @return array<array-key, string>
+     */
+    private function sharedIdSubjectTargets(string $selector, string $ancestry, array $matches, bool $gated, AuthorStylesheetProjectionContext $context, bool $controlWrapper): array
+    {
+        $projections = $context->selectorProjections;
+        if ( array() === array_filter($matches, static fn (DOMElement $match): bool => '' !== $projections->idSubjectMarker($match->getNodePath() ?? '', $selector)) ) {
+            return array();
+        }
+        if ( null === $this->idSubjectMarkers || $this->idSubjectMarkup !== $context->emittedMarkup ) {
+            $this->idSubjectMarkup = $context->emittedMarkup;
+            $this->idSubjectMarkers = new IdSubjectMarkers($context->emittedMarkup);
+            $this->scopedAnchorIds = ScopedAnchorSelectorProjection::identities($context->authorStyles);
+        }
+        $shared = '';
+        $hooks = array();
+        foreach ( $matches as $key => $element ) {
+            $path = $element->getNodePath() ?? '';
+            $id = trim($element->getAttribute('id'));
+            $marker = $projections->idSubjectMarker($path, $selector);
+            if ( '' === $marker || '' !== $projections->navigationSubject($path) || 1 !== preg_match('/^[a-z_][a-z0-9_-]*$/i', $id) ) {
+                continue;
+            }
+            $shared = $marker;
+            $control = $projections->controlMarker($path);
+            if ( '' !== $this->ancestryParentMarker($element, $selector, $ancestry, $context) ) {
+                $hook = array( 'shape' => 'child', 'id' => $id );
+            } elseif ( 'img' === strtolower($element->tagName) && null !== $projections->imageFigure($path) ) {
+                $hook = array( 'shape' => 'image' ) + ('' === $control ? array( 'id' => $id ) : array( 'class' => $control ));
+            } elseif ( '' !== $control ) {
+                $wrapper = $controlWrapper && LayoutParticipation::BOX_LINK !== LayoutParticipation::resolve($element, $this->styleResolver)->participatingBox();
+                $hook = array( 'shape' => $wrapper ? 'control-wrapper' : 'control', 'class' => $control );
+            } else {
+                $hook = array( 'shape' => 'box', 'id' => $id );
+            }
+            if ( isset($hook['id']) ) {
+                $hook['scoped'] = isset($this->scopedAnchorIds[$id]);
+            }
+            if ( $gated && isset($hook['id']) ) {
+                // The live gate keeps the id off its copies in other variants.
+                $hook['namesakes'] = count(array_filter(
+                    $context->authorStyles->sourceElementsById($id),
+                    static fn (DOMElement $other): bool => ! in_array($other, $matches, true)
+                ));
+            }
+            $hooks[$key] = $hook;
+        }
+        return count($hooks) < 2 ? array() : $this->idSubjectMarkers->conditions($shared, $hooks);
     }
 
     /** @param array<string, mixed> $parsed @param list<DOMElement> $matches @return list<string>|null */
@@ -2112,18 +2426,24 @@ final class AuthorSelectorProjector
                     'end' => $typeSpan['end'],
                     'value' => substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']) . $this->sourceImageTypeGuard($context),
                 );
-            } elseif ( 1 === preg_match('/^h[1-6]$/i', (string) $typeSpan['name'])
-                && str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS)
-            ) {
+            } elseif ( 1 === preg_match('/^h[1-6]$/i', (string) $typeSpan['name']) ) {
+                $heading = substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']);
+                $value = $heading;
                 // Core saves a heading element for a lowered control that was
                 // not one (a summary turned accordion heading). The author's
                 // rules for that tag never matched the control and must not
                 // start now; real source headings keep them, at the same weight.
-                $replacements[$typeSpan['start']] = array(
-                    'end' => $typeSpan['end'],
-                    'value' => substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start'])
-                        . ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))',
-                );
+                if ( str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS) ) {
+                    $value .= ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))';
+                }
+                // A heading holding block content lowers to a group, which the
+                // tag no longer matches. :is() keeps the type weight.
+                if ( str_contains($context->emittedMarkup, EngineMarker::subjectTagClass($heading)) ) {
+                    $value = ':is(' . $value . ',:where(.' . EngineMarker::subjectTagClass($heading) . '))';
+                }
+                if ( $value !== $heading ) {
+                    $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => $value );
+                }
             } elseif ( 'span' === strtolower((string) $typeSpan['name']) ) {
                 // Core's label span has no source identity. Even a dormant
                 // author rule (or an arm retained for unprojected subjects)
@@ -2289,13 +2609,19 @@ final class AuthorSelectorProjector
      * type, universal or class compound can test without any context. The
      * target therefore reaches every `$kind` carrier with subject classes whose
      * source the compound matches, on any page. It stands in for the
-     * per-element arms of `$routedMarkers` only when every such carrier on this
-     * page is among them: none is routed elsewhere (a table or navigation
-     * subject, or a control that is also a RichText run, say). A routed marker without such a carrier (a
-     * presentation child that shares its control's marker, a carrier that
-     * carries no subject classes) keeps its own arm. This page's cascade is
-     * unchanged, and the arm text no longer depends on which other elements
-     * the page has.
+     * per-element arms of `$routedMarkers`. A routed marker without such a
+     * carrier (a presentation child that shares its control's marker, a
+     * carrier that carries no subject classes) keeps its own arm.
+     *
+     * A carrier the compound reaches but this rule does not route (a table or
+     * navigation subject, a control in a form the source retains, say) must
+     * stay unmatched. Control and semantic carriers name their marker as a
+     * class, so the target excludes those markers, `:not(.<marker>,…)`, inside
+     * its zero-specificity `:where()`; while they are fewer than the markers
+     * the target covers, that is shorter than an arm per covered marker.
+     * RichText carriers may name their marker only in an attribute, so any
+     * such carrier keeps every per-element arm. This page's cascade is
+     * unchanged either way.
      *
      * @param array<string, mixed> $parsed
      * @param list<string> $routedMarkers
@@ -2315,7 +2641,8 @@ final class AuthorSelectorProjector
             return null;
         }
         $routed = array_values(array_unique($routedMarkers));
-        if ( array() !== array_diff($carriers['reached'], $routed) ) {
+        $unrouted = array_values(array_diff($carriers['reached'], $routed));
+        if ( array() !== $unrouted && ('richtext' === $kind || count($unrouted) >= count(array_intersect($carriers['covered'], $routed))) ) {
             return null;
         }
         $classes = array( 'blocks-engine-role-' . $kind, EngineMarker::SUBJECT_BASE_CLASS );
@@ -2325,7 +2652,8 @@ final class AuthorSelectorProjector
         foreach ( array_values(array_unique(array_map('strval', $compound['classes'] ?? array()))) as $class ) {
             $classes[] = EngineMarker::subjectClassClass($class);
         }
-        return array( 'target' => ':where(.' . implode('.', $classes) . ')', 'rest' => array_values(array_diff($routed, $carriers['covered'])) );
+        $exclusion = array() === $unrouted ? '' : ':not(.' . implode(',.', $unrouted) . ')';
+        return array( 'target' => ':where(.' . implode('.', $classes) . $exclusion . ')', 'rest' => array_values(array_diff($routed, $carriers['covered'])) );
     }
 
     /**
@@ -2468,6 +2796,74 @@ final class AuthorSelectorProjector
         return array() === $arms ? null : implode(',', $arms);
     }
 
+    /**
+     * Follow a sibling combinator (`.more + p`, `p ~ .more`) across a synthetic
+     * paragraph. A loose inline element lowered into its own paragraph is that
+     * paragraph's child, so the paragraph takes its place among the source
+     * siblings. Each arm reads the carrier in place of the element it holds, at
+     * the authored specificity: `:where(carrier):has(>.more) + p`.
+     *
+     * For `+` the element must also be the outermost one on that side of its
+     * carrier; otherwise its source neighbour is inside the carrier with it.
+     *
+     * @param array<string, mixed> $parsed
+     * @return list<string>
+     */
+    private function projectParagraphCarrierSiblingSelectors(string $selector, array $parsed, AuthorStylesheetProjectionContext $context): array
+    {
+        $combinators = array_map(static fn (mixed $combinator): string => trim((string) $combinator), $parsed['combinators'] ?? array());
+        if ( array() === array_intersect($combinators, array( '+', '~' ))
+            || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
+            return array();
+        }
+        $spans = CssSelectorTokenizer::tokenize($selector)['compound_spans'];
+        if ( count($spans) !== count($parsed['compounds']) ) {
+            return array();
+        }
+
+        $variants = array( array() );
+        foreach ( $spans as $index => $span ) {
+            $before = $combinators[$index - 1] ?? '';
+            $after = $combinators[$index] ?? '';
+            $precedesSibling = in_array($after, array( '+', '~' ), true);
+            $compound = $parsed['compounds'][$index];
+            // A compound naming no type, class, id or attribute matches the
+            // carrier itself, so the authored arm already follows it.
+            if ( ( ! $precedesSibling && ! in_array($before, array( '+', '~' ), true) )
+                || ( null === ($compound['type'] ?? null) && array() === $compound['classes'] && array() === $compound['ids'] && array() === $compound['attributes'] ) ) {
+                continue;
+            }
+            $split = self::splitChildIndexedPseudoClasses(substr($selector, $span['start'], $span['end'] - $span['start']));
+            if ( null === $split ) {
+                continue;
+            }
+            [ $subject, $position ] = $split;
+            $subject .= ( '+' === $before ? ':where(:first-child)' : '' ) . ( '+' === $after ? ':where(:last-child)' : '' );
+            $carrier = ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ')' . $position
+                . ( $precedesSibling ? ':has(>' . $subject . ')' : '>' . $subject );
+            foreach ( $variants as $variant ) {
+                $variants[] = $variant + array( $span['start'] => array( 'end' => $span['end'], 'value' => $carrier ) );
+            }
+            if ( count($variants) > 8 ) {
+                break;
+            }
+        }
+
+        $arms = array();
+        foreach ( array_slice($variants, 1) as $replacements ) {
+            $projected = $this->replaceSelectorSpans($selector, $replacements);
+            $projectedParsed = CssSelectorMatcher::parse($projected);
+            if ( ! $projectedParsed['supported'] ) {
+                continue;
+            }
+            $projected = $this->rewriteSourceTagTypes($projected, $projectedParsed, $context, self::sourceResolvedSiblingExclusion($parsed));
+            if ( $this->matchesEmittedMarkup($projected, $context) ) {
+                $arms[] = $projected;
+            }
+        }
+        return $arms;
+    }
+
     /** @param array<string, mixed> $parsed */
     private function projectInlineLayoutCarrierSelector(string $selector, array $parsed, bool $addressable): string
     {
@@ -2504,7 +2900,7 @@ final class AuthorSelectorProjector
         $table = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
         if (in_array($tag, array('table', 'tr', 'td'), true)
             && $table instanceof DOMElement
-            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersToColumns($table)
+            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersTablePart($element)
         ) {
             $marker = $context->selectorProjections->semanticMarker($element->getNodePath() ?? '');
             if ('' !== $marker) {
@@ -2765,8 +3161,32 @@ final class AuthorSelectorProjector
         return implode(',', $projected);
     }
 
+    /**
+     * An `svg` subject whose SVG became an image in a synthetic paragraph.
+     * The paragraph takes the SVG's place in the tree and the image keeps its
+     * classes, so the type is the only part of the selector that changes.
+     * `:where()` keeps the source specificity.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    public function projectSyntheticSvgParagraphImageSelector(string $selector, array $parsed): string
+    {
+        $typeSpan = end($parsed['type_spans']);
+        if ( ! is_array($typeSpan) || 'svg' !== strtolower($typeSpan['name']) || count($parsed['compounds']) - 1 !== $typeSpan['compound'] ) {
+            return '';
+        }
+        $paragraph = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS . ')';
+
+        return implode(',', array_map(
+            fn (string $leaf): string => $this->replaceSelectorSpans($selector, array(
+                (int) $typeSpan['start'] => array( 'end' => (int) $typeSpan['end'], 'value' => $paragraph . $leaf ),
+            )),
+            array( '>img', '>:where(a)>img' )
+        ));
+    }
+
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
-    private function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
+    public function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
         if ( ! str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') ) {
             return '';

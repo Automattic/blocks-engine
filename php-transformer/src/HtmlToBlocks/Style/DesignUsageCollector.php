@@ -6,9 +6,12 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
 use DOMText;
 
@@ -58,6 +61,9 @@ final class DesignUsageCollector
 
     /** Inherited text properties whose media-conditional variants usage rows record. */
     private const CONDITIONAL_TEXT_FAMILIES = array('color', 'font-family', 'font-size', 'font-weight');
+
+    /** Text properties a control's inner label can state for itself. */
+    private const LABEL_TEXT_PROPERTIES = array('font-family', 'font-size', 'font-weight', 'text-transform', 'letter-spacing', 'color');
 
     private const HEADING_EM = array('h1' => 2.0, 'h2' => 1.5, 'h3' => 1.17, 'h4' => 1.0, 'h5' => 0.83, 'h6' => 0.67);
 
@@ -112,6 +118,10 @@ final class DesignUsageCollector
     private array $proseColumns = array();
     /** @var list<array{viewport:int,left:float,width:float}> Every body paragraph's column, per viewport. */
     private array $proseColumnCandidates = array();
+    /** Core's own mobile breakpoint, in pixels. */
+    private const PHONE_BELOW = 600;
+    /** @var array<string,mixed>|null See phoneText(). */
+    private ?array $phoneText = null;
     /** @var array<string,array<string,array<string,true>>> Class list => property => observations. */
     private array $classStyles = array();
     /** @var list<array<string,mixed>> One observation per rendered heading, never inherited from a text descendant. */
@@ -124,6 +134,20 @@ final class DesignUsageCollector
     private \SplObjectStorage $buttonElements;
     private float $rootPx = 16.0;
     private int $elements = 0;
+
+    /** The body's typeface when it applies at every width, else ''. */
+    private string $rootFontKey = '';
+
+    /** @var array<string,int> Class => rendered elements that state the root font where they would inherit it. */
+    private array $rootFontRestatements = array();
+
+    /** @var array<string,list<list<string>>> Class => per rendered element that states the root font inside another font, the classes of the ancestor setting that other font. */
+    private array $rootFontReturns = array();
+
+    /** @var array<string,array{set:int,seen:int}> Class => rendered elements, and those that set another font than the root's. */
+    private array $otherFontClasses = array();
+    /** @var array<string,bool> Primary family other than the root's that a rule states => whether it meets an element stating the root font. */
+    private array $otherFontFamilies = array();
     /** @var array<string,true> Authored `light-dark()` colour values, by value. */
     private array $schemeColors = array();
 
@@ -183,16 +207,27 @@ final class DesignUsageCollector
         $htmlContext = null !== $html ? $this->inherit($rootContext, $html, $htmlDeclarations) : $rootContext;
         $bodyContext = $this->inherit($htmlContext, $body, $bodyDeclarations);
         $bodyContext['background'] = $canvas;
+        $this->rootFontKey = self::unconditionalFamilyKey($bodyContext);
+        $this->rootFontRestatements = $this->rootFontReturns = $this->otherFontClasses = array();
+        $this->otherFontFamilies = array();
+        if ('' !== $this->rootFontKey) $this->observeOtherFonts($body, self::primaryFamily((string) $bodyContext['family']), array());
+        ksort($this->otherFontFamilies, SORT_STRING);
         $mass = $this->walkChildren($body, $bodyContext);
         // Neither a max-width nor a resolvable layout described the column:
         // the boxes the capture observed for body text still prove it.
         if (null === $this->proseWidth && array() === $this->proseColumns && null !== ($captured = $this->capturedProseColumns($body))) {
             ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = $captured;
         }
+        $this->phoneText = self::phoneText($this->proseColumnCandidates);
+        // The text of listed entries says where the page sets text on a phone,
+        // not which column a page's own text is in.
+        $this->proseColumnCandidates = array_filter($this->proseColumnCandidates, static fn(array $column): bool => empty($column['listed']));
         $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
         [$wrapperFamily, $wrapperClasses] = $this->pageWrapperFont($body, $bodyContext);
+        $wrapperContexts = array();
+        if (null === $wrapperFamily) [$wrapperClasses, $wrapperContexts] = $this->rootFontRestatingClasses($body);
 
         $root = array(
             'background' => $canvas,
@@ -221,6 +256,7 @@ final class DesignUsageCollector
             }
         }
 
+        $headerOverlay = HeaderOverlay::collect($body, $this->resolver, $this->capture);
         return array(
             'schema' => self::SCHEMA,
             'root_font_size_px' => null !== $resolvedRootPx ? self::number($resolvedRootPx) : null,
@@ -242,7 +278,35 @@ final class DesignUsageCollector
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
         ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
-            + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates));
+            + (array() === $wrapperContexts ? array() : array('root_font_wrapper_contexts' => $wrapperContexts))
+            + (array() === $this->otherFontFamilies ? array() : array('other_font_families' => $this->otherFontFamilies))
+            + (array() === $headerOverlay ? array() : array('header_overlay' => array_map(static fn(array $row): array => array_map(self::number(...), $row), $headerOverlay)))
+            + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates))
+            + (null === $this->phoneText ? array() : array('phone_text' => $this->phoneText));
+    }
+
+    /**
+     * The box all body paragraphs span together at the narrowest viewport
+     * they are measured at, a phone's, with the content boxes around it: the
+     * body's and each named element's. How far the text stays from the
+     * screen's edge often shows only there.
+     *
+     * @param list<array<string,mixed>> $candidates
+     * @return array{viewport:int,left:float|int,width:float|int,page:array{left:float,width:float}|null,wrappers:list<array<string,mixed>>}|null
+     */
+    private static function phoneText(array $candidates): ?array
+    {
+        $viewports = array_filter(array_column($candidates, 'viewport'), static fn(int $viewport): bool => $viewport < self::PHONE_BELOW);
+        if (array() === $viewports) return null;
+        $narrowest = min($viewports);
+        $boxes = array_values(array_filter($candidates, static fn(array $box): bool => $narrowest === $box['viewport']));
+        usort($boxes, static fn(array $a, array $b): int => $a['left'] <=> $b['left']);
+        $right = max(array_map(static fn(array $box): float => (float) $box['left'] + (float) $box['width'], $boxes));
+        $box = static fn(array $box): array => array('left' => self::number((float) $box['left']), 'width' => self::number((float) $box['width'])) + $box;
+        return array('viewport' => $narrowest) + $box(array('left' => $boxes[0]['left'], 'width' => $right - (float) $boxes[0]['left'])) + array(
+            'page' => isset($boxes[0]['page']) ? $box($boxes[0]['page']) : null,
+            'wrappers' => array_map($box, $boxes[0]['wrappers'] ?? array()),
+        );
     }
 
     /**
@@ -284,6 +348,122 @@ final class DesignUsageCollector
         return array($family, $classes);
     }
 
+    /**
+     * Classes whose every element in the document states the root font, and
+     * at least one where it would inherit that font anyway (`<div
+     * class="font-sans">` under a body in the same font). Others may state it
+     * inside another font (a badge in a display heading): they need the
+     * class there, so each comes with the classes that always set that other
+     * font. An element the walk did not render was not observed, so its
+     * classes do not qualify.
+     *
+     * @return array{0:list<string>,1:array<string,list<list<string>>>} The
+     *     classes, and per class that states the root font inside other
+     *     fonts, the setting classes of each such place.
+     */
+    private function rootFontRestatingClasses(DOMElement $body): array
+    {
+        $stated = $this->rootFontRestatements + $this->rootFontReturns;
+        if (array() === $stated) return array(array(), array());
+        $counts = array();
+        foreach ($body->getElementsByTagName('*') as $element) {
+            foreach (array_unique(SourceDom::tokens($element->getAttribute('class'))) as $class) $counts[$class] = ($counts[$class] ?? 0) + 1;
+        }
+        $classes = $contexts = array();
+        foreach (array_keys($stated) as $class) {
+            $returns = $this->rootFontReturns[$class] ?? array();
+            if (($this->rootFontRestatements[$class] ?? 0) + count($returns) !== ($counts[$class] ?? 0)) continue;
+            $places = array();
+            foreach ($returns as $tokens) {
+                $setters = array_values(array_filter($tokens, fn(string $token): bool => ($this->otherFontClasses[$token]['set'] ?? 0) === ($this->otherFontClasses[$token]['seen'] ?? -1)));
+                if (array() === $setters) continue 2;
+                sort($setters, SORT_STRING);
+                $places[implode(' ', $setters)] = $setters;
+            }
+            ksort($places, SORT_STRING);
+            if (array() !== $places) $contexts[(string) $class] = array_values($places);
+            if (isset($this->rootFontRestatements[$class])) $classes[] = (string) $class;
+        }
+        sort($classes, SORT_STRING);
+        ksort($contexts, SORT_STRING);
+        return array($classes, $contexts);
+    }
+
+    /**
+     * Records the families other than the root font that author rules state,
+     * at any viewport, and whether each one meets an element that states the
+     * root font: on that element, or on an ancestor it could inherit from.
+     * An icon font on empty `<i>` elements never does. Hidden elements count
+     * too, as a script may show them.
+     *
+     * @param array<string,true> $inherited Other families the ancestors state.
+     */
+    private function observeOtherFonts(DOMElement $element, string $root, array $inherited): void
+    {
+        foreach ($element->childNodes as $child) {
+            if (!$child instanceof DOMElement || in_array(strtolower($child->tagName), self::SKIPPED_TAGS, true)) continue;
+            $declared = $this->resolver->authorDeclaredPropertyValues($child, array('font', 'font-family'));
+            $inline = SourceDeclarations::parse($child->getAttribute('style'));
+            $stated = array();
+            foreach (array('font', 'font-family') as $property) {
+                foreach (array_merge($declared[$property] ?? array(), isset($inline[$property]) ? array($inline[$property]) : array()) as $value) {
+                    $value = $this->resolver->customProperties->resolveCascaded((string) $value, $child);
+                    if ('font' === $property) $value = CssFontShorthand::expand($value, true)['font-family'] ?? '';
+                    $family = self::primaryFamily($value);
+                    if ('' !== $family && !in_array($family, array('inherit', 'unset'), true)) $stated[$family] = true;
+                }
+            }
+            $others = $inherited + array_diff_key($stated, array($root => true));
+            foreach (array_keys($others) as $family) $this->otherFontFamilies[$family] = ($this->otherFontFamilies[$family] ?? false) || isset($stated[$root]);
+            $this->observeOtherFonts($child, $root, $others);
+        }
+    }
+
+    /** The first family of a stack, as DesignSystem::familyKey() spells it. */
+    private static function primaryFamily(string $stack): string
+    {
+        return strtolower((string) preg_replace('/\s+/', ' ', CssFontFamily::names(self::clean($stack))[0] ?? ''));
+    }
+
+    /**
+     * Records how an element's own font relates to the root font, and which
+     * element the context's font comes from (`font_source`).
+     *
+     * @param array<string,mixed> $parent
+     * @param array<string,mixed> $context
+     * @param array<string,string> $declarations
+     * @return array<string,mixed> The context.
+     */
+    private function observeRootFont(DOMElement $element, array $parent, array $context, array $declarations): array
+    {
+        if ('' === $this->rootFontKey) return $context;
+        $classes = array_values(array_unique(SourceDom::tokens($element->getAttribute('class'))));
+        [$own, $inherited] = array(self::unconditionalFamilyKey($context), self::unconditionalFamilyKey($parent));
+        if ($own !== $inherited || $context['family'] !== $parent['family']) $context['font_source'] = $classes;
+        $states = !in_array($this->keyword($declarations['font-family'] ?? null), array(null, 'inherit', 'unset'), true);
+        foreach ($classes as $class) {
+            $this->otherFontClasses[$class] ??= array('set' => 0, 'seen' => 0);
+            $this->otherFontClasses[$class]['seen']++;
+            if ($own !== $this->rootFontKey && ($states || $own !== $inherited)) $this->otherFontClasses[$class]['set']++;
+            if (!$states || $own !== $this->rootFontKey) continue;
+            if ($inherited === $this->rootFontKey) $this->rootFontRestatements[$class] = ($this->rootFontRestatements[$class] ?? 0) + 1;
+            else $this->rootFontReturns[$class][] = $parent['font_source'] ?? array();
+        }
+        return $context;
+    }
+
+    /**
+     * The font stack a context renders at every width, spelled without case,
+     * quotes or spaces, or '' when it is unknown or conditional.
+     *
+     * @param array<string,mixed> $context
+     */
+    private static function unconditionalFamilyKey(array $context): string
+    {
+        if (!is_string($context['family']) || in_array('font-family', $context['conditional'], true)) return '';
+        return strtolower(str_replace(array(' ', '"', "'"), '', $context['family']));
+    }
+
     /** The only rendered element child of `$element` beside blank text, or null. */
     private function soleRenderedChild(DOMElement $element): ?DOMElement
     {
@@ -321,6 +501,23 @@ final class DesignUsageCollector
         return $mass;
     }
 
+    /**
+     * Whether a control shows its own box: a fill that is not fully
+     * transparent, or a visible border on every side.
+     *
+     * @param array<string,string> $declarations
+     */
+    private function paintsBox(array $declarations, ?string $background, float $fontPx): bool
+    {
+        if (null !== $background && (CssColor::parse($background)[3] ?? 0) > 0) return true;
+        $border = CssValueSplitter::splitTopLevelWhitespace(self::clean($declarations['border'] ?? ''));
+        $style = strtolower(self::clean($declarations['border-style'] ?? '')) ?: strtolower(implode(' ', array_filter($border, static fn(string $token): bool => 1 === preg_match('/^(?:solid|dashed|dotted|double|groove|ridge|inset|outset)$/i', $token))));
+        if (1 !== preg_match('/^(?:solid|dashed|dotted|double|groove|ridge|inset|outset)$/', $style)) return false;
+        $width = self::clean($declarations['border-width'] ?? '');
+        if ('' === $width) foreach ($border as $token) if (null !== CssLength::toPx($token, $this->rootPx, $fontPx)) $width = $token;
+        return '' === $width || (CssLength::toPx($width, $this->rootPx, $fontPx) ?? 1.0) > 0.0;
+    }
+
     /** @param array<string,mixed> $parent */
     private function walkElement(DOMElement $element, array $parent): int
     {
@@ -341,28 +538,42 @@ final class DesignUsageCollector
      * (`candidates`), or null when the capture observed none. Body text is
      * what renders as a paragraph: a `p` or `address`, or a `div` holding
      * only a run of text, outside page chrome, forms and controls. A box
-     * outside its viewport is not a column.
+     * outside its viewport, or only as wide as its text, is not a column, and
+     * the box of a listed entry is only a candidate. A column
+     * also names the content box of each named element around it, outermost
+     * first (`wrappers`).
      *
-     * @return array{columns:list<array{viewport:int,left:float,width:float}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
+     * @return array{columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
      */
     private function capturedProseColumns(DOMElement $body): ?array
     {
         if (null === $this->capture || ! $this->capture->hasEvidence()) return null;
         $columns = $candidates = array();
+        $page = $this->capture->renderedContentBoxes($body) ?? array();
         foreach ($body->getElementsByTagName('*') as $element) {
-            if (! $element instanceof DOMElement || ! self::isBodyText($element)) continue;
+            if (! $element instanceof DOMElement || ! self::isBodyText($element) || $this->sizedByItsText($element)) continue;
+            $ancestors = array();
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-                if (in_array(strtolower($ancestor->tagName), array('header', 'footer', 'aside', 'nav', 'form', 'a', 'button', 'label'), true)) continue 2;
+                $tag = strtolower($ancestor->tagName);
+                if (in_array($tag, array('aside', 'form', 'a', 'button', 'label'), true) || in_array(ShellLandmarkPolicy::landmarkKind($tag, SourceDom::role($ancestor)), array('header', 'nav', 'footer'), true)) continue 2;
+                array_unshift($ancestors, $ancestor);
             }
+            $wrappers = array();
+            foreach ($ancestors as $ancestor) {
+                foreach ($this->capture->renderedContentBoxes($ancestor) ?? array() as $viewport => $box) {
+                    if (null !== ($wrapper = DeclarativeProseColumns::wrapper($ancestor, $box['left'], $box['width']))) $wrappers[$viewport][] = $wrapper;
+                }
+            }
+            $listed = DeclarativeProseColumns::isListed($element);
             foreach ($this->capture->renderedBoxes($element) ?? array() as $box) {
                 $viewport = (int) round($box['viewport']);
                 if ($box['left'] < 0 || $box['left'] + $box['width'] > $viewport + 1) continue;
                 $column = array('viewport' => $viewport, 'left' => $box['left'], 'width' => $box['width']);
-                $candidates[] = $column;
-                if ($box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column;
+                $candidates[] = $column + array('page' => $page[$viewport] ?? null, 'wrappers' => $wrappers[$viewport] ?? array(), 'listed' => $listed);
+                if (!$listed && $box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($wrappers[$viewport]) ? array('wrappers' => $wrappers[$viewport]) : array());
             }
         }
-        if (array() === $columns) return null;
+        if (array() === $candidates) return null;
         ksort($columns);
         return array('columns' => array_values($columns), 'candidates' => $candidates);
     }
@@ -374,10 +585,71 @@ final class DesignUsageCollector
         if ('' === trim($element->textContent)) return false;
         if (in_array($tag, self::BODY_TEXT_TAGS, true)) return true;
         if ('div' !== $tag) return false;
+        // A box whose whole text is a link holds a control, not body text.
+        $prose = false;
         foreach ($element->childNodes as $child) {
             if ($child instanceof DOMElement && ! in_array(strtolower($child->tagName), self::PHRASING_TAGS, true)) return false;
+            if (! $child instanceof DOMElement || 'a' !== strtolower($child->tagName)) $prose = $prose || '' !== trim($child->textContent);
+        }
+        return $prose;
+    }
+
+    /**
+     * Whether the capture laid the element out as a row flex item that states
+     * no size of its own and does not grow: its box is as wide as its text,
+     * not as a column. So is a line of text in boxes that hold nothing else,
+     * the outermost such an item (a tab's label).
+     */
+    private function sizedByItsText(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if (! $parent instanceof DOMElement) return false;
+        if ($this->isOneLine($element)) {
+            while (array() === array_intersect($this->capture?->usedValues($parent, 'display') ?? array(), array('flex', 'inline-flex'))
+                && $parent->parentNode instanceof DOMElement && 1 === SourceDom::childElementCount($parent) && trim($parent->textContent) === trim($element->textContent)) {
+                $element = $parent;
+                $parent = $element->parentNode;
+            }
+        }
+        $flex = array_intersect($this->capture?->usedValues($parent, 'display') ?? array(), array('flex', 'inline-flex'));
+        $row = array_intersect_key($this->capture?->usedValues($parent, 'flex-direction') ?? array(), $flex);
+        if (array() === array_intersect($row, array('row', 'row-reverse'))) return false;
+        if (array() !== array_diff($this->capture?->usedValues($element, 'flex-grow') ?? array(), array('0'))) return false;
+        $declarations = $this->declarations($element);
+        foreach (array('width', 'flex-basis', 'flex') as $property) {
+            if (! in_array(CssValueInspector::declared($declarations, $property), array('', 'auto', 'none', 'initial', 'unset', '0 1 auto', '0 0 auto'), true)) return false;
         }
         return true;
+    }
+
+    /** Whether the capture laid the element's text out on one line at every viewport. */
+    private function isOneLine(DOMElement $element): bool
+    {
+        $heights = array_column($this->capture?->borderBoxWidths($element) ?? array(), 'height');
+        $sizes = array_map(floatval(...), $this->capture?->usedValues($element, 'font-size') ?? array());
+        return array() !== $heights && array() !== $sizes && max($heights) < 2 * min($sizes);
+    }
+
+    /**
+     * The elements that alone wrap a control's whole label, outermost first:
+     * `<a><div>Contact</div></a>`. Empty when the control holds its own text
+     * or anything beside the label.
+     *
+     * @return list<DOMElement>
+     */
+    private function labelChain(DOMElement $control): array
+    {
+        $chain = array();
+        for ($element = $control; ; $element = $child) {
+            $child = null;
+            foreach ($element->childNodes as $node) {
+                if (XML_COMMENT_NODE === $node->nodeType || (XML_TEXT_NODE === $node->nodeType && '' === trim((string) $node->textContent))) continue;
+                if (!$node instanceof DOMElement || null !== $child) return $chain;
+                $child = $node;
+            }
+            if (null === $child || '' === trim($child->textContent)) return $chain;
+            $chain[] = $child;
+        }
     }
 
     /** Whether the capture observed the element `display: none` at every viewport. */
@@ -402,9 +674,9 @@ final class DesignUsageCollector
      */
     private function walkReferenceHeadings(DOMElement $element, array $parent, array $declarations): void
     {
-        $usage = array($this->text, $this->backgrounds, $this->spacing, $this->widths, $this->buttonLooks, $this->buttonContextFamilies, $this->elements);
+        $usage = array($this->text, $this->backgrounds, $this->spacing, $this->widths, $this->elements);
         $this->walkVisible($element, $parent, $declarations, strtolower($element->tagName));
-        [$this->text, $this->backgrounds, $this->spacing, $this->widths, $this->buttonLooks, $this->buttonContextFamilies, $this->elements] = $usage;
+        [$this->text, $this->backgrounds, $this->spacing, $this->widths, $this->elements] = $usage;
     }
 
     /** Whether a media rule that applies at the desktop reference viewport overrides a resting `display: none`. */
@@ -423,6 +695,7 @@ final class DesignUsageCollector
     {
         ++$this->elements;
         $context = $this->inherit($parent, $element, $declarations);
+        $context = $this->observeRootFont($element, $parent, $context, $declarations);
         // Track a prose column independently of the most frequent site container
         // (which may be a wide grid or navigation wrapper).
         $context['prose_excluded'] = !empty($parent['prose_excluded']) || in_array($tag, array('header', 'footer', 'aside', 'form'), true);
@@ -447,7 +720,8 @@ final class DesignUsageCollector
         }
         $background = $this->backgroundColor($declarations);
         $opaque = null !== $background && CssColor::opaque($background);
-        $control = in_array($tag, array('button', 'a'), true) || 'button' === strtolower($element->getAttribute('role'));
+        $nativeButton = FormControlClassifier::isNativeButton($element);
+        $control = 'a' === $tag || $nativeButton || 'button' === strtolower($element->getAttribute('role'));
         if ($opaque) {
             $context['background'] = (string) CssColor::hex($background);
             if ($control) $context['role'] = 'button';
@@ -462,36 +736,57 @@ final class DesignUsageCollector
         // A button look is a styled control: an authored corner. Its size
         // joins the look only when the button states one; an inherited size
         // belongs to the surrounding text, not to the button. A styled
-        // `<button>` with no authored corner renders the square default its
+        // native button with no authored corner renders the square default its
         // core/button restates (ButtonPatternContext::nativePresentationStyle()),
         // so it votes that corner; one painting the user-agent chrome does not.
         $corner = $declarations['border-radius'] ?? null;
-        if (null === $corner && 'button' === $tag && $this->buttonElements->offsetExists($element)
+        if (null === $corner && $nativeButton && $this->buttonElements->offsetExists($element)
             && array() === array_intersect_key($declarations, array_flip(array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius')))
-            && !NativeButtonChrome::userAgentPainted($element, $this->resolver)) $corner = '0px';
+            && !NativeButtonChrome::userAgentFaceAndRadius($element, $this->resolver)) $corner = '0px';
+        // A link that paints a box renders the same square default, which its
+        // core/button also restates (GeneratedBlockStyleProjector). A bare text
+        // link shows no corner, so it states no button look.
+        if (null === $corner && 'a' === $tag && $this->buttonElements->offsetExists($element)
+            && array() === preg_grep('/^border-(?:top|bottom|start|end)-(?:left|right|start|end)-radius$/', array_keys($declarations))
+            && $this->paintsBox($declarations, $background, (float) $context['size'])) $corner = '0px';
         if ($this->buttonElements->offsetExists($element) && null !== $corner) {
             $lookDeclarations = array_map(self::clean(...), array('border-radius' => $corner) + $declarations);
             $padding = $this->paddingObservations($lookDeclarations, (float) $context['size']);
             if (array() === array_filter($padding, static fn(string $value): bool => '' === $value || str_starts_with($value, '!'))) $lookDeclarations['padding'] = ($padding['padding-top'] === $padding['padding-bottom'] && $padding['padding-right'] === $padding['padding-left'])
                 ? ($padding['padding-top'] === $padding['padding-right'] ? $padding['padding-top'] : $padding['padding-top'] . ' ' . $padding['padding-right']) : implode(' ', array_values($padding));
+            // Text properties an inner label states are the ones its button renders.
+            $labelOwners = array();
+            $stated = $declarations;
+            $textContext = $context;
+            foreach ($this->labelChain($element) as $label) {
+                $labelDeclarations = $this->declarations($label);
+                $textContext = $this->inherit($textContext, $label, $labelDeclarations);
+                foreach (array_intersect_key($labelDeclarations, array_flip(self::LABEL_TEXT_PROPERTIES)) as $property => $value) {
+                    if (in_array(strtolower(self::clean($value)), array('inherit', 'unset'), true)) continue;
+                    $stated[$property] = $value;
+                    $lookDeclarations[$property] = self::clean($value);
+                    $labelOwners[$property] = $label;
+                }
+            }
             if (!isset($lookDeclarations['font-family']) && is_string($context['family'])) $lookDeclarations['font-family'] = $context['family'];
             if (!isset($lookDeclarations['font-weight']) || in_array(strtolower($lookDeclarations['font-weight']), array('inherit', 'unset'), true)) $lookDeclarations['font-weight'] = (string) $context['weight'];
             $look = array();
             foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'text-transform' => 'text_transform', 'letter-spacing' => 'letter_spacing', 'border-radius' => 'radius', 'padding' => 'padding', 'background-color' => 'background', 'color' => 'color') as $property => $field) {
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
-                if ('font_size' === $field && !isset($declarations['font-size'])) continue;
+                $owner = $labelOwners[$property] ?? $element;
+                if ('font_size' === $field && !isset($lookDeclarations['font-size'])) continue;
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
-                $conditional = in_array($family, $context['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
-                    || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
-                if (null !== $value && !$conditional && ($color || !$this->resolver->hasStateStyleFamily($element, $family))) $look[$field] = 'font_size' === $field ? CssLength::format((float) $context['size']) : $value;
+                $conditional = in_array($family, $textContext['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($owner, $family)
+                    || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($owner, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
+                if (null !== $value && !$conditional && ($color || !$this->resolver->hasStateStyleFamily($owner, $family))) $look[$field] = 'font_size' === $field ? CssLength::format((float) $textContext['size']) : $value;
                 if ($color && !$conditional) foreach (array('hover', 'focus', 'focus-visible', 'focus-within', 'active') as $state) {
-                    $stateValue = $this->resolver->statePaintValue($element, $state, $property);
-                    if (null === $stateValue && 'background' === $field) $stateValue = $this->resolver->statePaintValue($element, $state, 'background');
+                    $stateValue = $this->resolver->statePaintValue($owner, $state, $property);
+                    if (null === $stateValue && 'background' === $field) $stateValue = $this->resolver->statePaintValue($owner, $state, 'background');
                     if (null === $stateValue) continue;
                     // A normal state declaration cannot override important resting paint.
-                    if (1 === preg_match('/!\s*important\s*$/i', $declarations[$property] ?? ('background' === $field ? ($declarations['background'] ?? '') : ''))) continue;
-                    $stateValue = self::clean($this->resolver->resolveStateCssVariablesInValue($stateValue, $element, $state));
+                    if (1 === preg_match('/!\s*important\s*$/i', $stated[$property] ?? ('background' === $field ? ($stated['background'] ?? '') : ''))) continue;
+                    $stateValue = self::clean($this->resolver->resolveStateCssVariablesInValue($stateValue, $owner, $state));
                     // An unsupported state must not erase the resting colour.
                     if (CssColor::opaque($stateValue)) $look[$state . '_' . $field] = (string) CssColor::hex($stateValue);
                     elseif (self::opaqueRelativeColor($stateValue)) $look[$state . '_' . $field] = $stateValue;
@@ -504,7 +799,7 @@ final class DesignUsageCollector
             $own = $this->declarations($element, true);
             $ownFamily = self::clean($own['font-family'] ?? '');
             $ownFont = $this->resolver->typography()->restingFontShorthand($element);
-            if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element))['font-family'] ?? '';
+            if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element), true)['font-family'] ?? '';
             $observation = array(
                 'level' => (int) $tag[1],
                 'size_px' => $this->fontSize($own['font-size'] ?? null, $parent['size']),
@@ -524,6 +819,8 @@ final class DesignUsageCollector
                     default => $safe && preg_match('/^(?:normal|\d*\.?\d+|\d*\.?\d+(?:px|rem))$/', $value) ? $value : null,
                 };
             }
+            $observation['classes'] = $this->resolver->presentationClassName($element->getAttribute('class'));
+            $observation['presentation'] = $this->headingPresentation($element, $parent);
             $this->headingTypography[] = $observation;
         }
         if ('input' === $tag && in_array(strtolower($element->getAttribute('type')), array('submit', 'button'), true) && '' !== trim($element->getAttribute('value'))) {
@@ -552,6 +849,92 @@ final class DesignUsageCollector
     }
 
     /**
+     * What a heading renders for each property a theme's heading element can
+     * state, as steps `[from width, value, follows theme]`: the value holds
+     * from that viewport width up to the next step. It follows the theme when
+     * no declaration on the heading outranks an `h1` rule printed after the
+     * source stylesheets. A value that cannot be stated is null.
+     *
+     * @param array<string,mixed> $parent
+     * @return array<string,list<array{0:int|float,1:string|null,2:bool}>>
+     */
+    private function headingPresentation(DOMElement $element, array $parent): array
+    {
+        $tag = strtolower($element->tagName);
+        $inline = SourceDeclarations::inline($element);
+        $pendingFont = null !== $this->resolver->typography()->restingFontShorthand($element);
+        $presentation = array();
+        foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'line-height' => 'line_height', 'color' => 'color') as $property => $field) {
+            $rules = $this->resolver->conditionalStyle()->declaringRules($element, $property);
+            $widths = array(320.0, StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+            foreach ($rules as $rule) foreach ($rule['queries'] as $query) {
+                preg_match_all('/([\d.]+)(px|r?em)/i', $query, $lengths, PREG_SET_ORDER);
+                foreach ($lengths as $length) {
+                    $boundary = (float) $length[1] * ('px' === strtolower($length[2]) ? 1 : 16);
+                    array_push($widths, $boundary, $boundary + 0.1);
+                }
+            }
+            $widths = array_unique($widths);
+            sort($widths);
+            $steps = array();
+            foreach ($widths as $width) {
+                $declared = null;
+                $followsTheme = true;
+                foreach ($rules as $rule) {
+                    if (!$this->resolver->cascade->conditionsApplyAtViewport($rule['queries'], $width)) continue;
+                    $declared = $rule['value'];
+                    [$ids, $classes, $types] = $this->resolver->cascade->specificity($rule['selector']);
+                    $followsTheme = !$rule['important'] && (null !== $rule['layer'] || (0 === $ids && 0 === $classes && $types < 2));
+                }
+                if (isset($inline[$property])) {
+                    $declared = $inline[$property];
+                    $followsTheme = false;
+                }
+                $value = $pendingFont && 'color' !== $property ? null : $this->headingValue($element, $property, $declared, $parent, $tag);
+                // A whole width is an integer, as a receipt read back from JSON has it.
+                $step = array(floor($width) === $width ? (int) $width : $width, $value, $followsTheme);
+                $last = array() === $steps ? null : $steps[array_key_last($steps)];
+                if (null === $last || array_slice($last, 1) !== array_slice($step, 1)) $steps[] = $step;
+            }
+            $presentation[$field] = $steps;
+        }
+        return $presentation;
+    }
+
+    /**
+     * One heading value as a block attribute or element style can state it,
+     * or null when it depends on something neither can follow. A family or
+     * line height the heading inherits is null as well: it follows the root
+     * style, which a stated value would stop.
+     *
+     * @param array<string,mixed> $parent
+     */
+    private function headingValue(DOMElement $element, string $property, ?string $declared, array $parent, string $tag): ?string
+    {
+        $value = null === $declared ? null : self::clean($this->resolver->customProperties->resolve($declared, $element));
+        if (null !== $value && (str_contains($value, 'var(') || self::schemeDependent($value) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($property)))) return null;
+        $inherits = null === $value ? !in_array($property, array('font-size', 'font-weight'), true) : in_array(strtolower($value), array('inherit', 'unset', 'currentcolor'), true);
+        if ($inherits) {
+            if ('font-family' === $property || 'line-height' === $property) return null;
+            if (in_array($property, $parent['conditional'], true)) return null;
+            $inherited = match ($property) {
+                'font-size' => $parent['size_known'] ? CssLength::format((float) $parent['size']) : null,
+                'font-weight' => (string) $parent['weight'],
+                default => $parent['color'],
+            };
+            return is_string($inherited) && '' !== $inherited ? $inherited : null;
+        }
+        if ('font-family' === $property) return in_array(strtolower((string) $value), array('initial', 'revert', 'revert-layer'), true) ? null : $value;
+        if ('font-weight' === $property) return (string) $this->fontWeight($value, $tag, (int) $parent['weight']);
+        if ('color' === $property) return CssColor::opaque((string) $value) ? CssColor::hex((string) $value) : null;
+        if ('line-height' === $property) return 1 === preg_match('/^(?:normal|\d*\.?\d+(?:px|rem|em|%)?)$/', (string) $value) ? $value : null;
+        if (null !== $value && 1 === preg_match('/^(?:clamp|min|max)\(/i', $value)) return 1 === preg_match('/[\d.](?:em|%)/', $value) ? null : $value;
+        if ((null === $value || 1 === preg_match('/(?:[\d.](?:em|%)|smaller|larger)$/i', $value)) && (!$parent['size_known'] || in_array('font-size', $parent['conditional'], true))) return null;
+        $size = null === $value ? self::HEADING_EM[$tag] * $parent['size'] : $this->fontSize($value, $parent['size']);
+        return null === $size ? null : CssLength::format((float) $size);
+    }
+
+    /**
      * Apply one element's own declarations to the inherited context.
      *
      * @param array<string,mixed> $parent
@@ -569,10 +952,17 @@ final class DesignUsageCollector
         // Pending font substitutions are absent from the classified cascade.
         // Family and leading have independent longhand winners: a later family
         // does not prevent the shorthand from setting (or resetting) leading.
-        $leadingFont = $this->resolver->typography()->restingFontShorthand($element, 'line-height');
-        if (null !== $leadingFont) {
-            $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($leadingFont, $element));
-            if (isset($expanded['line-height'])) $declarations['line-height'] = $expanded['line-height'];
+        // A fluid size (`clamp()`) is pending too; it sets the other
+        // longhands as a fixed size would.
+        foreach (array('line-height', 'font-weight') as $property) {
+            $pendingFont = $this->resolver->typography()->restingFontShorthand($element, $property);
+            if (null === $pendingFont) continue;
+            if ($this->inheritsFont($pendingFont, $element)) {
+                $declarations[$property] = 'inherit';
+                continue;
+            }
+            $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($pendingFont, $element), true);
+            if (isset($expanded[$property])) $declarations[$property] = $expanded[$property];
         }
         $leading = self::clean($declarations['line-height'] ?? '');
         if ('' !== $leading && !in_array($leading, array('inherit', 'unset'), true)) {
@@ -646,8 +1036,12 @@ final class DesignUsageCollector
                 if (!in_array(strtolower(self::clean($value)), array('inherit', 'unset'), true)) $shorthand = $value;
             }
         }
-        if (null !== $shorthand) {
-            $font = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($shorthand, $element));
+        // `font: inherit` states the family around the element, which a form
+        // control would not take on its own.
+        if (null !== $shorthand && $this->inheritsFont($shorthand, $element)) {
+            $context['family'] = $parent['family'];
+        } elseif (null !== $shorthand) {
+            $font = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($shorthand, $element), true);
             $context['family'] = isset($font['font-family']) && !str_contains($font['font-family'], 'var(') ? self::clean($font['font-family']) : null;
         } elseif (null !== $family && !in_array($family, array('inherit', 'unset'), true)) {
             $context['family'] = 'initial' === $family || str_contains($family, 'var(') ? null : self::clean($declarations['font-family']);
@@ -659,6 +1053,12 @@ final class DesignUsageCollector
             $context['family'] = null;
         }
         return $context;
+    }
+
+    /** Whether a pending `font` shorthand takes every longhand from the parent. */
+    private function inheritsFont(string $shorthand, DOMElement $element): bool
+    {
+        return in_array($this->keyword($this->resolver->customProperties->resolveCascaded($shorthand, $element)), array('inherit', 'unset'), true);
     }
 
     /**
@@ -802,7 +1202,10 @@ final class DesignUsageCollector
      */
     private function recordClassStyles(DOMElement $element, array $declarations, ?float $parentPx, float $fontPx, bool $parentSizeConditional = false): void
     {
-        $classes = array_values(array_unique(array_filter(SourceDom::tokens($element->getAttribute('class')), static fn(string $class): bool => '' !== $class)));
+        // Key the observation by the classes the block keeps: an unstyled
+        // behavior hook (`js-block-header-descr`) is dropped from the
+        // emitted className, so a raw-attribute key would never match it.
+        $classes = array_values(array_unique(array_filter(SourceDom::tokens($this->resolver->presentationClassName($element->getAttribute('class'))), static fn(string $class): bool => '' !== $class)));
         if (array() === $classes) return;
         sort($classes, SORT_STRING);
         $key = implode(' ', $classes);
@@ -812,7 +1215,22 @@ final class DesignUsageCollector
             'font-size' => isset($declarations['font-size']) ? $this->fontSizeObservation($declarations['font-size'], $parentPx) : '',
             'font-family' => isset($declarations['font-family']) ? self::familyObservation($declarations['font-family']) : '',
         ) + $this->paddingObservations($declarations, $fontPx);
+        // A side only a universal or type rule pads (`*{padding:0}`) is not
+        // the class's: core's `:root :where(p.has-background)` padding
+        // outranks such a rule once the block gains a background preset.
+        if ('' !== $resting['padding-top'] . $resting['padding-right'] . $resting['padding-bottom'] . $resting['padding-left']) {
+            $classPadding = $this->paddingObservations(SourceDeclarations::parse($this->resolver->specificityResolvedPresentationStyle($element, fn(string $selector): bool => array(0, 0) === array_slice($this->resolver->cascade->specificity($selector), 0, 2))), $fontPx);
+            foreach ($classPadding as $property => $observation) if ('' === $observation) $resting[$property] = '';
+        }
         $origins = $this->resolver->classRecipeOrigins($element);
+        // A `font` shorthand kept whole for its fluid size or token sets the
+        // family without a longhand; its provenance is the shorthand's.
+        $fontShorthand = $this->resolver->typography()->restingFontShorthand($element);
+        if (null !== $fontShorthand && isset($origins['font'])) {
+            $family = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($fontShorthand, $element), true)['font-family'] ?? '';
+            $resting['font-family'] = CssValueInspector::isImportant($declarations['font'] ?? '') ? '!important' : self::familyObservation($family);
+            $origins['font-family'] = $origins['font'];
+        }
         $paddingOrigins = $this->paddingObservations($origins, $fontPx);
         foreach ($resting as $property => $observation) {
             $origin = match ($property) {
@@ -873,7 +1291,7 @@ final class DesignUsageCollector
         if ($fontFamily && $this->resolver->hasStateStyleFamily($element, 'font')) return '!state';
         if ($fontFamily && $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'font')) return '!breakpoint';
         if (!$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) return $observation;
-        if (!in_array($property, array('color', 'background-color', 'font-size'), true)) return '!breakpoint';
+        if (!in_array($property, array('color', 'background-color', 'font-size', 'font-family'), true)) return '!breakpoint';
         $variants = array();
         $properties = 'background-color' === $property ? array('background', 'background-color') : array($property);
         foreach ($this->resolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($element, $properties) as $name => $values) {
@@ -882,9 +1300,15 @@ final class DesignUsageCollector
                 $variant = match ($property) {
                     'color' => self::colorObservation($value),
                     'background-color' => self::backgroundObservation(array($name => $value)),
+                    'font-family' => self::familyObservation($value),
                     default => $this->fontSizeObservation($value, $parentPx),
                 };
                 if (str_starts_with($variant, '!') || '' === $variant) return '!breakpoint';
+                // A condition that repeats the resting family changes nothing.
+                if ('font-family' === $property) {
+                    if ($variant === CssValueInspector::comparable($observation)) continue;
+                    return '!breakpoint';
+                }
                 $variants[$variant] = true;
             }
         }
@@ -1004,7 +1428,13 @@ final class DesignUsageCollector
         };
     }
 
-    /** @return list<array{classes:string,properties:array<string,list<string>>}> */
+    /**
+     * A class list this document leaves undeclared keeps a row without
+     * properties: another document may declare a value for it, which these
+     * elements do not have.
+     *
+     * @return list<array{classes:string,properties:array<string,list<string>>}>
+     */
     private function classStyleRows(): array
     {
         ksort($this->classStyles, SORT_STRING);
@@ -1015,7 +1445,6 @@ final class DesignUsageCollector
                 sort($observations, SORT_STRING);
                 return array_map('strval', $observations);
             }, array_filter($properties, static fn(array $observations): bool => array('' => true) !== $observations));
-            if (array() === $properties) continue;
             ksort($properties, SORT_STRING);
             $rows[] = array('classes' => (string) $classes, 'properties' => $properties);
         }

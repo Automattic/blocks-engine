@@ -11,7 +11,7 @@ try {
     for (const role of ['source', 'native']) {
         await page.setContent(fixture[role]);
         if (role === 'native') {
-            assert.equal(await page.locator('figure.blocks-engine-background-image img').count(), 1, 'background remains an editable image');
+            assert.equal(await page.locator('figure.blocks-engine-background-image img, figure.blocks-engine-background-image-figure-host img').count(), 1, 'background remains an editable image');
         }
         const hit = await page.evaluate(() => {
             const label = [...document.querySelectorAll('*')].find(element => element.childElementCount === 0 && element.textContent.trim() === 'Tavistock');

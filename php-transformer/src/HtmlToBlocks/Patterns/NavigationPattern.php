@@ -4,14 +4,17 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LoweredLinkHost;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use DOMElement;
 
 final class NavigationPattern implements PatternRecognizerInterface
@@ -37,6 +40,12 @@ final class NavigationPattern implements PatternRecognizerInterface
     private const DIRECT_NAVIGATION_CARRIER_CLASS = 'blocks-engine-brand-navigation-carrier';
 
     private const SIDEBAR_NAVIGATION_CARRIER_CLASS = 'blocks-engine-sidebar-navigation-carrier';
+
+    /** A landmark that scrolls the menu inside it, so its overflow must stay clipped. */
+    public const SCROLLING_LANDMARK_CLASS = 'blocks-engine-scrolling-navigation-landmark';
+
+    /** A scrolling landmark whose source submenus open outside its clip. */
+    public const UNCLIPPED_SUBMENU_CLASS = 'blocks-engine-unclipped-navigation-submenu';
 
     public function recognize(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
     {
@@ -82,6 +91,18 @@ final class NavigationPattern implements PatternRecognizerInterface
             if ( array() !== array_intersect(array( 'prev', 'next' ), $relations) ) {
                 return null;
             }
+        }
+        // A table of contents in the page's own content is part of the post:
+        // its list of same-document anchor links stays editable content
+        // instead of a saved navigation entity per post (#8841).
+        if ( $this->discovery->isInContentFragmentIndex($element) ) {
+            return null;
+        }
+        // Links that each print an entry's title and date list posts, not menu
+        // destinations. Converted as cards they can become a query of posts; a
+        // menu would freeze them, one saved copy per page that lists others.
+        if ( $this->discovery->listsDatedEntries($element) ) {
+            return null;
         }
         $presentationAttributes = $context->presentationAttributes(...);
         $innerHtml = SourceDom::innerHtml(...);
@@ -192,8 +213,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         // belong to the buttons pattern, which preserves their pill geometry and
         // styling. Defer so navigation does not flatten them into menu items.
         // A current-page link run is site navigation even when its padded
-        // items look like buttons: the route selection proves the menu.
-        if ( 'nav' !== strtolower($element->tagName) && ! $this->discovery->hasDirectListNavigationSignal($element) && ! MenuVocabulary::isCurrentPageLinkRun($element) && $this->discovery->hasButtonStyledLinkChildren($element, $navigationContext) ) {
+        // items look like buttons: the route selection proves the menu. So is
+        // a menu panel a toggle opens, adopted in place as the dialog: the
+        // phone menu pads its links as tap targets, not as calls to action.
+        if ( 'nav' !== strtolower($element->tagName) && ! $this->discovery->hasDirectListNavigationSignal($element) && ! MenuVocabulary::isCurrentPageLinkRun($element) && ! CapturedDialogConverter::isAdoptedPanel($element) && $this->discovery->hasButtonStyledLinkChildren($element, $navigationContext) ) {
             return null;
         }
 
@@ -261,7 +284,9 @@ final class NavigationPattern implements PatternRecognizerInterface
         $listSource = null === $navigationContext->toggleSuppressor()
             ? $this->discovery->navigationListSource($element)
             : $navigationContext->session()->navigationProjectionState()->model($element)?->listSource;
-        $splitLandmarkOwnership = $this->discovery->shouldSplitLandmarkOwnership($element, $listSource, $navigationContext);
+        $listStacksInOwnHost = $this->discovery->shouldSplitLandmarkOwnership($element, $listSource, $navigationContext);
+        $landmarkScrollsList = $navigationContext->scrollsSizedList($element, $listSource);
+        $splitLandmarkOwnership = $listStacksInOwnHost || $landmarkScrollsList;
         // Under split ownership core/navigation stands in for the list
         // and a core/group keeps the wrapper; the list is then the element whose
         // classes and declarations the navigation block carries.
@@ -286,6 +311,15 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, 'blocks-engine-native-responsive-navigation');
+            // The root is a wrapper around an inline-level source list (a
+            // centred collapse panel): Core's container is the list's own
+            // box, laid out by the list's rules rather than a flex row.
+            if ( $listSource instanceof DOMElement && $listSource !== $navigationSource
+                && in_array(strtolower($listSource->tagName), array( 'ul', 'ol' ), true)
+                && ! in_array(strtolower($navigationSource->tagName), array( 'ul', 'ol', 'menu' ), true)
+                && in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($navigationContext->styleResolver()->authorViewport->reference($listSource, array( 'display' ))['display'] ?? '')), array( 'inline-block', 'inline' ), true) ) {
+                $navigationAttrs = $this->responsive->withClassName($navigationAttrs, NavigationResponsiveProjection::LIST_WRAPPER_NAVIGATION_CLASS);
+            }
         }
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->mergedDeviceNavigationMarker($element, $navigationSource));
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
@@ -294,13 +328,18 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigationAttrs = $this->responsive->withInlineNavigationDisplay($navigationAttrs, $element, $navigationContext);
         }
         if ( $label instanceof DOMElement ) {
-            $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
+            $navigationAttrs = $this->responsive->withLabeledNavigationLayout($navigationAttrs, $element, $listSource, $navigationContext);
         }
-        $navigationAttrs = $this->responsive->withResolvedListPackingJustification(
-            $navigationAttrs,
-            $listSource instanceof DOMElement ? $listSource : $element,
-            $navigationContext
-        );
+        if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
+            && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {
+            $navigationAttrs['layout'] = array( 'type' => 'default' );
+        } else {
+            $navigationAttrs = $this->responsive->withResolvedListPackingJustification(
+                $navigationAttrs,
+                $listSource instanceof DOMElement ? $listSource : $element,
+                $navigationContext
+            );
+        }
 
         // Declare responsive-overlay intent explicitly so the saved block carries
         // its interactive behavior in the content itself rather than relying on
@@ -321,7 +360,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                     'padding:0!important;margin:0!important;border-width:0!important'
                 );
             }
-            $this->responsive->projectBlockListDisplay($listSource, $navigationContext, $splitLandmarkOwnership);
+            $this->responsive->projectBlockListDisplay($listSource, $navigationContext, $listStacksInOwnHost);
         }
         $navigationAttrs = array_replace_recursive(
 			$navigationAttrs,
@@ -353,11 +392,13 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withProjectedFontFamily($navigationAttrs, $navigationSource, $navigationContext);
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($navigationSource, 'never' === ($navigationAttrs['overlayMenu'] ?? '') ? $listSource : null, 'default' === ($navigationAttrs['layout']['type'] ?? '') ? ($navigationAttrs['style']['spacing']['blockGap'] ?? null) : null));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $element, $navigationContext);
+        $ownsLinkColor = isset($navigationAttrs['customTextColor']);
+        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $navigationSource);
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.
         $scopedClasses = $this->responsive->scopedNavigationClasses($authorClasses, $navigation);
-        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource), isset($navigationAttrs['customTextColor']));
+        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource), $ownsLinkColor);
         // WordPress copies the emitted block's classes onto its inner list.
         $navigationContext->recordNavigationContainerReset(
             $navigationSource,
@@ -369,14 +410,23 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
         $this->items->recordNavigationSources($links, $directAnchors, $listItems, $navigationSource, $navigationContext);
 
+        if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu'] ) {
+            $navigation = $this->wrapListBoxes($navigation, $element, $listSource, $listItems, $directAnchors, $context, $navigationContext);
+        }
+
         if ( ! $label instanceof DOMElement ) {
             if ( $splitLandmarkOwnership ) {
                 return new PatternRecognitionResult(
                     $createBlock(
                         'core/group',
                         $this->responsive->withClassName(
-                            array_merge($presentationAttributes($element), array( 'tagName' => strtolower($element->tagName) )),
-                            'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? self::SIDEBAR_NAVIGATION_CARRIER_CLASS : ''
+                            $this->responsive->withClassName(
+                                array_merge($presentationAttributes($element), array( 'tagName' => strtolower($element->tagName) )),
+                                'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? self::SIDEBAR_NAVIGATION_CARRIER_CLASS : ''
+                            ),
+                            $landmarkScrollsList
+                                ? self::SCROLLING_LANDMARK_CLASS . ($navigationContext->submenusEscapeLandmark($element, $listSource) ? ' ' . self::UNCLIPPED_SUBMENU_CLASS : '')
+                                : ''
                         ),
                         array( $navigation ),
                         $element
@@ -399,6 +449,97 @@ final class NavigationPattern implements PatternRecognizerInterface
         return new PatternRecognitionResult(
             $createBlock('core/group', array_merge($presentationAttributes($element), array( 'tagName' => 'div' )), array( $labelBlock, $navigation ), $element)
         );
+    }
+
+    /**
+     * Keep the boxes that space or clip the complete list in source order.
+     * Combining them would change margin collapse and the clip's content
+     * area. A box around only one branch cannot wrap the entire emitted menu.
+     *
+     * @param array<string, mixed> $navigation
+     * @param list<DOMElement> $listItems
+     * @param list<DOMElement> $directAnchors
+     * @return array<string, mixed>
+     */
+    private function wrapListBoxes(array $navigation, DOMElement $landmark, DOMElement $list, array $listItems, array $directAnchors, PatternContext $context, NavigationPatternContext $navigationContext): array
+    {
+        if ( array() === $listItems || ! $this->discovery->containsNode($landmark, $list) ) {
+            return $navigation;
+        }
+        $author = $navigationContext->styleResolver()->authorViewport;
+        $properties = array('max-height', 'overflow', 'overflow-y');
+        $items = array_merge($listItems, $directAnchors);
+        for ( $wrapper = $list->parentNode; $wrapper instanceof DOMElement && ! $wrapper->isSameNode($landmark); $wrapper = $wrapper->parentNode ) {
+            // Keep each source box so its stylesheet can still change
+            // spacing or clipping at a breakpoint.
+            if ( ! self::clipsListHeight($author->collapsed($wrapper, $properties))
+                && ! self::clipsListHeight($author->reference($wrapper, $properties))
+                && ! self::wrapperDeclaresSpacing($wrapper, $navigationContext) ) {
+                continue;
+            }
+            foreach ( $items as $item ) {
+                if ( ! $this->discovery->containsNode($wrapper, $item) ) {
+                    continue 2;
+                }
+            }
+            $navigation = $this->createBlock->createBlock('core/group', $context->presentationAttributes($wrapper), array($navigation), $wrapper);
+        }
+        return $navigation;
+    }
+
+    private static function wrapperDeclaresSpacing(DOMElement $wrapper, NavigationPatternContext $context): bool
+    {
+        // Use conditional declarations for recognition only. The retained
+        // group's source identity lets the author stylesheet own the cascade.
+        $declared = $context->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($wrapper, null);
+        foreach ( $declared as $property => $values ) {
+            if ( ! preg_match('/^(?:margin|padding)(?:-|$)/', $property)
+                && ! preg_match('/^border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-(?:width|style))?$/', $property) ) {
+                continue;
+            }
+            foreach ( $values as $value ) {
+                $value = CssValueInspector::comparable($value);
+                if ( str_starts_with($property, 'border') ) {
+                    $tokens = CssValueSplitter::splitTopLevelWhitespace($value);
+                    if ( str_ends_with($property, '-style') ) {
+                        if ( array() === array_diff($tokens, array('none', 'hidden')) ) {
+                            continue;
+                        }
+                    } elseif ( ! str_ends_with($property, '-width') ) {
+                        // A shorthand sets one width and style for the box
+                        // or side. Inert resets like `border:0 solid` own no space.
+                        foreach ( $tokens as $token ) {
+                            if ( in_array($token, array('none', 'hidden'), true) || ! CssValueInspector::isNonZero($token) ) {
+                                continue 2;
+                            }
+                        }
+                    }
+                }
+                if ( CssValueInspector::isNonZero($value) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @param array<string, string> $declarations In cascade order, weakest first. */
+    private static function clipsListHeight(array $declarations): bool
+    {
+        if ( in_array(CssValueInspector::declared($declarations, 'max-height'), array('', 'none'), true) ) {
+            return false;
+        }
+        $overflowY = '';
+        foreach ( $declarations as $property => $value ) {
+            $value = CssValueInspector::comparable($value);
+            if ( 'overflow' === $property ) {
+                $axes = CssValueSplitter::splitTopLevelWhitespace($value);
+                $overflowY = $axes[1] ?? $axes[0] ?? '';
+            } elseif ( 'overflow-y' === $property ) {
+                $overflowY = $value;
+            }
+        }
+        return in_array($overflowY, array('hidden', 'clip'), true);
     }
 
     public function recognizeLabeledSection(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
@@ -718,17 +859,18 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
         $navigationAttrs = $this->responsive->withNoWrapNavigationRow($navigationAttrs, $cluster, $listSource, $navigationContext);
+        $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
+        $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
+        if ( '' !== $blockGap ) {
+            // A two-axis authored gap is valid CSS but cannot be inferred
+            // from core/navigation's one-axis default. Keep the exact
+            // cascade winner from the source cluster, whether it is a list
+            // or a row of bare anchors: core renders the gap on its own
+            // item container, which author rules on the cluster never reach.
+            $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
+            $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster, $listSource);
+        }
         if ( $listSource instanceof DOMElement ) {
-            $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
-            $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
-            if ( '' !== $blockGap ) {
-                // A two-axis authored gap is valid CSS but cannot be inferred
-                // from core/navigation's one-axis default. Keep the exact
-                // cascade winner from the source list.
-                $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
-                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster);
-            }
-
             if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), 'padding') ) {
                 $padding = ArrayField::array($clusterSpacing, 'padding');
                 if ( array() !== $padding ) {
@@ -765,7 +907,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             );
         if ( $isDirectDivCascadeCollision ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, self::DIRECT_NAVIGATION_CLASS);
-            $links = $this->responsive->markDirectNavigationLinkColors($links);
+            $links = $this->responsive->markDirectNavigationLinkColors($links, $navigationContext->session()->generatedSupportStylesheetState());
             foreach ( array( 'margin', 'padding', 'max-width' ) as $family ) {
                 if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), $family)
                     && ! $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($cluster), $family)
@@ -791,6 +933,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withProjectedFontFamily($navigationAttrs, $cluster, $navigationContext);
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($cluster));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $cluster, $navigationContext);
+        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $cluster, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $cluster);
         // The cluster's classes travel onto this block and, through WordPress,
         // onto its inner list; keep what the cluster states placed once.
@@ -1013,7 +1156,9 @@ final class NavigationPattern implements PatternRecognizerInterface
             $gap = trim((string) ( $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($row))['blockGap'] ?? '' ));
             if ( '' !== $gap ) {
                 $attrs['style']['spacing']['blockGap'] = $gap;
-                $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row);
+                // A single run is addressed by the row; split runs share the
+                // row's gap declarations but must not share an instance hook.
+                $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row, 1 === $itemRuns ? null : $slot['elements'][0]);
             }
             // The items are the row's own children, so the row decides whether they wrap.
             $attrs = $this->responsive->withNoWrapNavigationRow($attrs, $row, null, $navigationContext);

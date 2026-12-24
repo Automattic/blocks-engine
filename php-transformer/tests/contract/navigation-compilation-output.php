@@ -35,7 +35,14 @@ $html  .= '</body></html>';
 $result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)))->toArray();
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash   = hash('sha256', serialize($output));
-if ('d6819d582b5a744823ea5ab96a699628a9af88a76b80cf2b8f70abe3c2ce164a' !== $hash) {
+// The singular root fallback changes functions.php and its derived hashes only.
+// So do the compact stylesheet tables (#4550).
+// A toggle probe no longer leaves a list-box arm that no emitted navigation carries.
+// So does the presentation donor of generated views (#9379).
+// Generated templates keep the page's 10px phone gutter (#9443).
+// Each menu owns the colour its links share, and restates what its items inherited (#9550).
+// The theme's h2 element states the look its headings render (#9573).
+if ('9747c917a2bf06c8bcfbd62e0cdf55e5e41a95527909e1a15963ac40fe4d0abf' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

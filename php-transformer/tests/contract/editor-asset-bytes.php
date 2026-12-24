@@ -58,7 +58,7 @@ $cases = array(
         (new AuthoredCarouselBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-input' => array(
-        '18a832f9c626e30203ce3f68fb45e2de1ee865d90429da158edf11eb83e044fb',
+        '3981fab517081ba80a40bc21f96f8f749ce8bbd14232bbdeef4cd09a48672b18',
         (new AuthoredInputBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-label' => array(
@@ -94,27 +94,27 @@ $cases = array(
         (new CapturedDialogBlockContract())->definition("{$namespace}/captured-dialog")['assets'],
     ),
     CollectionFilterBlockGenerator::CHOICE => array(
-        '70be19df710a728e3160be94e1221c25f0301ebbf6736720f03d20efee08d8ba',
+        '1c0bdf42902ca5426aa70ee2791230a909fefac4c8cc2d8084433b5162fb8075',
         $collection->definition($namespace, CollectionFilterBlockGenerator::CHOICE)['assets'],
     ),
     CollectionFilterBlockGenerator::CHOICES => array(
-        '44684e8693876e41ef4e16bf48b43cf9817f6a7e21eb8bb9a5a8330d3666345a',
+        '68aaef5f5c250cf9a25a30f51464aa8f7500b6dfa67c61916f954e2899e1a22a',
         $collection->definition($namespace, CollectionFilterBlockGenerator::CHOICES)['assets'],
     ),
     CollectionFilterBlockGenerator::EMPTY => array(
-        'd6897aed1759a3c12b95bb9fd731abafcb4b31a29226eba114c94021b6ac3ab9',
+        'c78d9b2096ed4984fbcfecd11aa45ccc8e9b8fbb66fb6a7f3d39ee8646703f1e',
         $collection->definition($namespace, CollectionFilterBlockGenerator::EMPTY)['assets'],
     ),
     CollectionFilterBlockGenerator::FIELD => array(
-        '0d1c1fa28860612f360a744753cb8061a50e91a82f26794e478d251cacd7d9a8',
+        '5196f3d723cdbc3e3527b1de62f05a969a6e95e5257332614082d07db79739bc',
         $collection->definition($namespace, CollectionFilterBlockGenerator::FIELD)['assets'],
     ),
     CollectionFilterBlockGenerator::ROOT => array(
-        'e26ad1638d1d4ce966cbf31eb6d3384025836045a84475aab1609b11dd85ffb3',
+        '7b7fade9d13c199142be1be71a0c36d4767d39009aaabc38e0a55baddbc0c2a0',
         $collection->definition($namespace, CollectionFilterBlockGenerator::ROOT)['assets'],
     ),
     CollectionFilterBlockGenerator::STATUS => array(
-        'c7915abb04d60a33f6252a60a24fa4d50d70d7783bd186d33957f55d0375f6ae',
+        'd4ddfbe04f45974587291af616c3c2641c62f72784e2e63787a1251121cfe6ad',
         $collection->definition($namespace, CollectionFilterBlockGenerator::STATUS)['assets'],
     ),
     'copy-to-clipboard' => array(

@@ -42,6 +42,13 @@ final class BoxTree
     /** The optional `rule_matches` table a sidecar may carry ({@see self::ruleMatches()}). */
     public const RULE_MATCHES_SCHEMA = 'blocks-engine/rule-matches/v1';
 
+    /**
+     * Prefix of the engine class an author selector compiles to from a
+     * route's {@see self::ruleMatches()} table. A route without the table
+     * keeps the authored selector, and its elements carry no such class.
+     */
+    public const RULE_MATCH_CLASS_PREFIX = 'be-m-';
+
     /** Every schema {@see self::read()} accepts. */
     public const SCHEMAS = array(self::SCHEMA, self::SCHEMA_V3);
 
@@ -267,6 +274,31 @@ final class BoxTree
             }
         }
         return $read;
+    }
+
+    /**
+     * The page document's id in a node attribute value, or '' when it holds
+     * none. A dialog's one copy may carry `<page id> <state id>`: its place in
+     * the page's sidecar and in the evidence of its opened state.
+     */
+    public static function pageNodeId(string $value): string
+    {
+        $id = preg_split('/\s+/', trim($value))[0] ?? '';
+        return self::isStateNodeId($id) ? '' : $id;
+    }
+
+    /** The opened state's id in a node attribute value, or '' when it holds none. */
+    public static function stateNodeId(string $value): string
+    {
+        $ids = preg_split('/\s+/', trim($value)) ?: array();
+        $id = (string) end($ids);
+        return self::isStateNodeId($id) ? $id : '';
+    }
+
+    /** Whether an id numbers a node of a captured state (`state-<hash>:n<index>`), never one of a page document. */
+    public static function isStateNodeId(mixed $id): bool
+    {
+        return self::validId($id) && 1 === preg_match('/^state-[A-Za-z0-9._-]+:n[0-9]+$/D', (string) $id);
     }
 
     public static function validId(mixed $id): bool

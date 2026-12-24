@@ -59,10 +59,11 @@ class CapturedDialogBlockContract
      * The closed/opened presentation of a dropdown adopted in place from an
      * existing source panel: the `class` and `style` the panel rests with
      * (authored CSS decides whether it shows while closed) and the ones the
-     * source gave it open. Capture-only class tokens are dropped. A malformed
-     * state yields no rows.
+     * source gave it open. Capture-only class tokens are dropped. `modal` is
+     * kept when the capture observed a modal rather than a dropdown. A
+     * malformed state yields no rows.
      *
-     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}}
+     * @return array{closed?:array{class:?string, style:?string}, opened?:array{class:?string, style:?string}, modal?:true}
      */
     public static function restingState(mixed $state): array
     {
@@ -80,6 +81,7 @@ class CapturedDialogBlockContract
                 $out[$side][$name] = '' === $value ? null : $value;
             }
         }
+        if (true === ($state['modal'] ?? null)) $out['modal'] = true;
         return $out;
     }
 
@@ -269,6 +271,46 @@ class CapturedDialogBlockContract
         var text = ( control.textContent || '' ).trim().toLowerCase();
         return label.indexOf( 'close' ) > -1 || [ 'close', 'x', '\u00d7' ].indexOf( text ) > -1 ? control : null;
     }
+    // A modal that names its source fragment opens for it: on arrival, when
+    // the hash changes, and from a same-page link no trigger binds. It rests
+    // hidden, so the browser has nothing to scroll to. If another rendered
+    // element holds the id, the fragment is an ordinary jump to that element.
+    var modals = [];
+    function rendered( node ) {
+        var style = getComputedStyle( node );
+        if ( 'none' === style.display || 'hidden' === style.visibility ) return false;
+        var rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+    function openFragment( hash ) {
+        var name = hash.slice( 1 );
+        try { name = decodeURIComponent( name ); } catch ( error ) {}
+        if ( ! name ) return false;
+        var named = modals.filter( function( modal ) { return modal.name === name; } );
+        if ( ! named.length || named.some( function( modal ) { return modal.dialog.hasAttribute( 'open' ); } ) ) return false;
+        var target = document.getElementById( name );
+        if ( target && rendered( target ) ) return false;
+        // Device documents each hold a copy: open the one whose trigger shows.
+        var modal = named.find( function( item ) { return item.triggers.some( shown ); } ) || named[ 0 ];
+        modal.open( modal.triggers.find( shown ) || modal.triggers[ 0 ] );
+        return true;
+    }
+    function shown( trigger ) { return rendered( control( trigger ) ); }
+    // A plain activation of a link to a place in this page, outside the panel.
+    // The panel would cover that place, so following the link dismisses it, as
+    // core/navigation's overlay does. An empty or unmatched fragment is often a
+    // script's control, and a link within the panel leaves the visitor in it.
+    function leavesPanel( event, dialog ) {
+        if ( event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ) return false;
+        var link = event.target.closest && event.target.closest( 'a[href]' );
+        if ( ! link || ! link.hash || link.hasAttribute( 'download' ) || ( link.target && '_self' !== link.target ) ) return false;
+        if ( link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search ) return false;
+        var fragment;
+        try { fragment = decodeURIComponent( link.hash.slice( 1 ) ); } catch ( error ) { return false; }
+        var name = CSS.escape( fragment );
+        var places = Array.from( document.querySelectorAll( '[id="' + name + '"],a[name="' + name + '"],[__RESPONSIVE_FRAGMENT__="' + name + '"]' ) );
+        return places.length ? ! places.some( function( place ) { return dialog.contains( place ); } ) : 'top' === fragment.toLowerCase();
+    }
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
         var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
@@ -287,7 +329,8 @@ class CapturedDialogBlockContract
         // the source gave it open, as the capture runtime did.
         var resting = JSON.parse( dialog.getAttribute( 'data-blocks-engine-resting-state' ) || 'null' );
         var panel = resting && resting.closed && resting.opened ? dialog : null;
-        function isOverflowTrigger( trigger ) { return panel && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
+        // A captured modal opens by click only, even from a navigation item.
+        function isOverflowTrigger( trigger ) { return panel && true !== resting.modal && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
         // Core navigation repeats the source wrapper classes and anchor on its
         // inner list. Each copy is subject to the same authored closed rule.
         var panels = panel ? [ panel ] : [];
@@ -307,14 +350,7 @@ class CapturedDialogBlockContract
         // that was captured open. Trigger visibility follows breakpoints and
         // revealed drawers, so it is observed rather than read once.
         if ( panel ) {
-            var rendered = function( trigger ) {
-                var node = control( trigger );
-                var style = getComputedStyle( node );
-                if ( 'none' === style.display || 'hidden' === style.visibility ) return false;
-                var rect = node.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0;
-            };
-            var settle = function() { dialog.toggleAttribute( 'data-blocks-engine-trigger-rendered', triggers.some( rendered ) ); };
+            var settle = function() { dialog.toggleAttribute( 'data-blocks-engine-trigger-rendered', triggers.some( shown ) ); };
             settle();
             window.addEventListener( 'resize', settle );
             if ( window.ResizeObserver ) {
@@ -323,7 +359,13 @@ class CapturedDialogBlockContract
             }
         }
         function replayPanels( from, to ) { panels.forEach( function( node ) { replay( node, from, to ); } ); }
-        function expanded( value ) { if ( dropdown ) triggers.forEach( function( trigger ) { control( trigger ).setAttribute( 'aria-expanded', value ? 'true' : 'false' ); } ); }
+        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
+        // A modal's gallery thumbnails select a slide; every other control
+        // that opens a panel says whether it is open.
+        function expanded( value ) { triggers.forEach( function( trigger ) {
+            var node = control( trigger );
+            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value ? 'true' : 'false' );
+        } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
         expanded( false );
         dialog.addEventListener( 'close', function() { expanded( false ); if ( panel ) replayPanels( resting.opened, resting.closed ); } );
@@ -353,7 +395,7 @@ class CapturedDialogBlockContract
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
             expanded( true );
         }
-        // A resting dropdown bound to a list item is an overflow menu. Keep
+        // A resting non-modal panel bound to a list item is an overflow menu. Keep
         // it open while the pointer or keyboard focus is in either surface.
         if ( dropdown && panel ) triggers.forEach( function( trigger ) {
             if ( ! isOverflowTrigger( trigger ) ) return;
@@ -368,7 +410,13 @@ class CapturedDialogBlockContract
                 node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
             } );
         } );
-        var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
+        function openModal( trigger ) {
+            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+            expanded( true );
+        }
+        var fragment = dialog.getAttribute( 'data-blocks-engine-dialog-fragment' );
+        if ( fragment ) modals.push( { name: fragment, dialog: dialog, triggers: triggers, open: dropdown ? openDropdown : openModal } );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
             var index;
@@ -387,8 +435,7 @@ class CapturedDialogBlockContract
                 else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }
-            if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
-            if ( dialog.showModal ) dialog.showModal(); else dialog.setAttribute( 'open', '' );
+            openModal( trigger );
             if ( binding ) {
                 var carousel = dialog.querySelector( '.blocks-engine-authored-carousel' );
                 if ( carousel ) carousel.dispatchEvent( new CustomEvent( 'blocks-engine-carousel-select', { detail: { index: index } } ) );
@@ -397,8 +444,20 @@ class CapturedDialogBlockContract
         // A source close control inside the panel still closes it. Outside
         // clicks are not given a meaning the capture did not observe.
         dialog.addEventListener( 'click', function( event ) { if ( ( ! dropdown && event.target === dialog ) || closeControl( event.target, dialog ) ) close(); } );
+        // Closing before the link's default action lets the browser scroll and
+        // move focus against the closed layout.
+        dialog.addEventListener( 'click', function( event ) { if ( dialog.hasAttribute( 'open' ) && leavesPanel( event, dialog ) ) close(); } );
     }
-    function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount ); }
+    function mountAll() { document.querySelectorAll( 'dialog[data-blocks-engine-triggers],[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]' ).forEach( mount );
+        if ( ! modals.length ) return;
+        openFragment( location.hash );
+        window.addEventListener( 'hashchange', function() { openFragment( location.hash ); } );
+        document.addEventListener( 'click', function( event ) {
+            var link = event.target.closest && event.target.closest( 'a[href*="#"]' );
+            if ( ! link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || ( link.target && '_self' !== link.target ) ) return;
+            if ( link.origin === location.origin && link.pathname === location.pathname && link.search === location.search && openFragment( link.hash ) ) event.preventDefault();
+        } );
+    }
     if ( 'loading' === document.readyState ) document.addEventListener( 'DOMContentLoaded', mountAll ); else mountAll();
 } )();
 JS;
@@ -426,8 +485,8 @@ JS;
         $style = 'dialog[data-blocks-engine-triggers]:not([open]){display:none!important}'
             . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]:not([open]):not([data-blocks-engine-resting="authored"]){display:none!important}'
             . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers][data-blocks-engine-trigger-rendered]:not([open]){display:none!important}'
-            . '[data-blocks-engine-resting]:not([open]) > .captured-dialog-open-content,[data-blocks-engine-resting][open] > .captured-dialog-closed-content{display:none!important}'
-            . '[data-blocks-engine-resting] > :is(.captured-dialog-open-content,.captured-dialog-closed-content){display:contents}'
+            . '[data-blocks-engine-resting]:not([open]) > .captured-dialog-open-content,[data-blocks-engine-resting][open] > .captured-dialog-closed-content,dialog[data-blocks-engine-triggers] > .captured-dialog-closed-content{display:none!important}'
+            . ':is([data-blocks-engine-resting],dialog[data-blocks-engine-triggers]) > :is(.captured-dialog-open-content,.captured-dialog-closed-content){display:contents}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="under-header"]){position:fixed;top:var(--blocks-engine-dropdown-top,0px);left:0;box-sizing:border-box;width:100%;max-width:none;max-height:calc(100vh - var(--blocks-engine-dropdown-top,0px));margin:0;overflow-y:auto;z-index:var(--blocks-engine-dropdown-layer,auto);background-color:var(--blocks-engine-dropdown-background,Canvas);-webkit-backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);color:inherit}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="in-place"]){position:static;inset:auto;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0;background-color:transparent;color:inherit;overflow:visible}'
             . ':where(dialog:not([data-blocks-engine-presentation])[data-blocks-engine-placement="source"]){inset:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0}';
@@ -452,7 +511,7 @@ JS;
                     '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
                 )),
             ),
-            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE), $view),
+            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),
         );
     }

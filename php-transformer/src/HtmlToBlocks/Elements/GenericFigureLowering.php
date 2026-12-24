@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -31,31 +32,52 @@ final class GenericFigureLowering
      * Convert a figure that wraps non-media content (table, code, multiple
      * elements, or text) into the closest faithful native block(s).
      *
-     * The figcaption is consumed as a trailing caption paragraph so it is never
-     * emitted as a separate orphan fallback. A figure with a single child and no
-     * caption unwraps to that child; otherwise the children plus caption are
-     * preserved inside a core/group that carries the figure's presentation.
+     * Children keep their source order. Each figcaption is consumed as a caption
+     * paragraph so it is never emitted as a separate orphan fallback. A figure
+     * with a single child and no caption unwraps to that child; otherwise the
+     * children plus captions are preserved inside a core/group that carries the
+     * figure's presentation.
      *
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
      */
     public function block(DOMElement $figure, array &$fallbacks): ?array
     {
-        $children = $this->tree->childrenWithoutTags($figure, $fallbacks, array( 'figcaption' ));
+        $children = array();
 
-        $caption = SourceDom::firstChildElement($figure, 'figcaption');
-        if ( $caption instanceof DOMElement ) {
-            $captionHtml = $this->styleResolver->innerHtml($caption);
+        foreach ( $figure->childNodes as $child ) {
+            if ( XML_TEXT_NODE === $child->nodeType ) {
+                $text = trim($child->textContent ?? '');
+                if ( '' !== $text ) {
+                    array_push($children, ...$this->tree->text($text));
+                }
+                continue;
+            }
+            if ( ! $child instanceof DOMElement ) {
+                continue;
+            }
+            if ( 'figcaption' !== strtolower($child->tagName) ) {
+                $block = $this->tree->element($child, $fallbacks, true);
+                if ( null !== $block ) {
+                    $children[] = $block;
+                }
+                continue;
+            }
+            $captionHtml = $this->styleResolver->innerHtml($child);
             $disposition = WrapperDecision::figureCaption(
                 $this->runtime->hasVisibleText($captionHtml),
-                fn (): WrapperDisposition => $this->emptyVisualRetention->emptyVisualDisposition($caption)
+                fn (): WrapperDisposition => $this->emptyVisualRetention->emptyVisualDisposition($child)
             );
             if ( 'caption_text' === $disposition->reason ) {
-                $children[] = $this->blocks->createBlock('core/paragraph', array_merge($this->styleResolver->presentationAttributes($caption), array( 'content' => $captionHtml )), array(), $caption);
+                // <figcaption> has no user-agent block margins; the emitted <p>
+                // would gain the paragraph's 1em on any side the author left unset.
+                $attrs = $this->styleResolver->presentationAttributes($child);
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+                $children[] = $this->blocks->createBlock('core/paragraph', array_merge($attrs, array( 'content' => $captionHtml )), array(), $child);
             } elseif ( $disposition->isPreserve() ) {
                 // An empty caption can still hold space (padding, border,
                 // height) that the content after its figure depends on.
-                $children[] = $this->emptyVisualSpacers->emptyVisualSpacerBlock($caption);
+                $children[] = $this->emptyVisualSpacers->emptyVisualSpacerBlock($child);
             }
         }
 
@@ -68,7 +90,7 @@ final class GenericFigureLowering
         }
 
         if ( 1 === count($children) && array() === $this->styleResolver->presentationAttributes($figure) ) {
-            return $children[0];
+            return FoldedWrapperLanguage::carry($figure, $children[0]);
         }
 
         return $this->blocks->createBlock('core/group', $this->styleResolver->presentationAttributes($figure), $children, $figure);

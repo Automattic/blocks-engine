@@ -182,7 +182,50 @@ final class FormControlClassifier
 
     public static function isControlElement(DOMElement $element): bool
     {
-        return in_array(strtolower($element->tagName), self::CONTROL_TAGS, true);
+        return in_array(strtolower($element->tagName), self::CONTROL_TAGS, true) || self::isSubmitLink($element);
+    }
+
+    /**
+     * Whether a link is the only way to send its form: it has no destination,
+     * reads as a submit, and its form collects data but has no button. The
+     * source submits it from script, which an import does not run.
+     */
+    public static function isSubmitLink(DOMElement $element): bool
+    {
+        if ( ! self::readsAsSubmitLink($element) ) {
+            return false;
+        }
+        $form = self::owningForm($element);
+        if ( null === $form ) {
+            return false;
+        }
+        $collectsData = false;
+        foreach ( self::CONTROL_TAGS as $tag ) {
+            foreach ( $form->getElementsByTagName($tag) as $control ) {
+                if ( self::isNativeButton($control) || 'image' === self::controlType($control) ) {
+                    return false;
+                }
+                $collectsData = $collectsData || self::isDataEntryControl($control);
+            }
+        }
+        if ( ! $collectsData ) {
+            return false;
+        }
+        foreach ( $form->getElementsByTagName('a') as $link ) {
+            if ( ! $link->isSameNode($element) && self::readsAsSubmitLink($link) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function readsAsSubmitLink(DOMElement $element): bool
+    {
+        return 'a' === strtolower($element->tagName)
+            && 1 === preg_match('/^(?:#|javascript:.*)?$/is', trim($element->getAttribute('href')))
+            && ! self::isWidgetTrigger($element)
+            && self::hasSubmitSemantics($element);
     }
 
     public static function controlType(DOMElement $control): string
@@ -197,11 +240,20 @@ final class FormControlClassifier
             return '' !== $type ? $type : 'submit';
         }
         if (in_array($tagName, array('div', 'span'), true) && 'button' === SourceDom::role($control)) return 'button';
+        if ( 'a' === $tagName && self::isSubmitLink($control) ) {
+            return 'submit';
+        }
         if ( 'select' === $tagName && $control->hasAttribute('multiple') ) {
             return 'select-multiple';
         }
 
         return $tagName;
+    }
+
+    public static function isNativeButton(DOMElement $control): bool
+    {
+        $tag = strtolower($control->tagName);
+        return 'button' === $tag || ('input' === $tag && in_array(self::controlType($control), array( 'button', 'reset', 'submit' ), true));
     }
 
     public static function isDataEntryControl(DOMElement $control): bool
@@ -215,11 +267,7 @@ final class FormControlClassifier
             return false;
         }
 
-        return ! in_array(
-            self::controlType($control),
-            array( 'submit', 'reset', 'button', 'image', 'hidden', 'file' ),
-            true
-        );
+        return ! self::isNativeButton($control) && ! in_array(self::controlType($control), array( 'image', 'hidden', 'file' ), true);
     }
 
     /**
@@ -636,11 +684,11 @@ final class FormControlClassifier
     public static function hasProseSummary(DOMElement $control): bool
     {
         $tagName = strtolower($control->tagName);
-        if ( in_array($tagName, array( 'select', 'textarea', 'button' ), true) ) {
+        if ( in_array($tagName, array( 'select', 'textarea' ), true) || self::isNativeButton($control) ) {
             return true;
         }
 
-        return 'input' === $tagName && in_array(self::controlType($control), array( 'checkbox', 'email', 'number', 'password', 'radio', 'range', 'search', 'submit', 'tel', 'text', 'url' ), true);
+        return 'input' === $tagName && in_array(self::controlType($control), array( 'checkbox', 'email', 'number', 'password', 'radio', 'range', 'search', 'tel', 'text', 'url' ), true);
     }
 
     /** Whether every control in the form has a prose summary. */
@@ -675,8 +723,7 @@ final class FormControlClassifier
             return true;
         }
 
-        return 'button' === $tagName || self::isDataEntryControl($control)
-            || ('input' === $tagName && 'submit' === self::controlType($control));
+        return self::isNativeButton($control) || self::isDataEntryControl($control);
     }
 
     /**
@@ -688,7 +735,7 @@ final class FormControlClassifier
     {
         $tagName = strtolower($control->tagName);
         if ( 'button' !== $tagName && 'input' !== $tagName ) {
-            return false;
+            return self::isSubmitLink($control);
         }
 
         $type = self::controlType($control);
@@ -810,18 +857,13 @@ final class FormControlClassifier
             return false;
         }
 
-        if ( self::hasFormAncestor($button) || self::isPseudoFormSubmitControl($button) ) {
+        if ( self::hasFormAncestor($button) || self::isPseudoFormSubmitControl($button)
+            || $button->hasAttribute('disabled') || self::hasNativeButtonActionAttribute($button) ) {
             return false;
         }
 
-        foreach ( self::UNSAFE_INLINE_BUTTON_ATTRIBUTES as $attribute ) {
-            if ( 'true' === $button->getAttribute(CaptureEvidence::INERT_CONTROL)
-                && in_array($attribute, array( 'aria-controls', 'aria-expanded', 'data-action', 'jsaction', 'onclick', 'onchange', 'onsubmit' ), true) ) {
-                continue;
-            }
-            if ( $button->hasAttribute($attribute) ) {
-                return false;
-            }
+        if ( self::hasUnportedButtonBehavior($button) ) {
+            return false;
         }
 
         foreach ( $button->getElementsByTagName('*') as $descendant ) {
@@ -833,34 +875,46 @@ final class FormControlClassifier
         return true;
     }
 
-    /**
-     * Form-action and runtime-behavior attributes that make a button unsafe to
-     * flatten into RichText, shared with the wrapped-button preservation checks
-     * in {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern}
-     * and {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ElementConversionPrelude}.
-     *
-     * @var array<int, string>
-     */
-    private const UNSAFE_INLINE_BUTTON_ATTRIBUTES = array(
-        'disabled',
-        'form',
-        'formaction',
-        'formenctype',
-        'formmethod',
-        'formnovalidate',
-        'formtarget',
-        'popovertarget',
-        'popovertargetaction',
-        'command',
-        'commandfor',
-        'aria-controls',
-        'aria-expanded',
-        'data-action',
-        'jsaction',
-        'onclick',
-        'onchange',
-        'onsubmit',
-    );
+    /** Whether folding a wrapped button into its link would discard a native action. */
+    public static function hasWrappedButtonAction(DOMElement $button): bool
+    {
+        $type = strtolower(trim($button->getAttribute('type')));
+        if ( ! in_array($type, array( '', 'button' ), true) || ( '' === $type && self::hasFormAncestor($button) ) ) {
+            return true;
+        }
+
+        // Disabled state and capture diagnostics are not actions. A button
+        // that only supplies presentation can fold into its outer link, which
+        // already owns navigation.
+        return self::hasNativeButtonActionAttribute($button);
+    }
+
+    private static function hasNativeButtonActionAttribute(DOMElement $button): bool
+    {
+        foreach ( array( 'form', 'formaction', 'formenctype', 'formmethod', 'formnovalidate', 'formtarget', 'popovertarget', 'popovertargetaction', 'command', 'commandfor' ) as $attribute ) {
+            if ( $button->hasAttribute($attribute) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether button behavior still needs preservation after capture. */
+    public static function hasUnportedButtonBehavior(DOMElement $button): bool
+    {
+        if ( 'true' === $button->getAttribute(CaptureEvidence::INERT_CONTROL) ) {
+            return false;
+        }
+
+        foreach ( array( 'aria-controls', 'aria-expanded', 'data-action', 'jsaction', 'onclick', 'onchange', 'onsubmit' ) as $attribute ) {
+            if ( $button->hasAttribute($attribute) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /**
      * Interactive or media descendants that cannot live inside inline RichText,
@@ -915,7 +969,7 @@ final class FormControlClassifier
             if ( 'reset' === $type ) {
                 continue;
             }
-            if ( 'button' === $tagName || ( 'input' === $tagName && in_array($type, array( 'submit', 'image', 'button' ), true) ) ) {
+            if ( 'button' === $tagName || 'a' === $tagName || ( 'input' === $tagName && in_array($type, array( 'submit', 'image', 'button' ), true) ) ) {
                 ++$actions;
                 if ( 1 < $actions ) {
                     return false;

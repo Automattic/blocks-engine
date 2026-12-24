@@ -8,6 +8,28 @@ wrapper box at every viewport. Descendant position evidence is required. Absolut
 fixed and sticky wrapper positioning remains unproven. Child position declarations
 still contest the transfer. Missing evidence and nonzero offsets retain wrappers.
 
+The child may be any block-level box: block, flow-root, flex or grid. One that
+clips takes the position only when no absolute box escapes it to the wrapper. An
+unobserved descendant is no obstacle when an observed positioned element encloses
+it below the child, because its containing block is there.
+
+A `transform-origin` moves onto a child that nothing transforms or animates, in
+the evidence or in any rule that reaches it. An anonymous wrapper whose only
+attribute is `style="width: 100%; height: 100%"` leaves with those sizes when it
+only repeats its block parent's content box to a taller child, as between a
+scroll container and its content; see `BoxTreeWrapperEvidence::isPassThroughFrame()`
+for the conditions. `restated-wrapper-fold-app-frame.php` covers these three and
+the wrappers that stay.
+
+An empty overlay beside the child is no second child when the capture shows it
+unseen: absolute, paint-free, `pointer-events: none`, in a positioned parent that
+clips both axes. It emits no block either, as long as no rule at any width lets
+it paint or catch a pointer and nothing names or refers to it. A `transition`
+moves when it names its properties and no rule of the child sets one; `all` and
+inherited properties stay. A `hidden` clip moves only when a box below repeats
+it on the same box. `redundant-image-clip-wrapper-fold.php` covers the three and
+the wrappers that stay.
+
 Trailing pseudo-elements are matched on their originating element; declarations
 style the generated box, not the host. A generated box already styled separately
 on the child refuses transfer to avoid merging two generated boxes.
