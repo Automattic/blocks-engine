@@ -276,11 +276,13 @@ final class ThemeTemplates
     /** @param array<string,mixed> $page */
     private static function showsOwnTitle(array $page): bool
     {
-        $title = trim((string) preg_replace('/\s+/u', ' ', html_entity_decode((string) ($page['title'] ?? ''), ENT_QUOTES | ENT_HTML5)));
+        // A document title and its heading may differ in case or punctuation.
+        $words = static fn(string $text): string => mb_strtolower(trim((string) preg_replace('/[^\p{L}\p{M}\p{N}]+/u', ' ', $text)), 'UTF-8');
+        $title = $words(html_entity_decode((string) ($page['title'] ?? ''), ENT_QUOTES | ENT_HTML5));
         if ('' === $title) return false;
         $dom = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
         foreach (array('h1', 'h2') as $tag) foreach ($dom->getElementsByTagName($tag) as $heading) {
-            if ($title === trim((string) preg_replace('/\s+/u', ' ', $heading->textContent))) return true;
+            if ($title === $words($heading->textContent)) return true;
         }
         return false;
     }
@@ -507,12 +509,17 @@ final class ThemeTemplates
                 $frame = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
                 $start = static fn(array $column): float => null === $frame ? $column['left'] : $column['left'] - $frame[$column['viewport']]['left'];
                 $end = static fn(array $column): float => (null === $frame ? $column['viewport'] : $frame[$column['viewport']]['left'] + $frame[$column['viewport']]['width']) - $column['left'] - $column['width'];
-                $left = $margin($start($first), $start($last));
                 // A column resolved at one viewport keeps its left edge and
-                // width there; elsewhere its right margin yields to what the
-                // containing block leaves, so a narrower viewport narrows it.
-                $right = $first['viewport'] === $last['viewport']
-                    ? 'max(0px,calc(100% - ' . round($start($last) + $last['width'], 3) . 'px))'
+                // width there. In a narrower box its right margin yields first,
+                // then its left one, down to the gutter captured pages keep, or
+                // a plain one where they share none: text never meets the edge.
+                $one = $first['viewport'] === $last['viewport'];
+                $least = static fn(float $side): string => max(0.0, min($side, $gutter > 0 ? $gutter : 20.0)) . 'px';
+                $left = $one && $least($start($last)) !== $start($last) . 'px' && $start($last) > 0
+                    ? 'clamp(' . $least($start($last)) . ',calc(100% - ' . round($last['width'], 3) . 'px),' . $start($last) . 'px)'
+                    : $margin($start($first), $start($last));
+                $right = $one
+                    ? 'max(' . $least($end($last)) . ',calc(100% - ' . round($start($last) + $last['width'], 3) . 'px))'
                     : $margin($end($first), $end($last));
                 $attrs = json_encode(array('layout' => array('type' => 'default'), 'style' => array('spacing' => array('margin' => array('left' => $left, 'right' => $right)))), JSON_UNESCAPED_SLASHES);
                 $content = '<!-- wp:group ' . $attrs . ' --><div class="wp-block-group" style="margin-right:' . $right . ';margin-left:' . $left . '">' . $title . '<!-- wp:post-content {"layout":{"type":"default"}} /--></div><!-- /wp:group -->';

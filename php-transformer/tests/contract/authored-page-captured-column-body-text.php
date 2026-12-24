@@ -47,13 +47,13 @@ $chrome = array('action' => array('box' => array(1240, 20, 140, 40)), 'tag' => a
 // A role-named banner is chrome, as a `header` element is.
 $banner = apcbt_templates('<div class="bar" role="banner">', '</div>', '', $chrome);
 foreach ($banner as $slug => $markup) {
-    apcbt_check(!str_contains($markup, 'margin-left:1240px') && !str_contains($markup, 'margin-left:1000px'), "{$slug} takes its column from the banner", $banner);
+    apcbt_check(!preg_match('/margin-left:[^;"]*(?:1240|1000)px/', $markup), "{$slug} takes its column from the banner", $banner);
 }
 
 // Outside any landmark, a box that only holds a link is still not body text.
 $link = apcbt_templates('<div class="bar">', '</div>', '', array('action' => $chrome['action']));
 foreach ($link as $slug => $markup) {
-    apcbt_check(!str_contains($markup, 'margin-left:1240px'), "{$slug} takes its column from a link's box", $link);
+    apcbt_check(!preg_match('/margin-left:[^;"]*1240px/', $markup), "{$slug} takes its column from a link's box", $link);
 }
 
 // A row flex item without a size of its own is as wide as its text (a
@@ -64,7 +64,7 @@ foreach (array('' => false, 'width:198px' => true, 'flex:1' => true) as $size =>
         'bar' => array('box' => array(0, 0, 1440, 40), 'styles' => array('display' => 'flex', 'flex-direction' => 'row')),
         'tag' => array('box' => array(60, 20, 198, 40), 'styles' => array('flex-grow' => 'flex:1' === $size ? '1' : '0', 'width' => '198px')),
     ));
-    apcbt_check($expected === str_contains($item['authored-page'] ?? '', 'margin-left:60px'), "a row flex item styled '{$size}' " . ($expected ? 'proves' : 'does not prove') . ' a column', $item);
+    apcbt_check($expected === str_contains($item['authored-page'] ?? '', 'margin-left:clamp(20px,calc(100% - 198px),60px)'), "a row flex item styled '{$size}' " . ($expected ? 'proves' : 'does not prove') . ' a column', $item);
 }
 
 // Nor is a one-line label in a box of its own (a tab), however deep; text that
@@ -79,6 +79,6 @@ foreach (array(20 => false, 60 => true) as $height => $expected) {
 
 // Body text beside them still proves the column, links in its prose included.
 $text = apcbt_templates('<div class="bar" role="banner">', '</div>', '<div class="copy" data-blocks-engine-node-id="copy">Find us by the canal, or <a href="/visit/">plan a visit</a>.</div>', $chrome + array('copy' => array('box' => array(45, 200, 120, 72))));
-apcbt_check(str_contains($text['authored-page'] ?? '', 'margin-left:45px'), 'new pages join the captured body text column', $text);
+apcbt_check(str_contains($text['authored-page'] ?? '', 'margin-left:clamp(20px,calc(100% - 120px),45px)'), 'new pages join the captured body text column', $text);
 
 echo "authored-page-captured-column-body-text: ok\n";
