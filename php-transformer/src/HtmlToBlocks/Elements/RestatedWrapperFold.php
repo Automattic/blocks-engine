@@ -380,11 +380,13 @@ final class RestatedWrapperFold
                 if (null === $this->matchable($entry)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
                 $text = self::withProjectedAttribute($variants[$entry['key']][0] ?? (string) $entry['selector'], $name, $projected);
                 if (null === $text) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $entry['selector']);
-                $variants[$entry['key']] = array($text, array());
+                // Only negated: the authored form is the only one there is.
+                if ($text !== (string) $entry['selector']) $variants[$entry['key']] = array($text, array());
                 $tokenEntries[$entry['key']] = $entry;
                 if (array_intersect($entry['parsed']['combinators'] ?? array(), array('+', '~'))) $siblingCombinator = true;
             }
         }
+        $projectedKeys = $variants;
         // Under a collapsed chain a rule may reach the child only through an
         // arm an inner fold restated (`.a .b:first-child` once `.b > :first-child`
         // folded); that arm is the form this fold must keep reaching it.
@@ -448,6 +450,22 @@ final class RestatedWrapperFold
         foreach ($projectedAttributes as $name => $value) $child->setAttribute(self::projectedAttributeName($name), $value);
         try {
             $after = $this->foldedMatches ??= new CssSelectorMatchCache();
+            // The wrapper's attribute leaves with it. A rule reading it follows
+            // onto the child only for an element that would lose the rule
+            // otherwise; for the rest it could only reach something new. Only a
+            // rule naming nothing but such attributes is judged that way: a
+            // class or state it named could still come to match later.
+            $takers = array(array($child, $childBefore + $wrapperRules));
+            foreach ($descendants as $index => $node) $takers[] = array($node, $descendantsBefore[$index]);
+            foreach ($outside as $index => $node) $takers[] = array($node, $outsideBefore[$index]);
+            foreach (array_keys($projectedKeys) as $key) {
+                if (! self::readsOnlyAttributes((string) $tokenEntries[$key]['selector'], array_keys($projectedAttributes))) continue;
+                [$text, $parsed] = $this->matchable($tokenEntries[$key]);
+                foreach ($takers as [$node, $taken]) {
+                    if (isset($taken[$key]) && ! $after->matches($node, $text, $parsed, true)['matches']) continue 2;
+                }
+                unset($variants[$key], $this->variants[$key]);
+            }
             $childAfter = $this->matched($child, $after, $tokenEntries);
             $descendantsAfter = array_map(fn (DOMElement $node, array $entries): array => $this->matching($node, $after, $entries), $descendants, $descendantEntries);
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matching($node, $after, $outsideEntries), $outside);
@@ -738,6 +756,9 @@ final class RestatedWrapperFold
                 if (in_array($clip, array('hidden', 'clip'), true) && (array() === $overlapping || self::declaresSameValue($property, $value, $overlapping))
                     && ! $this->session->authorStyleAnalysis()->neighboursMayBeRead($child)
                     && $evidence->clipRepeatsBelow($wrapper, $child, $clip)) continue;
+                // The child's own `static` would undo the position it takes over.
+                if ('position' === $property && 'relative' === self::plainValue($value) && array() !== $overlapping
+                    && $this->staticYieldsToRelative($childRules, $competitors, $wrapper, $child, $evidence)) continue;
                 if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (('position' === $property && $evidence->bordersAndPaddingAreZero($wrapper)) || in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::zeroSpacingChangesNothing($property, $value, $precedence, $overlapping, $child)
                     && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
@@ -1358,6 +1379,43 @@ final class RestatedWrapperFold
             if (self::outranks(array('value' => (string) $other['declarations'][$property], 'precedence' => self::precedence($other), 'inline' => false), self::precedence($entry), $value)) return true;
         }
         return false;
+    }
+
+    /**
+     * Whether the child, declared `static`, takes the wrapper's relative
+     * position once its own declaration is excluded from it. Nothing but
+     * `static` positions it, under any condition, so it was static wherever
+     * the wrapper was relative; no rule gives it an offset or a level that
+     * would start to apply; and it holds what the wrapper held: either no box
+     * is placed against the wrapper, or the child has the same padding box
+     * and is no grid, whose areas could place such a box instead. No rule
+     * places one either, at a width or in a state the capture did not see.
+     *
+     * Records the exclusion for every child rule declaring the position.
+     *
+     * @param array<string, array<string, mixed>> $childRules
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
+     */
+    private function staticYieldsToRelative(array $childRules, array $competitors, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
+    {
+        if (! self::observedEverywhere($evidence, $wrapper, 'position', array('relative')) || ! self::observedEverywhere($evidence, $child, 'position', array('static'))) return false;
+        foreach ($competitors as $other) {
+            $property = strtolower($other['property']);
+            if ('all' === $property) return false;
+            if ('position' === $property && ($other['inline'] || 'static' !== self::plainValue($other['value']))) return false;
+            if (1 === preg_match('/^(?:top|right|bottom|left|z-index|inset(?:-.+)?)$/', $property) && 'auto' !== self::plainValue($other['value'])) return false;
+        }
+        if (! $evidence->positionContainsNothing($wrapper, $child)
+            && ! ($evidence->positionTransfersTo($wrapper, $child) && self::observedEverywhere($evidence, $child, 'display', array('block', 'flow-root', 'flex')))) return false;
+        if ($this->mayPlaceAbsoluteBoxes($child, $evidence)) return false;
+        $selectors = array();
+        foreach ($childRules as $entry) {
+            if (! isset($entry['declarations']['position']) || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+            if (! self::isPlainSelector((string) $entry['selector'])) return false;
+            $selectors[] = (string) $entry['selector'];
+        }
+        foreach ($selectors as $selector) $this->exclusions[$selector]['position'] = true;
+        return array() !== $selectors;
     }
 
     /**
@@ -2167,19 +2225,44 @@ final class RestatedWrapperFold
 
     /**
      * The selector with every predicate on attribute `$name` reading
-     * `$projected` instead; null when one sits inside a functional
-     * pseudo-class (`:not([data-x])`), whose meaning the substitution does
-     * not keep.
+     * `$projected` instead. One inside `:not()` stays as written: the output
+     * tests it against the attributes the child has of its own, and so does
+     * the proof, which sees any match that gains or loses. Null when one sits
+     * in any other functional pseudo-class, or in a `:not()` that relates
+     * elements, whose meaning the substitution does not keep.
      */
     private static function withProjectedAttribute(string $selector, string $name, string $projected): ?string
     {
         $pattern = '/(\[\s*)' . preg_quote($name, '/') . '(?=\s*[\]~|^$*=])/i';
-        if (! preg_match_all($pattern, $selector, $matches, PREG_OFFSET_CAPTURE)) return $selector;
-        foreach ($matches[0] as [, $offset]) {
-            $prefix = substr($selector, 0, (int) $offset);
-            if (substr_count($prefix, '(') > substr_count($prefix, ')')) return null;
+        // Odd parts are `:not()` of plain compounds: no combinator, no nested function.
+        $parts = preg_split('/(:not\((?:[^()\[\]\s>+~]|\[[^\[\]()]*\])*\))/i', $selector, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (false === $parts) return null;
+        $depth = 0;
+        foreach ($parts as $index => $part) {
+            if (! preg_match_all($pattern, $part, $matches, PREG_OFFSET_CAPTURE)) $matches = array(array());
+            foreach ($matches[0] as [, $offset]) {
+                $prefix = substr($part, 0, (int) $offset);
+                if ($depth + substr_count($prefix, '(') - substr_count($prefix, ')') > (int) (1 === $index % 2)) return null;
+            }
+            if (0 === $index % 2) $parts[$index] = (string) preg_replace($pattern, '${1}' . $projected, $part);
+            $depth += substr_count($part, '(') - substr_count($part, ')');
         }
-        return (string) preg_replace($pattern, '${1}' . $projected, $selector);
+        return implode('', $parts);
+    }
+
+    /**
+     * Whether the selector names elements by type and the given attributes
+     * alone, besides the captured device document it is scoped to, which
+     * nothing on the page changes.
+     *
+     * @param list<string> $names
+     */
+    private static function readsOnlyAttributes(string $selector, array $names): bool
+    {
+        $quoted = implode('|', array_map(static fn (string $name): string => preg_quote($name, '/'), $names));
+        $selector = (string) preg_replace('/^\s*:where\(\[' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '="[a-z]+"\]\)\s/', '', $selector);
+        $rest = preg_replace('/\[\s*(?:' . $quoted . ')\s*(?:[~|^$*]?=[^\[\]]*)?\]/i', '', $selector);
+        return 1 !== preg_match('/[.#:\[]/', (string) preg_replace('/:not\(\s*\)/i', '', (string) $rest));
     }
 
     /** @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} */

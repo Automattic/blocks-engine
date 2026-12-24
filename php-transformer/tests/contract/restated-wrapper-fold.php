@@ -160,10 +160,33 @@ rwf_assert($folded($both['markup']), 'a wrapper attribute the child also carries
 preg_match_all('/blocks-engine-attribute-[a-f0-9]+-\d+/', $both['markup'], $classes);
 $armed = array_values(array_filter(array_unique($classes[0]), static fn (string $class): bool => 1 === preg_match('/\.' . preg_quote($class, '/') . '\.inner\b/', $both['styles'])));
 rwf_assert(1 === count($armed) && 1 === preg_match('/\.' . preg_quote($armed[0], '/') . '(?![\w-])(?!\.inner)[^{,]*\{margin-top:0/', $both['styles']), 'the subject rule and the child rule should gain the projected class arm: ' . $both['styles']);
-// A projected attribute read inside a functional pseudo-class is not proven.
-// (A comparison with a value the wrapper lacks never reads it, so the
+// A projected attribute read inside a plain `:not()` stays as written there: the
+// child answers the negation with its own attributes, as it does in the output.
+// The rule leaves with the wrapper when only it could reach the child's children.
+// The child's own `static` yields to the relative position it takes over.
+// (A comparison with a value the wrapper lacks never reads it, so each
 // selector compares the value the wrapper carries.)
-rwf_assert($wrapperKept($compile($page(' data-tone="dark"', ''), $css . '.col:not([data-tone="dark"]) .inner{color:red}', $neutral)['markup']), 'an attribute read inside :not() should keep the wrapper');
+$slotPage = $page(' data-slot="row-content"', ' data-slot="row-content-box"');
+$slotCss = '.col .inner{padding:1px}[data-slot$=content]{position:relative}.inner{position:static}[data-slot$=content]>:not([data-slot$=-box]){pointer-events:auto}';
+$slotNodes = array_replace_recursive($neutral, array('w' => array('styles' => array('position' => 'relative'))));
+$slots = $compile($slotPage, $slotCss, $slotNodes);
+rwf_assert($folded($slots['markup']), 'a wrapper whose attribute a plain :not() reads should fold: ' . $slots['markup']);
+rwf_assert(1 !== preg_match('/\.blocks-engine-attribute-[a-f0-9]+-\d+\s*>\s*:not\(/', $slots['styles']), "the child's children should not gain the rule: " . $slots['styles']);
+rwf_assert(1 === preg_match('/\.inner:where\(:not\([^{}]*\{position:static/', $slots['styles']), "the child's static position should be excluded from the folded box: " . $slots['styles']);
+// The same holds for rules scoped to a captured device document.
+$scope = 'data-blocks-engine-capture-device-document="desktop"';
+$scoped = $compile(str_replace('<main>', "<main {$scope}>", $slotPage), str_replace('[data-slot$=content]>', ":where([{$scope}]) [data-slot$=content]>", $slotCss), $slotNodes);
+rwf_assert($folded($scoped['markup']), 'a device-scoped rule should not keep the wrapper: ' . $scoped['markup']);
+foreach (array(
+    'the child would start to pass the negation' => array($page(' data-slot="row-content"', ''), '.col:not([data-slot="row-content"]){color:red}', $neutral),
+    'the negation relates elements' => array($page(' data-slot="row-content"', ''), '.inner:not([data-slot="row-content"]>.other){color:red}', $neutral),
+    'the attribute is read inside :has()' => array($page(' data-slot="row-content"', ''), 'main:has([data-slot="row-content"]){color:red}', $neutral),
+    'an offset would start to move the child' => array($slotPage, $slotCss . '.inner{top:4px}', $slotNodes),
+    'a condition would place a box against the child' => array($slotPage, $slotCss . '@media (max-width:600px){.inner p{position:absolute}}', $slotNodes),
+    'the child is positioned under a condition' => array($slotPage, $slotCss . '@media (max-width:600px){.inner{position:absolute}}', $slotNodes),
+) as $case => [$html13, $rule, $nodes]) {
+    rwf_assert($wrapperKept($compile($html13, $css . $rule, $nodes)['markup']), "the wrapper should be kept when {$case}");
+}
 
 // 13. A child block converted from a deeper element folds when the elements
 //     between are a sole-child chain already folded into it; the proof runs
