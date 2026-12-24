@@ -52,6 +52,9 @@ final class ArtifactPageCompiler
 
     private ?BoxTreeIndex $localBoxTrees = null;
 
+    /** Opens page sidecars that shared preparation left behind their references. */
+    public ?PayloadReader $sidecarReader = null;
+
     /** @var array<string,mixed> Optional normalized proof for the current artifact. */
     public array $layoutGeometryProof = array();
 
@@ -128,7 +131,7 @@ final class ArtifactPageCompiler
     {
         if (null !== $this->purchaseAffordance) return $this->purchaseAffordance;
         if (null !== $this->preparedPurchaseAffordance) return $this->purchaseAffordance = ($this->preparedPurchaseAffordance)();
-        $index = $this->sharedBoxTrees ??= new BoxTreeIndex($files);
+        $index = $this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader);
         return $this->purchaseAffordance = CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, fn (string $path): array => $index->forSource($files, $path, $this->localBoxTrees));
     }
 
@@ -234,7 +237,7 @@ final class ArtifactPageCompiler
         if (null !== $this->beforeDocumentTransform) {
             ($this->beforeDocumentTransform)($sourcePath, $sourceScope);
         }
-        $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files);
+        $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader);
         $result = (new HtmlTransformer(analysisCache: $analysisCache))->transform($this->safeHtmlDocumentHtml($html, $sourcePath, $files), array(
             'source'                    => $sourcePath,
             'source_scope'              => $sourceScope,
