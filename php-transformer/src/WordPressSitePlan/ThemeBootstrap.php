@@ -520,6 +520,9 @@ PHP;
             $lines[] = "    wp_register_script( " . var_export($handle, true) . ", {$source}, array(), null, " . var_export($args, true) . " );";
             $attributes[$handle] = array_filter(array('type' => $script['type'], 'nomodule' => $script['nomodule'], 'integrity' => $script['integrity'], 'crossorigin' => $script['crossorigin'], 'referrerpolicy' => $script['referrerpolicy'], 'fetchpriority' => $script['fetchpriority'], 'async' => $script['async'] && $script['module'], 'defer' => $script['defer'] && ($script['async'] || $script['module'])), static fn(mixed $value): bool => false !== $value && null !== $value);
         }
+        if (array_filter($stylesheetEnqueues, static fn(array $enqueue): bool => !empty($enqueue['fallback']) && !empty($enqueue['default_device_media'])) && array() !== $routeRows) {
+            foreach (self::fallbackDeviceScripts($scripts, $assets) as $identity) $lines[] = "    if ( ! \$blocks_engine_route_styles ) wp_enqueue_script( " . var_export('blocks-engine-script-' . substr(hash('sha256', $identity), 0, 12), true) . " );";
+        }
         $lines[] = "}, 1 );";
         self::serve($lines, $served, $units, 'stylesheets');
         $stylesheetAttributes = array_filter($stylesheetAttributes, static fn(array $state): bool => array('rel' => 'stylesheet') !== $state);
@@ -1085,6 +1088,54 @@ PHP, array(
         return (string) $device[CaptureEvidence::SOURCE_MEDIA];
     }
 
+    /**
+     * The media and device markers of a sheet lent to views no captured
+     * document owns, such as a page made after the import. The capture keeps
+     * device sheets inert, so the asset's own media would never apply.
+     *
+     * @param array<string,mixed> $asset
+     * @param array<int,array<string,mixed>> $occurrences
+     * @return array<string,mixed>
+     */
+    private static function fallbackMedia(array $asset, array $occurrences): array
+    {
+        $devices = array();
+        $delivery = $everyDevice = null;
+        foreach ($occurrences as $occurrence) {
+            $device = PageStylesheets::deviceAttributes($occurrence);
+            if (!isset($device[CaptureEvidence::DEVICE_STYLE], $device[CaptureEvidence::SOURCE_MEDIA])) { $everyDevice ??= $occurrence; continue; }
+            $delivery ??= $device + array('media' => (string) $occurrence['media']);
+            $devices += array_flip(preg_split('/\s+/', trim((string) $device[CaptureEvidence::DEVICE_STYLE]), -1, PREG_SPLIT_NO_EMPTY) ?: array());
+        }
+        if (null === $delivery) return array('media' => (string) ($asset['media'] ?? ''));
+        if (null !== $everyDevice) return array('media' => (string) $everyDevice['media']);
+        ksort($devices);
+        $delivery[CaptureEvidence::DEVICE_STYLE] = implode(' ', array_keys($devices));
+        $media = self::defaultDeviceStylesheetMedia($delivery);
+        return array('media' => $media, 'default_device_media' => $media !== $delivery['media']) + $delivery;
+    }
+
+    /**
+     * The capture's device-selection scripts most documents of each placement
+     * load. A view no captured document owns borrows them with the sheets.
+     *
+     * @param array<int,array<string,mixed>> $scripts
+     * @param array<int,array<string,mixed>> $assets
+     * @return list<string> Script identities, in loading order.
+     */
+    private static function fallbackDeviceScripts(array $scripts, array $assets): array
+    {
+        $contents = array_column($assets, 'content', 'target_path');
+        $shared = array();
+        foreach ($scripts as $script) {
+            $content = (string) ($contents[$script['local_target'] ?? ''] ?? '');
+            if (!str_contains($content, CaptureEvidence::SELECTED_DOCUMENT) || CaptureEvidence::isRecognizedRuntime($content)) continue;
+            if (count($script['scopes']) > count($shared[$script['placement']]['scopes'] ?? array())) $shared[$script['placement']] = $script;
+        }
+        usort($shared, static fn(array $a, array $b): int => min(array_column($a['scopes'], 'order')) <=> min(array_column($b['scopes'], 'order')));
+        return array_column($shared, 'identity');
+    }
+
     /** Keep an active capture selector authoritative over the desktop fallback. */
     private static function deviceStylesheetFallbackGuard(): string
     {
@@ -1187,7 +1238,7 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
             // every view, so lending it as a frame fallback would load it twice.
             $everywhere = array() === $occurrences && array() !== array_filter($asset['scopes'], static fn(array $scope): bool => 'global' === $scope['kind']);
             if (!empty($asset['frame_fallback']) && !$everywhere) {
-                $row = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-frame-fallback-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => true);
+                $row = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'handle' => 'blocks-engine-frame-fallback-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => true) + self::fallbackMedia($asset, $occurrences);
                 if ('before-author' === ($asset['stylesheet_placement'] ?? '')) $before[] = $row; else $after[] = $row;
             }
             foreach ($asset['scopes'] as $scopeIndex => $scope) {
@@ -1197,7 +1248,7 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
                 // WordPress-native routes (archives, search) that no source
                 // document owns; the bootstrap guards it with the route flag.
                 $fallback = array() !== $occurrences;
-                $row = array('asset' => $asset, 'scope' => $scope, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => $fallback);
+                $row = array('asset' => $asset, 'scope' => $scope, 'condition' => self::bootstrapScopeCondition($scope, true), 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => $fallback) + self::fallbackMedia($asset, $occurrences);
                 if (!$fallback) {
                     $row['scopes'] = $asset['scopes'];
                     $row['condition'] = self::compactStylesheetCondition($asset['scopes']);
