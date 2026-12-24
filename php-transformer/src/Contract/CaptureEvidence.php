@@ -125,6 +125,8 @@ final class CaptureEvidence
     public const DIALOG_PANEL = 'data-blocks-engine-capture-dialog-panel';
     /** On a close control: the key of the dialog it closes. */
     public const DIALOG_CLOSE = 'data-blocks-engine-capture-dialog-close';
+    /** Class on the close control the capture adds for a panel that has none. */
+    public const GENERATED_CLOSE_CLASS = 'data-blocks-engine-capture-generated-close';
     /** JSON snapshot of the opened panel state, on the trigger. */
     public const DIALOG_PANEL_STATE = 'data-blocks-engine-capture-dialog-panel-state';
     /**
