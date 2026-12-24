@@ -188,13 +188,24 @@ final class AuthorViewportDeclarations
         foreach ( $devices as $device ) {
             $current = 'desktop' === $device ? $desktop : $values($device);
             foreach ( $candidates as $property ) {
-                if ( CssValueInspector::comparable($desktop[ $property ] ?? '') !== CssValueInspector::comparable($current[ $property ] ?? '') ) {
+                $unstated = self::unstatedValue($element, $property);
+                if ( CssValueInspector::comparable($desktop[ $property ] ?? $unstated) !== CssValueInspector::comparable($current[ $property ] ?? $unstated) ) {
                     $differing[ $property ] = true;
                 }
             }
         }
 
         return array_keys($differing);
+    }
+
+    /**
+     * What a property computes to where no author rule states it, when that is
+     * known. A link has no user-agent padding or margin, so a reset such as
+     * `a{padding:0}` that only one device's sheet carries changes nothing.
+     */
+    private static function unstatedValue(DOMElement $element, string $property): string
+    {
+        return 'a' === strtolower($element->tagName) && 1 === preg_match('/^(?:margin|padding)(?:-(?:top|right|bottom|left))?$/', $property) ? '0' : '';
     }
 
     /**
