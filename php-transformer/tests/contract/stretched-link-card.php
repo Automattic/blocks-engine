@@ -10,6 +10,7 @@ $cases = array(
     'editorial visual' => array('<div class="editorial-visual aspect-[16/10]"></div><div><h3>Title</h3><p>Summary</p></div>', 'h3', false),
     'plain card' => array('<h3>Title</h3><p>Summary</p>', 'h3', false),
     'heading only' => array('<h3>Title</h3>', 'h3', false),
+    'boxed heading only' => array('<div class="title"><div><h3>Title</h3></div></div>', 'h3', false),
     'gallery card' => array('<div class="visual"><figure><img src="one.png" alt="One"></figure><figure><img src="two.png" alt="Two"></figure></div><div><h3>Title</h3><p>Summary</p></div>', 'h3', false),
     'captioned figure' => array('<div class="visual"><figure><img src="one.png" alt="One"><figcaption>Caption</figcaption></figure></div><h3>Title</h3><p>Summary</p>', '', true),
     'read-more icon' => array('<div class="visual"></div><div><h3>Title</h3><p>Summary</p><span>Read guide <svg viewBox="0 0 24 24"><path d="M7 7h10v10"></path></svg></span></div>', 'h3', false),
