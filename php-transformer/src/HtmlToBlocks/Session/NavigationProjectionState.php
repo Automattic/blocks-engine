@@ -226,6 +226,24 @@ final class NavigationProjectionState
         return isset($this->suppressedPaths[$element->getNodePath()]);
     }
 
+    /**
+     * Whether the element or one of its ancestors is suppressed. An
+     * ancestor's node path is a prefix of the element's, so one path answers
+     * for the whole chain; building a path costs its depth again.
+     */
+    public function isInsideSuppressed(DOMElement $element): bool
+    {
+        if ( array() === $this->suppressedPaths ) {
+            return false;
+        }
+        for ( $path = (string) $element->getNodePath(); '' !== $path; $path = substr($path, 0, (int) strrpos($path, '/')) ) {
+            if ( isset($this->suppressedPaths[$path]) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function markImplicitDialogControl(DOMElement $control): void
     {
         $this->implicitDialogControlPaths[$control->getNodePath()] = true;

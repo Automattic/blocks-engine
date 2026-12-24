@@ -579,8 +579,9 @@ foreach (array(
 // 17. The proof's selector reads grow with the folds, not with folds times
 //     document: peer wrappers restate the same arms, and an element checked
 //     against an arm for one fold is not checked again for the next. Rules
-//     that can name neither the wrapper nor its child add no reads.
-$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence): int {
+//     that can name neither the wrapper nor its child add no reads, and one
+//     that names the wrapper is not read for an element it cannot style.
+$peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidence, string $unrelatedRule = '.page .item{color:blue}'): int {
     $body = '';
     $nodes = array();
     for ($i = 0; $i < $peers; $i++) {
@@ -589,7 +590,7 @@ $peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidenc
         $nodes['w' . $i] = $nodes['c' . $i] = array('box' => array(8, 120 + 200 * $i, 1424, 200));
     }
     $css = '.col{margin:0}.col .inner{padding:1px}.col .inner .item{color:red}';
-    for ($i = 0; $i < $unrelatedRules; $i++) $css .= '.page .item{color:blue}';
+    for ($i = 0; $i < $unrelatedRules; $i++) $css .= $unrelatedRule;
     $html = '<html><body><main class="page"><p>Intro</p>' . $body . '</main></body></html>';
     $options = array('source' => 'peer-reads', 'static_css' => $css);
     if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
@@ -597,12 +598,15 @@ $peerReads = static function (int $peers, int $unrelatedRules, bool $withEvidenc
     rwf_assert($peers === preg_match_all('/<div[^>]*class="(?=[^"]*\binner\b)' . ($withEvidence ? '(?=[^"]*\bcol\b)' : '') . '[^"]*"/', (string) $result['serialized_blocks']), 'every peer child should be emitted, folded when there is evidence: ' . $result['serialized_blocks']);
     return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
 };
-$proofCost = static fn (int $peers, int $unrelatedRules): int => $peerReads($peers, $unrelatedRules, true) - $peerReads($peers, $unrelatedRules, false);
+$proofCost = static fn (int $peers, int $unrelatedRules, string ...$rule): int => $peerReads($peers, $unrelatedRules, true, ...$rule) - $peerReads($peers, $unrelatedRules, false, ...$rule);
 $tenPeers = $proofCost(10, 0);
 $fortyPeers = $proofCost(40, 0);
 rwf_assert($fortyPeers <= 5 * max(1, $tenPeers), "four times the peer wrappers should cost about four times the proof reads ({$tenPeers} for 10, {$fortyPeers} for 40)");
 $unrelated = $proofCost(10, 50);
 rwf_assert($unrelated <= $tenPeers, "rules naming neither the wrapper nor its child should add no proof reads ({$tenPeers} without, {$unrelated} with 50)");
+// Per fold and rule: the wrapper and its child are read, the six items are not.
+$otherSubject = $proofCost(10, 50, '.col .inner main{color:blue}') - $tenPeers;
+rwf_assert($otherSubject <= 10 * 50 * 2, "a rule naming the wrapper should not be read for each descendant it cannot style ({$otherSubject} more reads for 50 rules and 10 folds)");
 
 // 18. The child takes the wrapper's place among its siblings (#9254). A
 //     rule that would read them through the child's names keeps the wrapper,
