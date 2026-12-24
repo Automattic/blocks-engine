@@ -938,6 +938,15 @@ final class ShellCandidateDiscovery
         return is_array($shell) && 'dropdown' !== ($shell['attributes']['data-blocks-engine-presentation'] ?? null);
     }
 
+    /** @return list<string> The ids of the controls that open a captured dialog block. */
+    public static function dialogTriggerIds(string $markup): array
+    {
+        if (1 !== preg_match('#^<!--\s*wp:[a-z0-9/-]+\s+(\{.*?\})\s*/?-->#s', ltrim($markup), $match)) return array();
+        $attrs = json_decode($match[1], true);
+        $triggers = $attrs['triggerIds'] ?? $attrs['metadata']['blocksEngineDialog']['attributes']['data-blocks-engine-triggers'] ?? '';
+        return array_values(array_filter(is_array($triggers) ? $triggers : (preg_split('/\s+/', (string) $triggers) ?: array()), static fn(mixed $id): bool => is_string($id) && '' !== $id));
+    }
+
     /** A block holding nothing but one in-page fragment link (a skip link). */
     private static function isFragmentLinkOnly(string $markup): bool
     {
