@@ -520,7 +520,7 @@ final class SitePlanRun
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
         $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
-        $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities'], $this->intrinsicImages($assets));
+        $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities'], $this->intrinsicImages($assets), array_column($this->initialDocuments, 'html', 'source_path'));
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
         // Templates that now render an article's own captured chrome.

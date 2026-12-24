@@ -468,9 +468,15 @@ warning, `wordpress_site_plan_post_chrome_retained` (single documents) or
 `wordpress_site_plan_post_device_chrome_retained` (device documents), whose
 `reason_code` names why.
 
-Post footer label rows whose links match the imported post tags become
-`core/post-terms` for `post_tag`. The row remains in the template when a post
-has no tags; the block itself renders nothing. The captured label wrapper and
+A tag row in a post's own article becomes `core/post-terms` for `post_tag`,
+whatever its classes. It may hold a short label or icon, separators and links
+to exactly the post's imported tags; prose, or a row whose links differ from
+those tags, stays as captured. The label and icon become the block's `prefix`,
+the text between links its `separator`, and the row's classes and styles its
+own. Posts with and without tags share a template, because the block renders
+nothing for a post without tags. A box around the row stays in the template
+only for posts that print it filled or empty; other posts keep a template of
+their own. The captured label wrapper and
 term links keep their authored CSS selectors, rather than relying on match
 classes the native block cannot render. The authored single also keeps the
 share trigger in the source footer layout even if its capture ID varies by post.

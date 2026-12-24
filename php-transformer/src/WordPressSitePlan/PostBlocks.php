@@ -202,7 +202,7 @@ final class PostBlocks
         return null;
     }
 
-    private static function document(string $slice): \DOMDocument
+    public static function document(string $slice): \DOMDocument
     {
         $document = new \DOMDocument();
         @$document->loadHTML('<?xml encoding="UTF-8">' . $slice, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
@@ -210,7 +210,7 @@ final class PostBlocks
     }
 
     /** @return callable(\DOMNode):string */
-    private static function serializer(string $slice, \DOMDocument $document): callable
+    public static function serializer(string $slice, \DOMDocument $document): callable
     {
         // libxml < 2.14 URL-encodes braces in URI attributes on saveHTML().
         // Restore only plan tokens present in the input, never arbitrary URLs.
