@@ -303,6 +303,53 @@ final class AuthorSelectorProjectionState
         }
     }
 
+    /** @var array<string, true> Inner parts that are text links, which the block's or an ancestor's link colour control reaches. */
+    private array $innerTextLinks = array();
+
+    /** Whether the rule being projected declares nothing but a resting colour. */
+    private bool $projectsRestingColor = false;
+
+    /** {@see installInnerSubject()} for a text link the block renders afresh. */
+    public function installInnerTextLink(string $path, string $selector): void
+    {
+        $this->installInnerSubject($path, $selector);
+        $this->innerTextLinks[$path] = true;
+    }
+
+    public function isInnerTextLink(string $path): bool
+    {
+        return isset($this->innerTextLinks[$path]);
+    }
+
+    /** Whether the rule being projected has different arms for the document's inner text links than another rule. */
+    public function sparesInnerLinkColors(): bool
+    {
+        return $this->projectsRestingColor && array() !== $this->innerTextLinks;
+    }
+
+    /** Whether the arm for the inner part at `$path` gives way to a block's own link colour. */
+    public function sparesInnerLinkColor(string $path): bool
+    {
+        return $this->projectsRestingColor && $this->isInnerTextLink($path);
+    }
+
+    /**
+     * Projects one rule that declares only a colour: its arms for inner text
+     * links leave out blocks that have their own link colour.
+     *
+     * @param \Closure(): string $project
+     */
+    public function projectingRestingColor(\Closure $project): string
+    {
+        $outer = $this->projectsRestingColor;
+        $this->projectsRestingColor = true;
+        try {
+            return $project();
+        } finally {
+            $this->projectsRestingColor = $outer;
+        }
+    }
+
     /** @var array<string, array{element:DOMElement, host:string, part:string}> Native parts that replace direct children of a lowered host. */
     private array $innerHostChildren = array();
 

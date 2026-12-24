@@ -35,7 +35,7 @@ $compile = static function (string $html): array {
 };
 // Whether a rule for one of Core's parts carries a declaration.
 $paints = static fn (string $css, string $part, string $declaration): bool =>
-    1 === preg_match('/' . preg_quote('.wp-block-breadcrumbs ' . $part, '/') . '(?![>\w])(?::not\([^)]*\))*(?:,[^{}]*)?\{[^}]*' . $declaration . '/', $css);
+    1 === preg_match('/' . preg_quote('.wp-block-breadcrumbs ' . $part, '/') . '(?![>\w])(?::where\(:not\([^)]*\)\))?(?::not\([^)]*\))*(?:,[^{}]*)?\{[^}]*' . $declaration . '/', $css);
 
 $html = (string) file_get_contents(dirname(__DIR__) . '/fixtures/breadcrumb-item-rules/index.html');
 [$page, $trails, $css] = $compile($html);
