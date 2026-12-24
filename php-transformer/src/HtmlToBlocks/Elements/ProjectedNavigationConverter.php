@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
@@ -832,7 +833,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $listPadding[] = $property . ':' . $value . '!important';
             }
         }
-        $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
+        $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationRowMarkers($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
         if ( '' === $background && '' === $color && array() === $listPadding ) {
             return $alignmentMarker;
         }
@@ -1050,6 +1051,34 @@ final class ProjectedNavigationConverter implements ElementConverter
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return $marker;
+    }
+
+    /**
+     * Markers for a menu whose rows fill the list in the source, and whose
+     * list fills the panel. Core aligns both to one side of the open overlay,
+     * which shrinks them to their text. The text keeps its side: core still
+     * aligns the link inside the row.
+     */
+    private function responsiveNavigationRowMarkers(DOMElement $navigation): string
+    {
+        $layout = new NavigationRowLayout($this->session, $this->styleResolver);
+        $list = $layout->list($navigation);
+        if ( null === $list || ! $layout->hasFullRows($list) ) {
+            return '';
+        }
+        $targets = array( 'blocks-engine-navigation-full-rows' => '.wp-block-navigation-item:not(.' . NavigationStyleProjector::CONTENT_ROW_CLASS . ')' );
+        if ( $layout->listFillsPanel($list, $navigation) ) {
+            $targets['blocks-engine-navigation-full-list'] = '.wp-block-navigation__container';
+        }
+        foreach ( $targets as $marker => $target ) {
+            $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay(
+                $marker,
+                '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $marker
+                    . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay) ' . $target . '{align-self:stretch!important}'
+            );
+        }
+
+        return implode(' ', array_keys($targets));
     }
 
     /**

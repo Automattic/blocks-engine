@@ -88,6 +88,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $navigationAnchorLineHeights = array();
 
+    /** @var array<string, list<array{condition: string, value: string}>> */
+    private array $navigationRowBackgrounds = array();
+
     /** @var array<string, array{marker: string, declarations: string, conditions: list<string>}> Editor-only inheritance across omitted label boxes. */
     private array $navigationEditorTypography = array();
 
@@ -365,6 +368,18 @@ final class GeneratedSupportStylesheetState
             'content' => '',
             'item_reset' => '',
         );
+    }
+
+    /** @param list<array{condition: string, value: string}> $colors */
+    public function registerNavigationRowBackground(string $className, array $colors): void
+    {
+        $this->navigationRowBackgrounds[$className] = $colors;
+    }
+
+    /** @return list<array{condition: string, value: string}> */
+    public function navigationRowBackground(string $className): array
+    {
+        return $this->navigationRowBackgrounds[$className] ?? array();
     }
 
     public function registerNavigationAnchorLineHeight(string $className, string $value): void
