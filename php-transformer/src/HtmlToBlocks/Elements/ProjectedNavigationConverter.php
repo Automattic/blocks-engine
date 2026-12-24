@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatte
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationListPadding;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
@@ -833,6 +834,12 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $listPadding[] = $property . ':' . $value . '!important';
             }
         }
+        $replacesPanelGutter = array() !== $listPadding && ! $chain[0]->isSameNode($navigation);
+        $list = $chain[count($chain) - 1];
+        if ( ! $list->isSameNode($chain[0]) && in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true) ) {
+            // The toggle's host reset also lands on the list, which repeats the host's classes.
+            $listPadding = NavigationListPadding::within($listPadding, $this->session, $this->styleResolver, $list, $this->isRightToLeft($list), 'always' === $this->session->navigationProjectionState()->currentOverlayMode($navigation));
+        }
         $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationRowMarkers($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
         if ( '' === $background && '' === $color && array() === $listPadding ) {
             return $alignmentMarker;
@@ -856,7 +863,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             // this list owns the source content box again, including room for
             // scaled icons and nested item wrappers.
             $rule .= $open . ' .wp-block-navigation__container{' . implode(';', $listPadding) . '}';
-            if ( ! $chain[0]->isSameNode($navigation) ) {
+            if ( $replacesPanelGutter ) {
                 // The discarded panel gutter replaces Core's inline sheet
                 // gutter, rather than adding a second inset around the list.
                 $rule .= $open . '{padding-inline:0!important}';
