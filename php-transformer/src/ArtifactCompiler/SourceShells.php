@@ -144,8 +144,9 @@ final class SourceShells
      * triggers carry the capture's trigger evidence and generated ids.
      *
      * The capture also names a panel the source left without an id and wires
-     * its trigger to it (`aria-controls`, `aria-haspopup`, `aria-expanded`).
-     * Nothing records which of these the source had, so each reading comes
+     * its trigger to it (`aria-controls`, `aria-haspopup`, `aria-expanded`),
+     * and adds a close control where the panel has none.
+     * Nothing records which trigger attributes the source had, so each reading comes
      * with and without them.
      *
      * @return array<string,bool> Identity => whether the panel keeps its content.
@@ -175,6 +176,10 @@ final class SourceShells
         foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array() as $trigger) {
             if (!$trigger instanceof \DOMElement) continue;
             foreach (array(CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_PANEL_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, CaptureEvidence::DISCLOSURE_LABEL) as $attribute) $trigger->removeAttribute($attribute);
+        }
+        // The capture adds a close control for a panel that has none.
+        foreach ($xpath->query('//button[@' . CaptureEvidence::DIALOG_CLOSE . ']') ?: array() as $close) {
+            if ($close instanceof \DOMElement && in_array(CaptureEvidence::GENERATED_CLOSE_CLASS, SourceDom::tokens($close->getAttribute('class')), true)) $close->parentNode?->removeChild($close);
         }
         $body = $dom->getElementsByTagName('body')->item(0);
         $root = $body instanceof \DOMElement ? $body->firstElementChild : null;

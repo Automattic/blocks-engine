@@ -15,10 +15,11 @@ $assert = static function (bool $condition, string $message, string $detail = ''
     ++$failures;
     fwrite(STDERR, 'FAIL: ' . $message . ('' !== $detail ? ' - ' . substr($detail, 0, 3000) : '') . PHP_EOL);
 };
+const CLOSE = '<button type="button" class="%s" hidden="" data-blocks-engine-capture-dialog-close="%s" aria-label="Close">Close</button>';
 $json = static fn (array $value): string => htmlspecialchars((string) json_encode($value, JSON_THROW_ON_ERROR), ENT_QUOTES);
 $items = array('/' => 'Home', '/about/' => 'About', '/work/' => 'Work', '/contact/' => 'Contact');
 
-/** @param array{evidence?:string,number?:int,report?:bool,extra?:string,toggle?:bool,icon?:string,authored?:string} $options */
+/** @param array{evidence?:string,number?:int,report?:bool,extra?:string,toggle?:bool,icon?:string,authored?:string,close?:string} $options */
 $page = static function (string $route, array $options = array()) use ($items, $json): string {
     $menu = static function (string $class, string $extra = '') use ($items, $route): string {
         $list = '';
@@ -31,7 +32,10 @@ $page = static function (string $route, array $options = array()) use ($items, $
     $toggle = ' ' . ($options['authored'] ?? '');
     $panel = '';
     $class = 'sheet';
+    // The capture adds a close control after a panel that has none.
+    $close = '';
     if ('' !== $kind) {
+        if ('none' !== ($options['close'] ?? 'none')) $close = 'include' === $options['close'] ? '<!--#include virtual="/parts/close.html" -->' : sprintf(CLOSE, $options['close'], $key);
         $dropdown = 'dropdown' === $kind ? ' data-blocks-engine-capture-dropdown' : '';
         $opened = array('style' => 'display: block;', 'class' => 'sheet is-open data-blocks-engine-capture-dialog' . $dropdown);
         $toggle = ' aria-controls="' . $key . '" aria-expanded="false" aria-haspopup="' . ('dialog' === $kind ? 'dialog' : 'menu') . '" data-blocks-engine-capture-dialog-trigger="' . $key . '" data-blocks-engine-capture-dialog-panel-state="' . $json(array('html' => $inner) + $opened) . '"';
@@ -42,13 +46,13 @@ $page = static function (string $route, array $options = array()) use ($items, $
     $button = false === ($options['toggle'] ?? true) ? '' : '<button type="button" class="opener"' . $toggle . '><svg viewBox="0 0 24 24" width="24" height="24"><path d="' . ($options['icon'] ?? 'M4 6h16M4 12h16M4 18h16') . '"></path></svg></button>';
     return '<!doctype html><html><head><meta charset="utf-8"><title>Page ' . $route . '</title><link rel="stylesheet" href="/style.css"></head><body>'
         . '<header class="top"><div class="row"><a href="/" class="brand">Example</a><nav class="wide">' . $menu('wide-list') . '</nav>' . $button . '</div>'
-        . '<div class="' . $class . '"' . $panel . '>' . $inner . '</div></header>'
+        . '<div class="' . $class . '"' . $panel . '>' . $inner . '</div>' . $close . '</header>'
         . '<main><h1>Page ' . $route . '</h1><p>Copy of ' . $route . '.</p></main><footer class="foot"><p>Example, Main Street 1</p></footer></body></html>';
 };
 $css = '.top{background:#fff;position:relative}.row{display:flex;justify-content:space-between;padding:16px}.wide-list{display:flex;gap:16px;list-style:none}'
     . '.opener{display:none}.sheet{display:none}@media (max-width:767px){.wide{display:none}.opener{display:block}.sheet{position:absolute;top:100%;left:0;right:0;background:#eee}.sheet.is-open{display:block}}';
 $input = static function (array $routes) use ($page, $css): array {
-    $files = array('style.css' => $css);
+    $files = array('style.css' => $css, 'parts/close.html' => sprintf(CLOSE, 'data-blocks-engine-capture-generated-close', 'data-blocks-engine-capture-dialog-3'));
     $captured = array();
     foreach ($routes as $route => $options) {
         $path = ltrim($route . 'index.html', '/');
@@ -123,6 +127,19 @@ foreach (array('dialog', 'menu', 'dropdown') as $kind) foreach (array(false, tru
     $expected = $compile($input(array('/' => $evidence, '/about/' => $evidence, '/work/' => $evidence + $shop, '/contact/' => $evidence + $shop)));
     $assert($expected === $opens && 2 === count($opens), $case . ': toggles that open different panels split, and both menus work', json_encode(array_values($opens)));
 }
+
+// The close control the capture generated is evidence too; one the site wrote is not.
+foreach (array('data-blocks-engine-capture-generated-close', 'include') as $close) {
+    $evidence = array('evidence' => 'dialog', 'number' => 3, 'close' => $close);
+    $alone = $compile($input(array_fill_keys($routes, $evidence)));
+    $one = $input(array('/' => array(), '/about/' => $evidence, '/work/' => array(), '/contact/' => array()));
+    foreach (array('inline' => $compile, 'staged' => $staged) as $driver => $run) {
+        $shared = $run($one);
+        $assert(1 === count($alone) && $alone === $shared, 'generated close, ' . $close . ', ' . $driver . ': every route shares the evidenced header', json_encode(array_values($shared)));
+    }
+}
+$own = $compile($input(array('/' => array(), '/about/' => array('evidence' => 'dialog', 'number' => 3, 'close' => 'sheet-close'), '/work/' => array(), '/contact/' => array())));
+$assert(!in_array($all, $own, true), 'a close control only one route has is a difference', json_encode(array_values($own)));
 
 // The source may have written some of the popup attributes itself.
 foreach (array('aria-expanded="false"', 'aria-haspopup="menu"') as $authored) {
