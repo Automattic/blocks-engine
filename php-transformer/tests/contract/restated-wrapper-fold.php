@@ -29,6 +29,9 @@ declare(strict_types=1);
  *   between are a sole-child chain already folded into it.
  * - An inline style that only sets custom properties moves onto the child
  *   when nothing inside sets one or one their values read.
+ * - A sibling or positional rule that would read the wrapper's neighbours
+ *   through the child's names keeps the wrapper, even when it matches
+ *   nothing yet; one that names neither, or reads the wrapper alone, does not.
  * - The proof's selector reads grow with the folds, and not with rules that
  *   name neither the wrapper nor its child.
  */
@@ -577,5 +580,41 @@ $fortyPeers = $proofCost(40, 0);
 rwf_assert($fortyPeers <= 5 * max(1, $tenPeers), "four times the peer wrappers should cost about four times the proof reads ({$tenPeers} for 10, {$fortyPeers} for 40)");
 $unrelated = $proofCost(10, 50);
 rwf_assert($unrelated <= $tenPeers, "rules naming neither the wrapper nor its child should add no proof reads ({$tenPeers} without, {$unrelated} with 50)");
+
+// 18. The child takes the wrapper's place among its siblings (#9254). A
+//     rule that would read them through the child's names keeps the wrapper,
+//     whether it would start to match (`+`) or stop (`:only-child`), and the
+//     refusal names it. Rules that read the same before and after do not.
+foreach (array('.inner + p', 'p + .inner', '.inner:only-child', '.inner:last-child', 'main > .inner ~ p', '.inner:has(+ p)') as $selector) {
+    $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
+    rwf_assert($wrapperKept($markup), "a rule reading the child's neighbours ({$selector}) should keep the wrapper: {$markup}");
+}
+foreach (array('.other + p', '.other:only-child', '.col + p', '.inner p + p', '.other > .inner + p') as $selector) {
+    $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
+    rwf_assert($folded($markup), "a sibling rule the fold cannot change ({$selector}) should not keep the wrapper: {$markup}");
+}
+$loneWrapper = str_replace(array('<p>Intro</p>', '<p>Outro</p>'), '', $page('', ''));
+$loneMarkup = $compile($loneWrapper, $css . '.inner:only-child,.inner + p{outline:3px solid red}', $neutral)['markup'];
+rwf_assert($folded($loneMarkup), 'a wrapper without siblings leaves its child an only child: ' . $loneMarkup);
+
+$neighbourHtml = $page('', '');
+$neighbourRun = (new HtmlTransformer())->transform($neighbourHtml, array(
+    'static_css' => $css . '.inner + p{outline:3px solid red}',
+    'box_tree' => json_decode(box_tree_fixture_sidecar('index.html', $neighbourHtml, $neutral)['content'], true, 512, JSON_THROW_ON_ERROR),
+))->toArray();
+rwf_assert(1 === preg_match('/"reason":"' . WrapperDecision::NEIGHBOUR_RULE_CHANGED . '","stage":"restatement","detail":"\.inner \+ p"/', json_encode($neighbourRun, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)), 'the refusal should name the sibling rule');
+
+// 19. The issue's page: a chain whose wrappers hold only inherited text
+//     declarations folds through another path, under the same guard.
+$chainHtml = '<html><head><link rel="stylesheet" href="s.css"></head><body><main><div class="spot" data-blocks-engine-node-id="s">'
+    . '<div class="outer" data-blocks-engine-node-id="w"><div class="middle" data-blocks-engine-node-id="f"><div class="inner" data-blocks-engine-node-id="c"><img src="/a.jpg" alt="A tent" data-blocks-engine-node-id="i"></div></div></div>'
+    . '<p class="note" data-blocks-engine-node-id="n">Note</p></div><p>After</p></main></body></html>';
+$chainNodes = array_fill_keys(array('w', 'f', 'c', 'i'), array('box' => array(0, 100, 400, 300))) + array('s' => array('box' => array(0, 100, 400, 330)), 'n' => array('box' => array(0, 400, 400, 30)));
+$chainCss = '.outer,.middle{width:100%;height:100%;color:red}.inner{width:100%;height:100%}';
+$outerKept = static fn (string $markup): bool => 1 === preg_match('/<div class="wp-block-group[^"]*\bouter\b(?![^"]*\binner\b)[^"]*"/', $markup) && ! preg_match('/class="[^"]*\binner\b[^"]*\bouter\b/', $markup);
+foreach (array('' => false, '.inner + .note' => true, '.inner:only-child' => true, '.other + .note' => false) as $selector => $kept) {
+    $markup = $compile($chainHtml, $chainCss . ('' === $selector ? '' : $selector . '{outline:3px solid red}'), $chainNodes)['markup'];
+    rwf_assert($kept === $outerKept($markup), "the outer wrapper should " . ($kept ? 'stay' : 'fold') . " under '{$selector}': {$markup}");
+}
 
 echo "restated-wrapper-fold: ok\n";
