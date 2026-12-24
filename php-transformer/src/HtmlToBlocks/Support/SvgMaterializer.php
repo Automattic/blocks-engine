@@ -1878,12 +1878,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             }
             $attribute = trim(SourceDom::attr($current, $property));
             if ( '' !== $attribute ) {
-                if ( $current->isSameNode($element) ) {
-                    return '';
-                }
                 $keyword = strtolower($attribute);
                 if ( in_array($keyword, array('inherit', 'unset'), true) ) {
                     continue;
+                }
+                if ( $current->isSameNode($element) ) {
+                    return '';
                 }
                 return in_array($keyword, array('initial', 'revert', 'revert-layer'), true) ? '' : $attribute;
             }
