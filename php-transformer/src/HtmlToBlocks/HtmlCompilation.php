@@ -153,6 +153,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StylesheetAnalysis
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StylesheetAssetStage;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedNavigationPanels;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedOverflowMenu;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DeclarativeCounterMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DefaultCommentAttributes;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DomHelpersTrait;
@@ -1010,7 +1011,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             new Elements\NavigationElementConverter($this, $this->session, $this->sourceElementClassifier, $this->authorLayoutOwnership, $this->richTextMaterializer, $this->runtime, $this->sourceBlockAttributeProjector, $this->styleResolver, $this),
             $flowContainerConverter,
             new Elements\AuthoredCarouselElementConverter($authoredCarouselGenerator, $this->runtimeIslands, $this->styleResolver, $this, $this),
-            new Elements\NavigationHostConverter($this, $this->layoutShells, $navigationPattern->discovery),
+            new Elements\NavigationHostConverter($this, $this, $this->styleResolver, $navigationPattern->discovery),
 
             $this->generatedComponents,
             new Elements\StandaloneFormControlConverter($readableFormControlBlockConverter, $this->formRuntimeIslandRecorder),
@@ -1422,6 +1423,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         (new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands))->lower($body);
         // Author-written desktop/mobile copies of one content lower to one block.
         if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
+            $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
+        }
+        // A menu row's "More" panel becomes the submenu of the item that opens it.
+        if ( CapturedOverflowMenu::nest($body, $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest(...)) ) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         }
         $this->styleResolver->hiddenState()->collectEditorHiddenStateFindings($body);
@@ -2328,6 +2333,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // their hidden state travels through the generic runtime attributes.
         if ( 'core/group' === $name && ! str_contains((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS) && 'form' !== ($attrs['tagName'] ?? '') && ! isset($attrs['metadata']['blocksEngineControlBox']) && $sourceElement instanceof DOMElement && $this->emptyVisualRetention->scriptStateNeedsLayoutShell($sourceElement) ) {
             return $this->layoutShells->scriptStateBlock($sourceElement, $innerBlocks);
+        }
+        // A tagged nav that needs no layout shell, and the landmark of a custom
+        // element menu host, keep their accessible name on their own Group.
+        if ( 'core/group' === $name && 'nav' === ($attrs['tagName'] ?? '') && $sourceElement instanceof DOMElement && 'nav' === strtolower($sourceElement->tagName) && ! isset($attrs['ariaLabel'])
+            && ( SourceDom::isDeviceVisibilityCarrier($sourceElement) || str_contains($sourceElement->parentNode->nodeName ?? '', '-') ) && '' !== ( $label = trim(SourceDom::attr($sourceElement, 'aria-label')) ) ) {
+            $attrs['ariaLabel'] = $label;
         }
         if ( 'core/heading' === $name ) {
             $attrs['content'] = $this->richTextMaterializer->headingPhrasingContent((string) ($attrs['content'] ?? ''));
