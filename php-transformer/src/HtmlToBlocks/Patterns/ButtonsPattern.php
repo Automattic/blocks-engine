@@ -597,7 +597,7 @@ final class ButtonsPattern
         $html = $buttons->materializeSvgImages($element, $html, $this->outOfFlowDecorationImage($element, $buttons)) ?? (preg_replace('/<svg\b[^>]*>.*?<\/svg>/is', '', $html) ?? $html);
         // aria-hidden controls accessibility, not paint. Keep decorative label
         // boxes and their wrapper topology so projected author CSS can paint them.
-        $html = $this->inlineDecorationWrappers($html);
+        $html = $this->inlineDecorationWrappers($html, $element, $buttons);
         $html = preg_replace('/<\/?(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')\b[^>]*>/i', '', $html) ?? $html;
         $html = $this->unwrapPresentationalSpan(trim($html));
         if ( '' !== trim($this->plainText($html)) || preg_match('/<img\b[^>]*>/i', $html) ) {
@@ -615,9 +615,11 @@ final class ButtonsPattern
      * subject: a text-free box that holds an icon, and a styled text box
      * that lays out part of the label (a wordmark row beside an icon) or
      * arranges several label runs (a name stacked over a tagline). A box
-     * around the whole label alone still folds: the link absorbs it.
+     * around the whole label alone still folds: the link absorbs it. A box
+     * kept inside a folded one states what rules through the folded one gave
+     * it, as those no longer match.
      */
-    private function inlineDecorationWrappers(string $html): string
+    private function inlineDecorationWrappers(string $html, DOMElement $control, ButtonPatternContext $buttons): string
     {
         $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
         $body = $document->getElementsByTagName('body')->item(0);
@@ -640,15 +642,44 @@ final class ButtonsPattern
                 $wrappers[] = $node;
             }
         }
-        foreach ( $wrappers as $node ) {
+        $owed = array();
+        foreach ( $wrappers as $index => $node ) {
+            $folded = array();
+            for ( $ancestor = $node->parentNode; $ancestor instanceof DOMElement && $ancestor !== $body; $ancestor = $ancestor->parentNode ) {
+                if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $ancestor->tagName) && ! in_array($ancestor, $wrappers, true) ) {
+                    $folded = array_merge($folded, SourceDom::classNames($ancestor));
+                }
+            }
+            $source = array() === $folded ? null : $this->labelBoxSource($node, $body, $control);
+            $owed[$index] = null === $source ? '' : $buttons->declarationsOwedToAncestorClasses($source, $folded);
+        }
+        foreach ( $wrappers as $index => $node ) {
             $span = $document->createElement('span');
             foreach ( $node->attributes as $attribute ) {
                 $span->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
+            }
+            if ( '' !== $owed[$index] ) {
+                $style = rtrim($span->getAttribute('style'), '; ');
+                $span->setAttribute('style', $owed[$index] . ('' === $style ? '' : ';' . $style));
             }
             while ( null !== $node->firstChild ) $span->appendChild($node->firstChild);
             $node->parentNode?->replaceChild($span, $node);
         }
         return SourceDom::innerHtml($body);
+    }
+
+    /** The control's element a label box was serialized from, or null when that is ambiguous. */
+    private function labelBoxSource(DOMElement $box, DOMElement $label, DOMElement $control): ?DOMElement
+    {
+        $alike = static fn (DOMElement $root): array => array_values(array_filter(
+            iterator_to_array($root->getElementsByTagName($box->tagName)),
+            static fn (DOMElement $node): bool => $node->getAttribute('class') === $box->getAttribute('class')
+        ));
+        $boxes = $alike($label);
+        $sources = $alike($control);
+        $index = array_search($box, $boxes, true);
+
+        return count($boxes) === count($sources) && is_int($index) ? $sources[$index] : null;
     }
 
     /**

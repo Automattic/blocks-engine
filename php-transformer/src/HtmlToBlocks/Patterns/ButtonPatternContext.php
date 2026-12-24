@@ -106,6 +106,38 @@ final class ButtonPatternContext
         return SourceDeclarations::parse($this->resolvedStyle($element));
     }
 
+    /**
+     * The declarations an element has only through rules that name a class of
+     * an ancestor, as inline CSS. One that changes by breakpoint is left out:
+     * a single value would freeze it.
+     *
+     * @param list<string> $classes
+     */
+    public function declarationsOwedToAncestorClasses(DOMElement $element, array $classes): string
+    {
+        $classes = array_diff($classes, SourceDom::classNames($element));
+        if ( ! $this->styleResolver instanceof StyleResolver || array() === $classes ) {
+            return '';
+        }
+        $names = '/\\.(?:' . implode('|', array_map(static fn (string $class): string => preg_quote($class, '/'), $classes)) . ')(?![\\w-])/';
+        $without = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle(
+            $element,
+            static fn (string $selector): bool => 1 === preg_match($names, $selector)
+        ));
+        $owed = array_diff_assoc(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)), $without);
+        foreach ( $owed as $property => $value ) {
+            if ( $this->styleResolver->conditionalStyle()->declaredPresentation($element, (string) $property)->isConditional() ) {
+                unset($owed[$property]);
+                continue;
+            }
+            // Inline already beats a class rule; only an important one needs more.
+            $value = CssValueInspector::isImportant($without[$property] ?? '') ? $value : CssValueInspector::withoutImportant($value);
+            $owed[$property] = $this->styleResolver->customProperties->resolve($value, $element);
+        }
+
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($owed);
+    }
+
     public function hostFloat(DOMElement $element): string
     {
         return CssValueInspector::declared($this->styleResolver?->authorViewport->reference($element, array( 'float' )) ?? array(), 'float');
