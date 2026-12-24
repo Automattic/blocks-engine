@@ -288,7 +288,7 @@ final class DetailsPattern implements PatternRecognizerInterface
 
         // Unlike an accordion heading, details has no separate icon slot. Keep
         // the whole trigger, with safe styling hooks on core's content carrier.
-        $marker = null !== $summaryMarker ? $summaryMarker($toggle) : '';
+        $marker = null !== $summaryMarker ? $summaryMarker($toggle, $header) : '';
         $attrs = $hasSiblings ? array() : $presentationAttributes($element);
         $attrs['summary'] = $this->summaryContentCarrier($toggle, $summaryHtml, '' !== $marker);
         if ( '' !== $marker ) {

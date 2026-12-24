@@ -134,10 +134,12 @@ final class PatternContext
      * its paint, radius, and typography — has nowhere to live on the block. The
      * owning transformer registers the resolved presentation and returns an
      * opaque marker class for the details block to carry.
+     *
+     * @param DOMElement|null $header The source element the summary replaces, when it wraps the toggle.
      */
-    public function disclosureSummaryMarker(DOMElement $summary): string
+    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null): string
     {
-        return $this->disclosure?->disclosureSummaryMarker($summary) ?? '';
+        return $this->disclosure?->disclosureSummaryMarker($summary, $header) ?? '';
     }
 
     /**
