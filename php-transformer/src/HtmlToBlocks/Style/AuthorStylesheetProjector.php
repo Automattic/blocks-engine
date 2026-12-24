@@ -180,7 +180,8 @@ final class AuthorStylesheetProjector
         $projected = BlockOwnedImportantGuard::stylesheet(
             $projected,
             $emittedDocument,
-            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context)
+            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context),
+            $context->onlyMatchedRules
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
