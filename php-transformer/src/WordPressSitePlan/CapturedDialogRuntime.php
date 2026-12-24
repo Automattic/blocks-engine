@@ -43,7 +43,7 @@ add_filter( 'render_block_core/group', static function ( string $content, array 
         $opening .= ' ' . $name . '="' . esc_attr( 'style' === $name ? safecss_filter_attr( $value ) : $value ) . '"';
     }
     $opening .= '>';
-    if ( ! empty( $shell['addCloseButton'] ) ) $opening .= '<button type="button" data-blocks-engine-dialog-close="true" aria-label="Close">Close</button>';
+    if ( ! empty( $shell['addCloseButton'] ) ) $opening .= '<button type="button" data-blocks-engine-dialog-close="added" aria-label="Close">Close</button>';
     // Replace only the canonical Group's outer div; leave all child markup intact.
     if ( ! preg_match( '~^<div(?=[\s>])(?:[^>"\']|"[^"]*"|\'[^\']*\')*>(.*)</div>$~s', trim( $content ), $match ) ) return $content;
     return $opening . $match[1] . '</' . $tag . '>';

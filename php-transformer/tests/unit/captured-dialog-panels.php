@@ -413,6 +413,7 @@ $panelCases = array(
         $css = stripslashes(json_encode($result, JSON_UNESCAPED_SLASHES) ?: '');
         $both = ':where(:is(#panel,.blocks-engine-editor-anchor-panel)';
         $specificity = '(?::not\(\.be-c-0\)){3}';
+        $assert(1 === preg_match('/dialog\[data-blocks-engine-placement="source"\] > \[data-blocks-engine-dialog-close="added"\]\{position:absolute;[^}]*z-index:/', $css), 'the added close button is placed above the panel layers', '');
         $assert(1 === preg_match('/<dialog [^>]*data-blocks-engine-triggers=/', $openingTag($result)), 'the open copy carries the hook the guard names', $openingTag($result));
         foreach (array('display:none', 'clip:auto') as $closed) {
             $assert(1 === preg_match('/' . preg_quote($both . ':not([data-blocks-engine-triggers])', '/') . '\)' . $specificity . '\{' . $closed . '/', $css), 'a rule for the closed panel skips its open copy: ' . $closed);
@@ -503,7 +504,7 @@ $panelCases = array(
     array('default modal', $reportedDropdownFiles(null), $reportOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
         $modalBlocks = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert(! str_contains($modalBlocks, 'data-blocks-engine-presentation') && ! str_contains($modalBlocks, 'data-blocks-engine-placement'), 'a dialog without a dropdown presentation is left alone', $modalBlocks);
-        $assert(str_contains($modalBlocks, 'data-blocks-engine-dialog-close="true"') && str_contains((string) $result['serialized_blocks'], '"addCloseButton":true'), 'a modal without a source close control still gets the generated Close control', $modalBlocks);
+        $assert(str_contains($modalBlocks, 'data-blocks-engine-dialog-close="added"') && str_contains((string) $result['serialized_blocks'], '"addCloseButton":true'), 'a modal without a source close control still gets the generated Close control', $modalBlocks);
         $browserDropdown['modal'] = $modalBlocks;
     }),
     array('explicit modal', $reportedDropdownFiles('modal'), $reportOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {

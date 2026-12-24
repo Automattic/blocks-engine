@@ -178,7 +178,7 @@ final class StaticStyleParityRunner
                 foreach ($shell['attributes'] ?? array() as $name => $value) {
                     $opening .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
                 }
-                return $opening . '>' . (!empty($shell['addCloseButton']) ? '<button type="button" data-blocks-engine-dialog-close="true" aria-label="Close">Close</button>' : '');
+                return $opening . '>' . (!empty($shell['addCloseButton']) ? '<button type="button" data-blocks-engine-dialog-close="added" aria-label="Close">Close</button>' : '');
             },
             $serializedBlocks
         ) ?? $serializedBlocks;
