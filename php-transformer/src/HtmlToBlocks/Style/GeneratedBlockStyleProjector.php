@@ -297,7 +297,8 @@ final class GeneratedBlockStyleProjector
             }
             $inlineDeclarations = SourceDeclarations::parse($sourceControl->getAttribute('style'));
             $hasAuthoredWidth = isset($inlineDeclarations['width'])
-                || array() !== $this->styleResolver->authorDeclaredPropertyValues($sourceControl, array( 'width' ));
+                || array() !== $this->styleResolver->authorDeclaredPropertyValues($sourceControl, array( 'width' ))
+                || array() !== $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceControl, array( 'inline-size' ));
             $definiteAncestorWidth = $hasAuthoredWidth ? '' : $this->definiteAncestorWidth($sourceControl, $sourceDeclarations);
             $stretchingFlex = $this->sourceControlStretchesFlex($sourceDeclarations);
             $height = CssValueInspector::declared($sourceDeclarations, 'height');

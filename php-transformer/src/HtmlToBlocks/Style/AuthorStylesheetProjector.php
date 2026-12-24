@@ -2175,6 +2175,8 @@ final class AuthorStylesheetProjector
             || str_starts_with($property, 'justify-')
             || 'width' === $property
             || 'height' === $property
+            || 'inline-size' === $property
+            || 'block-size' === $property
             || str_starts_with($property, 'min-')
             || str_starts_with($property, 'max-')
             || 'padding' === $property

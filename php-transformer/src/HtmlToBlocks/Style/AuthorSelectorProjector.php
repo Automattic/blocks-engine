@@ -1926,7 +1926,8 @@ final class AuthorSelectorProjector
      */
     private function projectRetainedControlRootSelector(string $selector, AuthorStylesheetProjectionContext $context): array
     {
-        if ( ! $context->selectorProjections->hasRetainedSourcePaths() ) {
+        $materializedSvg = str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') && 1 === preg_match('/\bsvg\b/i', $selector);
+        if ( ! $materializedSvg && ! $context->selectorProjections->hasRetainedSourcePaths() ) {
             return array();
         }
         $selector = trim($selector);
@@ -1960,7 +1961,10 @@ final class AuthorSelectorProjector
 
         $subjects = array_values(array_filter(
             $match($join($last)),
-            static fn (DOMElement $element): bool => $context->selectorProjections->isRetainedSourcePath($element->getNodePath() ?? '')
+            // A label's SVG is saved as a bare image under its own classes,
+            // whether or not the label retains the rest of its source.
+            static fn (DOMElement $element): bool => ($materializedSvg && 'svg' === strtolower($element->tagName))
+                || $context->selectorProjections->isRetainedSourcePath($element->getNodePath() ?? '')
         ));
         if ( array() === $subjects ) {
             return array();
