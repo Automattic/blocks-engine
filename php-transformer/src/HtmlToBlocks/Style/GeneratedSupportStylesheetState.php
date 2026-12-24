@@ -48,7 +48,7 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $accordionTitlePresentation = array();
     /** @var array<string, array<int, string>> */
-    private array $accordionHeadingBoxes = array();
+    private array $disclosureWrapperBoxes = array();
     /** @var array<string, array<string, string>> */
     private array $accordionIconPresentation = array();
 
@@ -408,9 +408,9 @@ final class GeneratedSupportStylesheetState
     }
 
     /** @param array<int, string> $declarations By the viewport width they start at, narrowest first. */
-    public function registerAccordionHeadingBox(string $className, array $declarations): void
+    public function registerDisclosureWrapperBox(string $className, array $declarations): void
     {
-        $this->accordionHeadingBoxes[$className] = $declarations;
+        $this->disclosureWrapperBoxes[$className] = $declarations;
     }
 
     public function registerAccordionTitlePresentation(string $className, string $declarations): void
@@ -660,10 +660,15 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $condition . '{' . $selector . '{' . $declarations . '}' . str_repeat('}', substr_count($condition, '{') + 1);
             }
         }
-        foreach ($this->accordionHeadingBoxes as $className => $boxes) {
+        foreach ($this->disclosureWrapperBoxes as $className => $boxes) {
             if (!str_contains($serializedBlocks, $className)) continue;
+            // A summary whose carrier holds the box is reset under `:has()`
+            // above; its wrappers' box needs the same weight to win.
+            $selector = str_starts_with($className, 'blocks-engine-accordion-toggle-')
+                ? '.wp-block-accordion-heading.' . $className
+                : '.wp-block-details.' . $className . '>summary' . ( $this->disclosureSummaryCarrierHoldsBox($className) ? ':has(>span.' . DisclosureControlPresentation::SUMMARY_CONTENT_CARRIER_CLASS . ')' : '' );
             foreach ($boxes as $width => $declarations) {
-                $rule = '.wp-block-accordion-heading.' . $className . '{' . $declarations . '}';
+                $rule = $selector . '{' . $declarations . '}';
                 $parts[] = 0 === $width ? $rule : '@media (min-width:' . $width . 'px){' . $rule . '}';
             }
         }
