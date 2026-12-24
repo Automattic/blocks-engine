@@ -267,6 +267,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( 'font' === strtolower($targetInline->tagName) ) {
                 $targetInline->removeAttribute('size');
             }
+            $this->carryInlineTextShadow($sourceInline, $targetInline);
             $existing = SourceDeclarations::inline($targetInline);
             // So is whether a text metric only restates the inherited one.
             $restated = array_diff_key(array_intersect_key($existing, self::TEXT_METRIC_INITIALS), $projected);
@@ -441,6 +442,43 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return $own;
+    }
+
+    /**
+     * A shadow or outline the source paints on a run through its own `style`
+     * attribute. WordPress removes `text-shadow` from inline styles, so a
+     * generated class states it, important because an inline declaration beats
+     * every ordinary author rule. One set by a class rule stays with the
+     * retained class. One that only restates the inherited value paints
+     * nothing new and is not carried.
+     */
+    private function carryInlineTextShadow(DOMElement $source, DOMElement $target): void
+    {
+        $value = CssValueInspector::carriableDeclarationValue((string) (SourceDeclarations::inline($source)['text-shadow'] ?? ''));
+        if ( '' === $value ) {
+            return;
+        }
+        $comparable = static function (string $value): string {
+            $value = CssValueInspector::comparable($value);
+            return match ($value) {
+                'inherit', 'unset' => '',
+                'initial' => 'none',
+                default => $value,
+            };
+        };
+        $inherited = '';
+        for ( $ancestor = $source->parentNode; '' === $inherited && $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            $inherited = $comparable($this->styleResolver->authorViewport->reference($ancestor, array( 'text-shadow' ))['text-shadow'] ?? '');
+        }
+        $ruled = count($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($source, array( 'text-shadow' ))['text-shadow'] ?? array()) > 1;
+        if ( ! $ruled && in_array($comparable($value), array( '', '' === $inherited ? 'none' : $inherited ), true) ) {
+            return;
+        }
+        $body = '{text-shadow:' . $value . ' !important}';
+        $state = $this->session->layoutGeometryState();
+        $className = $state->allocateCarrier('rich-text-shadow' . "\n" . $body);
+        $state->registerRule($className, '.' . $className . $body);
+        $target->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($target, 'class'), $className));
     }
 
     /** A declared text metric for comparison; '' when it takes the inherited value. */
