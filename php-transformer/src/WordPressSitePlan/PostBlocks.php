@@ -206,6 +206,33 @@ final class PostBlocks
     }
 
     /**
+     * The post's own featured image in a template: the first one outside a
+     * query loop, whose images belong to other posts.
+     *
+     * @return array{offset:int,length:int,attrs:array<string,mixed>}|null
+     */
+    public static function leadSlot(string $template): ?array
+    {
+        preg_match_all('/<!-- wp:post-featured-image (\{.*?\}) \/-->/s', $template, $slots, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        foreach ($slots as $slot) {
+            $before = substr($template, 0, $slot[0][1]);
+            if (substr_count($before, '<!-- wp:query ') !== substr_count($before, '<!-- /wp:query -->')) continue;
+            return array('offset' => $slot[0][1], 'length' => strlen($slot[0][0]), 'attrs' => (array) json_decode($slot[1][0], true));
+        }
+        return null;
+    }
+
+    /** The template with its lead image shown at each file's own size. */
+    public static function withIntrinsicLead(string $template): string
+    {
+        $slot = self::leadSlot($template);
+        if (null === $slot) return $template;
+        $attrs = array_diff_key($slot['attrs'], array('width' => true, 'height' => true));
+        $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . IntrinsicFeaturedImage::CLASS_NAME);
+        return substr_replace($template, '<!-- wp:post-featured-image ' . BlockAttributes::encode($attrs) . ' /-->', $slot['offset'], $slot['length']);
+    }
+
+    /**
      * @param array{taxonomy:string,slug:string,order_by:string}|null $relatedTerm
      *        The current post's term a related listing is scoped to, from
      *        ListingQueryLoops::relatedTermScopes().
@@ -280,6 +307,17 @@ final class PostBlocks
     public static function isRemoteImageUrl(mixed $url): bool
     {
         return is_string($url) && 1 === preg_match('~^https?://[^\s/?#]~i', $url);
+    }
+
+    /**
+     * The size WordPress names a generated image file by (`photo-800x392.jpg`);
+     * null for any other URL, whose file the plan cannot measure.
+     *
+     * @return array{width:int,height:int}|null
+     */
+    public static function remoteFileSize(string $url): ?array
+    {
+        return 1 === preg_match('~-([1-9]\d{1,4})x([1-9]\d{1,4})\.[a-z]+$~i', (string) parse_url($url, PHP_URL_PATH), $match) ? array('width' => (int) $match[1], 'height' => (int) $match[2]) : null;
     }
 
     /**

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\SubtreeIdentity;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
@@ -141,7 +142,8 @@ final class SharedPageFrame
     }
 
     /**
-     * Child elements with their start tag, less the numbering a capture adds.
+     * Child elements with their start tag, less the numbering a capture adds:
+     * the conversion removes it before it looks for its boxes.
      *
      * @return list<array{string, DOMElement}>
      */
@@ -151,7 +153,7 @@ final class SharedPageFrame
         foreach ($element->childNodes as $child) {
             if (!$child instanceof DOMElement || in_array($child->tagName, self::UNRENDERED_TAGS, true)) continue;
             $opening = '<' . $child->tagName;
-            foreach ($child->attributes as $attribute) $opening .= ' ' . $attribute->name . '="' . htmlspecialchars($attribute->value, ENT_QUOTES) . '"';
+            foreach ($child->attributes as $attribute) if (BoxTree::NODE_ATTRIBUTE !== $attribute->name) $opening .= ' ' . $attribute->name . '="' . htmlspecialchars($attribute->value, ENT_QUOTES) . '"';
             $children[] = array(ShellLandmarkPolicy::withoutResponsiveCorrespondenceMarkup(SubtreeIdentity::normalize($opening . '>')), $child);
         }
 

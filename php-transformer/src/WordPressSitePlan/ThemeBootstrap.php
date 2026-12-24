@@ -230,6 +230,7 @@ PHP;
             WholePageWrappers::FRONTEND_CSS,
             self::LISTING_QUERY_CSS,
             self::EDITOR_LISTING_QUERY_CSS,
+            IntrinsicFeaturedImage::CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
     }
@@ -994,6 +995,12 @@ PHP, array(
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-collection-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-collection-transport' ); wp_add_inline_style( 'blocks-engine-collection-transport', " . var_export($collectionCss, true) . " ); } );";
         }
         self::serve($lines, $served, $units, 'listing_query');
+        if (self::markupContains(array_merge($pages, $templates, $parts), IntrinsicFeaturedImage::CLASS_NAME)) {
+            $editorCss .= IntrinsicFeaturedImage::CSS;
+            $lines[] = IntrinsicFeaturedImage::RENDERER;
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-intrinsic-featured-image', false, array(), null ); wp_enqueue_style( 'blocks-engine-intrinsic-featured-image' ); wp_add_inline_style( 'blocks-engine-intrinsic-featured-image', " . var_export(IntrinsicFeaturedImage::CSS, true) . " ); } );";
+        }
+        self::serve($lines, $served, $units, 'intrinsic_featured_image');
         $lines[] = "add_filter( 'block_editor_settings_all', static function ( array \$settings ): array { \$settings['styles'][] = array( 'css' => " . var_export($editorCss, true) . ", '__unstableType' => 'theme' ); return \$settings; }, 20 );";
         self::serve($lines, $served, $units, 'editor_interaction');
         foreach ($scripts as $script) {

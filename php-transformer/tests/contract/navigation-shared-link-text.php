@@ -19,12 +19,15 @@ $base = 'body{color:#111;font-size:16px;line-height:1.5}.bar{display:flex;list-s
     . '.item{color:#224466;font-size:14px;font-weight:700}.item:hover{color:#cc0000}';
 $own = '.entry{color:#333333;font-size:13px;font-weight:400}';
 $submenu = '<ul class="sub"><li><a class="entry" href="/c">Gamma</a></li><li><a class="entry" href="/d">Delta</a></li></ul>';
+$panel = '<div class="sub"><a class="entry" href="/c">Gamma</a><a class="entry" href="/d">Delta</a></div>';
 $all = array( 'color' => '#224466', 'fontSize' => '14px', 'fontWeight' => '700' );
 
 // name => [ extra CSS, submenu, class of the last link, values the navigation owns ]
 $cases = array(
     'plain links sharing a class style' => array( '', '', 'item', $all ),
     'a submenu whose links have their own values' => array( $own, $submenu, 'item', $all ),
+    'a submenu whose links sit outside list items' => array( $own, $panel, 'item', $all ),
+    'a submenu outside list items whose links only inherit' => array( '.entry{letter-spacing:1px}', $panel, 'item', array() ),
     'a submenu whose links have some values of their own' => array( '.entry{color:#333333}', $submenu, 'item', array( 'color' => '#224466' ) ),
     'a submenu whose links only inherit' => array( '.entry{letter-spacing:1px}', $submenu, 'item', array() ),
     'a submenu whose links say inherit' => array( '.entry{color:inherit;font-size:inherit;font-weight:inherit}', $submenu, 'item', array() ),

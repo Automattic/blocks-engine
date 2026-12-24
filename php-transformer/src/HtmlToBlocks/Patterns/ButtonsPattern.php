@@ -170,6 +170,7 @@ final class ButtonsPattern
         $text = 'input' === strtolower($button->tagName)
             ? HtmlSerialization::text($button->getAttribute('value'))
             : $this->buttonText($button, $buttons->richText($button), $buttons);
+        $attrs = array_replace_recursive($attrs, $this->nativeButtonLabelTextAttributes($button, $text, $buttons));
         $attrs = $buttons->withLabelInset($button, $text, $attrs);
         $decorations = '' === trim($text) ? '' : $buttons->installEdgeDecorations($button, $text);
         if ( '' !== $decorations ) {
@@ -197,6 +198,25 @@ final class ButtonsPattern
                 'title'   => $accessibleTitle,
             )
         ), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== $value), array(), $button);
+    }
+
+    /**
+     * The text styling of the boxes that hold a native button's whole label.
+     * core/button keeps at most the innermost of them, so a rule reaching the
+     * label through an outer one (`.box.compact .label`) loses its subject.
+     *
+     * @return array<string, mixed>
+     */
+    private function nativeButtonLabelTextAttributes(DOMElement $button, string $text, ButtonPatternContext $buttons): array
+    {
+        $attrs = $this->buttonLabelPresentationAttributes($button, $buttons, false);
+        // A label the control still renders would apply a relative size twice.
+        $size = (string) ($attrs['style']['typography']['fontSize'] ?? '');
+        if ( '' !== $size && 1 !== preg_match('/^(?:var\(|[\d.]+(?:px|rem|pt|vw)$)/i', $size) && str_contains($text, '<') ) {
+            unset($attrs['style']['typography']['fontSize']);
+        }
+
+        return $attrs;
     }
 
     /** @return array<string, mixed>|null */
