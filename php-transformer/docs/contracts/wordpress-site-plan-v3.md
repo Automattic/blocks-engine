@@ -204,6 +204,15 @@ Link resolution, source-file aliases, same-origin restrictions and heading
 extraction are shared with taxonomy proof. Matching numbered archive captures
 can contribute reciprocal members; pagination captures remain suppressed views.
 
+A post's own byline proves its author without an archive, and such an entity has
+no `archive`. The byline names the author through a `rel="author"` link, or, when
+unlinked, prints the name that the article's JSON-LD `author` or the page's
+`<meta name="author">` gives. An unlinked byline is the first one after the post
+title and holds only a short label, the name, separators and the post's own date.
+It becomes an unlinked `core/post-author-name` with the source's text styling;
+its label and separators stay. A name the page metadata does not confirm, or one
+that derives no nicename, stays literal.
+
 Duplicate slug claims produce `wordpress_site_plan_author_archive_ambiguous_slug`;
 a post claimed by multiple proven authors produces
 `wordpress_site_plan_author_membership_ambiguous`. Conflicting authors are

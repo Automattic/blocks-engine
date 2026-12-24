@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
-use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
 /**
@@ -74,18 +73,19 @@ final class AbsentCarrierSelectors
      * The stylesheet without selector arms that require a class `$pattern`
      * matches (see {@see live()}); a rule left with no arm is dropped.
      * `$pattern` is a regex, or a predicate over selector text for class
-     * sets too large to compile into one regex. Route copies can also
+     * sets too large to compile into one regex. {@see AbsentClasses} is that
+     * predicate for a sheet pruned once per route. Route copies can also
      * trim zero-weight exclusions using that same absence proof.
      *
-     * @param string|\Closure(string):bool $pattern
+     * @param string|AbsentClasses|\Closure(string):bool $pattern
      */
-    public static function withoutArmsRequiring(string $css, string|\Closure $pattern, bool $compactGuards = false): string
+    public static function withoutArmsRequiring(string $css, string|AbsentClasses|\Closure $pattern, bool $compactGuards = false): string
     {
-        if (!self::requires($pattern, $css)) return $css;
+        if (!($pattern instanceof AbsentClasses ? $pattern->sheetRequires($css) : self::requires($pattern, $css))) return $css;
         return (new CssStylesheetTransformer())->transformStyleRules(
             $css,
             static function (string $prelude, string $body) use ($pattern, $compactGuards): string {
-                if (!self::requires($pattern, $prelude)) return $prelude . '{' . $body . '}';
+                if (!($pattern instanceof AbsentClasses ? $pattern->listRequires($prelude) : self::requires($pattern, $prelude))) return $prelude . '{' . $body . '}';
                 $arms = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $arms) return $prelude . '{' . $body . '}';
                 $kept = array();
@@ -110,15 +110,21 @@ final class AbsentCarrierSelectors
      * alternative is only dropped when the remaining ones weigh as much, so
      * the arm keeps its specificity.
      *
-     * @param string|\Closure(string):bool $pattern
+     * @param string|AbsentClasses|\Closure(string):bool $pattern
      */
-    private static function live(string $selector, string|\Closure $pattern, string &$requiredOut = '', bool $compactGuards = false): ?string
+    private static function live(string $selector, string|AbsentClasses|\Closure $pattern, string &$requiredOut = '', bool $compactGuards = false): ?string
     {
         $live = '';
         $required = '';
         // An unreadable selector requires nothing it can be pruned for.
         $requiredOut = '';
         $compactGuards = $compactGuards && !str_contains($selector, '/*');
+        $unchanged = self::unchangedRequirement($selector, $pattern, $compactGuards);
+        if (false === $unchanged) return null;
+        if (null !== $unchanged) {
+            $requiredOut = $unchanged;
+            return $selector;
+        }
         $length = strlen($selector);
         for ($i = 0; $i < $length; ++$i) {
             $char = $selector[$i];
@@ -153,6 +159,12 @@ final class AbsentCarrierSelectors
             if (0 !== $depth) return $selector;
             $group = substr($selector, $i, $end - $i);
             $i = $end - 1;
+            $unchanged = self::unchangedRequirement($group, $pattern, $compactGuards);
+            if (is_string($unchanged)) {
+                $live .= $group;
+                $required .= $unchanged;
+                continue;
+            }
             $name = strtolower($match[1]);
             if ($compactGuards) {
                 $guard = self::withoutAbsentGuardClasses($group, $pattern);
@@ -181,7 +193,7 @@ final class AbsentCarrierSelectors
             if (1 === count($alive)) {
                 $required .= $aliveRequired[0];
             }
-            if ($alive === $alternatives || ('where' !== $name && (null === self::weight($alternatives) || self::weight($alive) !== self::weight($alternatives)))) {
+            if ($alive === $alternatives || ('where' !== $name && (null === ($weight = self::weight($alternatives, $pattern)) || self::weight($alive, $pattern) !== $weight))) {
                 $live .= $group;
                 continue;
             }
@@ -193,15 +205,33 @@ final class AbsentCarrierSelectors
     }
 
     /**
+     * What a selector (or one functional pseudo-class) naming no absent
+     * class requires, since {@see live()} leaves it as it is; false when it
+     * cannot match, null when it has to be read. Only {@see AbsentClasses}
+     * knows before reading it.
+     *
+     * @param string|AbsentClasses|\Closure(string):bool $pattern
+     */
+    private static function unchangedRequirement(string $selector, string|AbsentClasses|\Closure $pattern, bool $compactGuards): string|false|null
+    {
+        if (!$pattern instanceof AbsentClasses) return null;
+        return $pattern->unchangedRequirement($selector, $compactGuards, static function (\Closure $reads) use ($selector, $compactGuards): string {
+            $required = '';
+            self::live($selector, $reads, $required, $compactGuards);
+            return $required;
+        });
+    }
+
+    /**
      * A control projection can exclude many carrier aliases in one guard.
      * An absent alias cannot exclude anything. Only read plain class lists
      * in zero-weight guards; weighted negations keep their specificity.
      * An all-namespace universal keeps a standalone guard weightless and
      * valid, even in a stylesheet with a default namespace.
      *
-     * @param string|\Closure(string):bool $pattern
+     * @param string|AbsentClasses|\Closure(string):bool $pattern
      */
-    private static function withoutAbsentGuardClasses(string $group, string|\Closure $pattern): string
+    private static function withoutAbsentGuardClasses(string $group, string|AbsentClasses|\Closure $pattern): string
     {
         $class = '\.(?:-?[A-Za-z_]|--)[\w-]*';
         if (!preg_match('/^:(not\(:where|where\(:not)\((' . $class . '(?:,\s*' . $class . ')*)\)\)$/D', $group, $match)) return $group;
@@ -211,20 +241,25 @@ final class AbsentCarrierSelectors
         return array() === $kept ? ':where(*|*)' : ':' . $match[1] . '(' . implode(',', $kept) . '))';
     }
 
-    /** @param string|\Closure(string):bool $pattern */
-    private static function requires(string|\Closure $pattern, string $text): bool
+    /** @param string|AbsentClasses|\Closure(string):bool $pattern */
+    private static function requires(string|AbsentClasses|\Closure $pattern, string $text): bool
     {
+        if ($pattern instanceof AbsentClasses) return $pattern->requires($text);
         return is_string($pattern) ? 1 === preg_match($pattern, $text) : $pattern($text);
     }
 
-    /** @param list<string> $alternatives @return array{ids:int,classes:int,types:int}|null The weight of an `:is()` over them. */
-    private static function weight(array $alternatives): ?array
+    /**
+     * @param list<string> $alternatives
+     * @param string|AbsentClasses|\Closure(string):bool $pattern
+     * @return array{ids:int,classes:int,types:int}|null The weight of an `:is()` over them.
+     */
+    private static function weight(array $alternatives, string|AbsentClasses|\Closure $pattern): ?array
     {
         $largest = array('ids' => 0, 'classes' => 0, 'types' => 0);
         foreach ($alternatives as $alternative) {
-            $parsed = CssSelectorMatcher::parse($alternative);
-            if (!($parsed['supported'] ?? false)) return null;
-            $largest = max($largest, CssSelectorMatcher::specificityCounts($parsed));
+            $weight = $pattern instanceof AbsentClasses ? $pattern->weight($alternative) : AbsentClasses::selectorWeight($alternative);
+            if (null === $weight) return null;
+            $largest = max($largest, $weight);
         }
         return $largest;
     }
