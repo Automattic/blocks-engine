@@ -2385,7 +2385,9 @@ final class NavigationPatternContext
         $source = SourceDom::elementSelector($list);
         $marker = 'blocks-engine-navigation-packing-' . substr(hash('sha256', $source), 0, 12);
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
-        $target = '.wp-block-navigation.' . $marker . '>.wp-block-navigation__container';
+        // Core nests the list inside its overlay boxes when the menu has one, so
+        // the list is a descendant, not always a child, of the block root.
+        $target = '.wp-block-navigation.' . $marker . ' .wp-block-navigation__container';
         $property = 'justify-content';
         if ( $inlineFlow ) {
             // The generated list has display:contents; text alignment still
