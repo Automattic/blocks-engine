@@ -43,4 +43,33 @@ if ( ! $transparent ) {
     throw new RuntimeException('The moved link must not form a positioned, sized box inside the image container.');
 }
 
+// A flex or grid card inside the link sized the image as its item: percentages
+// resolved against the card. The moved link is the item now, so it must fill the
+// card and lay the image out the same way, at every width the card does.
+$linkBox = static function (string $containerCss) use ($matcher): string {
+    $source = '<style>.cell>a{display:block}.card{height:118px;padding:0 18px;' . $containerCss . '}'
+        . '.card img{max-width:94%;max-height:84px}</style>'
+        . '<div class="cell"><a href="/partner"><div class="card"><img src="/logo.png" alt="Partner logo"></div></a></div>';
+    $result = (new HtmlTransformer())->transform($source, array())->toArray();
+    $document = new DOMDocument();
+    @$document->loadHTML($result['serialized_blocks']);
+    $link = (new DOMXPath($document))->query('//figure[contains(@class,"card")]/a[@href="/partner"]')->item(0);
+    if ( ! $link instanceof DOMElement ) throw new RuntimeException('Expected the card to become an image figure with the link inside.');
+    $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+    preg_match_all('/([^{}]+)\{([^{}]*position:static!important[^{}]*)\}/', $css, $rules, PREG_SET_ORDER);
+    foreach ( $rules as $rule ) {
+        if ( $matcher->matches($link, $matcher->parse(trim($rule[1])))['matches'] ) return $rule[2];
+    }
+    return '';
+};
+foreach ( array( 'display:flex;align-items:center;justify-content:center', 'display:grid;place-items:center', '}@media (min-width:600px){.card{display:flex;align-items:center}' ) as $containerCss ) {
+    $box = $linkBox($containerCss);
+    foreach ( array( 'display:inherit!important', 'width:100%!important', 'height:100%!important', 'align-items:inherit!important', 'justify-content:inherit!important', 'justify-items:inherit!important' ) as $declaration ) {
+        if ( ! str_contains($box, $declaration) ) throw new RuntimeException($containerCss . ': the moved link must stand in for its container, missing ' . $declaration . ' in ' . $box);
+    }
+}
+if ( ! str_contains($linkBox('text-align:center'), 'display:block!important') ) {
+    throw new RuntimeException('A link in a block container stays a plain block.');
+}
+
 echo "Linked image swapped containing block passed\n";
