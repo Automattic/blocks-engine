@@ -1730,6 +1730,47 @@ final class AuthorSelectorProjectionState
     }
 
     /**
+     * Follow source elements whose node path changed after selector preparation
+     * recorded facts about them: removing one element renumbers its siblings.
+     *
+     * @param array<string, string|null> $moves Recorded path => current path, null for a removed element.
+     */
+    public function moveSourcePaths(array $moves): void
+    {
+        foreach ( array(
+            &$this->buttonPresentationPaths, &$this->buttonLabelPaths, &$this->controlMarkers, &$this->controlPaths, &$this->supersededControlPaths,
+            &$this->semanticMarkers, &$this->attributeMarkers, &$this->idSubjectMarkers, &$this->idBoundPaths,
+            &$this->stableAttributeMarkers, &$this->ancestorContextAttributeIdentities,
+            &$this->attributeStateMarkers, &$this->attributeStateProjectionMarkers, &$this->rootChildMarkers,
+            &$this->tableMarkers, &$this->richTextMarkers, &$this->inlineLayoutCarrierPaths,
+        ) as &$byPath ) {
+            $byPath = self::movedPaths($byPath, $moves);
+        }
+        unset($byPath);
+        foreach ( $this->attributeStateProjectionVisits as $holder => $visits ) {
+            $this->attributeStateProjectionVisits[$holder] = self::movedPaths($visits, $moves);
+        }
+        $this->tableDescendantPaths = array();
+        $this->authorStyles?->forgetSourcePaths();
+    }
+
+    /**
+     * @template T
+     * @param array<string, T> $byPath
+     * @param array<string, string|null> $moves
+     * @return array<string, T>
+     */
+    private static function movedPaths(array $byPath, array $moves): array
+    {
+        $moved = array();
+        foreach ( $byPath as $path => $fact ) {
+            $current = array_key_exists($path, $moves) ? $moves[$path] : $path;
+            if ( null !== $current ) $moved[$current] = $fact;
+        }
+        return $moved;
+    }
+
+    /**
      * A per-element marker named from the source element's context (see
      * AuthorStyleAnalysis::allocateContextMarker()), so the same element under
      * the same author CSS projects the same class on every page.

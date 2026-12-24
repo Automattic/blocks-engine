@@ -100,4 +100,15 @@ $plan = json_encode((new ArtifactCompiler())->compile(array('entrypoint' => 'ind
 $assert(1 === preg_match('/(\.be-device-copy-[0-9a-f]+[^{} ]*)\{display:(?!none)[a-z]+!important/', $plan, $matches), 'The carrier shows the kept copy where only the dropped copy showed');
 $weight = static fn (string $selector): array => array_values(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($selector)));
 $assert($weight($matches[1]) > $weight('.hero h2.desktop'), 'The carrier outranks the important rule that hides the kept copy: ' . $matches[1]);
+// Selector markers are recorded by node path. Dropping a copy renumbers the
+// elements after it, and their attribute rules must still find them.
+$html = '<!doctype html><html><head><title>Home</title><style>'
+    . '.desktop{display:none}@media (min-width:1024px){.desktop{display:block}.mobile{display:none}}'
+    . '.strip{overflow:hidden}[data-strip="second"]{height:96px!important}'
+    . '</style></head><body><main><div class="mobile"><p>Sky High Safety First</p></div><div class="desktop"><p>Sky High Safety First</p></div>'
+    . '<div class="strip" data-strip="first"><p>Roof surveys.</p></div><div class="strip" data-strip="second"><p>Tower inspections.</p></div></main></body></html>';
+$plan = json_encode((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'], JSON_UNESCAPED_SLASHES);
+$assert(1 === preg_match('/\.(blocks-engine-attribute-[a-f0-9]+-\d+)[^{}]*\{\s*height:\s*96px/', $plan, $matches), 'An attribute rule after a folded copy addresses its marker class');
+$assert(1 === preg_match('/class=\\\\?"[^"]*\b' . $matches[1] . '\b[^"]*"><!-- wp:paragraph[^>]*--><p[^>]*>Tower inspections/', $plan), 'The element the attribute rule styles carries the marker');
+$assert(0 === preg_match('/class=\\\\?"[^"]*\b' . $matches[1] . '\b[^"]*"><!-- wp:paragraph[^>]*--><p[^>]*>Roof surveys/', $plan), 'Its sibling does not');
 echo "Author device copies single block passed\n";
