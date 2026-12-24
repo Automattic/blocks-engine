@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -472,12 +473,15 @@ final class SubtreeClassifier
     private function repeatableChildCount(DOMElement $element): int
     {
         $signatures = array();
-        $contentChildren = 0;
+        $contentChildren = array();
         foreach ( $element->childNodes as $child ) {
             if ( ! $child instanceof DOMElement || ! $this->carriesContent($child) ) {
                 continue;
             }
-            ++$contentChildren;
+            // A page shows one device's copies at a time, so the phone and
+            // desktop copies of an item are one item, not two repeated ones.
+            $device = SourceDom::attr($child, CaptureEvidence::DEVICE_ONLY) . '|' . SourceDom::attr($child, CaptureEvidence::DEVICE_HIDE);
+            $contentChildren[$device] = ( $contentChildren[$device] ?? 0 ) + 1;
             $shape = $this->wrappedShape($child);
             if ( in_array(strtolower($shape->tagName), self::TEXT_BLOCK_TAGS, true) || $this->isPhrasingRun($shape) ) {
                 continue;
@@ -487,14 +491,23 @@ final class SubtreeClassifier
             $signature = strtolower($shape->tagName) . '|' . implode('.', $classes)
                 . '|' . implode('.', $this->headingProfile($child))
                 . '|' . ( $this->carriesText($child) ? 'text' : 'media' );
-            $signatures[$signature] = ( $signatures[$signature] ?? 0 ) + 1;
+            $signatures[$signature][$device] = ( $signatures[$signature][$device] ?? 0 ) + 1;
         }
         if ( empty($signatures) ) {
             return 0;
         }
-        $largest = max($signatures);
+        $largest = max(array_map(self::shownTogether(...), $signatures));
 
-        return $largest * 2 >= $contentChildren ? $largest : 1;
+        return $largest * 2 >= self::shownTogether($contentChildren) ? $largest : 1;
+    }
+
+    /** @param array<string,int> $counts Children by device markers; '|' marks those every device shows. */
+    private static function shownTogether(array $counts): int
+    {
+        $everywhere = $counts['|'] ?? 0;
+        unset($counts['|']);
+
+        return $everywhere + (array() === $counts ? 0 : max($counts));
     }
 
     /**
