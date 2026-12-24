@@ -2252,7 +2252,7 @@ final class PostChrome
             return array('template' => substr_replace($slice, '<!-- wp:post-content /-->', $start - $range['offset'], $length), 'body' => substr($markup, $start, $length), 'title' => false, 'date' => false, 'shared' => false, 'content' => true, 'retained' => array(array('offset' => $start, 'length' => $length)));
         }
         if ($range['offset'] === $featuredOffset) {
-            $empty['template'] = PostBlocks::featuredImage($slice);
+            $empty['template'] = PostBlocks::featuredImage($slice, 1 === preg_match('/<a\b/i', $slice));
             return $empty;
         }
         $attrs = PostBlocks::sourceAttributes($slice);
