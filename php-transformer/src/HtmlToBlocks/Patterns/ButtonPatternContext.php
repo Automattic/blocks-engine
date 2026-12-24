@@ -522,8 +522,8 @@ final class ButtonPatternContext
     }
 
     /**
-     * Restate the text alignment of the label boxes the saved label no longer
-     * renders on the link, for each range between author breakpoints. The
+     * Restate where the label boxes the saved label no longer renders placed
+     * their text, by alignment or automatic margins, on the link, for each range between author breakpoints. The
      * rules stand down when the owner aligns the button's text.
      *
      * @param array<string, mixed> $attrs core/button attributes.
@@ -540,7 +540,7 @@ final class ButtonPatternContext
             'tag'          => strtolower($element->tagName),
             'declarations' => array_map(
                 fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
-                $viewport->atViewport($element, array( 'width', 'height', ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
+                $viewport->atViewport($element, array( 'width', 'height', 'flex-direction', 'flex-flow', ...ButtonLabelInset::ALIGNMENT_PROPERTIES ), $width)
             ),
         );
         $starts = array( 0.0 );
