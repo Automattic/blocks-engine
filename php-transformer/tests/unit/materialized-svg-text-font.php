@@ -73,6 +73,14 @@ $assert(
     $webFont['blocks']
 );
 
+// 3. A `font-family="inherit"` attribute names no family: the text takes the
+// author web font its container sets, so the SVG stays in the page document.
+$inherited = ( new HtmlTransformer() )->transform(
+    '<style>@font-face { font-family: Brand; src: url(brand.woff2) } .hero { font-family: Brand, sans-serif }</style>'
+    . '<main><div class="hero"><svg viewBox="0 0 600 100" width="600" height="100"><text x="0" y="60" font-family="inherit">CURVED</text></svg></div></main>'
+)->toArray()['serialized_blocks'];
+$assert(str_contains($inherited, 'blocksEngineInlineSvg') && str_contains($inherited, 'CURVED'), '8: inherited web-font text stays in the page document', $inherited);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, PHP_EOL . "materialized svg text font: {$passes} passed, {$failures} FAILED" . PHP_EOL);
     exit(1);
