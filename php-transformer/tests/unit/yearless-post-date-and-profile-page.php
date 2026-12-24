@@ -34,7 +34,7 @@ $rendered = static fn(string $path): string => ($templates[$pages[$path]['route_
 
 foreach (array('ancien' => '4 févr.', 'recent' => '28 janv.', 'autre' => '13 juil.') as $name => $date) {
     $markup = $rendered("post/{$name}/index.html");
-    $assert(1 === preg_match('/<!-- wp:post-date \{[^\n]*"format":"j M"/', $markup), "{$name}: a yearless date naming the post's own day renders from post data, as written");
+    $assert(1 === preg_match('/<!-- wp:post-date \{[^\n]*"format":"j M\."/', $markup), "{$name}: a yearless date naming the post's own day renders from post data, as written");
     $assert(!str_contains($markup, $date), "{$name}: the yearless date is not kept as static copy");
 }
 $assert(str_contains($pages['post/autre/index.html']['canonical_block_markup'], '14 juil.'), 'A yearless date naming another day stays authored copy');

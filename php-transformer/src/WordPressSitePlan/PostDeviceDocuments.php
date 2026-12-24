@@ -45,6 +45,7 @@ final class PostDeviceDocuments
      * Sibling copies of one article within a single document: one shown only
      * on some devices, beside the one those devices hide. A copy qualifies by
      * holding a block the caller recognizes, such as the article's title.
+     * The copy other devices show can again hold a copy for one more device.
      *
      * @param callable(string):bool $holds Whether a block's markup is the one every copy must hold.
      * @return list<array{offset:int,length:int,device:string}> The copy other devices show last, with an empty device.
@@ -73,7 +74,15 @@ final class PostDeviceDocuments
             if (count($devices) !== count(array_unique($devices)) || array() !== array_diff($devices, $hidden)) continue;
             $groups[] = array_merge($copies['only'], array($default + array('device' => '')));
         }
-        return 1 === count($groups) ? $groups[0] : array();
+        // A device can also have its copy inside the one other devices hide. Its
+        // siblings then stand in for that copy, which is not an article itself.
+        $copies = array_shift($groups) ?? array();
+        foreach ($groups as $group) {
+            $default = $copies[count($copies) - 1];
+            foreach ($group as $copy) if ($copy['offset'] < $default['offset'] || $copy['offset'] + $copy['length'] > $default['offset'] + $default['length']) return array();
+            $copies = array_merge(array_slice($copies, 0, -1), $group);
+        }
+        return count($copies) === count(array_unique(array_column($copies, 'device'))) ? $copies : array();
     }
 
     /** Compare only the capture's variant IDs, not arbitrary differences in body markup. */
