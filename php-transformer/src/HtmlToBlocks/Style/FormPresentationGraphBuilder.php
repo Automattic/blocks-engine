@@ -738,10 +738,11 @@ final class FormPresentationGraphBuilder
                 foreach ($matched['base'] as $property => $fact) {
                     foreach ($this->customProperties->conditionsChanging($fact['value'], $element, $customPropertyAnalysis['rules'], true) as $condition) $conditional[json_encode($condition)][$property] ??= $fact;
                 }
-                if ( 'label' === $role ) {
-                    $deviceStyles[$role] = $this->deviceStyles($matched['base'], $element, $customPropertyAnalysis['rules']);
-                } elseif ( 'control' === $role && FormControlClassifier::isDataEntryControl($element) && ! self::isChoiceControl($element) ) {
+                if ( 'control' === $role && FormControlClassifier::isDataEntryControl($element) && ! self::isChoiceControl($element) ) {
                     $deviceStyles[$role] = $this->deviceStyles($matched['base'], $element, $customPropertyAnalysis['rules'], self::FIELD_DEVICE_PROPERTIES);
+                } elseif ( 'label' === $role || ( 'control' === $role && ! self::isChoiceControl($element) ) ) {
+                    // A label, or a button painting its own caption.
+                    $deviceStyles[$role] = $this->deviceStyles($matched['base'], $element, $customPropertyAnalysis['rules']);
                 }
                 $carried = array();
                 $labelInset = null;
@@ -764,9 +765,7 @@ final class FormPresentationGraphBuilder
                     if ( array() !== $carried ) {
                         [$styles, $provenance] = $this->withCarriedTypography($styles, $provenance, $carried);
                     }
-                    if ( 'label' === $role ) {
-                        $deviceStyles[$role] = ($carried['device_typography'] ?? array()) + array_diff_key($deviceStyles[$role], $carried['styles'] ?? array());
-                    }
+                    $deviceStyles[$role] = ($carried['device_typography'] ?? array()) + array_diff_key($deviceStyles[$role] ?? array(), $carried['styles'] ?? array());
                     foreach ( $carried['conditional'] ?? array() as $encoded => $patch ) {
                         $conditional[$encoded] ??= array();
                     }
