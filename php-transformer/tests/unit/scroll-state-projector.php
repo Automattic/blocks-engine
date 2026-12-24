@@ -72,6 +72,28 @@ $files = static function (array $pages, array $togglesByUrl, array $documentScop
     return $pageRows;
 };
 
+// --- phone document --------------------------------------------------------
+
+$two = '<html><body><div class="cap-desktop"><header id="h">A</header></div><div class="cap-phone"><header id="h">B</header><div id="up">^</div></div></body></html>';
+$scoped = $project($files(array('https://example.test/' => $two), array('https://example.test/' => array(
+    $toggle(array('selector' => '#h', 'tag' => 'header', 'documentScopeClass' => 'cap-phone'), array('classes' => array('add' => array('phone-stuck'), 'remove' => array()))),
+    $toggle(array('selector' => '#h', 'tag' => 'header')),
+    $toggle(array('selector' => '#up', 'tag' => 'div', 'documentScopeClass' => 'cap-phone'), array('activate' => 'scroll-top')),
+)), array('cap-desktop', 'cap-phone')));
+// Read as a document: libxml versions quote an attribute holding JSON differently.
+$document = new DOMDocument();
+$document->loadHTML((string) $scoped['files'][0]['content'], LIBXML_NOERROR);
+$marked = array();
+$configs = array();
+foreach ((new DOMXPath($document))->query('//*[@data-blocks-engine-scroll-state-config]') as $element) {
+    $marked[] = $element->getAttribute('id');
+    $configs[] = (array) json_decode($element->getAttribute('data-blocks-engine-scroll-state-config'), true);
+}
+$assert(array('h', 'h', 'up') === $marked, 'Each document keeps its own marked chrome. Got: ' . json_encode($marked));
+$assert(array('sticky-animate') === ($configs[0]['addClasses'] ?? null), 'What the phone was seen doing does not reach the desktop document.');
+$assert(array('phone-stuck') === ($configs[1]['addClasses'] ?? null), 'The phone document replays what was seen there, over the shared observation.');
+$assert('scroll-top' === ($configs[2]['activate'] ?? null) && !isset($configs[0]['activate']), 'A control that returns to the top says so; no other one does.');
+
 // --- id match -------------------------------------------------------------
 $idHtml = '<html><body><header id="site-header" class="hdr"><img id="logo" style="max-height:100px" src="logo.png"></header></body></html>';
 $idResult = $project($files(array('https://example.test/' => $idHtml), array('https://example.test/' => array(
