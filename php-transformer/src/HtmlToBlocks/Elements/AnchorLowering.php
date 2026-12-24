@@ -619,7 +619,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
         // Microdata cards keep their source anchor for commerce and listing
         // recognition, but a heading-only link is just the item's title link
         // (a Blogger post title), which a native heading link preserves.
-        $headingOnly = null !== SourceDom::onlyChildHeading($anchor);
+        $headingOnly = $this->wrapsOnlyHeading($anchor);
         for ( $parent = $anchor; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( in_array(strtolower($parent->tagName), array('header', 'nav', 'footer'), true)
                 || ( ! $headingOnly && ( $parent->hasAttribute('itemscope') || $parent->hasAttribute('itemtype') ) ) ) {
@@ -702,7 +702,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
         if ( ! $hasSummary ) {
             // A single heading is already a complete link label. Leave other
             // summary-less shapes to their existing lowering paths.
-            return $hasHeading && null !== SourceDom::onlyChildHeading($anchor);
+            return $headingOnly;
         }
         foreach ( $anchor->childNodes as $child ) {
             if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true)
@@ -788,6 +788,20 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
             $node = $only;
         }
+    }
+
+    /** Whether the anchor holds one heading, directly or inside boxes that hold nothing else. */
+    private function wrapsOnlyHeading(DOMElement $anchor): bool
+    {
+        for ( $node = $anchor; null === SourceDom::onlyChildHeading($node); $node = $children[0] ) {
+            $children = SourceDom::elementElementChildren($node);
+            if ( 1 !== count($children) || 'div' !== strtolower($children[0]->tagName)
+                || trim($node->textContent) !== trim($children[0]->textContent) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
