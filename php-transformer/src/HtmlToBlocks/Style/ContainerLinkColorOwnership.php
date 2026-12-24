@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use DOMElement;
 
@@ -312,6 +313,11 @@ final class ContainerLinkColorOwnership
             return 'var:preset|color|' . $preset;
         }
 
-        return (string) ($mapped['style']['color']['text'] ?? '');
+        // Core prints the control through safecss_filter_attr(), which drops
+        // rgb(), hsl() and the other colour functions: the link would lose its
+        // colour. Without an equal hex the author rule keeps painting it.
+        $color = $this->styles->customProperties->resolve((string) ($mapped['style']['color']['text'] ?? ''), $anchor);
+
+        return str_contains($color, '(') && ! str_starts_with(strtolower($color), 'var(') ? (CssColor::hex($color) ?? '') : $color;
     }
 }
