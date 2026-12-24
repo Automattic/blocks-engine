@@ -85,6 +85,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, array{content: string, item_reset: string}> */
     private array $navigationLinkBoxes = array();
 
+    /** @var array<string, list<array{condition: string, declarations: array<string, string>}>> */
+    private array $navigationParentLinkPaddings = array();
+
     /** @var array<string, string> */
     private array $navigationAnchorLineHeights = array();
 
@@ -380,6 +383,18 @@ final class GeneratedSupportStylesheetState
     public function navigationRowBackground(string $className): array
     {
         return $this->navigationRowBackgrounds[$className] ?? array();
+    }
+
+    /** @param list<array{condition: string, declarations: array<string, string>}> $padding */
+    public function registerNavigationParentLinkPadding(string $className, array $padding): void
+    {
+        $this->navigationParentLinkPaddings[$className] = $padding;
+    }
+
+    /** @return list<array{condition: string, declarations: array<string, string>}> */
+    public function navigationParentLinkPadding(string $className): array
+    {
+        return $this->navigationParentLinkPaddings[$className] ?? array();
     }
 
     public function registerNavigationAnchorLineHeight(string $className, string $value): void

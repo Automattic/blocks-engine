@@ -1567,6 +1567,10 @@ final class NavigationItemExtractor
             if ( '' !== $boxMarker ) {
                 $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $boxMarker);
             }
+            $paddingMarker = $submenuContainer instanceof DOMElement ? $navigationContext->navigationParentLinkPaddingMarker($anchor) : '';
+            if ( '' !== $paddingMarker ) {
+                $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $paddingMarker);
+            }
         }
 
         // An explicit list overrides URL matching, including an empty list
