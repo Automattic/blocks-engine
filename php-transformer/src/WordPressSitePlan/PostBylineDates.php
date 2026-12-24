@@ -39,7 +39,7 @@ final class PostBylineDates
     /** @param array<string,string> $tokens Unescaped date token => replacement. */
     private static function replaceTokens(string $format, array $tokens): string
     {
-        return preg_replace_callback('~\\\\.|[a-zA-Z]~', static fn(array $match): string => $tokens[$match[0]] ?? $match[0], $format) ?? $format;
+        return preg_replace_callback('~\\\\.|M\.|[a-zA-Z]~', static fn(array $match): string => $tokens[$match[0]] ?? $match[0], $format) ?? $format;
     }
 
     /** @return array{key:string,format:string,decisive:array<string,string>,ambiguous:array<string,string>}|null */
@@ -59,11 +59,11 @@ final class PostBylineDates
         if (null === $format || null === $timestamp) return null;
         // Match by format shape (not by date, padding or month form),
         // distinguishing escaped literals such as "de" from PHP date tokens.
-        $shape = self::replaceTokens($format, array('d' => 'j', 'F' => 'M'));
+        $shape = self::replaceTokens($format, array('d' => 'j', 'F' => 'M', 'M.' => 'M'));
         $decisive = $ambiguous = array();
-        preg_match_all('~\\\\.|[djMF]~', $format, $found);
+        preg_match_all('~\\\\.|M\.|[djMF]~', $format, $found);
         foreach ($found[0] as $token) {
-            if (strlen($token) > 1) continue;
+            if ('\\' === $token[0]) continue;
             $day = in_array($token, array('d', 'j'), true);
             $open = $day ? (int) substr($timestamp, 8, 2) >= 10 : PublicationDate::monthFormIsAmbiguous($text);
             if ($open) $ambiguous[$day ? 'day' : 'month'] = $token;
