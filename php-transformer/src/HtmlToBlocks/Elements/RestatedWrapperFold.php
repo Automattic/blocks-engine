@@ -92,7 +92,7 @@ final class RestatedWrapperFold
         'accent-color', 'text-decoration-skip-ink', 'text-underline-offset', 'text-underline-position', 'font-feature-settings',
         'font-variant', 'font-kerning', 'font-optical-sizing', 'font-variation-settings', 'writing-mode', 'text-orientation',
         'text-size-adjust', 'print-color-adjust', 'tap-highlight-color', 'text-fill-color', 'text-stroke', 'text-stroke-width',
-        'text-stroke-color', 'line-break',
+        'text-stroke-color', 'line-break', 'touch-callout',
     );
 
     /** Sizing the child resolves to the wrapper's box when it sizes its border box or has no padding or border. */
@@ -1478,6 +1478,13 @@ final class RestatedWrapperFold
         // itself underlines or strikes does not already have.
         if (in_array($property, array('text-decoration', 'text-decoration-line'), true) && 'none' === $value) {
             return ! in_array(strtolower($child->tagName), array('a', 'abbr', 'acronym', 'del', 'ins', 's', 'strike', 'u'), true);
+        }
+        // How the content is selected and which touch gestures it takes: the
+        // child holds all of that content on the wrapper's own box, so the
+        // same text and the same touches are concerned.
+        if (in_array(CssPropertyName::unprefixed($property), array('user-select', 'touch-action'), true)) {
+            return $evidence->renderedBoxes($wrapper) === $evidence->renderedBoxes($child)
+                && array() === array_filter($competitors, static fn (array $other): bool => in_array(CssPropertyName::unprefixed(strtolower($other['property'])), array('all', CssPropertyName::unprefixed($property)), true));
         }
         if ('transition' === $property) return $this->transitionRestatesOnChild($value, $child, $evidence, $competitors);
         if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');

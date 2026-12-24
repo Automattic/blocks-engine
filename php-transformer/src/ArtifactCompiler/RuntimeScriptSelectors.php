@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -95,6 +96,33 @@ final class RuntimeScriptSelectors
         }
 
         return array_keys($selectors);
+    }
+
+    /**
+     * Class names and ids with a motion word the document's scripts spell out,
+     * however they look the element up (`$('.photo-slider').slick()` is no DOM
+     * lookup the selector evidence reads). Null when a script the document
+     * loads cannot be read, so what it names is unknown.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return list<string>|null
+     */
+    public function runtimeMotionNames(string $html, string $sourcePath, array $files): ?array
+    {
+        foreach ( HtmlTagScanner::scan($html, 'script') as $script ) {
+            $src = HtmlTagScanner::attribute($script['tag'], 'src');
+            if ( '' === $src || CaptureReplayScripts::isReplayScript($script['tag']) ) continue;
+            $asset = $this->fileIndex->findAssetByHtmlReference($src, $sourcePath, $files);
+            if ( ! is_array($asset) || ! is_string($asset['content'] ?? null) ) return null;
+        }
+
+        $names = array();
+        foreach ( $this->documentScriptContents($html, $sourcePath, $files) as $script ) {
+            preg_match_all('/[a-z0-9_-]*(?:' . SourceElementClassifier::MOTION_STRUCTURE_WORDS . ')[a-z0-9_-]*/i', $script, $matches);
+            foreach ( $matches[0] as $name ) $names[$name] = true;
+        }
+
+        return array_map(strval(...), array_keys($names));
     }
 
     /**
