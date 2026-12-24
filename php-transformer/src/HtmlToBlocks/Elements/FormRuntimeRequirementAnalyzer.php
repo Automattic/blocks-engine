@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ListingControlsRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -166,11 +167,12 @@ final class FormRuntimeRequirementAnalyzer
     /**
      * A script-driven form (no `action`) holding a quantity control (a
      * `quantity`/`qty` field, a number input or an ARIA spinbutton) and an
-     * action named "add to cart" by its text or accessible name, whatever its
-     * button type. Only meaningful where the page declares the product it
-     * sells: such a purchase form has no submit target to classify (#8035). A
-     * form that posts somewhere keeps the intent of its declared target. An
-     * out-of-stock product's purchase action is the same action, disabled and
+     * action named "add to cart" by its text or accessible name, in any
+     * language of the commerce vocabulary and whatever its button type. Only
+     * meaningful where the page declares the product it sells: such a purchase
+     * form has no submit target to classify (#8035). A form that posts
+     * somewhere keeps the intent of its declared target. An out-of-stock
+     * product's purchase action is the same action, disabled and
      * named "out of stock" or "sold out" (#8056).
      */
     public static function holdsQuantityAndAddToCartAction(DOMElement $form): bool
@@ -196,8 +198,9 @@ final class FormRuntimeRequirementAnalyzer
                     SourceDom::attr($element, 'aria-label'),
                     SourceDom::attr($element, 'title'),
                 )));
-                $action = $disabled ? 'out[ _-]*of[ _-]*stock|sold[ _-]*out' : 'add[ _-]*(?:to[ _-]*)?cart';
-                $addToCart = $addToCart || 1 === preg_match('/(?:^|[^a-z0-9])(?:' . $action . ')(?:[^a-z0-9]|$)/', $name);
+                $addToCart = $addToCart || ($disabled
+                    ? 1 === preg_match('/(?:^|[^a-z0-9])(?:out[ _-]*of[ _-]*stock|sold[ _-]*out)(?:[^a-z0-9]|$)/', $name)
+                    : CommerceStructureRecognizer::namesAddToCart($name));
             }
         }
 
