@@ -29,6 +29,7 @@ foreach (array('a filled panel' => $menu($items, $bound, 'gone'), 'a panel the s
     $assert(! str_contains($markup, '\u003csite-menu'), "The host must not be frozen as raw HTML with {$case}.");
     preg_match('/<!-- wp:navigation .*?<!-- wp:navigation-submenu (.*?)<!-- \/wp:navigation-submenu -->/s', $markup, $match);
     $submenu = $match[1] ?? '';
+    $assert(str_contains($markup, 'blocks-engine-label-toggle-submenus'), "The More label draws no arrow of its own, so core must not add one with {$case}.");
     $assert(str_contains($submenu, 'More'), "The More item must be a native submenu with {$case}.");
     foreach (array('/contact', '/forum') as $href) {
         $assert(str_contains($submenu, '"url":"' . $href . '"'), "{$href} must be in the More submenu with {$case}.");

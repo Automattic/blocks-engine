@@ -1274,14 +1274,16 @@ final class NavigationItemExtractor
 
     /**
      * Whether the label is the submenu's only disclosure control (a button,
-     * or a link declared one, leading nowhere) and the source also reveals
-     * the submenu on its item's hover/focus. A plain link label stays a
-     * hover target: core keeps it a link.
+     * or a link declared one, leading nowhere) and the source either reveals
+     * the submenu on its item's hover/focus or, where a script opens it, draws
+     * no glyph in the label for core's icon to stand in for. A plain link label
+     * stays a hover target: core keeps it a link.
      */
-    private function isHoverRevealedToggleLabel(DOMElement $item, DOMElement $anchor, ?DOMElement $submenuContainer, ?NavigationPatternContext $navigationContext): bool
+    private function isIconlessToggleLabel(DOMElement $item, DOMElement $anchor, ?DOMElement $submenuContainer, ?NavigationPatternContext $navigationContext): bool
     {
         if ( ! $this->isSubmenuToggleControl($anchor) || $this->discovery->leadsToPage($anchor) || null === $submenuContainer
-            || true !== $navigationContext?->revealsSubmenuOnItemState($item, $submenuContainer)
+            || null === $navigationContext
+            || ( ! $navigationContext->revealsSubmenuOnItemState($item, $submenuContainer) && self::holdsGlyph($anchor) )
             || $this->isHoverRevealedLabel($item, $anchor, $submenuContainer, $navigationContext) ) return false;
         foreach ( $item->getElementsByTagName('button') as $button ) {
             if ( ! $button instanceof DOMElement || $button->isSameNode($anchor) || $navigationContext->styleResolver()->hiddenState()->isVisuallyHiddenAtRest($button) ) continue;
@@ -1291,6 +1293,14 @@ final class NavigationItemExtractor
             return false;
         }
         return true;
+    }
+
+    private static function holdsGlyph(DOMElement $label): bool
+    {
+        foreach ( array( 'svg', 'img', 'i' ) as $tag ) {
+            if ( 0 < $label->getElementsByTagName($tag)->length ) return true;
+        }
+        return false;
     }
 
     private function isHoverRevealedLabel(DOMElement $item, DOMElement $anchor, ?DOMElement $submenuContainer, ?NavigationPatternContext $navigationContext): bool
@@ -1399,7 +1409,7 @@ final class NavigationItemExtractor
                 $navigationContext?->recordSubmenuToggle(
                     $anchor,
                     $this->hasSubmenuDisclosureControl($item, $anchor, $submenuContainer, $navigationContext),
-                    $this->isHoverRevealedToggleLabel($item, $anchor, $submenuContainer, $navigationContext)
+                    $this->isIconlessToggleLabel($item, $anchor, $submenuContainer, $navigationContext)
                 );
             } else {
                 $navigationContext?->recordSubmenuParent($anchor);
