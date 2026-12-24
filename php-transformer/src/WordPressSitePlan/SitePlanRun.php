@@ -193,7 +193,7 @@ final class SitePlanRun
             $siblings = array();
             foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && empty($page['whole_page_candidates']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
             $best = $this->siblingColumn($siblings);
-            if (null !== $best) return $best['column'] + array('separate' => true);
+            if (null !== $best) return $best['column'] + array('separate' => true, 'joined' => $best['joined']);
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();
@@ -227,27 +227,37 @@ final class SitePlanRun
      * The prose column most of the given captured documents set their text in.
      *
      * @param array<string,true> $siblings Source paths.
-     * @return array{column:array<string,mixed>,pages:int,carried:int}|null
+     * @return array{column:array<string,mixed>,pages:int,carried:int,joined:list<string>}|null `joined` names the pages that carry the column.
      */
     private function siblingColumn(array $siblings): ?array
     {
         $shared = array();
-        $carried = array();
+        $carried = $observations = array();
         foreach ($this->initialDocuments as $document) {
             if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = self::proseColumn($document))) continue;
             // Pages that share a column can wrap it differently.
             $key = json_encode(array('prose_columns' => array_map(static fn(array $column): array => array_diff_key($column, array('wrappers' => true)), $observed['prose_columns'])) + $observed);
-            $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0);
+            $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0, 'joined' => array());
             ++$shared[$key]['pages'];
-            $carried[] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
+            $shared[$key]['joined'][] = $document['source_path'];
+            $observations[$document['source_path']] = $observed['prose_columns'];
+            $carried[$document['source_path']] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
         }
         // Text boxes may each carry their own width, so siblings can
         // disagree on their widest paragraph while every one of them sets
         // body text in a narrower column they share. Prefer the column the
         // most siblings carry anywhere, then the one most show widest.
         foreach ($shared as &$candidate) {
-            foreach ($carried as $paragraphs) if (self::carriesColumn($paragraphs, $candidate['column']['prose_columns'])) ++$candidate['carried'];
-            $candidate['carried'] = max($candidate['carried'], $candidate['pages']);
+            $columns = $candidate['column']['prose_columns'];
+            $widest = array() === $columns ? null : max(array_column($columns, 'viewport'));
+            foreach ($carried as $source => $paragraphs) {
+                // A page measured at fewer viewports still shares the column
+                // when its own column is this one, the widest viewport's box
+                // included.
+                $agrees = in_array($widest, array_column($observations[$source], 'viewport'), true) && self::carriesColumn($columns, $observations[$source]);
+                if (!in_array($source, $candidate['joined'], true) && ($agrees || self::carriesColumn($paragraphs, $columns))) $candidate['joined'][] = $source;
+            }
+            $candidate['carried'] = count($candidate['joined']);
         }
         unset($candidate);
         // A column measured at fewer viewports than another it agrees with

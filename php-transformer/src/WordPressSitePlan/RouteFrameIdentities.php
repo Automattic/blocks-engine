@@ -16,10 +16,12 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * An anchor in a route's frame that no other route, no part and no element
  * of the route's own content names is that route's identity. So is a class
  * built on the same route token as such an anchor (`backdrop_q5ych` beside
- * `#canvas_q5ych`). An identifier a script, a link or an id reference still
- * names is kept, and so is that route's template. Frames equal
- * once those identities and attribute hooks (which follow an attribute one
- * route's frame matched) are set aside are one layout: every member takes the
+ * `#canvas_q5ych`), and the marker the engine gives a control in the frame
+ * for the rules that route's stylesheets apply to it. An identifier a
+ * script, a link or an id reference still names is kept, and so is that
+ * route's template. Frames equal once those identities and attribute
+ * hooks (which follow an attribute one route's frame matched) are set
+ * aside are one layout: every member takes the
  * first member's identifiers, so their templates share one file. Each
  * stylesheet selector that named a member's identifier then names the shared
  * one, gated to the routes that carried it (`:where(:root:is(.be-r-…) *)`,
@@ -32,6 +34,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 final class RouteFrameIdentities
 {
     private const IDENTIFIER = '/^[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*$/';
+
+    /** A control's marker, which varies with the rules one route applies to it. */
+    private const CONTROL = '/\bblocks-engine-control-[a-f0-9]{12}-[0-9]+\b/';
 
     /** A fragment link, or an attribute that lists element ids. */
     private const REFERENCE = '/#([A-Za-z_][A-Za-z0-9_-]*)|(?<![A-Za-z0-9_-])(?:for|form|list|headers|popovertarget|commandfor|aria-(?:activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))"?[=:]"([^"\\\\]*)"/';
@@ -74,6 +79,8 @@ final class RouteFrameIdentities
             }
             if (array() === $own) continue;
             foreach (self::routeClasses($chrome, $own, $others) as $class) if ($free($class)) $own[] = $class;
+            preg_match_all(self::CONTROL, $chrome, $controls);
+            foreach (array_unique($controls[0]) as $control) if ($free($control)) $own[] = $control;
             // Identities pair by the order the frame names them in.
             $placeholders = array();
             foreach ($own as $position => $anchor) $placeholders[$anchor] = "\x01" . $position . "\x01";
