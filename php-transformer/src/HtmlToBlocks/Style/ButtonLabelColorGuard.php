@@ -28,8 +28,11 @@ use DOMXPath;
  */
 final class ButtonLabelColorGuard
 {
-    /** A form's native button becomes a core/button once a form provider renders it. */
-    private const LINK = '//*[self::button or contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")]';
+    /**
+     * A form's native button becomes a core/button once a form provider renders
+     * it. An accordion's toggle is a button too, but never a core/button.
+     */
+    private const LINK = '//*[self::button[not(contains(concat(" ", normalize-space(@class), " "), " wp-block-accordion-heading__toggle "))] or contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")]';
 
     private const GUARD = ':where(:not(.wp-block-button__link.has-text-color *))';
 
