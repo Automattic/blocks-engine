@@ -867,7 +867,7 @@ final class ListingQueryLoops
                 $slice = substr($markup, $range['offset'], $range['length']);
                 $classes = self::blockClasses($slice);
                 if (in_array('entry-title', $classes, true) && 'title' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $title = PostBlocks::title($slice);
-                if (in_array('date-header', $classes, true) && 'date' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $date = PostBlocks::date($slice, listingCard: true);
+                if (in_array('date-header', $classes, true) && 'date' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $date = PostBlocks::date($slice, listingCard: true, post: $card['post']);
             }
             if (null === $title || null === $date) return null;
             $template ??= $date . $title . '<!-- wp:post-content /-->';
@@ -1322,7 +1322,7 @@ final class ListingQueryLoops
                 return array('markup' => PostBlocks::title($slice), 'title' => true, 'content' => false);
             }
             if ('date' === $kind) {
-                return array('markup' => PostBlocks::date($slice, listingCard: true, linkToPost: array() !== $this->anchors($slice) && $this->linksOnlyToRoute($slice, $route), format: $this->cardDates?->format($slice)), 'title' => false, 'content' => false);
+                return array('markup' => PostBlocks::date($slice, listingCard: true, linkToPost: array() !== $this->anchors($slice) && $this->linksOnlyToRoute($slice, $route), format: $this->cardDates?->format($slice), post: $post), 'title' => false, 'content' => false);
             }
             if ('featured-image' === $kind) {
                 return array('markup' => PostBlocks::featuredImage($slice), 'title' => false, 'content' => false);
@@ -1763,17 +1763,9 @@ final class ListingQueryLoops
             return 'title';
         }
         $timestamp = is_string($post['publication_timestamp'] ?? null) ? $post['publication_timestamp'] : null;
-        // The entire visible leaf matching this post's timestamp is sufficient
-        // evidence, even when the date class lives on a surrounding group.
-        if (null !== $timestamp && PublicationDate::fromVisibleText(ListingExcerptProjection::text($slice)) === $timestamp) {
-            return 'date';
-        }
-        // A day-only date (no time of day in its format) names the post's
-        // publication day as the source rendered it, in the source's offset.
-        $visible = ListingExcerptProjection::text($slice);
-        $format = PublicationDate::visibleFormat($visible);
-        $published = is_string($post['publication_local_time'] ?? null) ? $post['publication_local_time'] : $timestamp;
-        if (null !== $published && null !== $format && !preg_match('/[aABgGhHisuv]/', $format) && false !== ($day = date_create_immutable($published)) && $day->format($format) === $visible) {
+        // The entire visible leaf naming this post's publication date is
+        // sufficient evidence, even when the date class lives on a surrounding group.
+        if (PublicationDate::isPublication(ListingExcerptProjection::text($slice), $post)) {
             return 'date';
         }
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
@@ -1794,8 +1786,8 @@ final class ListingQueryLoops
             if (!PublicationDate::isVisibleElement((string) ($node['name'] ?? ''), $attributes) && !$datedTime) {
                 continue;
             }
-            $parsed = PublicationDate::fromVisibleText(HtmlMarkupParser::innerText($slice, (string) $node['name'], $node['inner_offset']));
-            if (null !== $parsed && (null === $timestamp || $parsed === $timestamp)) {
+            $visible = HtmlMarkupParser::innerText($slice, (string) $node['name'], $node['inner_offset']);
+            if (null === $timestamp ? null !== PublicationDate::fromVisibleText($visible) : PublicationDate::isPublication($visible, $post)) {
                 return 'date';
             }
         }

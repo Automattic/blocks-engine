@@ -35,10 +35,26 @@ final class PublicationDate
         return $timestamp;
     }
 
-    /** A date as a reader sees it on the page (numeric, dotted day-first, or a month name in en, fr, es, de, it, pt or nl) as a UTC instant. */
+    /** A date as a reader sees it on the page (numeric, dotted day-first, or a month name in en, fr, es, de, it, pt, nl or ar) as a UTC instant. */
     public static function fromVisibleText(string $value): ?string
     {
         return self::visible($value)[0] ?? null;
+    }
+
+    /**
+     * Whether visible text is the post's own publication date: the same
+     * instant, or the day the source published it in the source's offset.
+     *
+     * @param array<string,mixed> $post
+     */
+    public static function isPublication(string $value, array $post): bool
+    {
+        $timestamp = $post['publication_timestamp'] ?? null;
+        [$parsed, $format] = self::visible($value) ?? array(null, null);
+        if (!is_string($timestamp) || null === $parsed) return false;
+        $published = is_string($post['publication_local_time'] ?? null) ? $post['publication_local_time'] : $timestamp;
+        // Every reprintable format is day-only; a machine timestamp has none.
+        return $parsed === $timestamp || (null !== $format && substr($parsed, 0, 10) === substr($published, 0, 10));
     }
 
     /**
@@ -108,28 +124,29 @@ final class PublicationDate
             return null === $parsed ? null : array($parsed, $weekday . self::numericFormat($match[1], $match[2], true, '.', '.'));
         }
         // A closed vocabulary, not locale/strtotime guessing. All aliases in a
-        // row denote the same month across fr, es, de, it, pt and nl.
+        // row denote the same month across fr, es, de, it, pt, nl and
+        // ar (the Gregorian names WordPress prints).
         $months = array(
-            'Jan' => 'jan january janvier janv enero ene januar gennaio gen janeiro januari',
-            'Feb' => 'feb febr february fevrier fevr febrero februar febbraio fevereiro fev februari',
-            'Mar' => 'mar march mars marzo marz maerz mrz marco maart mrt',
-            'Apr' => 'apr april avril avr abril abr aprile',
-            'May' => 'may mai mayo maggio mag maio mei',
-            'Jun' => 'jun june juin junio juni giugno giu junho',
-            'Jul' => 'jul july juillet juil juill julio juli luglio lug julho',
-            'Aug' => 'aug august aout agosto ago augustus',
-            'Sep' => 'sep sept september septembre septiembre setiembre settembre set setembro',
-            'Oct' => 'oct october octobre octubre oktober okt ottobre ott outubro out',
-            'Nov' => 'nov november novembre noviembre novembro',
-            'Dec' => 'dec december decembre diciembre dic dezember dez dicembre dezembro',
+            'Jan' => 'jan january janvier janv enero ene januar gennaio gen janeiro januari يناير',
+            'Feb' => 'feb febr february fevrier fevr febrero februar febbraio fevereiro fev februari فبراير',
+            'Mar' => 'mar march mars marzo marz maerz mrz marco maart mrt مارس',
+            'Apr' => 'apr april avril avr abril abr aprile أبريل',
+            'May' => 'may mai mayo maggio mag maio mei مايو',
+            'Jun' => 'jun june juin junio juni giugno giu junho يونيو',
+            'Jul' => 'jul july juillet juil juill julio juli luglio lug julho يوليو',
+            'Aug' => 'aug august aout agosto ago augustus أغسطس',
+            'Sep' => 'sep sept september septembre septiembre setiembre settembre set setembro سبتمبر',
+            'Oct' => 'oct october octobre octubre oktober okt ottobre ott outubro out أكتوبر',
+            'Nov' => 'nov november novembre noviembre novembro نوفمبر',
+            'Dec' => 'dec december decembre diciembre dic dezember dez dicembre dezembro ديسمبر',
         );
         $folded = strtr(mb_strtolower($value, 'UTF-8'), array('é' => 'e', 'û' => 'u', 'ä' => 'a', 'ç' => 'c'));
         // Also accept decomposed accents, without relying on intl or a locale.
         $folded = preg_replace('/(?<=[a-z])\p{M}+/u', '', $folded) ?? $folded;
         $match = array();
         $format = null;
-        $dayFirst = 1 === preg_match('/^(\d{1,2})(\. ?| )(de )?([a-z]{3,12})(\.?) (de )?(\d{4})$/', $folded, $match);
-        if ($dayFirst || preg_match('/^([a-z]{3,12})(\.?) (\d{1,2}), (\d{4})$/', $folded, $match)) {
+        $dayFirst = 1 === preg_match('/^(\d{1,2})(\. ?| )(de )?([a-z]{3,12}|\p{Arabic}{4,6})(\.?) (de )?(\d{4})$/u', $folded, $match);
+        if ($dayFirst || preg_match('/^([a-z]{3,12}|\p{Arabic}{4,6})(\.?) (\d{1,2}), (\d{4})$/u', $folded, $match)) {
             $token = $match[$dayFirst ? 4 : 1];
             foreach ($months as $month => $aliases) {
                 if (in_array($token, explode(' ', $aliases), true)) {

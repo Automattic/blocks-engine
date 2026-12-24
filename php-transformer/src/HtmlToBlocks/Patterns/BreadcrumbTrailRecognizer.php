@@ -248,7 +248,11 @@ final class BreadcrumbTrailRecognizer
         // One link per item: separators live in generated content, not in
         // source nodes, and a label cannot nest another link.
         $links = array();
+        $current = $this->currentTitleItem($items);
         foreach ( $items as $item ) {
+            if ( null !== $current && $item === end($items) ) {
+                break;
+            }
             $children = array();
             foreach ( $item->childNodes as $child ) {
                 if ( $child instanceof DOMElement ) {
@@ -260,7 +264,10 @@ final class BreadcrumbTrailRecognizer
             }
             $anchor = $children[0];
             $href = trim(SourceDom::attr($anchor, 'href'));
-            if ( '' === $href || '' === trim($anchor->textContent ?? '') || 0 !== $anchor->getElementsByTagName('a')->length ) {
+            // Only a trail the runtime rebuilds from its source crumbs can
+            // carry an icon; Core's own items hold plain labels.
+            $named = '' !== trim($anchor->textContent ?? '') || ( null !== $current && null !== self::iconLabel($anchor) );
+            if ( '' === $href || ! $named || 0 !== $anchor->getElementsByTagName('a')->length ) {
                 return null;
             }
             $links[] = array( 'item' => $item, 'anchor' => $anchor, 'href' => $href );
@@ -278,6 +285,10 @@ final class BreadcrumbTrailRecognizer
             }
             $routes[] = $route;
         }
+        if ( null !== $current ) {
+            $links[] = $current;
+            return $links;
+        }
         for ( $depth = 1; $depth < count($routes); $depth++ ) {
             if ( ! str_starts_with($routes[$depth], $routes[$depth - 1]) || strlen($routes[$depth]) <= strlen($routes[$depth - 1]) ) {
                 return null;
@@ -288,6 +299,40 @@ final class BreadcrumbTrailRecognizer
         }
 
         return $links;
+    }
+
+    /**
+     * The unlinked last item that names the post being viewed: its whole text
+     * is the heading of the document's article. WordPress themes print this
+     * trail with ancestors (a posts page, a category) that a post's URL does
+     * not nest under. Core renders the item from the viewed post, so it
+     * carries no href. An archive's heading heads no article, and its trail
+     * stays authored.
+     *
+     * @param list<DOMElement> $items
+     * @return array{item: DOMElement, anchor: DOMElement, href: string}|null
+     */
+    private function currentTitleItem(array $items): ?array
+    {
+        $item = $items[count($items) - 1];
+        $document = $item->ownerDocument;
+        if ( null === $document || 0 !== $item->getElementsByTagName('a')->length || 1 < $item->childElementCount ) {
+            return null;
+        }
+        $text = static fn (DOMElement $element): string => trim(preg_replace('/\s+/u', ' ', $element->textContent) ?? '');
+        foreach ( $document->getElementsByTagName('h1') as $heading ) {
+            if ( '' === $text($item) || $text($heading) !== $text($item) ) {
+                continue;
+            }
+            for ( $owner = $heading->parentNode; $owner instanceof DOMElement; $owner = $owner->parentNode ) {
+                if ( 'article' !== strtolower($owner->tagName) && ! in_array('single-post', SourceDom::tokens(SourceDom::attr($owner, 'class')), true) ) {
+                    continue;
+                }
+                return array( 'item' => $item, 'anchor' => $item->firstElementChild ?? $item, 'href' => '' );
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -327,10 +372,17 @@ final class BreadcrumbTrailRecognizer
         // by resolved route so the theme runtime can restore them.
         $trail = array();
         foreach ( $links as $link ) {
-            $trail[] = array(
+            $crumb = array(
                 'route' => self::trailRoute((string) $link['href'], $document),
-                'label' => trim(preg_replace('/\s+/', ' ', $link['anchor']->textContent ?? '') ?? ''),
+                // The viewed post's own title is Core's to render.
+                'label' => '' === $link['href'] ? '' : trim(preg_replace('/\s+/', ' ', $link['anchor']->textContent ?? '') ?? ''),
             );
+            $icon = '' === $link['href'] || '' !== $crumb['label'] ? null : self::iconLabel($link['anchor']);
+            if ( null !== $icon ) {
+                $crumb['label'] = $icon['name'];
+                $crumb['icon'] = $icon['classes'];
+            }
+            $trail[] = $crumb;
         }
         $attributes['metadata']['blocksEngineBreadcrumbTrail'] = $trail;
 
@@ -363,7 +415,7 @@ final class BreadcrumbTrailRecognizer
                 default => ':not(:first-child):not(:last-child)',
             };
             $projections->installInnerSubject($item->getNodePath() ?? '', $target);
-            $label = $item->getElementsByTagName('a')->item(0);
+            $label = $item->getElementsByTagName('a')->item(0) ?? ( $index === $last ? $item->firstElementChild : null );
             if ( $label instanceof DOMElement ) {
                 // Core never links the current item.
                 $projections->installInnerSubject($label->getNodePath() ?? '', $target . '>' . ( $index === $last ? 'span' : 'a' ));
@@ -391,6 +443,24 @@ final class BreadcrumbTrailRecognizer
         }
 
         return true;
+    }
+
+    /**
+     * An icon-font crumb: a link whose only content is one empty classed
+     * element, named for readers by its title or ARIA label.
+     *
+     * @return array{name: string, classes: string}|null
+     */
+    private static function iconLabel(DOMElement $anchor): ?array
+    {
+        $icon = $anchor->firstElementChild;
+        if ( '' !== trim($anchor->textContent ?? '') || 1 !== $anchor->childElementCount || 0 !== $icon->childElementCount || ! in_array(strtolower($icon->tagName), array( 'i', 'span' ), true) ) {
+            return null;
+        }
+        $classes = implode(' ', SourceDom::tokens(SourceDom::attr($icon, 'class')));
+        $name = trim(SourceDom::attr($anchor, 'aria-label')) ?: trim(SourceDom::attr($anchor, 'title'));
+
+        return '' === $classes || '' === $name ? null : array( 'name' => $name, 'classes' => $classes );
     }
 
     /** Whether the trail list is the element's only element child. */
