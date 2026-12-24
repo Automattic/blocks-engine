@@ -87,16 +87,29 @@ final class AuthorSelectorSemanticPreparer
         }
         $this->discoverAuthorControlPaths($authorSelectors, $authorStyles, $projections);
         $applicableAuthorStyleRules = array();
+        $stateStyleRules = array();
+        $hasStateRule = false;
         foreach ( $authorStyleRules as $rule ) {
+            $selectors = $rule['selectors'];
             $rule['selectors'] = array_values(array_filter(
-                $rule['selectors'],
+                $selectors,
                 static fn (array $selector): bool => $authorStyles->selectorCanMatch($selector['parsed'])
             ));
             if ( array() !== $rule['selectors'] ) {
                 $applicableAuthorStyleRules[] = $rule;
             }
+            if ( count($selectors) > count($rule['selectors']) ) {
+                $rule['selectors'] = array_values(array_filter(
+                    $selectors,
+                    static fn (array $selector): bool => $authorStyles->selectorCanMatch($selector['parsed']) || $authorStyles->selectorAwaitsClass($selector['parsed'])
+                ));
+                $hasStateRule = $hasStateRule || array() !== $rule['selectors'];
+            }
+            if ( array() !== $rule['selectors'] ) {
+                $stateStyleRules[] = $rule;
+            }
         }
-        $authorStyles->installStyleRules($applicableAuthorStyleRules);
+        $authorStyles->installStyleRules($applicableAuthorStyleRules, $hasStateRule ? $stateStyleRules : null);
         $sourceStyles->retainMatchableRules(static function (array $rule) use ($sourceStyles, $authorStyles): bool {
             $parsed = $sourceStyles->parsedSelector((string) ($rule['selector'] ?? ''));
             return null === $parsed || ! ($parsed['supported'] ?? false) || $authorStyles->selectorCanMatch($parsed)

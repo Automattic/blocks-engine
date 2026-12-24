@@ -46,6 +46,8 @@ final class AuthorStyleAnalysis
     private ?CssSelectorMatchCache $selectorMatchCache;
     /** @var list<array<string, mixed>> */
     private array $styleRules = array();
+    /** @var list<array<string, mixed>>|null */
+    private ?array $stateStyleRules = null;
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
     /** @var array<string, list<array{rule: array<string, mixed>, families: list<string>}>> */
@@ -218,10 +220,14 @@ final class AuthorStyleAnalysis
         }
         return $this->sourceClassMarkers[$class] ??= SourceClassIdentity::marker($class);
     }
-    /** @param list<array<string, mixed>> $rules */
-    public function installStyleRules(array $rules): void
+    /**
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>>|null $stateRules Rules including those awaiting a script-added class; null when there are none.
+     */
+    public function installStyleRules(array $rules, ?array $stateRules = null): void
     {
         $this->styleRules = $rules;
+        $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
         $this->propertyFamilyRules = array();
@@ -242,6 +248,36 @@ final class AuthorStyleAnalysis
     public function styleRules(): array
     {
         return $this->styleRules;
+    }
+
+    /**
+     * {@see self::styleRules()} together with the rules that apply only once
+     * script adds a class no element has in the document, in cascade order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function stateStyleRules(): array
+    {
+        return $this->stateStyleRules ?? $this->styleRules;
+    }
+
+    /**
+     * Whether the selector could match if its subject gained one class the
+     * document does not use (`.panel.active`).
+     *
+     * @param array<string, mixed> $parsed
+     */
+    public function selectorAwaitsClass(array $parsed): bool
+    {
+        $last = count($parsed['compounds'] ?? array()) - 1;
+        $classes = $parsed['compounds'][$last]['classes'] ?? array();
+        $absent = array_filter($classes, fn (string $class): bool => ! isset($this->sourceClasses[$class]));
+        if ( 1 !== count($absent) || 2 > count($classes) ) {
+            return false;
+        }
+        $parsed['compounds'][$last]['classes'] = array_values(array_diff($classes, $absent));
+
+        return $this->selectorCanMatch($parsed);
     }
 
     /** @return list<string> Captured devices that some author sheet is limited to. */

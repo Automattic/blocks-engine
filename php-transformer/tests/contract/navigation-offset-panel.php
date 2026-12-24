@@ -1,0 +1,144 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
+
+// A phone menu whose fixed panel starts below the header. The panel's closed
+// state is zero wide and hidden; the source button turns into its close button.
+$assert = static function (bool $condition, string $message): void {
+    if ( ! $condition ) {
+        throw new RuntimeException($message);
+    }
+};
+$document = static function (string $current, string $extra = '', string $dir = 'rtl'): string {
+    $items = '';
+    foreach ( array('index' => 'Home', 'about' => 'About', 'visit' => 'Visit') as $slug => $label ) {
+        $items .= '<li class="menu-item' . ( $slug === $current ? ' current-menu-item' : '' ) . '"><a href="' . $slug . '.html"' . ( $slug === $current ? ' aria-current="page"' : '' ) . '>' . $label . '</a></li>';
+    }
+    return '<!doctype html><html dir="' . $dir . '"><head><title>' . $current . '</title><style>*{box-sizing:border-box}body{margin:0;font:16px/1.5 sans-serif}'
+        . '.site-head{position:fixed;top:0;left:0;width:100%;height:80px;background:#fff;z-index:100}'
+        . '.row{display:flex;align-items:center;justify-content:space-between;height:80px;padding:0 15px}'
+        . '.burger{display:none;width:45px;height:45px;border:0;background:#0a5;color:#fff;padding:0}'
+        . '.icon{font-family:Icons;font-style:normal;font-size:20px}.icon:before{content:"\f0c9"}'
+        . '.menu{display:flex;gap:20px;list-style:none;margin:0;padding:0}.menu a{color:#222;display:block;padding:8px 0}.menu .current-menu-item a{color:#0a5}'
+        . 'main{position:relative;z-index:10;height:2000px;padding-top:80px}'
+        . '@media(max-width:991px){.burger{display:block}.menu{flex-direction:column}'
+        . '.panel{position:fixed;top:80px;right:0;bottom:-80px;width:0;padding:25px;visibility:hidden;z-index:999;overflow:hidden auto;background:#fff}'
+        . '.panel.active{width:100%;visibility:visible}}' . $extra . '</style></head><body><header class="site-head"><div class="row"><a class="brand" href="index.html">Brand</a>'
+        . '<button class="burger menu-toggle" aria-label="Menu"><i class="icon"></i></button><div class="panel"><nav><ul class="menu">' . $items . '</ul></nav></div></div></header>'
+        . '<main><h1>' . $current . '</h1><p>Page ' . $current . '</p></main></body></html>';
+};
+/** @return array{header: string, css: string, headers: int} */
+$compile = static function (array $files, string $entrypoint = 'index.html'): array {
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => $entrypoint, 'files' => $files));
+    $plan = $result->toWordPressSitePlanView()['wordpress_site_plan'];
+    $headers = array_values(array_filter($plan['template_parts'], static fn (array $part): bool => 'header' === $part['area']));
+    $css = '';
+    foreach ( $result->toArray()['assets'] as $asset ) {
+        $css .= 'css' === ( $asset['kind'] ?? '' ) && ! str_contains($asset['path'], 'editor') ? $asset['content'] . "\n" : '';
+    }
+    return array('header' => $headers[0]['canonical_block_markup'] ?? '', 'css' => $css, 'headers' => count($headers));
+};
+$panelTop = '--blocks-engine-navigation-panel-top:80px';
+
+$offset = $compile(array('index.html' => $document('index')));
+$assert(str_contains($offset['css'], $panelTop), 'The open panel keeps its authored offset below the header.');
+$fullScreen = $compile(array('index.html' => $document('index', '@media(max-width:991px){.panel{top:0;bottom:0}}')));
+$assert(! str_contains($fullScreen['css'], '--blocks-engine-navigation-panel-top'), 'A full-screen panel keeps the regular overlay.');
+$partial = $compile(array('index.html' => $document('index', '@media(max-width:991px){.panel{max-width:300px}}')));
+$assert(! str_contains($partial['css'], '--blocks-engine-navigation-panel-top'), 'A panel narrower than the screen is not widened.');
+
+// The offset is not route state.
+$pages = array('index.html' => $document('index'), 'about.html' => $document('about'), 'visit.html' => $document('visit'));
+$shapes = array();
+foreach ( array_keys($pages) as $entrypoint ) {
+    $routes = $compile($pages, $entrypoint);
+    $assert(1 === $routes['headers'], 'Pages that differ in current item share one header.');
+    $assert(str_contains($routes['css'], $panelTop), 'The shared header keeps the panel offset.');
+    $shapes[] = preg_replace('/\{\{[^}]*\}\}/', '', $routes['header']);
+}
+$assert(1 === count(array_unique($shapes)), 'The header markup does not depend on the current item.');
+
+$chrome = HeadlessChrome::find();
+if ( '' === $chrome ) {
+    echo "navigation-offset-panel: ok\n";
+    return;
+}
+
+/** Core's rendered navigation in place of its block comment. */
+$render = static function (array $site, string $dir, int $count, string $bodyClass, bool $open): string {
+    $items = '';
+    for ( $index = 0; $index < $count; $index++ ) {
+        $items .= '<li class="wp-block-navigation-item wp-block-navigation-link menu-item"><a class="wp-block-navigation-item__content" href="#">Item</a></li>';
+    }
+    $header = preg_replace_callback('/<!-- wp:navigation (\{.*?\}) \/-->/s', static function (array $match) use ($items, $open): string {
+        $class = json_decode($match[1], true)['className'] ?? '';
+        return '<nav class="wp-block-navigation is-responsive is-vertical ' . $class . '" style="gap:20px"><button class="wp-block-navigation__responsive-container-open"><svg width="24" height="24"></svg></button>'
+            . '<div class="wp-block-navigation__responsive-container' . ( $open ? ' is-menu-open has-modal-open' : '' ) . '"><div class="wp-block-navigation__responsive-close"><div class="wp-block-navigation__responsive-dialog">'
+            . '<button class="wp-block-navigation__responsive-container-close"><svg width="24" height="24"></svg></button><div class="wp-block-navigation__responsive-container-content">'
+            . '<ul class="wp-block-navigation__container is-responsive wp-block-navigation ' . $class . '">' . $items . '</ul></div></div></div></div></nav>';
+    }, $site['header']);
+    $core = (string) file_get_contents(dirname(__DIR__) . '/fixtures/core-navigation-style.css');
+
+    return '<!doctype html><html dir="' . $dir . '"><head><style>' . $core . $site['css'] . 'html{scrollbar-width:none}</style></head><body class="' . $bodyClass . '">' . $header . '<main></main></body></html>';
+};
+$measure = static function (string $html, int $width) use ($chrome): array {
+    $temp = tempnam(sys_get_temp_dir(), 'offset-panel-');
+    $file = $temp . '.html';
+    unlink($temp);
+    $script = 'frame.onload=()=>{const d=frame.contentDocument,q=s=>d.querySelector(s),box=s=>{const r=q(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)},'
+        . 'hit=s=>{const r=q(s).getBoundingClientRect(),e=d.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&(q(s)===e||q(s).contains(e))};'
+        . 'const p=".wp-block-navigation__responsive-container-content",c=".wp-block-navigation__responsive-container-close",o=".wp-block-navigation__responsive-container-open";'
+        . 'const out={panel:box(p),list:box(p+">ul"),item:box(p+" li")[3],close:box(c),opener:box(o),closeHit:hit(c),brandHit:hit(".brand"),closeColor:frame.contentWindow.getComputedStyle(q(c)).color,panelHit:!!d.elementFromPoint(195,700)?.closest(p)};'
+        . 'q(p).scrollTop=1e5;out.last=Math.round([...d.querySelectorAll(p+" li")].pop().getBoundingClientRect().bottom);document.body.dataset.result=JSON.stringify(out)};';
+    file_put_contents($file, '<!doctype html><body><iframe id="frame" style="border:0;width:' . $width . 'px;height:844px"></iframe><script>' . $script . 'frame.srcdoc=' . json_encode($html, JSON_HEX_TAG | JSON_THROW_ON_ERROR) . ';</script></body>');
+    try {
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --virtual-time-budget=3000 --dump-dom --window-size=1500,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+    } finally {
+        unlink($file);
+    }
+    preg_match('/data-result="([^"]+)"/', (string) $output, $match);
+    $result = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
+
+    return is_array($result) ? $result : throw new RuntimeException('The browser measured the open menu.');
+};
+// Ancestors that would otherwise become the fixed panel's containing block.
+$tied = '.site-head{backdrop-filter:blur(4px)}@media(max-width:991px){.row{transform:translateZ(0)}}';
+foreach ( array('rtl', 'ltr') as $dir ) {
+    foreach ( array('', $tied) as $extra ) {
+        $site = $compile(array('index.html' => $document('index', $extra, $dir)));
+        $open = $measure($render($site, $dir, 3, '', true), 390);
+        $label = $dir . ( '' === $extra ? '' : ' in a transformed row' ) . ': ' . json_encode($open);
+        $assert(array(0, 80, 390, 764) === $open['panel'], 'The panel fills the screen below the header, ' . $label);
+        $assert(array(25, 105, 340) === array_slice($open['list'], 0, 3), 'The panel padding insets the list, ' . $label);
+        $assert(3 * $open['item'] + 40 === $open['list'][3], 'The list keeps the menu\'s block gap, ' . $label);
+        $assert($open['opener'] === $open['close'] && array(45, 45) === array_slice($open['close'], 2), 'The close button takes the menu button\'s box, ' . $label);
+        $assert($open['closeHit'] && $open['brandHit'] && $open['panelHit'], 'The header, close button and panel are all on top, ' . $label);
+        $assert('rgb(255, 255, 255)' === $open['closeColor'], 'The close icon shows on the button, ' . $label);
+    }
+}
+// The landmark or the list itself can be the panel.
+foreach ( array(
+    '<nav class="panel"><ul class="menu">' => '</ul></nav></div></header>',
+    '<nav><ul class="menu panel">' => '</ul></nav></div></header>',
+) as $start => $end ) {
+    $html = str_replace(array('<div class="panel"><nav><ul class="menu">', '</ul></nav></div></div></header>'), array($start, $end), $document('index', '', 'ltr'));
+    $shape = $measure($render($compile(array('index.html' => $html)), 'ltr', 3, '', true), 390);
+    $assert(array(0, 80, 390, 764) === $shape['panel'] && array(25, 105, 340) === array_slice($shape['list'], 0, 3) && $shape['closeHit'], 'The panel is placed for ' . $start . ': ' . json_encode($shape));
+}
+// The rule that shows the panel states the open box; the closed one differs.
+$closedBox = '@media(max-width:991px){.panel{bottom:auto;height:100%;padding:60px 0 0;opacity:0}.panel.active{padding:25px;opacity:1}.panel.wide{background:#fff}}';
+$shown = $measure($render($compile(array('index.html' => $document('index', $closedBox))), 'rtl', 3, '', true), 390);
+$assert(array(0, 80, 390, 764) === $shown['panel'] && array(25, 105, 340) === array_slice($shown['list'], 0, 3), 'The panel takes its open padding and height: ' . json_encode($shown));
+$long = $measure($render($site, 'ltr', 40, '', true), 390);
+$assert($long['last'] <= 844 - 25, 'A long menu scrolls to its last item: ' . json_encode($long));
+$admin = $measure($render($site, 'ltr', 3, 'admin-bar', true), 700);
+$assert(112 === $admin['panel'][1], 'The panel moves down with the admin bar: ' . json_encode($admin));
+$phoneAdmin = $measure($render($site, 'ltr', 3, 'admin-bar', true), 390);
+$assert(80 === $phoneAdmin['panel'][1], 'A phone admin bar scrolls away, so the panel stays under the fixed header: ' . json_encode($phoneAdmin));
+$desktop = $measure($render($site, 'ltr', 3, '', false), 1440);
+$assert(0 === $desktop['opener'][2] && 80 > $desktop['list'][1], 'The desktop row stays in the header: ' . json_encode($desktop));
+echo "navigation-offset-panel: ok\n";
