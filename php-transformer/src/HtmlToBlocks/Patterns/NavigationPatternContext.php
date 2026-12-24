@@ -2806,7 +2806,32 @@ final class NavigationPatternContext
     /** A link's own resting value for a text property, or '' when it only inherits one. */
     public function restingLinkText(DOMElement $anchor, string $property): string
     {
-        $value = trim(CssValueInspector::withoutImportant(SourceDeclarations::parse($this->restingStyle($anchor))[ $property ] ?? ''));
+        $value = $this->restingDeclaration($anchor, $property);
+
+        return '' === $value && 'color' === $property ? $this->restingLabelColor($anchor) : $value;
+    }
+
+    /**
+     * The one resting colour the boxes around a link's text all paint it, for
+     * a link that states none itself (`<a><p class="label">`), or ''.
+     */
+    private function restingLabelColor(DOMElement $anchor): string
+    {
+        $colors = array();
+        foreach ( ( new \DOMXPath($anchor->ownerDocument) )->query('.//text()[normalize-space()]', $anchor) ?: array() as $text ) {
+            $color = '';
+            for ( $box = $text->parentNode; '' === $color && $box instanceof DOMElement && ! $box->isSameNode($anchor); $box = $box->parentNode ) {
+                $color = $this->restingDeclaration($box, 'color');
+            }
+            $colors[ CssValueInspector::comparable($color) ] = $color;
+        }
+
+        return 1 === count($colors) ? (string) reset($colors) : '';
+    }
+
+    private function restingDeclaration(DOMElement $element, string $property): string
+    {
+        $value = trim(CssValueInspector::withoutImportant(SourceDeclarations::parse($this->restingStyle($element))[ $property ] ?? ''));
 
         return in_array(strtolower($value), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer' ), true) ? '' : $value;
     }

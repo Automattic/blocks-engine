@@ -8,12 +8,14 @@ declare(strict_types=1);
  * device class, with the generated rule that hides it. A variant holding a
  * page landmark keeps its layout shell: shared chrome pairs those variants by
  * the shell the capture's visibility CSS selects. The site plan lowers the ones
- * left in place afterwards (device-variant-shell-in-page.php).
+ * left in place afterwards (device-variant-shell-in-page.php). A standalone
+ * conversion pairs no shared chrome, so its landmark variants are groups at once.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $assert = static function (bool $condition, string $message): void {
     if (! $condition) throw new RuntimeException($message);
@@ -42,5 +44,8 @@ foreach (array(
 [$landmark] = $compile('<div class="bar" data-blocks-engine-capture-device-only="mobile"><nav><a href="/a/">A</a></nav></div>'
     . '<div class="bar" data-blocks-engine-capture-device-hide="mobile"><nav><a href="/a/">A</a></nav></div>');
 $assert(3 === substr_count($landmark, '<!-- wp:custom/layout-shell'), 'Device variants holding a landmark keep their shells. Got: ' . $landmark);
+
+$standalone = (string) (new HtmlTransformer())->transform('<header class="bar" tabindex="-1" data-blocks-engine-capture-device-hide="mobile"><p>A</p><p>B</p></header>', array('source' => 'page'))->toArray()['serialized_blocks'];
+$assert(!str_contains($standalone, 'layout-shell') && 1 === preg_match('/<!-- wp:group \{[^\n]*"tagName":"header"[^\n]*"mobile":false/', $standalone), 'A standalone header variant is a header group hidden on mobile. Got: ' . $standalone);
 
 echo "Capture device variants lower to native groups.\n";

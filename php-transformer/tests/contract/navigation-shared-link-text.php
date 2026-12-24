@@ -7,7 +7,8 @@ declare(strict_types=1);
  * core/navigation owns the value natively, and the added link inherits it.
  * What the menu already holds keeps its own values: a property stays on the
  * items when a dropdown link has none of its own or the links differ, and the
- * items keep the text values their line boxes and icons inherited before.
+ * items keep the text values their line boxes and icons inherited before. A
+ * link may leave its colour to the box around its label.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -80,6 +81,23 @@ foreach ( $cases as $name => [ $css, $dropdown, $last, $expected ] ) {
     }
     if ( 1 !== preg_match('/\.wp-block-navigation-item__content[^{}]*:hover\{color:#cc0000\}/', $stylesheet) ) {
         $failures[] = $name . ': the links keep their hover colour';
+    }
+}
+
+// name => [ label CSS, label of the last link, colour the navigation owns ]
+$labels = array(
+    'labels sharing a colour' => array( '.label{color:#224466}.link:hover .label{color:#cc0000}', '<p class="label">Epsilon</p>', '#224466' ),
+    'labels that differ' => array( '.label{color:#224466}.lead{color:#008800}', '<p class="lead">Epsilon</p>', null ),
+    'a label beside text that only inherits' => array( '.label{color:#224466}', '<p class="label">Epsilon</p> new', null ),
+);
+foreach ( $labels as $name => [ $css, $last, $expected ] ) {
+    $html = '<!doctype html><html><head><style>body{color:#111}.bar{display:flex;list-style:none;margin:0;padding:0}' . $css . '</style></head><body><header><nav class="menu"><ul class="bar">'
+        . '<li><a class="link" href="/a"><p class="label">Alpha</p></a></li><li><a class="link" href="/b"><p class="label">Beta</p></a><ul class="sub"><li><a class="link" href="/c"><p class="label">Gamma</p></a></li></ul></li>'
+        . '<li><a class="link" href="/e">' . $last . '</a></li></ul></nav></header><main><p>Body text.</p></main></body></html>';
+    preg_match('/<!-- wp:navigation (\{.*?\}) -->/s', (string) ((new ArtifactCompiler())->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ))->toArray()['serialized_blocks'] ?? ''), $match);
+    $attrs = json_decode($match[1] ?? '', true);
+    if ( ! is_array($attrs) || $expected !== ($attrs['customTextColor'] ?? null) ) {
+        $failures[] = $name . ': the navigation owns ' . json_encode($expected) . ', got ' . json_encode($attrs['customTextColor'] ?? null);
     }
 }
 
