@@ -107,6 +107,7 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-dialog-ancestor-unverified` | attribute | reason, e.g. `ancestor-limit` | Ancestor bindings could not be verified. Carried onto the native dialog block. |
 | `data-blocks-engine-capture-observed-placement` | attribute (flag) | ignored | The dropdown panel was observed in place; the native dialog stays there. |
 | `data-blocks-engine-capture-dropdown` | class | — | An in-place dropdown panel. |
+| `data-blocks-engine-capture-generated-close` | class | — | The close control the capture adds for a panel that has none; not a difference between headers. |
 | `data-blocks-engine-capture-dialog` | class | — | A captured dialog panel wrapper. |
 | `data-blocks-engine-capture-disclosure` | class | — | A captured `<details>` disclosure wrapper. |
 

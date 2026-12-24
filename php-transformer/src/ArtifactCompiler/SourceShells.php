@@ -143,13 +143,21 @@ final class SourceShells
      * recorded closed presentation and carries dialog bindings, and its
      * triggers carry the capture's trigger evidence and generated ids.
      *
-     * @return list<string>
+     * The capture also names a panel the source left without an id and wires
+     * its trigger to it (`aria-controls`, `aria-haspopup`, `aria-expanded`),
+     * and adds a close control where the panel has none.
+     * Nothing records which trigger attributes the source had, so each reading comes
+     * with and without them.
+     *
+     * @return array<string,bool> Identity => whether the panel keeps its content.
      */
     public static function restingDialogIdentities(string $markup): array
     {
+        if (!str_contains($markup, CaptureEvidence::DIALOG_PANEL) && !str_contains($markup, 'data-blocks-engine-captured-dialog')) return array();
         $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
         $xpath = new \DOMXPath($dom);
-        $panels = self::restAdoptedDialogs($xpath);
+        $toggles = iterator_to_array($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array());
+        $panels = self::restAdoptedDialogs($xpath, $toggles);
         if (null === $panels) return array();
         foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . ']') ?: array() as $panel) {
             if (!$panel instanceof \DOMElement) continue;
@@ -169,12 +177,36 @@ final class SourceShells
             if (!$trigger instanceof \DOMElement) continue;
             foreach (array(CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_PANEL_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, CaptureEvidence::DISCLOSURE_LABEL) as $attribute) $trigger->removeAttribute($attribute);
         }
+        // The capture adds a close control for a panel that has none.
+        foreach ($xpath->query('//button[@' . CaptureEvidence::DIALOG_CLOSE . ']') ?: array() as $close) {
+            if ($close instanceof \DOMElement && in_array(CaptureEvidence::GENERATED_CLOSE_CLASS, SourceDom::tokens($close->getAttribute('class')), true)) $close->parentNode?->removeChild($close);
+        }
         $body = $dom->getElementsByTagName('body')->item(0);
         $root = $body instanceof \DOMElement ? $body->firstElementChild : null;
         if (!$root instanceof \DOMElement) return array();
-        $withContent = (string) $dom->saveHTML($root);
-        foreach ($panels as $panel) while ($panel->firstChild) $panel->removeChild($panel->firstChild);
-        return array_values(array_unique(array(self::identity($withContent), self::identity((string) $dom->saveHTML($root)))));
+        $hasContent = false;
+        foreach ($panels as $panel) {
+            if (str_starts_with($panel->getAttribute('id'), CaptureEvidence::DIALOG_CLASS . '-')) $panel->removeAttribute('id');
+            $hasContent = $hasContent || $panel->hasChildNodes();
+        }
+        $source = array();
+        foreach ($toggles as $key => $toggle) foreach (array('aria-controls', 'aria-haspopup', 'aria-expanded') as $name) if ($toggle->hasAttribute($name)) $source[$key][$name] = $toggle->getAttribute($name);
+        $markups = array();
+        foreach (array(array(), array('aria-controls'), array('aria-controls', 'aria-haspopup'), array('aria-controls', 'aria-expanded'), array('aria-controls', 'aria-haspopup', 'aria-expanded')) as $written) {
+            foreach ($source as $key => $attributes) foreach ($attributes as $name => $value) {
+                // Only a generated id proves the capture wrote `aria-controls`.
+                $added = in_array($name, $written, true) && ('aria-controls' !== $name || str_starts_with($value, CaptureEvidence::DIALOG_CLASS . '-'));
+                if ($added) $toggles[$key]->removeAttribute($name); else $toggles[$key]->setAttribute($name, $value);
+            }
+            $markups[(string) $dom->saveHTML($root)] = $hasContent;
+            $contents = array();
+            foreach ($panels as $index => $panel) while ($panel->firstChild) $contents[$index][] = $panel->removeChild($panel->firstChild);
+            $markups[(string) $dom->saveHTML($root)] ??= false;
+            foreach ($contents as $index => $children) foreach ($children as $child) $panels[$index]->appendChild($child);
+        }
+        $identities = array();
+        foreach ($markups as $reading => $keepsContent) $identities[self::identity($reading)] ??= $keepsContent;
+        return $identities;
     }
 
     private const ADOPTED_DIALOG_XPATH = '//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-placement="in-place"]';
@@ -196,9 +228,10 @@ final class SourceShells
      * leaving it at its recorded closed presentation. Null when one does not
      * record that presentation.
      *
+     * @param array<\DOMNode> $triggers Gains the triggers of those panels.
      * @return list<\DOMElement>|null
      */
-    private static function restAdoptedDialogs(\DOMXPath $xpath): ?array
+    private static function restAdoptedDialogs(\DOMXPath $xpath, array &$triggers): ?array
     {
         $panels = array();
         foreach ($xpath->query(self::ADOPTED_DIALOG_XPATH) ?: array() as $panel) {
@@ -214,6 +247,7 @@ final class SourceShells
             foreach (SourceDom::tokens($panel->getAttribute('data-blocks-engine-triggers')) as $triggerId) {
                 $trigger = $xpath->query('//*[@id="' . str_replace('"', '', $triggerId) . '"]')?->item(0);
                 if (!$trigger instanceof \DOMElement) continue;
+                $triggers[] = $trigger;
                 // The trigger controls its panel by the capture key again,
                 // without the id the projection generated for its bindings.
                 if ($trigger->hasAttribute('aria-controls') && $trigger->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)) {
