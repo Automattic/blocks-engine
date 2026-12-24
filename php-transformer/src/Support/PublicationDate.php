@@ -50,6 +50,28 @@ final class PublicationDate
         return self::visible($value)[1] ?? null;
     }
 
+    /**
+     * The format that reprints visible text as the post's own publication day,
+     * or null when the text names another day or no date. A month word outside
+     * the vocabulary counts only when its day and year are the post's.
+     *
+     * @param array<string,mixed> $post
+     */
+    public static function ownFormat(string $value, array $post): ?string
+    {
+        $published = $post['publication_local_time'] ?? $post['publication_timestamp'] ?? null;
+        if (!is_string($published)) return null;
+        $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        [$parsed, $format] = self::visible($value) ?? array(null, null);
+        if (null !== $parsed) return substr($parsed, 0, 10) === substr($published, 0, 10) ? $format : null;
+        $dayFirst = 1 === preg_match('/^(?<day>\d{1,2}) (?<month>[\p{L}\p{M}]+) (?<year>\d{4})$/u', $value, $match);
+        if (!$dayFirst && !preg_match('/^(?<month>[\p{L}\p{M}]+) (?<day>\d{1,2}), (?<year>\d{4})$/u', $value, $match)) return null;
+        if ($match['year'] !== substr($published, 0, 4) || (int) $match['day'] !== (int) substr($published, 8, 2)) return null;
+        $month = mb_strlen($match['month'], 'UTF-8') <= 3 ? 'M' : 'F';
+        $day = '0' === $match['day'][0] ? 'd' : 'j';
+        return $dayFirst ? $day . ' ' . $month . ' Y' : $month . ' ' . $day . ', Y';
+    }
+
     /** Whether a visible date names May by the word that is both its full and its abbreviated name. */
     public static function monthFormIsAmbiguous(string $value): bool
     {
