@@ -231,6 +231,9 @@ final class RichTextMaterializer implements RichTextMaterialization
             $inline = $this->inlineVisualDeclarations($sourceInline);
             $inline = $this->withoutKeptFormatTagDeclarations($sourceInline, $inline);
             $marker = $this->inlinePolicy->richTextMarker($sourceInline);
+            if ( '' === $marker && 'span' === strtolower($sourceInline->tagName) ) {
+                $inline += $this->inlineAlignmentDeclarations($sourceInline);
+            }
             if ( '' !== $marker ) {
                 $headerCarrier = array_intersect_key($inline, array( 'place-items' => true, 'box-shadow' => true ));
                 if ( array() !== $headerCarrier && SourceDom::hasAncestorTag($sourceInline, array( 'header' )) ) {
@@ -529,6 +532,24 @@ final class RichTextMaterializer implements RichTextMaterialization
         unset($declarations['white-space']);
 
         return $declarations;
+    }
+
+    /**
+     * How a span an author rule aligns sits in its line. A tag reset
+     * (`span{vertical-align:baseline}`) is projected with more specificity
+     * than the class rule it loses to in the source. An alignment that
+     * changes by breakpoint stays with its rules: one value would freeze it.
+     *
+     * @return array<string, string>
+     */
+    private function inlineAlignmentDeclarations(DOMElement $element): array
+    {
+        $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'vertical-align');
+        $value = $declared->base();
+
+        return $declared->isConditional() || in_array(strtolower(CssValueInspector::withoutImportant($value)), array( '', 'baseline', 'initial', 'unset' ), true)
+            ? array()
+            : array( 'vertical-align' => $value );
     }
 
     /** @return array<string, string> */
