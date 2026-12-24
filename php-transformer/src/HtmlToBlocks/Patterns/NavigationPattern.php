@@ -907,7 +907,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             );
         if ( $isDirectDivCascadeCollision ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, self::DIRECT_NAVIGATION_CLASS);
-            $links = $this->responsive->markDirectNavigationLinkColors($links);
+            $links = $this->responsive->markDirectNavigationLinkColors($links, $navigationContext->session()->generatedSupportStylesheetState());
             foreach ( array( 'margin', 'padding', 'max-width' ) as $family ) {
                 if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), $family)
                     && ! $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($cluster), $family)

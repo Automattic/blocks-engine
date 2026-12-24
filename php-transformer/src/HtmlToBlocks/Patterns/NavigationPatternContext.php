@@ -581,6 +581,24 @@ final class NavigationPatternContext
         );
     }
 
+    /**
+     * The link text colour the source gives an element per condition, with
+     * the unconditional colour it applies over
+     * ({@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalStyleResolver::restatableTextColor()}).
+     *
+     * @param bool $atRest Resolve the colours the item has where it is not current.
+     * @param string $shown The colour an element without an unconditional one shows.
+     * @return array{base: string, conditional: array<string, string>}
+     */
+    public function conditionalTextColor(DOMElement $element, bool $atRest = false, string $shown = ''): array
+    {
+        $exclude = $atRest ? $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...) : null;
+        $inline = ! $atRest || ! ( $element->hasAttribute('aria-current') || MenuVocabulary::containsCurrentStateToken($element->getAttribute('class')) );
+        $declared = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element, $exclude, $inline))['color'] ?? $shown;
+
+        return $this->styleResolver->conditionalStyle()->restatableTextColor($element, $declared, $exclude, $inline);
+    }
+
     /** Whether a navigation href names the document being compiled. */
     public function targetsCurrentDocument(string $href): bool
     {
@@ -1260,7 +1278,7 @@ final class NavigationPatternContext
         return (string) json_encode($resting);
     }
 
-    /** @var array<string, array{content: string, reset: string, state_mask: int}> Current-item presentation by item marker. */
+    /** @var array<string, array{content: string, reset: string, state_mask: int, conditional: array<string, string>}> Current-item presentation by item marker. */
     private array $currentItemPresentation = array();
 
     /**
@@ -1307,11 +1325,12 @@ final class NavigationPatternContext
      * {@see self::recordNavigationSubjects()}, which lifts it off the item.
      *
      * @param int $stateMask Interaction states the item's resting colour rule excludes.
+     * @param array<string, string> $conditionalColors Text colours the current state has per condition.
      */
-    public function currentItemPresentationMarker(string $content, string $reset, int $stateMask = 0): string
+    public function currentItemPresentationMarker(string $content, string $reset, int $stateMask = 0, array $conditionalColors = array()): string
     {
-        $marker = 'blocks-engine-navigation-current-item-' . substr(hash('sha256', $content . "\0" . $reset . "\0" . $stateMask), 0, 16);
-        $this->currentItemPresentation[$marker] = array('content' => $content, 'reset' => $reset, 'state_mask' => $stateMask);
+        $marker = 'blocks-engine-navigation-current-item-' . substr(NavigationStyleProjector::navigationColorHash($content . "\0" . $reset, $stateMask, $conditionalColors), 0, 16);
+        $this->currentItemPresentation[$marker] = array('content' => $content, 'reset' => $reset, 'state_mask' => $stateMask, 'conditional' => $conditionalColors);
         return $marker;
     }
 
@@ -1320,7 +1339,7 @@ final class NavigationPatternContext
      * route serializes the same menu and navigation markup.
      *
      * @param array<string, mixed> $navigation
-     * @return array<string, array{content: list<string>, reset: string, state_mask: int}> Presentation by item level.
+     * @return array<string, array{content: list<string>, reset: string, state_mask: int, conditional: array<string, string>}> Presentation by item level.
      */
     private function withoutCurrentItemPresentation(array &$navigation): array
     {
@@ -1335,6 +1354,7 @@ final class NavigationPatternContext
                     $presentation[$level]['content'][] = $this->currentItemPresentation[$class]['content'];
                     if ('' !== $this->currentItemPresentation[$class]['reset']) $presentation[$level]['reset'] = $this->currentItemPresentation[$class]['reset'];
                     $presentation[$level]['state_mask'] = ($presentation[$level]['state_mask'] ?? 0) | $this->currentItemPresentation[$class]['state_mask'];
+                    $presentation[$level]['conditional'] = array_replace($presentation[$level]['conditional'] ?? array(), $this->currentItemPresentation[$class]['conditional']);
                     $item['attrs']['className'] = implode(' ', $classes);
                 }
                 if (!empty($item['innerBlocks'])) $strip($item['innerBlocks'], 'submenu');
@@ -1342,7 +1362,7 @@ final class NavigationPatternContext
             unset($item);
         };
         $strip($navigation['innerBlocks'], 'top');
-        return array_map(static fn(array $level): array => array('content' => array_values(array_unique($level['content'])), 'reset' => $level['reset'] ?? '', 'state_mask' => $level['state_mask'] ?? 0), $presentation);
+        return array_map(static fn(array $level): array => array('content' => array_values(array_unique($level['content'])), 'reset' => $level['reset'] ?? '', 'state_mask' => $level['state_mask'] ?? 0, 'conditional' => $level['conditional'] ?? array()), $presentation);
     }
 
     /**
@@ -1355,7 +1375,7 @@ final class NavigationPatternContext
      * the interaction states those resting rules exclude: it outranks them as
      * the source's current-state rule outranks its resting rule.
      *
-     * @param array<string, array{content: list<string>, reset: string, state_mask: int}> $presentation
+     * @param array<string, array{content: list<string>, reset: string, state_mask: int, conditional: array<string, string>}> $presentation
      */
     private function recordCurrentItemPresentation(array $presentation, string $scope, DOMElement $source): void
     {
@@ -1363,7 +1383,9 @@ final class NavigationPatternContext
             $item = '.wp-block-navigation.' . $scope . '.' . $scope . ' ' . ('top' === $level ? '.wp-block-navigation__container' : '.wp-block-navigation__submenu-container') . '>.wp-block-navigation-item';
             $states = NavigationStyleProjector::navigationColorRestingSuffix($declarations['state_mask']);
             $anchor = '>.wp-block-navigation-item__content[aria-current="page"]';
-            $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item>.wp-block-navigation-item__content' . $states . ',' . $item . $anchor . $states, implode(';', $declarations['content']));
+            $content = $item . '.current-menu-item>.wp-block-navigation-item__content' . $states . ',' . $item . $anchor . $states;
+            $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $content, implode(';', $declarations['content']));
+            foreach ($declarations['conditional'] as $condition => $color) $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $content, 'color:' . $color, explode('{', $condition));
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($source), $item . '.current-menu-item,' . $item . ':has(' . $anchor . ')', $declarations['reset']);
         }
     }

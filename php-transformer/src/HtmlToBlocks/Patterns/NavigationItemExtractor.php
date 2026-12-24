@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\NavigationLabel
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertScaffoldingSuppressor;
@@ -1495,11 +1496,17 @@ final class NavigationItemExtractor
 
         $textColor = trim((string) ($itemAttrs['style']['color']['text'] ?? ''));
         $stateMask = $this->navigationColorStateMask($anchor, $navigationContext);
+        $conditionalColors = array();
+        if ( '' !== $textColor && null !== $navigationContext ) {
+            list( 'base' => $textColor, 'conditional' => $conditionalColors ) = $this->conditionalLinkColor($item, $anchor, $textColor, $navigationContext);
+            $itemAttrs['style']['color']['text'] = $textColor;
+        }
         // An authored current item's own markup is its resting presentation, as
         // on every route where it is not current. What its current state adds
         // is current-item presentation, emitted once per navigation instance
         // for whichever item the runtime marks current.
         $currentPresentation = array();
+        $currentConditionalColors = array();
         $currentReset = '';
         $restingBox = null;
         $atRest = $hasAuthoredCurrentState && null !== $navigationContext && '' === $subjectMarker;
@@ -1507,15 +1514,23 @@ final class NavigationItemExtractor
             $sourceItem = $item->isSameNode($anchor) ? null : $item;
             $restingColor = $this->navigationTextColorFromStyle($navigationContext->restingStyle($anchor));
             if ( '' === $restingColor && null !== $sourceItem ) $restingColor = $this->navigationTextColorFromStyle($navigationContext->restingStyle($sourceItem));
-            if ( '' !== $textColor && $textColor !== $restingColor ) $currentPresentation[] = 'color:' . $textColor;
+            $restingConditionalColors = array();
+            if ( '' !== $restingColor ) list( 'base' => $restingColor, 'conditional' => $restingConditionalColors ) = $this->conditionalLinkColor($item, $anchor, $restingColor, $navigationContext, true);
+            if ( '' !== $textColor && ( $textColor !== $restingColor || $conditionalColors !== $restingConditionalColors ) ) {
+                $currentPresentation[] = 'color:' . $textColor;
+                $currentConditionalColors = $conditionalColors;
+            }
             $restingBox = $navigationContext->navigationLinkBoxMarker($anchor, $sourceItem, true);
             $currentBox = $navigationContext->currentItemBox($anchor, $sourceItem);
             if ( '' !== $currentBox['content'] ) $currentPresentation[] = $currentBox['content'];
             $currentReset = $currentBox['item_reset'];
             $textColor = $restingColor;
+            $conditionalColors = $restingConditionalColors;
             if ( '' === $textColor ) unset($itemAttrs['style']['color']['text']); else $itemAttrs['style']['color']['text'] = $textColor;
         }
+        $colorHash = NavigationStyleProjector::navigationColorHash($textColor, $stateMask, $conditionalColors);
         if ( '' !== $textColor ) {
+            $navigationContext?->session()->generatedSupportStylesheetState()->registerNavigationLinkConditionalColors($colorHash, $conditionalColors);
             $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' '
                 . self::LINK_COLOR_STATE_CLASS_PREFIX . $stateMask);
             // URL-inferred current state does not make the source's base colour
@@ -1523,8 +1538,7 @@ final class NavigationItemExtractor
             // extraction removes current state; other authored active hooks
             // retain their established current-only projection.
             if ( $atRest || ! $isCurrentNavigationItem || ! $hasAuthoredCurrentState ) {
-                $itemAttrs['className'] .= ' ' . self::LINK_COLOR_CLASS_PREFIX
-                    . hash('sha256', $textColor . "\0" . $stateMask);
+                $itemAttrs['className'] .= ' ' . self::LINK_COLOR_CLASS_PREFIX . $colorHash;
             }
         }
 
@@ -1553,15 +1567,14 @@ final class NavigationItemExtractor
         if ( $isCurrentNavigationItem ) {
             $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' blocks-engine-current-navigation-item');
             if ( array() !== $currentPresentation ) {
-                $itemAttrs['className'] .= ' ' . $navigationContext->currentItemPresentationMarker(implode(';', $currentPresentation), $currentReset, $stateMask);
+                $itemAttrs['className'] .= ' ' . $navigationContext->currentItemPresentationMarker(implode(';', $currentPresentation), $currentReset, $stateMask, $currentConditionalColors);
             } elseif ( '' !== $textColor && ! $atRest ) {
                 // The navigation-link block cannot serialize its text color in
                 // current metadata. Keep an opaque shared marker on both the
                 // source-current item and its owning navigation so the final
                 // CSS rule can recover the rejected value without crossing into
                 // another menu.
-                $itemAttrs['className'] .= ' ' . self::CURRENT_COLOR_CLASS_PREFIX
-                    . hash('sha256', $textColor . "\0" . $stateMask);
+                $itemAttrs['className'] .= ' ' . self::CURRENT_COLOR_CLASS_PREFIX . $colorHash;
             }
             $decorationColor = '';
             if ( null !== $navigationContext ) {
@@ -1716,6 +1729,29 @@ final class NavigationItemExtractor
         }
 
         return '';
+    }
+
+    /**
+     * A link colour with the colours the source gives it under a condition.
+     * A link without a colour of its own shows its item's.
+     *
+     * @return array{base: string, conditional: array<string, string>}
+     */
+    private function conditionalLinkColor(DOMElement $item, DOMElement $anchor, string $color, NavigationPatternContext $navigationContext, bool $atRest = false): array
+    {
+        $style = $atRest ? $navigationContext->restingStyle($anchor) : $navigationContext->resolvedStyle($anchor);
+        $showsItemColor = '' === $this->navigationTextColorFromStyle($style);
+        $variants = $navigationContext->conditionalTextColor($showsItemColor ? $item : $anchor, $atRest);
+        if ( array() === $variants['conditional'] ) {
+            $variants['base'] = $color;
+        }
+        if ( $showsItemColor && ! $item->isSameNode($anchor) ) {
+            // A colour the link states only under a condition covers its item's there.
+            $own = $navigationContext->conditionalTextColor($anchor, $atRest, $variants['base'])['conditional'];
+            $variants['conditional'] = array_merge(array_diff_key($variants['conditional'], $own), $own);
+        }
+
+        return $variants;
     }
 
     private function navigationColorStateMask(DOMElement $anchor, ?NavigationPatternContext $navigationContext): int
