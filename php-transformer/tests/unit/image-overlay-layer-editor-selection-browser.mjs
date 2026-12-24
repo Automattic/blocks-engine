@@ -5,7 +5,8 @@
 //   empty area caught each click meant for the image.
 // - a widget the source pins to the viewport's bottom edge. The canvas shows
 //   it in flow with `position:relative`, where the kept bottom offset lifted
-//   it over the image before it.
+//   it over the image before it, and a kept side offset pushed the widget,
+//   full width in flow, past the canvas edge, where no scroll reaches it.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
@@ -31,6 +32,8 @@ const html = `<style>body{margin:0}p,h2{margin:0;font:20px/30px sans-serif}
 .end{display:flex;width:800px;height:40px;align-items:center}
 .end img{width:40px;height:40px}
 .chat{position:fixed;left:0;bottom:40px;width:800px;z-index:50}
+.up{position:fixed;right:30px;bottom:20px;z-index:50}
+.up img{display:block;width:20px;height:20px}
 </style><main>
 <section class="hero"><img src="/hero.svg" width="800" height="300" alt="Hero"><div class="shade"><div class="words"><h2>Hero heading</h2><p>Hero words</p></div></div></section>
 <section class="card"><img src="/card.svg" width="800" height="200" alt="Card"><div class="cover"><div class="panel"><p>Card words</p></div><div class="slot"></div></div></section>
@@ -38,6 +41,7 @@ const html = `<style>body{margin:0}p,h2{margin:0;font:20px/30px sans-serif}
 <section class="card"><img src="/open.svg" width="800" height="200" alt="Open"><div class="badge"><p>Badge words</p></div><div class="cover veil"><p>Veil words</p></div></section>
 <div class="end"><img src="/end.svg" width="40" height="40" alt="End"><p>End words</p></div>
 <div class="chat"><p>Chat words</p></div>
+<div class="up"><img src="/up.svg" width="20" height="20" alt="Up"><p>Up words</p></div>
 </main>`;
 const code = 'require $argv[1]."/vendor/autoload.php"; echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform(stream_get_contents(STDIN))->toArray());';
 const result = JSON.parse(execFileSync('php', ['-r', code, root], { input: html, encoding: 'utf8' }));
@@ -69,8 +73,9 @@ const rules = cssFor('editor').match(/[^{}]*(?:image-overlay-layer|bottom-pinned
         cover: getComputedStyle(document.querySelector('.cover')).pointerEvents,
         words: getComputedStyle(document.querySelector('.words')).pointerEvents,
         chat: [getComputedStyle(document.querySelector('.chat')).position, getComputedStyle(document.querySelector('.chat')).bottom],
+        up: [getComputedStyle(document.querySelector('.up')).position, getComputedStyle(document.querySelector('.up')).right],
     }));
-    assert.deepEqual(front, { shade: 'auto', cover: 'auto', words: 'auto', chat: ['fixed', '40px'] }, 'the front end keeps the source layers');
+    assert.deepEqual(front, { shade: 'auto', cover: 'auto', words: 'auto', chat: ['fixed', '40px'], up: ['fixed', '30px'] }, 'the front end keeps the source layers');
 
     await page.setContent(`<style>${coreCss}</style><style>${cssFor('frontend')}</style><div class="editor-styles-wrapper block-editor-block-list__layout">${markup}</div>`);
     // Mirror the canvas: each block's root carries core's block class, and a
@@ -100,6 +105,7 @@ const rules = cssFor('editor').match(/[^{}]*(?:image-overlay-layer|bottom-pinned
         ['Open', ['.badge', 3, 3], 'the image beside a badge takes its click'],
         ['Badge words', ['.badge p', 0.5, 0.5], 'the badge keeps its click'],
         ['End', ['.end img', 0.5, 0.5], 'a bottom-pinned widget does not lie over the image before it'],
+        ['Up', ['.up img', 0.5, 0.5], 'an image in a widget pinned to the right stays inside the canvas'],
         ['Chat words', ['.chat p', 0.1, 0.5], 'the widget itself stays selectable'],
     ];
     const failures = [];
