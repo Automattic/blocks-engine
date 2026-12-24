@@ -183,6 +183,9 @@ final class ScrollStateProjector
     {
         $document = HtmlSerialization::parseFragment($html);
 
+        // What one device document was seen doing outranks what another was.
+        usort($toggles, static fn(mixed $left, mixed $right): int => isset($left['target']['documentScopeClass']) <=> isset($right['target']['documentScopeClass']));
+
         $diagnostics = array();
         $projected = 0;
         foreach ($toggles as $toggle) {
@@ -216,6 +219,7 @@ final class ScrollStateProjector
                 'removeClasses' => $removeClasses,
                 'styleTargets' => $styleTargets,
             );
+            if ('scroll-top' === ($toggle['activate'] ?? null)) $config['activate'] = 'scroll-top';
             $encoded = json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
             foreach ($elements as $element) {
@@ -308,6 +312,12 @@ final class ScrollStateProjector
         $scopes = $this->documentScopes($document, $documentScopeClasses);
         if (count($scopes) > self::MAX_TOGGLES_PER_PAGE) {
             return array('status' => 'ambiguous', 'elements' => array());
+        }
+        // Each device document has its own chrome, and a path observed in one
+        // can fit an unrelated element of another.
+        $scopeClass = $target['documentScopeClass'] ?? null;
+        if (is_string($scopeClass) && in_array($scopeClass, $documentScopeClasses, true)) {
+            $scopes = array_filter($scopes, static fn(DOMElement $scope): bool => in_array($scopeClass, SourceDom::tokens($scope->getAttribute('class')), true));
         }
         $elements = array();
         foreach ($scopes as $scope) {

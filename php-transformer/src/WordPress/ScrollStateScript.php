@@ -49,6 +49,10 @@ final class ScrollStateScript
             ticking = true;
             window.requestAnimationFrame( update );
         }, { passive: true } );
+        if ( 'scroll-top' === config.activate ) element.addEventListener( 'click', function( event ) {
+            event.preventDefault();
+            window.scrollTo( { top: 0, behavior: window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 'auto' : 'smooth' } );
+        } );
         update();
     }
     function mountAll() {
