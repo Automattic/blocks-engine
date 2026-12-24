@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\ResponsiveMediaBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\Contract\GeneratedBlockEditingSurface;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -54,7 +55,7 @@ final class GeneratedComponentLowering implements ElementConverter
             ? null
             : $this->authorLayout->authorLayoutBlockFromElement($element, $nativeFallbacks);
         $reason = 'generated_component_non_native_items';
-        if (null !== $native && array() === $nativeFallbacks && $this->isEntirelyNativeComponent($native)) {
+        if (null !== $native && array() === $nativeFallbacks && $this->isEntirelyNativeComponent($native, $this->carriesWriting($element))) {
             return $native;
         }
         $generated = $this->session->fallbackEmitter()->maybeGenerateCustomBlock($element, $this->session->requireGeneratedBlockRegistry(), true, true);
@@ -92,18 +93,38 @@ final class GeneratedComponentLowering implements ElementConverter
         return $block;
     }
 
-    /** @param array<string, mixed> $block */
-    private function isEntirelyNativeComponent(array $block): bool
+    private function carriesWriting(DOMElement $element): bool
     {
+        foreach (SourceDom::descendantElements($element) as $descendant) {
+            if (in_array(strtolower($descendant->tagName), array('h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p'), true) && '' !== trim($descendant->textContent)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A picture whose sources core/image cannot hold keeps its own bounded
+     * responsive-media block. That does not freeze the writing around it; a
+     * component of pictures and their controls stays one gallery.
+     *
+     * @param array<string, mixed> $block
+     */
+    private function isEntirelyNativeComponent(array $block, bool $carriesWriting): bool
+    {
+        $registry = $this->session->requireGeneratedBlockRegistry();
         $name = (string) ($block['blockName'] ?? '');
-        $rawHtmlNames = GeneratedBlockEditingSurface::rawHtmlBlockNames($this->session->requireGeneratedBlockRegistry()->definitions());
+        if ($carriesWriting && $registry->blockName(ResponsiveMediaBlockGenerator::LOCAL_NAME) === $name) {
+            return true;
+        }
+        $rawHtmlNames = GeneratedBlockEditingSurface::rawHtmlBlockNames($registry->definitions());
         $nativeCore = str_starts_with($name, 'core/') && ! in_array($name, array('core/html', 'core/freeform'), true);
-        $structuredGenerated = str_starts_with($name, $this->session->requireGeneratedBlockRegistry()->namespace() . '/') && ! isset($rawHtmlNames[$name]);
+        $structuredGenerated = str_starts_with($name, $registry->namespace() . '/') && ! isset($rawHtmlNames[$name]);
         if (! $nativeCore && ! $structuredGenerated) {
             return false;
         }
         foreach ($block['innerBlocks'] ?? array() as $child) {
-            if (! $this->isEntirelyNativeComponent($child)) {
+            if (! $this->isEntirelyNativeComponent($child, $carriesWriting)) {
                 return false;
             }
         }
