@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeviceVariantLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
@@ -24,7 +25,8 @@ use DOMElement;
  *
  * The shell stays where a group would lose something: `role`, `aria-*` and
  * other attributes a group does not save, or a `tabindex` or data attribute
- * that a stylesheet selects or a script reads. Captured document roots belong
+ * that a stylesheet selects or a script reads. A focus style that excludes
+ * `tabindex="-1"` does not select it. Captured document roots belong
  * to {@see DeviceDocumentGroups}.
  */
 final class DeviceVariantGroups
@@ -299,6 +301,7 @@ final class DeviceVariantGroups
         $without = self::element($wrapper);
         $without->removeAttribute($attribute);
         foreach ($this->attributeSelectors[$key] as $selector) {
+            if ('tabindex' === $attribute && self::focusExcludes($selector, $with)) continue;
             $parsed = CssSelectorMatcher::parse($selector);
             // Position and nested relations need the live tree: assume a match.
             if (!$parsed['supported'] || 1 === preg_match('/:[\w-]*(?:child|of-type)\b|\((?:[^()]*[\s>+~])[^()]*\[/i', $selector)) return true;
@@ -308,6 +311,39 @@ final class DeviceVariantGroups
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a selector reads `tabindex` only to keep a focus style off the
+     * wrapper: `:focus:not([tabindex="-1"])`. The `:not()` excludes the shell,
+     * and the group cannot take focus, so the rule reaches neither.
+     */
+    private static function focusExcludes(string $selector, DOMElement $wrapper): bool
+    {
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        if (!$tokens['supported']) return false;
+        $reads = static fn(string $css): bool => 1 === preg_match('/\[\s*tabindex(?![\w-])/i', $css);
+        $excluded = false;
+        foreach ($tokens['compounds'] as $compound) {
+            if (!$reads($compound)) continue;
+            $excludes = false;
+            // Escapes and strings are skipped, functional pseudo-classes read whole.
+            $rest = (string) preg_replace_callback(
+                '/(?<inert>\\\\.|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\')|(?<name>:[\w-]+)?(?<argument>\((?:[^()"\'\\\\]|(?&inert)|(?&argument))*+\))/s',
+                static function (array $part) use ($wrapper, $reads, &$excludes): string {
+                    if ('' !== $part['inert'] || !$reads($part['argument'])) return '';
+                    if (':not' !== strtolower($part['name']) || 1 !== preg_match('/^\(\s*(\[[^\[\]]*\])\s*\)$/', $part['argument'], $condition)) return $part[0];
+                    $match = CssSelectorMatcher::matches($wrapper, CssSelectorMatcher::parse($condition[1]));
+                    if (!$match['supported'] || !$match['matches']) return $part[0];
+                    $excludes = true;
+                    return '';
+                },
+                $compound
+            );
+            if (!$excludes || $reads($rest) || 1 !== preg_match('/(?<!:):focus(?:-visible)?(?![\w-])/i', $rest)) return false;
+            $excluded = true;
+        }
+        return $excluded;
     }
 
     /** @param array{tagName:string,attributes:array<string,mixed>} $wrapper */
