@@ -298,8 +298,10 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS) ) {
             // Core's canvas puts most fixed layers in flow with
             // `position:relative`, where the bottom offset lifts the layer over
-            // the blocks before it. Keep every such layer in its own place.
-            $parts[] = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS . '{position:relative!important;bottom:auto!important}';
+            // the blocks before it and a side offset pushes a full-width layer
+            // past the other edge of the canvas, where nothing can reach what
+            // it holds. Keep every such layer in its own place.
+            $parts[] = ':root .editor-styles-wrapper .block-editor-block-list__block.' . SourceBlockAttributeProjector::BOTTOM_PINNED_LAYER_CLASS . '{position:relative!important;inset:auto!important}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
             // An image layered behind its parent's later content is covered by
