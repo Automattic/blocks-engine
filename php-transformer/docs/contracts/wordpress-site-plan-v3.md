@@ -270,6 +270,19 @@ first page's entry count, the warning
 `wordpress_site_plan_taxonomy_archive_pagination_shortfall` names those pages,
 which WordPress will not serve.
 
+A `post_tag` whose archive was not captured is proven by posts' own
+`rel="tag"` links to a same-origin `/tag/<slug>` route. The slug comes from the
+link and the name from its text. The entity has no `archive`, its `evidence` is
+`{ membership: true, name: true }`, and its `provenance` is `link:rel-tag`
+(`metadata:content_index` when a content record declares the term). The link
+must sit in the article that holds the post's title, outside `aside`, `nav`
+and any card titled by a link to another post. Without an article element, a
+slot that lists posts and a link every post repeats are chrome. Captured
+archives and declared terms take precedence. Two names for one slug report
+`wordpress_site_plan_taxonomy_declared_term_ambiguous`. Tags beyond the plan's
+256-term bound are omitted with the warning
+`wordpress_site_plan_taxonomy_linked_terms_exceed_bound`.
+
 Hierarchical routes (`/category/parent/child`, at any depth) use the leaf as
 `slug` and carry an optional `parent` string naming the immediate parent's slug
 in the same taxonomy. Top-level entities omit `parent`. The parent must itself
