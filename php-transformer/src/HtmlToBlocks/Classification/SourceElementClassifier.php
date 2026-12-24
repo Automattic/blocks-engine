@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\HtmlDimensionAttribute;
@@ -1020,17 +1021,25 @@ final class SourceElementClassifier
             return true;
         }
 
-        // Capture duplicates are alternatives, not independent gallery items.
-        // Keep the existing boundary for the capture variant ID convention.
+        // Capture duplicates are alternatives, not independent gallery items,
+        // unless each copy names its device: a core image carries that itself.
         foreach ( $element->getElementsByTagName('*') as $child ) {
             if ( $child instanceof DOMElement
                 && str_contains(SourceDom::attr($child, 'id'), CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX)
+                && ! $this->isDeviceScopedImage($child)
                 && $this->hasResponsiveImageSources($element) ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private function isDeviceScopedImage(DOMElement $element): bool
+    {
+        return 'img' === strtolower($element->tagName)
+            && '' !== trim(SourceDom::attr($element, CaptureEvidence::DEVICE_ONLY) . SourceDom::attr($element, CaptureEvidence::DEVICE_HIDE))
+            && EngineMarker::deviceVisibilityIsClassCarried($element);
     }
 
     public function hasResponsiveImageSources(DOMElement $element): bool
