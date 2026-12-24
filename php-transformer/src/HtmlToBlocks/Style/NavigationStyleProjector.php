@@ -26,6 +26,12 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  */
 final class NavigationStyleProjector
 {
+    /** Marks an item with the background it restates in the open overlay, completed by a hash of it. */
+    public const ROW_BACKGROUND_CLASS_PREFIX = 'blocks-engine-navigation-row-background-';
+
+    /** Marks an item its source sizes to its content, in a menu with full rows. */
+    public const CONTENT_ROW_CLASS = 'blocks-engine-navigation-content-row';
+
     /** Parent-link padding marker, completed by a hash of the padding it restates. */
     public const PARENT_LINK_PADDING_CLASS_PREFIX = 'blocks-engine-navigation-parent-link-padding-';
 
@@ -2012,6 +2018,36 @@ final class NavigationStyleProjector
             static fn (string $css): CascadeRule => new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css),
             array_values($rules)
         );
+    }
+
+    /**
+     * Restate the source background core clears on every item of the open
+     * overlay, with the importance core clears it with. The rule names the open
+     * container, so the closed row keeps the author's own cascade.
+     *
+     * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
+     *
+     * @return list<CascadeRule>
+     */
+    public function navigationRowBackgroundRules(string $serializedBlocks): array
+    {
+        if ( ! preg_match_all('/\b' . self::ROW_BACKGROUND_CLASS_PREFIX . '[a-f0-9]{64}\b/', $serializedBlocks, $matches) ) {
+            return array();
+        }
+
+        $rules = array();
+        foreach ( array_unique($matches[0]) as $class ) {
+            $css = '';
+            foreach ( $this->session->generatedSupportStylesheetState()->navigationRowBackground($class) as [ 'condition' => $condition, 'value' => $value ] ) {
+                $rule = '.wp-block-navigation__responsive-container.is-menu-open .wp-block-navigation-item.' . $class . '{background-color:' . $value . '!important}';
+                $css .= '' === $condition ? $rule : $condition . '{' . $rule . str_repeat('}', substr_count($condition, '{') + 1);
+            }
+            if ( '' !== $css ) {
+                $rules[] = new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css);
+            }
+        }
+
+        return $rules;
     }
 
     /**

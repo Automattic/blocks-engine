@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -885,6 +886,8 @@ final class NavigationPatternContext
 
     /** @var array<string, bool> Source submenu parent labels, true when the label is the submenu's indicator-free, hover-revealed toggle. */
     private array $submenuParentLabels = array();
+
+    private ?NavigationRowLayout $rowLayout = null;
 
     /**
      * Whether the source submenu takes no space until its item's hover/focus
@@ -2096,6 +2099,32 @@ final class NavigationPatternContext
         $marker = 'blocks-engine-navigation-anchor-line-height-' . hash('sha256', $value);
         $this->session->generatedSupportStylesheetState()->registerNavigationAnchorLineHeight($marker, $value);
         return $marker;
+    }
+
+    /**
+     * Markers for the box an item keeps in the open overlay, where core clears
+     * its background and shrinks it to its text: the background its source
+     * gives it, and whether it is an exception to its menu's full rows. Both
+     * are read at rest, so an item carries the same markers on every route.
+     */
+    public function navigationOverlayRowMarkers(DOMElement $item): string
+    {
+        $markers = array();
+        $colors = $this->styleResolver->conditionalStyle()->restatableBackgroundColor(
+            $item,
+            $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...),
+            ! NavigationRowLayout::carriesCurrentState($item)
+        );
+        if ( array() !== $colors ) {
+            $markers[] = $marker = NavigationStyleProjector::ROW_BACKGROUND_CLASS_PREFIX . hash('sha256', serialize($colors));
+            $this->session->generatedSupportStylesheetState()->registerNavigationRowBackground($marker, $colors);
+        }
+        $this->rowLayout ??= new NavigationRowLayout($this->session, $this->styleResolver);
+        if ( $this->rowLayout->isContentRow($item) ) {
+            $markers[] = NavigationStyleProjector::CONTENT_ROW_CLASS;
+        }
+
+        return implode(' ', $markers);
     }
 
     /** A box declaration only carries when it paints or pads visibly and safely. */

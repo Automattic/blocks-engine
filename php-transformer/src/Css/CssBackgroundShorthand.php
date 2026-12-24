@@ -66,6 +66,36 @@ final class CssBackgroundShorthand
     }
 
     /**
+     * The colour a `background` shorthand sets: `transparent` when its final
+     * layer names none, and a lone `var()` or CSS-wide keyword as it stands.
+     * Empty when a reference hides which token is the colour.
+     */
+    public static function color(string $value): string
+    {
+        $value = trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value));
+        $layers = CssValueSplitter::splitTopLevel($value, array( ',' ));
+        $tokens = CssValueSplitter::splitTopLevelWhitespace(str_replace('/', ' / ', trim((string) end($layers))));
+        if ( 1 === count($layers) && preg_match('/^(?:var\(.*\)|inherit|initial|unset|revert|revert-layer)$/is', $value) && 1 === count(CssValueSplitter::splitTopLevelWhitespace($value)) ) {
+            return $value;
+        }
+        if ( 1 === preg_match('/\bvar\s*\(/i', $value) ) {
+            return '';
+        }
+        foreach ( $tokens as $token ) {
+            if ( 'currentcolor' === strtolower($token) || null !== CssColor::parse($token)
+                || 1 === preg_match('/^(?:hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/i', $token) ) {
+                return $token;
+            }
+            // A bare word the grammar does not know may be a colour.
+            if ( 1 === preg_match('/^[a-z]+$/i', $token) && self::paints($token) ) {
+                return '';
+            }
+        }
+
+        return 'transparent';
+    }
+
+    /**
      * Whether a `background`/`background-color` value paints: an image in any
      * layer, or a final-layer color that is not transparent. Position, size,
      * repeat, attachment, box and `none` tokens alone (`background:0 0`, the
