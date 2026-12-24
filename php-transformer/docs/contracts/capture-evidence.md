@@ -146,6 +146,7 @@ See [Captured image galleries](../captured-galleries.md).
 | `data-blocks-engine-capture-gallery-initial` | attribute | integer | Initial frame of a gallery list. |
 | `data-blocks-engine-capture-gallery-display` | attribute | CSS `display` keyword | Observed display of a gallery item. |
 | `data-blocks-engine-capture-gallery-direction` | attribute on `<button>` | `-1` or `1` | Previous or next control. |
+| `data-blocks-engine-capture-scroll-direction` | attribute on a control inside a menu | `-1` or `1` | The control scrolls its horizontally scrolling menu left or right. Whether it shows is live state, so the captured visibility is ignored. |
 | `data-blocks-engine-capture-gallery-index` | attribute (emitted) | integer | Source frame index the transformer carries on an emitted gallery item. |
 | `data-blocks-engine-capture-gallery-source` | attribute | selector | Binds the root to its interaction evidence. |
 | `data-blocks-engine-capture-gallery-capture-width` | attribute | integer px | Viewport width the root was captured at. |

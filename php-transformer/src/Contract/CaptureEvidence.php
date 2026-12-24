@@ -209,6 +209,8 @@ final class CaptureEvidence
     public const GALLERY_DISPLAY = 'data-blocks-engine-capture-gallery-display';
     /** `-1` (previous) or `1` (next) on a gallery control. */
     public const GALLERY_DIRECTION = 'data-blocks-engine-capture-gallery-direction';
+    /** `-1` (left) or `1` (right) on a control that scrolls the menu it sits in. */
+    public const SCROLL_DIRECTION = 'data-blocks-engine-capture-scroll-direction';
     /** Source frame index carried on an emitted gallery item. */
     public const GALLERY_INDEX = 'data-blocks-engine-capture-gallery-index';
     /** Selector binding a gallery root to its interaction evidence. */
