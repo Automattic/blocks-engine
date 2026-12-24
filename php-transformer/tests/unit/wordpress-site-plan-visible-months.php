@@ -5,6 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PostBylineDates;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message): void {
@@ -75,10 +76,17 @@ $formats = array(
     'Sep 11, 2023' => 'M j, Y', 'September 11, 2023' => 'F j, Y', '11 Sep 2023' => 'j M Y', '11 September 2023' => 'j F Y',
     'Monday, March 4, 2024' => 'l, F j, Y', '9/11/2023' => 'n/j/Y', '13-9-2023' => 'j-n-Y',
     '09/11/2023' => 'm/d/Y', '11.09.2023' => 'd.m.Y', '8.2.2023' => 'j.n.Y', '2023-09-11' => 'Y-m-d',
-    '11 septembre 2023' => 'j F Y', '11 sept. 2023' => 'j M Y', '11. September 2023' => 'j. F Y',
-    '12 de julio de 2024' => 'j \\d\\e F \\d\\e Y', 'Sept. 11, 2023' => 'M j, Y', 'not a date' => null,
+    '11 septembre 2023' => 'j F Y', '11 sept. 2023' => 'j M. Y', '11. September 2023' => 'j. F Y',
+    '12 de julio de 2024' => 'j \\d\\e F \\d\\e Y', 'Sept. 11, 2023' => 'M. j, Y', 'not a date' => null,
 );
 foreach ($formats as $input => $expected) {
     $assert($expected === PublicationDate::visibleFormat($input), "Visible format: {$input} => " . var_export(PublicationDate::visibleFormat($input), true));
 }
+// "mai" is never dotted, so only a dotted peer tells the format its byline uses.
+$byline = static fn(string $date): string => '<!-- wp:paragraph {"className":"meta"} --><p class="meta">' . $date . '</p><!-- /wp:paragraph -->';
+$peers = new PostBylineDates();
+$peers->observe($byline('3 déc. 2025'));
+$assert('j M. Y' === $peers->format($byline('12 mai 2025')), 'A dotted peer settles an undotted May. Got: ' . var_export($peers->format($byline('12 mai 2025')), true));
+$peers->observe($byline('11 juin 2025'));
+$assert('j M Y' === $peers->format($byline('12 mai 2025')), 'Peers that disagree on the month leave May as written. Got: ' . var_export($peers->format($byline('12 mai 2025')), true));
 fwrite(STDOUT, "wordpress site plan visible month tests: passed\n");
