@@ -457,7 +457,14 @@ final class ButtonsPattern
         $style = array();
         foreach ($anchor->getElementsByTagName('*') as $label) {
             if (!$label instanceof DOMElement || '' === $text || $this->plainText(SourceDom::innerHtml($label)) !== $text) continue;
-            $native = $this->styleResolver->nativeAttributes($buttons->nativePresentationStyle($label))['style'] ?? array();
+            $presentation = $buttons->nativePresentationStyle($label);
+            // A block box is stripped from the label, and its `font: var(--x)`
+            // with it. That value is resolved here, so its longhands are known.
+            if (preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $label->tagName)) {
+                $declarations = SourceDeclarations::parse($presentation);
+                $presentation = implode(';', array_map(static fn (string $name, string $value): string => $name . ':' . $value, array_keys($declarations), $declarations));
+            }
+            $native = $this->styleResolver->nativeAttributes($presentation)['style'] ?? array();
             // 100% on a label inherits the control's winning size.
             if ('100%' === ($native['typography']['fontSize'] ?? '')) unset($native['typography']['fontSize']);
             if ($absorbsBoxes && $label !== $keptLabel) {
@@ -614,10 +621,10 @@ final class ButtonsPattern
      * as spans with the same attributes so their author rules keep a
      * subject: a text-free box that holds an icon, and a styled text box
      * that lays out part of the label (a wordmark row beside an icon) or
-     * arranges several label runs (a name stacked over a tagline). A box
-     * around the whole label alone still folds: the link absorbs it. A box
-     * kept inside a folded one states what rules through the folded one gave
-     * it, as those no longer match.
+     * arranges several label runs (a name stacked over a tagline, a caption
+     * beside its icon). A box around the whole label alone still folds: the
+     * control absorbs it. A box kept inside a folded one states what rules
+     * through the folded one gave it, as those no longer match.
      */
     private function inlineDecorationWrappers(string $html, DOMElement $control, ButtonPatternContext $buttons): string
     {
@@ -628,7 +635,8 @@ final class ButtonsPattern
         $runs = static function (DOMElement $node): int {
             $count = 0;
             foreach ( $node->childNodes as $child ) {
-                $count += '' !== trim($child->textContent ?? '') && ( $child instanceof DOMElement || $child instanceof \DOMText ) ? 1 : 0;
+                $isImage = $child instanceof DOMElement && ( 'img' === $child->tagName || $child->getElementsByTagName('img')->length > 0 );
+                $count += $isImage || ( '' !== trim($child->textContent ?? '') && ( $child instanceof DOMElement || $child instanceof \DOMText ) ) ? 1 : 0;
             }
             return $count;
         };
