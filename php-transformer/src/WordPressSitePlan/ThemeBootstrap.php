@@ -781,6 +781,10 @@ PHP, array(
             $lines[] = NavigationContainerRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_container');
+        if (self::markupContains($documents, NavigationOverlaySubmenuRuntime::MARKER)) {
+            $lines[] = NavigationOverlaySubmenuRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_overlay_submenus');
         if (self::markupContains($documentsWithMenus, 'blocks-engine-navigation-space-after')) {
             $lines[] = NavigationItemWhitespaceRuntime::source();
         }
