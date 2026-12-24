@@ -1143,7 +1143,16 @@ final class ImageLowering
                     // `display:contents` does not in Chromium.
                     $geometry = $this->session->layoutGeometryState();
                     $carrier = $geometry->allocateCarrier('image-link-container-swap');
-                    $geometry->registerRule($carrier, ':root figure.' . $carrier . '>a{display:block!important;position:static!important;width:auto!important;height:auto!important}');
+                    // In a flex or grid container the image was the item, sized
+                    // against the container's content box. The link is the item
+                    // now: it fills that box and lays the image out the same
+                    // way, or percentage sizes resolve against the shrunken link.
+                    $laysOutImage = ! SourceDom::firstChildElement($figure, 'figcaption') instanceof DOMElement
+                        && array() !== preg_grep('/^(?:inline-)?(?:flex|grid)\b/i', $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($figure, array( 'display' ))['display'] ?? array());
+                    $box = $laysOutImage
+                        ? 'display:inherit!important;flex-direction:inherit!important;align-items:inherit!important;justify-content:inherit!important;justify-items:inherit!important;box-sizing:border-box!important;width:100%!important;height:100%!important'
+                        : 'display:block!important;width:auto!important;height:auto!important';
+                    $geometry->registerRule($carrier, ':root figure.' . $carrier . '>a{position:static!important;' . $box . '}');
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
                 }
             }
