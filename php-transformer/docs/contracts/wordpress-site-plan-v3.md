@@ -475,8 +475,8 @@ those tags, stays as captured. The label and icon become the block's `prefix`,
 the text between links its `separator`, and the row's classes and styles its
 own. Posts with and without tags share a template, because the block renders
 nothing for a post without tags. A box around the row stays in the template
-only when posts without tags print it empty too; otherwise it stays with the
-content of the posts that have it. The captured label wrapper and
+only for posts that print it filled or empty; other posts keep a template of
+their own. The captured label wrapper and
 term links keep their authored CSS selectors, rather than relying on match
 classes the native block cannot render. The authored single also keeps the
 share trigger in the source footer layout even if its capture ID varies by post.
