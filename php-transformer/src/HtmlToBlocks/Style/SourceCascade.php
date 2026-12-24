@@ -145,6 +145,7 @@ final class SourceCascade
             'stroke' => true,
             'stroke-opacity' => true,
             'stroke-width' => true,
+            'vector-effect' => true,
             'animation' => true,
             'animation-name' => true,
             'opacity' => true,

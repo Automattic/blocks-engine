@@ -134,6 +134,16 @@ final class SvgMaterializer implements SvgElementMaterializer
             return $this->inPageSvgImageBlock($element, $html) ?? $this->svgArtworkBlock($element, $html);
         }
 
+        // An image document clips at its own box. An outline of fixed width
+        // around a drawing that scales has no size in the drawing's units, so
+        // no larger viewBox can hold it either: let the page paint it.
+        if ( $this->paintsFixedStrokePastBox($element) ) {
+            $image = $this->inPageSvgImageBlock($element, $html);
+            if ( null !== $image ) {
+                return $image;
+            }
+        }
+
         // Standalone images need intrinsic dimensions; inline artwork must
         // keep the authored box, with the viewBox supplying only its ratio.
         $inlineHtml = $html;
@@ -231,6 +241,11 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
                 $declarations[$property] = $value;
             }
+            // Without it a stretched drawing stretches its outline too.
+            $vectorEffect = $this->vectorEffect($source);
+            if ( in_array($vectorEffect, array( 'none', 'non-scaling-stroke' ), true) && $vectorEffect !== strtolower(trim(SourceDom::attr($source, 'vector-effect'))) ) {
+                $declarations['vector-effect'] = $vectorEffect;
+            }
             if ( array() === $declarations ) {
                 continue;
             }
@@ -246,6 +261,52 @@ final class SvgMaterializer implements SvgElementMaterializer
         $bakedHtml = $this->sanitizeInlineSvgMarkup($clone);
 
         return SourceDom::isSafeSvgContent($bakedHtml) ? $this->materializeSanitizedSvgMarkup($bakedHtml, $element) : $html;
+    }
+
+    /** A shape's own vector-effect. It is not inherited, so only a declaration on the shape counts. */
+    private function vectorEffect(DOMElement $shape): string
+    {
+        return strtolower(trim($this->styleResolver->resolvedSvgCascadeValue($shape, 'vector-effect') ?? SourceDom::attr($shape, 'vector-effect')));
+    }
+
+    /**
+     * Whether an SVG that shows its overflow paints a non-scaling stroke on
+     * geometry reaching the edge of its viewBox, so that half of the stroke
+     * lies outside the SVG's box.
+     */
+    private function paintsFixedStrokePastBox(DOMElement $element): bool
+    {
+        $declarations = $this->styleResolver->authorViewport->reference($element, array( 'overflow' ));
+        if ( 'visible' !== $this->plainDeclarationValue($declarations['overflow'] ?? SourceDom::attr($element, 'overflow')) || ! self::inlineSvgImageRuntimeKeeps($element) ) {
+            return false;
+        }
+        $viewBox = preg_split('/[\s,]+/', trim(SourceDom::attr($element, 'viewBox') ?: SourceDom::attr($element, 'viewbox'))) ?: array();
+        $bounds = SvgGeometryBounds::of($element);
+        if ( null === $bounds || 4 !== count(array_filter($viewBox, 'is_numeric')) ) {
+            return false;
+        }
+        $room = min(
+            $bounds[0] - (float) $viewBox[0],
+            $bounds[1] - (float) $viewBox[1],
+            (float) $viewBox[0] + (float) $viewBox[2] - $bounds[2],
+            (float) $viewBox[1] + (float) $viewBox[3] - $bounds[3]
+        );
+        foreach ( $element->getElementsByTagName('*') as $shape ) {
+            if ( in_array(strtolower($shape->localName ?? ''), array( 'g', 'title', 'desc' ), true) || 'non-scaling-stroke' !== $this->vectorEffect($shape) ) {
+                continue;
+            }
+            $stroke = strtolower($this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'stroke'));
+            $width = $this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'stroke-width');
+            $opacity = $this->styleResolver->resolvedInheritedSvgPaintValue($shape, 'stroke-opacity');
+            if ( in_array($stroke, array( '', 'none', 'transparent' ), true) || ( is_numeric($opacity) && 0.0 === (float) $opacity ) ) {
+                continue;
+            }
+            if ( $room < ( '' === $width ? 1.0 : (float) $width ) / 2 ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
