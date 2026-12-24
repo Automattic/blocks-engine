@@ -588,10 +588,9 @@ final class NavigationPatternContext
     public function restingStyle(DOMElement $element): string
     {
         $projections = $this->session->authorSelectorProjectionState();
-        $carriesState = $element->hasAttribute('aria-current') || MenuVocabulary::containsCurrentStateToken($element->getAttribute('class'));
 
         return $this->styleResolver->customProperties->resolve(
-            $this->styleResolver->specificityResolvedPresentationStyle($element, $projections->selectsCurrentNavigationState(...), ! $carriesState),
+            $this->styleResolver->specificityResolvedPresentationStyle($element, $projections->selectsCurrentNavigationState(...), ! $this->carriesCurrentState($element)),
             $element
         );
     }
@@ -608,7 +607,7 @@ final class NavigationPatternContext
     public function conditionalTextColor(DOMElement $element, bool $atRest = false, string $shown = ''): array
     {
         $exclude = $atRest ? $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...) : null;
-        $inline = ! $atRest || ! ( $element->hasAttribute('aria-current') || MenuVocabulary::containsCurrentStateToken($element->getAttribute('class')) );
+        $inline = ! $atRest || ! $this->carriesCurrentState($element);
         $declared = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element, $exclude, $inline))['color'] ?? $shown;
 
         return $this->styleResolver->conditionalStyle()->restatableTextColor($element, $declared, $exclude, $inline);
@@ -686,6 +685,34 @@ final class NavigationPatternContext
         );
 
         return $marker;
+    }
+
+    /**
+     * Marker for the padding of a link that has a submenu and no anchor
+     * subject of its own. Core resets every link's padding in the open overlay
+     * and the author's rule loses to that reset, so the projector restates the
+     * source padding there, and only there.
+     *
+     * The padding is always the resting one, so an item serializes the same
+     * marker on the routes where it is current.
+     */
+    public function navigationParentLinkPaddingMarker(DOMElement $anchor): string
+    {
+        $padding = $this->styleResolver->conditionalStyle()->restatablePadding(
+            $anchor,
+            $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...),
+            ! $this->carriesCurrentState($anchor)
+        );
+        if ( array() === $padding ) return '';
+        $marker = NavigationStyleProjector::PARENT_LINK_PADDING_CLASS_PREFIX . hash('sha256', serialize($padding));
+        $this->session->generatedSupportStylesheetState()->registerNavigationParentLinkPadding($marker, $padding);
+
+        return $marker;
+    }
+
+    private function carriesCurrentState(DOMElement $element): bool
+    {
+        return $element->hasAttribute('aria-current') || MenuVocabulary::containsCurrentStateToken($element->getAttribute('class'));
     }
 
     /**
