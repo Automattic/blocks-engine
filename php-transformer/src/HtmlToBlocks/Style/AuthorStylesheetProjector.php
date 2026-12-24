@@ -4007,6 +4007,18 @@ final class AuthorStylesheetProjector
         $boxlessFill = array() === $moved ? '' : $this->boxlessFigureFillRule($imagePrelude, $declarations, $context);
         $bridge = $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved, '' === $boxlessFill, false);
         $rule = $boxlessFill . ('' === $bridge ? '' : $imagePrelude . '{' . $bridge . '}');
+        // An arm that reaches the leaf through its figure's marker stands in for
+        // an authored selector that no longer matches (it names a heading or
+        // paragraph the figure replaced), so it states the leaf's size itself.
+        // A percentage would resolve against the figure instead of its parent.
+        $size = array_filter(
+            array_intersect_key($declarations, array_flip(array('width', 'height'))),
+            static fn (string $value): bool => ! str_contains($value, '%')
+        );
+        $marked = array_filter(CssValueSplitter::splitTopLevel($imagePrelude, array(',')), static fn (string $arm): bool => str_starts_with(trim($arm), ':where(.') && ! str_starts_with(trim($arm), ':where(.blocks-engine-image)'));
+        if ( array() !== $size && array() !== $marked ) {
+            $rule .= implode(',', $marked) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($size) . '}';
+        }
         $movedPrelude = array() === $moved ? '' : $this->projectAuthorImageSelectorPrelude(implode(',', $moved), $context);
 
         return '' === $movedPrelude ? $rule : $rule . $movedPrelude . '{border-radius:inherit;object-fit:inherit;object-position:inherit' . $fillBody . '}';
