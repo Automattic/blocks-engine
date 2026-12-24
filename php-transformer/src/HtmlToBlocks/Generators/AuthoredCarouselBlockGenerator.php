@@ -1249,9 +1249,8 @@ JS;
             // slides. One read from animation durations is only evidence of a
             // slideshow, and never of a captured cycle's timing.
             'autoplayInterval' => 0 < $declaredInterval ? $declaredInterval : (!$capturedGallery && 'slideshow' === $presentation ? $autoplayInterval : 0),
-            // A captured gallery paints its counter unless the source's only
-            // status is a silent live region, which has no visible box.
-            'showStatus' => $status instanceof DOMElement || ($capturedGallery && ! $this->hasSilentLiveRegion($element, $list)),
+            // A counter beside the slides is painted only where the source paints one.
+            'showStatus' => $status instanceof DOMElement || ($capturedGallery && $this->paintsStatus($element, $list, $styleResolver)),
             'showDots' => $showDots && array() === $thumbnails,
             'sourceDotsMarkup' => $showDots && array() === $thumbnails ? ($this->sourceDotsMarkup($element, $styleResolver) ?: $this->sourceBulletsMarkup($bullets, $styleResolver)) : '',
             'fullBleed' => 'slideshow' === $presentation && $fullBleed,
@@ -2613,14 +2612,14 @@ JS;
         return $markup . '</' . $tag . '>';
     }
 
-    /** An empty announcer beside the slides: the source status is not painted. */
-    private function hasSilentLiveRegion(DOMElement $root, DOMElement $list): bool
+    /** Whether the gallery shows a slide status beside its slides (`2 / 5`). An empty or clipped announcer is not painted. */
+    private function paintsStatus(DOMElement $root, DOMElement $list, StyleResolver $styleResolver): bool
     {
         foreach ($root->getElementsByTagName('*') as $element) {
-            if ($element instanceof DOMElement && ($element->hasAttribute('aria-live') || 'status' === SourceDom::role($element))
-                && 'off' !== strtolower(trim(SourceDom::attr($element, 'aria-live')))
+            if ($element instanceof DOMElement && $this->isSlideStatus($element)
                 && !$this->containsNode($list, $element) && !$this->containsNode($element, $list)
-                && '' === trim(str_replace("\xc2\xa0", ' ', (string) $element->textContent))
+                && '' !== trim(str_replace("\xc2\xa0", ' ', (string) $element->textContent))
+                && !$styleResolver->hiddenState()->isVisuallyHiddenAtRest($element)
             ) {
                 return true;
             }
