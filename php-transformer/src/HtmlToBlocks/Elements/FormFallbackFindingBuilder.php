@@ -303,11 +303,13 @@ final class FormFallbackFindingBuilder
                 // The legend is stated once, as the group's label.
                 foreach ($block['innerBlocks'] ?? array() as $child) {
                     if (!empty($child['_form_legend'])) {
-                        // The provider renders the caption as a paragraph, and a
+                        $block['form_field']['label_attributes'] = array_diff_key($child['attrs'] ?? array(), array('content' => true));
+                        // Outside a radio field, which has its own label, the
+                        // provider renders the caption as a paragraph. A
                         // legend has no user-agent block margins.
-                        $attrs = array_diff_key($child['attrs'] ?? array(), array('content' => true));
-                        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
-                        $block['form_field']['label_attributes'] = $attrs;
+                        if ('radio' !== $child['_form_legend']) {
+                            $block['form_field']['label_attributes']['className'] = SourceDom::mergeClassNames((string) ($child['attrs']['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+                        }
                     }
                 }
                 // Drop the legend's child slot along with the block, keeping innerContent aligned.

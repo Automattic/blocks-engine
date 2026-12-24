@@ -349,7 +349,8 @@ final class ReadableFormBlockBuilder
             if ('legend' === strtolower($node->tagName)) {
                 $legend = $this->controlBlockConverter->convert($node);
                 if (null !== $legend) {
-                    $legend['_form_legend'] = true;
+                    $types = array_unique(array_map(FormControlClassifier::controlType(...), FormControlClassifier::controlElements($parent)));
+                    $legend['_form_legend'] = array('radio') === array_values($types) ? 'radio' : 'group';
                     $blocks[] = $legend;
                 }
                 continue;
