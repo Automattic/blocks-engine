@@ -1120,6 +1120,10 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('Form layout graph foreign content is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('Form layout graph has a parent cycle.')": {
         "class": "integrity",
         "count": 1
