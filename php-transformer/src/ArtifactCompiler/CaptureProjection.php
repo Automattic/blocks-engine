@@ -11,7 +11,7 @@ final class CaptureProjection
      * @param array<string,array{name:string,operator:string|null,value:string|null,flag:string|null}>|null $hrefConditions Decided by the shared plan; null decides them from these files.
      * @return array{files:array<int,array<string,mixed>>,captured_dialogs:array<string,mixed>,href_conditions:array<string,array{name:string,operator:string|null,value:string|null,flag:string|null}>}
      */
-    public function project(array $files, string $sourceUrl = '', ?array $hrefConditions = null): array
+    public function project(array $files, string $sourceUrl = '', ?array $hrefConditions = null, ?PayloadReader $sidecarReader = null): array
     {
         $runtimeOwned = (new RuntimeOwnedRegionProjector())->project($files);
         $dialogs = (new CapturedDialogProjector())->project($runtimeOwned['files']);
@@ -27,7 +27,7 @@ final class CaptureProjection
         $hrefConditions ??= RewrittenHrefSelectors::conditions($scrollStates['files'], $sourceUrl);
         $files = RewrittenHrefSelectors::project($scrollStates['files'], $hrefConditions);
         $files = (new RouteStateProjector())->project($files)['files'];
-        $players = (new CapturedPlayerControlsProjector())->project($files);
+        $players = (new CapturedPlayerControlsProjector())->project($files, $sidecarReader);
         $files = $players['files'];
         // Keep evidence bounded: projected files belong only in the artifact.
         // Selectable-set and choice-group counts must not inflate dialog counts.

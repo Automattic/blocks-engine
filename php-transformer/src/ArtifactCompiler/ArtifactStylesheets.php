@@ -56,6 +56,9 @@ final class ArtifactStylesheets
     /** @var array<string, array{inputs: list<mixed>, evidence?: list<string>, stylesheets?: list<string>}> Results by path, for the files of the latest call only. */
     private array $selectorEvidenceByPath = array();
 
+    /** Evidence of page sidecars composition no longer carries; see {@see self::sidecarSelectorEvidence()}. */
+    public string $pageSidecarEvidence = '';
+
     /** @var array|null The subject and stylesheet evidence the pruner indexes. */
     private ?array $siteSelectorPrunerEvidence = null;
 
@@ -878,7 +881,40 @@ final class ArtifactStylesheets
     /** @param array<int, array<string, mixed>> $files @return list<string> */
     public function selectorEvidence(array $files): array
     {
-        return $this->selectorEvidencePerFile($files, 'evidence', self::fileSelectorEvidence(...));
+        $texts = $this->selectorEvidencePerFile($files, 'evidence', self::fileSelectorEvidence(...));
+        if ('' !== $this->pageSidecarEvidence) $texts[] = $this->pageSidecarEvidence;
+        return $texts;
+    }
+
+    /**
+     * What selector evidence can ask of one box-tree sidecar, small enough to
+     * outlive the sidecar itself.
+     */
+    public static function sidecarSelectorEvidence(string $sidecar): string
+    {
+        return implode("\n", UnreachableSelectorPruner::condensedEvidence(self::fileSelectorEvidence(array('path' => 'box-tree/page.json', 'kind' => 'json', 'role' => ArtifactNormalizer::CAPTURE_REPORT_ROLE, 'content' => $sidecar))));
+    }
+
+    /**
+     * A box tree's rule-match table lists every author rule, matched or not:
+     * its selector text is the sheets' own inventory. Only selectors that
+     * matched a captured element are subject evidence.
+     */
+    private static function withMatchedRulesOnly(string $text): string
+    {
+        $tree = json_decode($text, true);
+        $rules = is_array($tree) ? BoxTree::ruleMatches($tree) : null;
+        if (null === $rules) return $text;
+        $matched = array();
+        foreach ($rules as $rule) {
+            foreach ($rule['selectors'] as $index => $selector) {
+                foreach ($rule['matches'] as $ids) {
+                    if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
+                }
+            }
+        }
+        $tree['rule_matches'] = $matched;
+        return (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /** @param array<string, mixed> $file @return list<string> */
@@ -891,28 +927,15 @@ final class ArtifactStylesheets
         // definitions, not a consumer. Counting it keeps each one alive.
         if (is_string($file['path'] ?? null) && 'css-variables.json' === basename($file['path'])) return array();
         // Metadata carries captured interaction states.
-        if (is_array($file['metadata'] ?? null) && array() !== $file['metadata']) $texts[] = (string) json_encode($file['metadata']);
+        // A sidecar's only metadata is the page that owns it.
+        if (is_array($file['metadata'] ?? null) && array() !== $file['metadata'] && !BoxTree::isSidecarPath((string) ($file['path'] ?? ''))) $texts[] = (string) json_encode($file['metadata']);
         $text = $file['content'] ?? (in_array($file['kind'] ?? '', array('html', 'js', 'json', 'svg', 'text'), true) && is_string($file['content_base64'] ?? null) ? base64_decode($file['content_base64'], true) : null);
         // A capture report describes the source as measured; it never
         // reads a custom property. Its variable inventory (every property
         // the source declared) would otherwise keep each unused token alive.
         // BEM-style names such as `card--active` stay intact.
         if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
-        // A box tree's rule-match table lists every author rule, matched
-        // or not: its selector text is the sheets' own inventory. Only
-        // selectors that matched a captured element are subject evidence.
-        if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text) && is_array($tree = json_decode($text, true)) && null !== ($rules = BoxTree::ruleMatches($tree))) {
-            $matched = array();
-            foreach ($rules as $rule) {
-                foreach ($rule['selectors'] as $index => $selector) {
-                    foreach ($rule['matches'] as $ids) {
-                        if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
-                    }
-                }
-            }
-            $tree['rule_matches'] = $matched;
-            $text = (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        }
+        if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text)) $text = self::withMatchedRulesOnly($text);
         // A complete document supplies subject evidence, not its style
         // inventory. Otherwise an inline framework sheet keeps every one
         // of its own unused selectors alive. Fragments remain conservative:
