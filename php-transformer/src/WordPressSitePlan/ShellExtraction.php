@@ -56,6 +56,7 @@ final class ShellExtraction
     public function withSourceSharedShellIdentity(array $pages, array $artifacts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array()): array
     {
         $this->bindings->resolveManifestEntities($runtimeDeclarations, $runtimeEntityRecords);
+        $pages = $this->withSharedMenuEvidence($pages, $artifacts, $runtimeDeclarations);
         $identities = array();
         foreach ($pages as $page) foreach ($page['shell_candidates'] ?? array() as $candidate) {
             $identities[$candidate['area']][$candidate['identity_markup'] ?? $candidate['markup']] = true;
@@ -182,6 +183,50 @@ final class ShellExtraction
         }
         unset($page);
         return $pages;
+    }
+
+    /**
+     * The capture opens a menu on some routes only, but the toggle and panel
+     * are the site's: routes with the same header at rest take the copy
+     * compiled on the route that opened it, before any pass compares them.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $artifacts @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @return array<int,array<string,mixed>>
+     */
+    private function withSharedMenuEvidence(array $pages, array $artifacts, array $runtimeDeclarations): array
+    {
+        $byPath = array_flip(array_map('strval', array_column($pages, 'source_path')));
+        foreach ($artifacts as $artifact) {
+            $placement = $artifact['placement'] ?? array();
+            $donor = $pages[$byPath[$placement['evidence_source_path'] ?? ''] ?? -1] ?? null;
+            if (null === $donor || empty($placement['resting_source_paths'])) continue;
+            $area = (string) $artifact['area'];
+            $opened = self::soleShellCandidate($donor, $area);
+            if (null === $opened || array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $donor, array($opened))['refs']) continue;
+            foreach ($placement['resting_source_paths'] as $path) {
+                $index = $byPath[$path] ?? null;
+                $resting = null === $index ? null : self::soleShellCandidate($pages[$index], $area);
+                if (null === $resting) continue;
+                $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($resting));
+                if ($bindings['blocked'] || array() !== $bindings['refs']) continue;
+                $markup = substr_replace($pages[$index]['canonical_block_markup'], $opened['markup'], $resting['offset'], $resting['length']);
+                $candidates = self::withShiftedCandidateOffsets($pages[$index]['shell_candidates'], array(array('end' => $resting['offset'] + $resting['length'], 'delta' => $opened['length'] - $resting['length'])));
+                foreach ($candidates as &$candidate) {
+                    if ($area === $candidate['area']) $candidate = array_merge($candidate, array_intersect_key($opened, array_flip(array('markup', 'identity_markup', 'template_part_markup', 'length'))));
+                }
+                unset($candidate);
+                $pages[$index] = array_merge($pages[$index], array('canonical_block_markup' => $markup, 'content_hash' => WordPressSitePlan::contentHash($markup), 'shell_candidates' => $candidates));
+            }
+        }
+        return $pages;
+    }
+
+    /** @param array<string,mixed> $page @return array<string,mixed>|null The page's one shell of an area, when its recorded range is its markup. */
+    private static function soleShellCandidate(array $page, string $area): ?array
+    {
+        $rows = array_values(array_filter($page['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === $candidate['area']));
+        if (1 !== count($rows) || !isset($rows[0]['offset'], $rows[0]['length']) || isset($rows[0]['legacy_content_markup']) || array() !== ($rows[0]['additional_ranges'] ?? array())) return null;
+        return $rows[0]['markup'] === substr($page['canonical_block_markup'], $rows[0]['offset'], $rows[0]['length']) ? $rows[0] : null;
     }
 
     /** @return array<int,string> Visible text runs of block markup. */

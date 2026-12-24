@@ -630,7 +630,13 @@ final class ArtifactPageCompiler
             $walk($body);
             foreach ($rows as &$areaRows) foreach ($areaRows as &$row) {
                 $row['source_identity'] = 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($row['identity']));
-                $row['resting_identities'] = array_map(static fn(string $identity): string => 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($identity)), SourceShells::restingDialogIdentities($row['markup']));
+                $row['resting_identities'] = \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::memo('resting-dialog-identities', $row['markup'], static function () use ($row): array {
+                    $resting = array();
+                    foreach (SourceShells::restingDialogIdentities($row['markup']) as $identity => $keepsContent) {
+                        $resting['markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($identity))] ??= (int) $keepsContent;
+                    }
+                    return $resting;
+                });
                 // Include provenance describes transport, not a different shell.
                 // An expanded include and identical inline markup must share the
                 // same compilation group and its canonical support assets.
@@ -654,10 +660,16 @@ final class ArtifactPageCompiler
                 foreach ($document['rows'][$area] as $variant => $row) if (array() === $row['resting_identities']) $atRest[$variant][$row['source_identity']] = true;
             }
             $groups = array();
+            // Routes whose evidence rests as a header others carry, panel content included.
+            $opened = array();
             foreach ($documents as $path => $document) {
                 foreach ($document['rows'][$area] as $variant => $row) {
                     $identity = $row['source_identity'];
-                    foreach ($row['resting_identities'] as $resting) if (isset($atRest[$variant][$resting])) { $identity = $resting; break; }
+                    foreach ($row['resting_identities'] as $resting => $keepsContent) if (isset($atRest[$variant][$resting])) {
+                        $identity = $resting;
+                        if ($keepsContent) $opened[$variant][$path] = true;
+                        break;
+                    }
                     $groups[$variant][$identity][$path] = $document;
                 }
             }
@@ -673,8 +685,10 @@ final class ArtifactPageCompiler
                 // When that panel was already adopted as a dialog it rests
                 // closed like every other member's, and only it records what
                 // the trigger opens: the shell is compiled from it instead, so
-                // the shared toggle still opens its menu.
+                // the shared toggle still opens its menu. The same holds when
+                // every member's panel has the content the capture opened.
                 $canonicalMembers = array_filter($styleMembers, static fn(array $member): bool => SourceShells::hasAdoptedDialog($member['rows'][$area][$variant]['markup']))
+                    ?: array_intersect_key($styleMembers, $opened[$variant] ?? array())
                     ?: array_filter($styleMembers, static fn(array $member): bool => array() === $member['rows'][$area][$variant]['resting_identities'])
                     ?: $styleMembers;
                 $sourcePath = isset($canonicalMembers[$entryPath]) ? $entryPath : (string) array_key_first($canonicalMembers);
@@ -725,7 +739,9 @@ final class ArtifactPageCompiler
                     'source_paths' => array_keys($members),
                     'source_hash' => hash('sha256', $canonicalMarkup),
                     'variant' => $variant + 1,
-                    'placement' => array('kind' => 'inline_shared_shell', 'source_path' => 'wordpress-site-plan/shared/' . $slug, 'source_paths' => array_keys($members), 'variant' => $variant + 1, 'equal_source_identity' => true, 'evidence_source_path' => $evidenceSourcePath),
+                    'placement' => array('kind' => 'inline_shared_shell', 'source_path' => 'wordpress-site-plan/shared/' . $slug, 'source_paths' => array_keys($members), 'variant' => $variant + 1, 'equal_source_identity' => true, 'evidence_source_path' => $evidenceSourcePath)
+                        // Routes at rest whose menu another member opened.
+                        + (isset($opened[$variant][$evidenceSourcePath]) ? array('resting_source_paths' => array_keys(array_diff_key($members, $opened[$variant]))) : array()),
                 ));
                 foreach ($compiled['assets'] as $asset) {
                     if (!is_array($asset)) continue;
