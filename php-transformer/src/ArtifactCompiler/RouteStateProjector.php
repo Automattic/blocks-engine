@@ -402,7 +402,7 @@ final class RouteStateProjector
     }
 
     /** Use the same route identity for self-target evidence and replay bindings. */
-    private static function labelRoute(string $path): string
+    public static function labelRoute(string $path): string
     {
         return '/' . trim((string) preg_replace('~(?:^|/)index(?:\\.html?)?$|\\.html?$~i', '', ArtifactPath::stripQueryAndFragment($path)), '/');
     }

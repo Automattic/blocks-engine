@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
-use DOMDocument;
 use DOMElement;
 
 /** @internal Shared policy for editable SVG icon slots and clipboard image icons. */
@@ -32,11 +31,7 @@ final class PassiveIcon
         }
         $image = $allowImage && 1 === preg_match('/^<img\b/i', $markup);
         $xml = $image ? (preg_replace('~(?<!/)>$~D', '/>', $markup) ?? '') : $markup;
-        $document = new DOMDocument();
-        if ( ! $document->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT) ) {
-            return '';
-        }
-        $root = $document->documentElement;
+        $root = HtmlSerialization::parseXml($xml)?->documentElement;
         if ( ! $root instanceof DOMElement || ($image ? 'img' : 'svg') !== strtolower($root->tagName) ) {
             return '';
         }

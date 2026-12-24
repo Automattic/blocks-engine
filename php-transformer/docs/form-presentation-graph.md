@@ -65,6 +65,16 @@ limits (128 nodes, depth 16, 16 rules per node) still apply to CSS evidence;
 is not capped by the graph node limit or the roughly 2,000-byte HTML excerpt.
 
 
+Container nodes also optionally carry `foreign_content`, a list of what the
+wrapper holds besides data-entry controls, at any depth: `copy`, `label`,
+`link`, `button` and `select`, each at most once. An empty list proves that the
+wrapper holds only controls and content-free decoration. Text inside a label,
+link, button or select counts as that element, not as `copy`. A control's
+captured option list that rests hidden is not counted. The fact is measured on
+the whole source form, so it does not depend on the fallback HTML excerpt limit.
+Consumers should read it instead of parsing that excerpt. Graphs omitting it
+remain valid.
+
 `generic/computed-form-presentation/v2` is an optional `generic/forms/v1` payload member. It carries bounded source-CSS facts for controls, associated labels, and identified inline SVG descendants. It is not a provider recipe and never assigns visual semantics such as "globe" or "chevron".
 
 Submit control metadata optionally exports `control_carrier_classes`, an ordered array of class-token strings: the registered `blocks-engine-control-…` marker, `blocks-engine-role-control`, and source subject classes. When author CSS is present, these classes register the submit in the same selector projection state as link buttons before CSS emission. Providers should copy the complete list onto both `core/buttons` and `core/button` wrappers; do not allocate replacement markers. The field is absent when no author CSS needs projection and on data-entry controls.

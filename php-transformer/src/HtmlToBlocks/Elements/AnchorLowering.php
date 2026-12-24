@@ -58,7 +58,9 @@ final class AnchorLowering implements ButtonLinkLeftovers
         private readonly LayoutShellLowering $layoutShells,
         private readonly LinkWrapperPropagator $linkWrapperPropagator,
         private readonly RuntimeIslandAnalyzer $runtimeIslands,
-        private readonly CustomImageHostLowering $customImageHosts
+        private readonly CustomImageHostLowering $customImageHosts,
+        /** @var \Closure(DOMElement, array<string, mixed>, list<string>): (array<string, mixed>|null) */
+        private readonly \Closure $foldedLinkWrapper
     ) {
     }
 
@@ -881,6 +883,16 @@ final class AnchorLowering implements ButtonLinkLeftovers
         if ( 'link_wrapper_dropped' === $propagation?->reason ) {
             $this->recordDroppedLinkWrapper($anchor);
         }
+        $carriers = $this->linkBoxCarrierClasses($anchor);
+        // With its destination on the content, the wrapper is a box like any
+        // other: it folds into its only child when that is proven to change
+        // nothing. The link's type rules reach the child by the carriers.
+        if ( 'link_restated_on_children' === $propagation?->reason && 1 === count($children) && array() !== $carriers ) {
+            $folded = ($this->foldedLinkWrapper)($anchor, $children[0], $carriers);
+            if ( null !== $folded ) {
+                return $folded;
+            }
+        }
         $attrs = $this->styleResolver->presentationAttributes($anchor);
         if ( $stretched ) {
             $this->session->authorSelectorProjectionState()->recordStretchedLinkCard($anchor->getNodePath() ?? '');
@@ -890,7 +902,6 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS);
         }
-        $carriers = $this->linkBoxCarrierClasses($anchor);
         if ( array() !== $carriers ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$carriers);
         }

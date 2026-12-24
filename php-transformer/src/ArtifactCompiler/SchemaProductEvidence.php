@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AlternateLanguageLinks;
 
 /**
  * Provider-neutral schema.org `Product` and `ProductGroup` evidence read from JSON-LD in compiled
@@ -95,13 +96,11 @@ final class SchemaProductEvidence
         $defaults = array();
         foreach ($documents as $path => $content) {
             $page = self::routePath(self::entryRelative($path, $entryRoot));
-            foreach (HtmlMarkupParser::htmlMarkupNodes($content) as $node) {
-                if ('link' !== ($node['name'] ?? '')) continue;
-                $attrs = $node['attributes'] ?? array();
-                if (!in_array('alternate', explode(' ', strtolower($attrs['rel'] ?? '')), true) || empty($attrs['hreflang']) || empty($attrs['href'])) continue;
-                $target = self::urlRoute($attrs['href'], $path);
+            $links = array_filter(HtmlMarkupParser::htmlMarkupNodes($content), static fn(array $node): bool => 'link' === ($node['name'] ?? ''));
+            foreach (AlternateLanguageLinks::declared(array_column($links, 'attributes')) as $alternate) {
+                $target = self::urlRoute($alternate['href'], $path);
                 $alternates[$page][] = $target;
-                if ('x-default' === strtolower($attrs['hreflang'])) $defaults[$target] = true;
+                if ('x-default' === $alternate['hreflang']) $defaults[$target] = true;
             }
         }
         foreach ($documents as $path => $content) {

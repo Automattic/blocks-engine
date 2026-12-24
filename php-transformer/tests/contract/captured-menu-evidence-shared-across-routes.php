@@ -99,6 +99,20 @@ $all = array('about/index.html', 'contact/index.html', 'index.html', 'work/index
 $matching = array('about/index.html', 'index.html', 'work/index.html');
 $shop = array('extra' => '<li class="item"><a href="/shop/">Shop</a></li>');
 
+// A route at rest whose header differs only in the link to its own translation
+// shares the header that opens, and the switch still links to its translation.
+$translated = $input(array('/' => array('evidence' => 'menu', 'number' => 3), '/about/' => array(), '/work/' => array(), '/contact/' => array()));
+foreach (array('index.html' => '/en/', 'about/index.html' => '/en/about/', 'work/index.html' => '/en/', 'contact/index.html' => '/en/') as $path => $target) {
+    $html = str_replace('</nav><button', '</nav><p class="lang"><a href="' . $target . '">Deutsch</a></p><button', $translated['files'][$path]);
+    if ('/en/' !== $target || 'index.html' === $path) $html = str_replace('</head>', '<link rel="alternate" hreflang="de" href="' . $target . '"></head>', $html);
+    $translated['files'][$path] = str_replace('<html>', '<html lang="en">', $html);
+}
+foreach (array('en/index.html', 'en/about/index.html') as $path) $translated['files'][$path] = '<!doctype html><html lang="de"><head><title>' . $path . '</title></head><body><main><p>' . $path . '</p></main></body></html>';
+$plan = (new ArtifactCompiler())->compile($translated)->toArray()['source_reports']['wordpress_site_plan'];
+$shared = $headers($plan);
+$assert(1 === count($shared) && str_contains((string) array_key_first($shared), '"overlayMenu":"mobile"'), 'a translated route shares the header that opens its menu', (string) json_encode($shared, JSON_UNESCAPED_SLASHES));
+$assert('/en/about' === rtrim((string) (array_column($plan['pages'], null, 'source_path')['about/index.html']['metadata']['alternate_links']['de'] ?? ''), '/'), 'a translated route keeps its own translation');
+
 foreach (array('dialog', 'menu', 'dropdown') as $kind) foreach (array(false, true) as $report) {
     $case = $kind . ($report ? ' with an interaction report' : '');
     $evidence = array('evidence' => $kind, 'number' => 3, 'report' => $report);

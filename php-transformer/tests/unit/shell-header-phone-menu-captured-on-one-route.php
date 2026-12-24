@@ -36,4 +36,43 @@ foreach ($plan['pages'] as $page) {
 foreach ($plan['templates'] as $template) {
     $assert(!preg_match('/"slug":"header-[a-f0-9]{12}"/', $template['canonical_block_markup']), $template['slug'] . ': no route variant header part');
 }
+
+// A theme can print a current-page class no vocabulary knows (a missing space
+// turns `current has-children` into `currenthas-children`). On the item that
+// links to the served route it is route state, so the route shares the header
+// and the menu opened on the front page. On any other item, or beside any other
+// difference, it is not.
+$root = dirname(__DIR__) . '/fixtures/header-phone-menu-opened-with-interaction-report/';
+$headerRoutes = static function (string $oddLabel, string $change = '') use ($root): array {
+    $reports = array('capture-receipt.json', 'interaction-states.json');
+    $services = '%D8%AE%D8%AF%D9%85%D8%A7%D8%AA%D9%86%D8%A7';
+    $files = array(array('path' => 'website/style.css', 'content' => (string) file_get_contents($root . 'style.css')));
+    foreach ($reports as $path) $files[] = array('path' => $path, 'content' => (string) file_get_contents($root . $path));
+    foreach (array('index.html' => 'index.html', 'about/index.html' => 'about/index.html', rawurldecode($services) . '/index.html' => 'contact/index.html') as $path => $source) {
+        $odd = 'contact/index.html' === $source ? $oddLabel : '';
+        $class = static fn(string $label): string => $label === $odd ? 'currenthas-children' : 'has-children';
+        $menu = '<nav class="menu"><ul><li class="' . $class('About') . '"><a href="/about/" class="menu-link">About</a></li>'
+            . '<li class="' . $class('Company') . '"><a href="/company/" class="menu-link">Company</a><ul class="sub"><li class="' . $class('Services') . '"><a href="/' . $services . '/" class="menu-link">Services</a></li></ul></li></ul></nav>';
+        $html = (string) preg_replace('~<nav class="menu">.*?</nav>~s', $menu, (string) file_get_contents($root . $source));
+        if ('' !== $odd) $html = str_replace('Example Studio</a>', 'Example Studio' . $change . '</a>', $html);
+        $files[] = array('path' => 'website/' . $path, 'content' => $html);
+    }
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'provenance' => array('source_url' => 'https://example.test/'), 'files' => $files, 'reports' => $reports))->toWordPressSitePlanView()['wordpress_site_plan'];
+    $working = array();
+    foreach ($plan['template_parts'] as $part) {
+        if ('header' !== $part['area'] || !str_contains($part['canonical_block_markup'], '"blocksEngineDialog"')) continue;
+        $working[] = count($part['provenance']['sources'] ?? array());
+    }
+    if (array(3) === $working && str_contains((string) json_encode($plan), 'currenthas-children')) throw new RuntimeException('the shared header is at rest');
+    return $working;
+};
+foreach (array(
+    'the item linking to the route shares the working menu' => array(array(3), 'Services', ''),
+    'the submenu holding that item shares the working menu' => array(array(3), 'Company', ''),
+    'an item linking elsewhere keeps its own header' => array(array(2), 'About', ''),
+    'the item linking to the route, beside other text, keeps its own header' => array(array(2), 'Services', ' 2'),
+) as $case => [$expected, $label, $change]) {
+    $actual = $headerRoutes($label, $change);
+    $assert($expected === $actual, 'an unknown class on ' . $case . ', got: ' . json_encode($actual));
+}
 echo "shell-header-phone-menu-captured-on-one-route: ok\n";

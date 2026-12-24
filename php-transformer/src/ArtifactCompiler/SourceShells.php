@@ -263,6 +263,34 @@ final class SourceShells
         return $panels;
     }
 
+    /**
+     * A landmark identity with the menu items that link to its own route, and
+     * the items whose submenu holds that link, wearing the classes the same
+     * items have in another route's landmark. A theme's class for the current
+     * page can have any name; that the item links to the served route, and that
+     * nothing else differs, is what makes it route state. The caller compares
+     * the result with `$resting`, so any other difference still counts.
+     *
+     * @param callable(string):bool $namesRoute Whether an href links to the landmark's own route.
+     */
+    public static function withRouteItemsAtRest(string $identity, string $resting, callable $namesRoute): string
+    {
+        $links = static fn(\DOMDocument $document): array => iterator_to_array((new \DOMXPath($document))->query('//a[@href][ancestor::li or ancestor::nav or ancestor::*[@role="navigation"]]') ?: array(), false);
+        $dom = HtmlSerialization::parseDocument('<body>' . $identity . '</body>');
+        $own = $links($dom);
+        $peers = $links(HtmlSerialization::parseDocument('<body>' . $resting . '</body>'));
+        if (count($own) !== count($peers)) return $identity;
+        foreach ($own as $position => $link) {
+            if (!$link instanceof \DOMElement || !$namesRoute($link->getAttribute('href'))) continue;
+            for ($node = $link, $peer = $peers[$position]; $node instanceof \DOMElement && $peer instanceof \DOMElement; $node = $node->parentNode, $peer = $peer->parentNode) {
+                if ($node !== $link && 'li' !== strtolower($node->tagName)) continue;
+                if ($peer->hasAttribute('class')) $node->setAttribute('class', $peer->getAttribute('class')); else $node->removeAttribute('class');
+            }
+        }
+        $root = $dom->getElementsByTagName('body')->item(0)?->firstElementChild;
+        return $root instanceof \DOMElement ? (string) $dom->saveHTML($root) : $identity;
+    }
+
     public static function identity(string $markup, bool $ignoreViewportEntrance = true): string
     {
         $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');

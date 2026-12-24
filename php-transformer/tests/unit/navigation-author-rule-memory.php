@@ -9,10 +9,12 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 
-$compilation = new HtmlCompilation();
-$reflection = new ReflectionClass($compilation);
+// Built before the engine's classes load: joining it holds two copies at once,
+// and the limit is there to catch a copy the engine makes, not this one.
 $css = '@keyframes inert{' . str_repeat('x', 32 * 1024 * 1024) . '}'
     . '@media (min-width:1px){.menu li a:hover{color:#123456}}';
+$compilation = new HtmlCompilation();
+$reflection = new ReflectionClass($compilation);
 $document = new DOMDocument();
 $document->loadHTML('<!doctype html><html><body></body></html>');
 $body = $document->getElementsByTagName('body')->item(0);
