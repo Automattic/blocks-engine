@@ -182,7 +182,7 @@ final class FormControlClassifier
 
     public static function isControlElement(DOMElement $element): bool
     {
-        return in_array(strtolower($element->tagName), self::CONTROL_TAGS, true) || self::isSubmitLink($element);
+        return in_array(strtolower($element->tagName), self::CONTROL_TAGS, true) || self::isSubmitLink($element) || self::isQuantityStepLink($element);
     }
 
     /**
@@ -228,6 +228,43 @@ final class FormControlClassifier
             && self::hasSubmitSemantics($element);
     }
 
+    /**
+     * Whether a link steps a quantity field: it has no destination, shows only
+     * an icon or a sign, and stands directly beside the field with its
+     * counterpart on the other side. The source changes the number from script.
+     */
+    public static function isQuantityStepLink(DOMElement $element): bool
+    {
+        if ( ! self::readsAsStepLink($element) || null === self::owningForm($element) ) {
+            return false;
+        }
+        foreach ( array( array( $element->nextElementSibling, true ), array( $element->previousElementSibling, false ) ) as list($field, $forward) ) {
+            if ( ! $field instanceof DOMElement || 'input' !== strtolower($field->tagName)
+                || ! in_array(self::controlType($field), array( 'text', 'number', 'tel' ), true)
+                || ! in_array(strtolower(trim($field->getAttribute('name'))), array( 'quantity', 'qty' ), true) ) {
+                continue;
+            }
+            $counterpart = $forward ? $field->nextElementSibling : $field->previousElementSibling;
+            if ( $counterpart instanceof DOMElement && self::readsAsStepLink($counterpart) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function readsAsStepLink(DOMElement $element): bool
+    {
+        if ( 'a' !== strtolower($element->tagName)
+            || 1 !== preg_match('/^(?:#|javascript:.*)?$/is', trim($element->getAttribute('href')))
+            || self::isWidgetTrigger($element) ) {
+            return false;
+        }
+        $text = trim($element->textContent);
+
+        return '' === $text ? null !== $element->firstElementChild : 1 === preg_match('/^[+\x{FF0B}\x{2212}\x{2013}-]$/u', $text);
+    }
+
     public static function controlType(DOMElement $control): string
     {
         $tagName = strtolower($control->tagName);
@@ -242,6 +279,9 @@ final class FormControlClassifier
         if (in_array($tagName, array('div', 'span'), true) && 'button' === SourceDom::role($control)) return 'button';
         if ( 'a' === $tagName && self::isSubmitLink($control) ) {
             return 'submit';
+        }
+        if ( 'a' === $tagName && self::isQuantityStepLink($control) ) {
+            return 'button';
         }
         if ( 'select' === $tagName && $control->hasAttribute('multiple') ) {
             return 'select-multiple';
@@ -966,7 +1006,7 @@ final class FormControlClassifier
         foreach ( $controls as $candidate ) {
             $tagName = strtolower($candidate->tagName);
             $type = self::controlType($candidate);
-            if ( 'reset' === $type ) {
+            if ( 'reset' === $type || self::isQuantityStepLink($candidate) ) {
                 continue;
             }
             if ( 'button' === $tagName || 'a' === $tagName || ( 'input' === $tagName && in_array($type, array( 'submit', 'image', 'button' ), true) ) ) {

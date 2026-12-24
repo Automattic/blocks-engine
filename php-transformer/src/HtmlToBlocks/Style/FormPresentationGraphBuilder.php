@@ -1835,7 +1835,11 @@ final class FormPresentationGraphBuilder
             // A purchase form has no such default: its provider puts quantity and button on one line.
             // A quantity that already has its own row (a stepper) keeps that one row as its evidence.
             $flow = null;
-            $inputHasRow = array() !== array_filter(array_merge(array(), ...array_map(static fn (array $row): array => array_column($row['members'], 'index'), $rows)), static fn (int $index): bool => FormControlClassifier::isDataEntryControl($controls[$index]));
+            // A row of step links does not count: it only draws the quantity, and the form still stacks it above the button.
+            $inputHasRow = array() !== array_filter($rows, static function (array $row) use ($controls): bool {
+                $owned = array_map(static fn (int $index): DOMElement => $controls[$index], array_column($row['members'], 'index'));
+                return array() !== array_filter($owned, FormControlClassifier::isDataEntryControl(...)) && array() === array_filter($owned, FormControlClassifier::isQuantityStepLink(...));
+            });
             if (!$layout && $isNearest) {
                 if ('form' !== strtolower($element->tagName)) $flow = $this->blockFlow($element, $members, $rules, $customRules);
                 elseif ($isPurchaseForm && !$inputHasRow && $this->membersKeepOwnLines($members, $rules, $customRules)) $flow = 'stacked';
