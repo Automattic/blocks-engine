@@ -29,6 +29,9 @@ final class AuthorStylesheetProjector
     /** Leaves out links of a block with its own link colour, at no specificity. */
     public const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
 
+    /** Leaves out text of a block with its own text colour, at no specificity. */
+    public const BLOCK_TEXT_COLOR_SPARE = ':where(:not([class~=has-text-color] *))';
+
     public const INLINE_LAYOUT_CARRIER_CLASS = 'blocks-engine-inline-layout-carrier';
 
     /**
@@ -796,8 +799,8 @@ final class AuthorStylesheetProjector
      * shows whatever the author selector's specificity. The spare adds none
      * itself. Only a selector that would outrank core's link control needs it,
      * and only one whose every subject is a text link: a button, menu or social
-     * link takes its colour from another control. A text link the block renders
-     * afresh, such as a breadcrumb, gets the spare on its own arm
+     * link takes its colour from another control. Text and text links the block
+     * renders afresh, such as breadcrumbs, get their spare on their own arm
      * ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}), so its
      * colour only has to stand in a rule of its own. Null when nothing splits.
      *
@@ -812,7 +815,7 @@ final class AuthorStylesheetProjector
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
         $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
         list( $kept, $colors ) = self::withoutColor($body);
-        if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerTextLink($selectors, $context) ) ) {
+        if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerColorSubject($selectors, $context) ) ) {
             return null;
         }
         $rules = '' === $kept ? array() : array( array( $prelude, $kept ) );
@@ -850,11 +853,11 @@ final class AuthorStylesheetProjector
     }
 
     /** @param array<int, string> $selectors */
-    private function paintsInnerTextLink(array $selectors, AuthorStylesheetProjectionContext $context): bool
+    private function paintsInnerColorSubject(array $selectors, AuthorStylesheetProjectionContext $context): bool
     {
         foreach ( $selectors as $selector ) {
             foreach ( $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context) as $element ) {
-                if ( $context->selectorProjections->isInnerTextLink($element->getNodePath() ?? '') ) {
+                if ( $context->selectorProjections->isInnerColorSubject($element->getNodePath() ?? '') ) {
                     return true;
                 }
             }
