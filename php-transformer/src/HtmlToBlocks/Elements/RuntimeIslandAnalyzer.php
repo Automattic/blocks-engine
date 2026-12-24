@@ -822,6 +822,18 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         return true;
     }
 
+    /**
+     * Whether an element with a motion word in its class or id may move: it
+     * presents motion, or a script of the page spells out one of its names. A
+     * slider whose script the page no longer loads does neither.
+     */
+    public function isMotionSurface(DOMElement $element): bool
+    {
+        return $this->sourceElementClassifier->hasMotionStructureToken($element)
+            && ( $this->session->runtimeSelectorState()->mayNameMotion(array_values(array_filter(array_merge(SourceDom::classNames($element), array( trim(SourceDom::attr($element, 'id')) )))))
+                || $this->hasMotionPresentation($element) );
+    }
+
     /** Class/id motion words alone do not establish a runtime-owned surface. */
     private function hasMotionPresentation(DOMElement $element): bool
     {
