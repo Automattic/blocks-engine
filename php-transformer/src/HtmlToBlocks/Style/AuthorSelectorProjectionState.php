@@ -1271,6 +1271,25 @@ final class AuthorSelectorProjectionState
         $this->retainedSourcePaths[$path] = true;
     }
 
+    /**
+     * Run a conversion whose elements the document converts again, dropping
+     * the retained paths it marked. The second conversion marks its own, so
+     * both start from the same state and emit the same carrier classes.
+     *
+     * @template T
+     * @param callable(): T $conversion
+     * @return T
+     */
+    public function withoutRetainingSourcePaths(callable $conversion): mixed
+    {
+        $retained = $this->retainedSourcePaths;
+        try {
+            return $conversion();
+        } finally {
+            $this->retainedSourcePaths = $retained;
+        }
+    }
+
     public function isRetainedSourcePath(string $path): bool
     {
         return isset($this->retainedSourcePaths[$path]);
