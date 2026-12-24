@@ -12,7 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
  */
 final class BoxTreeIndex
 {
-    /** @var array<string,list<string|array{id:string,bytes:int,sha256:string}>> */
+    /** @var array<string,list<string|array{schema:string,id:string,bytes:int,sha256:string}>> */
     private array $sidecars = array();
 
     /** @param array<int,array<string,mixed>> $files */
@@ -56,17 +56,6 @@ final class BoxTreeIndex
         return null !== $document && $document === self::sourcePath($content) ? $document : null;
     }
 
-    /** @param string|array{id:string,bytes:int,sha256:string} $sidecar */
-    private function read(string|array $sidecar): string
-    {
-        if (is_string($sidecar)) return $sidecar;
-        $content = $this->reader?->read($sidecar) ?? '';
-        if (strlen($content) !== $sidecar['bytes'] || !hash_equals($sidecar['sha256'], hash('sha256', $content))) {
-            throw new \InvalidArgumentException('The payload reader returned bytes that do not match the payload reference.');
-        }
-        return $content;
-    }
-
     public function hasSource(string $path): bool
     {
         return isset($this->sidecars[$path]);
@@ -97,7 +86,7 @@ final class BoxTreeIndex
         if (array() === $intake) return array();
         $found = array();
         foreach ($candidates as $sidecar) {
-            $content = $this->read($sidecar);
+            $content = is_string($sidecar) ? $sidecar : ArtifactCompiler::readPayload($sidecar, $this->reader);
             $named = array_filter($intake, static fn (string $hash): bool => str_contains($content, $hash) || str_contains($content, strtoupper($hash)));
             if (array() === $named) continue;
             $tree = BoxTree::read(json_decode($content, true));

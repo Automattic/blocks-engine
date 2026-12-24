@@ -897,7 +897,7 @@ trait StagedTransport
                 $references[$path] = $reference;
                 if (isset($pageSidecars[$key])) $file[BoxTree::SIDECAR_SOURCE_FIELD] = $pageSidecars[$key];
                 elseif ($required && !isset($droppedSidecars[$key]) && !ArtifactNormalizer::isReferenceBackedBinary($file)) {
-                    $content = $this->readPayload($reference, $payloadReader);
+                    $content = self::readPayload($reference, $payloadReader);
                     unset($file['payload_reference']);
                     $file['content'] = $content;
                 }
@@ -925,7 +925,7 @@ trait StagedTransport
                 if (!isset($byPath[$target])) continue;
                 $targetIndex = $byPath[$target];
                 if (!isset($hydratedArtifact['files'][$targetIndex]['payload_reference'])) continue;
-                $hydratedArtifact['files'][$targetIndex]['content'] = $this->readPayload($this->payloadReference($hydratedArtifact['files'][$targetIndex]['payload_reference']), $payloadReader);
+                $hydratedArtifact['files'][$targetIndex]['content'] = self::readPayload($this->payloadReference($hydratedArtifact['files'][$targetIndex]['payload_reference']), $payloadReader);
                 unset($hydratedArtifact['files'][$targetIndex]['payload_reference']);
                 $queue[] = $target;
             }
@@ -1076,7 +1076,7 @@ trait StagedTransport
                     $pageSidecars[$key] = $document;
                     continue;
                 }
-                $content = $this->readPayload($reference, $payloadReader);
+                $content = self::readPayload($reference, $payloadReader);
                 // Text intake must leave the bytes alone, or the digest would not name what the page reads.
                 if ($document === BoxTreeIndex::boundDocument($path, $content, $documents) && $content === $normalizer->payload(array('path' => $path, 'content' => $content), $path)['content']) {
                     $pageSidecars[$key] = $document;
@@ -1113,8 +1113,8 @@ trait StagedTransport
         return array('schema' => $reference['schema'], 'id' => $reference['id'], 'bytes' => $reference['bytes'], 'sha256' => $reference['sha256']);
     }
 
-    /** @param array{schema:string,id:string,bytes:int,sha256:string} $reference */
-    private function readPayload(array $reference, PayloadReader $payloadReader): string
+    /** @internal Read one reference and verify its bytes. @param array{schema:string,id:string,bytes:int,sha256:string} $reference */
+    public static function readPayload(array $reference, PayloadReader $payloadReader): string
     {
         $content = $payloadReader->read($reference);
         if (strlen($content) !== $reference['bytes'] || !hash_equals($reference['sha256'], hash('sha256', $content))) {
@@ -1131,7 +1131,7 @@ trait StagedTransport
             if (null === $payloadReader) throw new \InvalidArgumentException('Composition requires a payload reader for referenced staged payloads.');
             $reference = $this->payloadReference($file['payload_reference']);
             if (ArtifactNormalizer::isReferenceBackedBinary($file)) continue;
-            $content = $this->readPayload($reference, $payloadReader);
+            $content = self::readPayload($reference, $payloadReader);
             unset($file['payload_reference']);
             if (!empty($file['binary'])) {
                 $file['content'] = '';
