@@ -148,14 +148,14 @@ final class AnchorLowering implements ButtonLinkLeftovers
                             $host = $host->parentNode;
                         }
                         if ( $host instanceof DOMElement && null !== SourceDom::imageOnlyCustomElement($host) ) {
-                            // A link without identity of its own scopes no
-                            // author rule, so core/image owns its destination
-                            // as it does for a link straight around the host.
-                            if ( '' !== $href && '' === trim(SourceDom::attr($anchor, 'class') . SourceDom::attr($anchor, 'id')) ) {
-                                $boxes = array();
-                                for ( $node = $host->parentNode; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
-                                    array_unshift($boxes, $node);
-                                }
+                            $boxes = array();
+                            for ( $node = $host->parentNode; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
+                                array_unshift($boxes, $node);
+                            }
+                            // A link that lays nothing out and scopes no author
+                            // rule leaves its destination to core/image, as it
+                            // does for a link straight around the host.
+                            if ( '' !== $href && ! $this->linkPresentsContents($anchor, array( ...$boxes, $host, $image )) ) {
                                 $media = $this->customImageHosts->linkedNativeImageThroughBoxes($boxes, $host, $image, $anchor);
                                 if ( null !== $media ) {
                                     return $media;
@@ -330,6 +330,48 @@ final class AnchorLowering implements ButtonLinkLeftovers
     }
 
     /**
+     * Whether a link with its own identity (class or id) presents the elements
+     * inside it: author declarations that lay out or paint its own box, or a
+     * rule that reaches one of them through that identity.
+     *
+     * @param list<DOMElement> $contents
+     */
+    private function linkPresentsContents(DOMElement $anchor, array $contents): bool
+    {
+        $identity = SourceDom::classNames($anchor);
+        if ( '' !== SourceDom::attr($anchor, 'id') ) {
+            $identity[] = SourceDom::attr($anchor, 'id');
+        }
+        if ( array() === $identity ) {
+            return false;
+        }
+        if ( $this->linkFramesImageBox($anchor) ) {
+            return true;
+        }
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, null);
+        foreach ( array_diff_key($declared, array_flip(self::LINK_FRAME_PROPERTIES), array( 'cursor' => true )) as $property => $values ) {
+            foreach ( $values as $value ) {
+                $neutral = str_starts_with($property, 'margin') ? ! CssValueInspector::isNonZero($value)
+                    : in_array(CssValueInspector::comparable($value), array( 'inline', 'baseline' ), true);
+                if ( ! $neutral
+                    && $this->sourceElementClassifier->isNonNeutralVisualTopologyDeclaration($property, $value) ) {
+                    return true;
+                }
+            }
+        }
+        $scoped = '/[.#](?:' . implode('|', array_map(static fn (string $name): string => preg_quote($name, '/'), $identity)) . ')(?![\\w-])/';
+        foreach ( $contents as $element ) {
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') as $rule ) {
+                if ( 1 === preg_match($scoped, (string) ($rule['selector'] ?? '')) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether the link draws a frame of its own around the image box: paint,
      * a border, padding or a transform. Folding the link into core/image as
      * `figure.box > a > img` would draw that frame inside the box it frames
@@ -343,7 +385,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
             foreach ( $values as $value ) {
                 $frames = match ( true ) {
                     str_starts_with($property, 'background') => CssValueInspector::backgroundPaints($value),
-                    str_starts_with($property, 'border') => $this->sourceElementClassifier->isVisibleEmptyVisualBorder($value),
+                    str_starts_with($property, 'border'), 'outline' === $property => $this->sourceElementClassifier->isVisibleEmptyVisualBorder($value),
                     str_starts_with($property, 'padding') => CssValueInspector::isNonZero($value),
                     default => $this->sourceElementClassifier->isNonNeutralVisualTopologyDeclaration($property, $value),
                 };
