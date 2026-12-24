@@ -26,6 +26,10 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
  * values move onto its block, where the editor shows them. When one of them
  * cannot be stated on a block, the level keeps the source's value.
  *
+ * Where the source's root text is a base no page shows (PrevailingTextStyles),
+ * the browser's heading sizes, multiples of that base, mean nothing. Every
+ * level then states the middle size its pages render.
+ *
  * A family is never stated when no page can paint it: the source names a
  * font it neither loads nor gives a fallback for.
  *
@@ -68,8 +72,9 @@ final class HeadingElementStyles
      * @param array<string,string> $markups Block markup by source path.
      * @param array<int,array<string,mixed>> $documents
      * @param array<int,array<string,mixed>> $assets Source stylesheets, before theme.json took their font faces.
+     * @param bool $rootReplaced Whether the theme states other root text than the source's.
      */
-    public static function decide(array $theme, array $usageBySource, array $markups, array $documents, array $assets, DesignSystem $system): self
+    public static function decide(array $theme, array $usageBySource, array $markups, array $documents, array $assets, DesignSystem $system, bool $rootReplaced = false): self
     {
         $viewports = self::viewports($theme);
         $loaded = self::loadedFamilies($documents, $assets);
@@ -78,7 +83,7 @@ final class HeadingElementStyles
         foreach ($usageBySource as $source => $usage) foreach ($usage['heading_typography'] ?? array() as $row) {
             if (!is_array($row['presentation'] ?? null)) continue;
             $level = (int) $row['level'];
-            $headings[$level][(string) $source][] = array('key' => self::key($level, (string) ($row['classes'] ?? '')), 'presentation' => $row['presentation']);
+            $headings[$level][(string) $source][] = array('key' => self::key($level, (string) ($row['classes'] ?? '')), 'presentation' => $row['presentation'], 'chrome' => !empty($row['chrome']));
         }
         $background = self::literal((string) ($theme['styles']['color']['background'] ?? '#ffffff'), $theme);
         $unreadable = array();
@@ -90,7 +95,7 @@ final class HeadingElementStyles
             $element = 'h' . $level;
             foreach (self::FIELDS as $field => [$group, $name, $property]) {
                 if (isset($switched[$level][$property])) continue;
-                $stated = self::majority($sources, $field, $viewports);
+                $stated = $rootReplaced && 'font_size' === $field ? self::middle($sources, $viewports) : self::majority($sources, $field, $viewports);
                 $before = $theme['styles']['elements'][$element][$group][$name] ?? $theme['styles']['elements']['heading'][$group][$name] ?? null;
                 if ('font_family' === $field) {
                     $unpainted = is_string($before) && !self::painted(self::literal($before, $theme), $loaded);
@@ -205,7 +210,7 @@ final class HeadingElementStyles
     }
 
     /**
-     * @param array<string,list<array{key:string,presentation:array<string,list<array{0:float,1:string|null,2:bool}>>}>> $sources
+     * @param array<string,list<array{key:string,presentation:array<string,list<array{0:float,1:string|null,2:bool}>>,chrome:bool}>> $sources
      * @param array<string,array{0:float,1:float,2:float}> $viewports
      * @return array<string,string> The value most pages render, by state; a state that repeats the resting value is left out.
      */
@@ -224,6 +229,37 @@ final class HeadingElementStyles
             $value = (string) array_key_first($votes);
             if ($votes[$value] * 2 <= count($sources) + 0.0001) continue;
             if ('' === $state || $value !== ($stated[''] ?? null)) $stated[$state] = $value;
+        }
+        return $stated;
+    }
+
+    /**
+     * The size in the middle of those a level's headings render, every page
+     * having equal say, by state. A site title in the shared header says
+     * nothing about page titles, so chrome counts only when nothing else does.
+     *
+     * @param array<string,list<array{key:string,presentation:array<string,list<array{0:float,1:string|null,2:bool}>>,chrome:bool}>> $sources
+     * @param array<string,array{0:float,1:float,2:float}> $viewports
+     * @return array<string,string>
+     */
+    private static function middle(array $sources, array $viewports): array
+    {
+        $stated = array();
+        $content = array_filter(array_map(static fn(array $rows): array => array_filter($rows, static fn(array $row): bool => empty($row['chrome'])), $sources));
+        foreach ($viewports as $state => [, , $width]) {
+            $votes = array();
+            foreach ($content ?: $sources as $rows) foreach ($rows as $row) {
+                $px = CssLength::toPx((string) self::at($row['presentation']['font_size'], $width)[1]);
+                if (null !== $px) $votes[CssLength::format($px)] = ($votes[CssLength::format($px)] ?? 0) + 1 / count($rows);
+            }
+            uksort($votes, static fn(string $a, string $b): int => (float) $a <=> (float) $b);
+            $left = array_sum($votes) / 2;
+            foreach ($votes as $size => $weight) {
+                $left -= $weight;
+                if ($left > 0.0001) continue;
+                if ('' === $state || $size !== ($stated[''] ?? null)) $stated[$state] = $size;
+                break;
+            }
         }
         return $stated;
     }
@@ -252,7 +288,7 @@ final class HeadingElementStyles
      * cannot: it varies inside a viewport range, or its tag is not a heading
      * block's.
      *
-     * @param array<string,list<array{key:string,presentation:array<string,list<array{0:float,1:string|null,2:bool}>>}>> $sources
+     * @param array<string,list<array{key:string,presentation:array<string,list<array{0:float,1:string|null,2:bool}>>,chrome:bool}>> $sources
      * @param string|null $stated The one value the element paints at every width, if it does.
      * @param array<string,array{0:float,1:float,2:float}> $viewports
      * @param array<string,string> $markups
@@ -339,7 +375,7 @@ final class HeadingElementStyles
     }
 
     /** @param array<string,true> $loaded */
-    private static function painted(string $stack, array $loaded): bool
+    public static function painted(string $stack, array $loaded): bool
     {
         foreach (CssFontFamily::names($stack) as $name) {
             $name = strtolower($name);
@@ -356,7 +392,7 @@ final class HeadingElementStyles
      * @param array<int,array<string,mixed>> $assets
      * @return array<string,true>
      */
-    private static function loadedFamilies(array $documents, array $assets): array
+    public static function loadedFamilies(array $documents, array $assets): array
     {
         $loaded = array();
         foreach ($documents as $document) foreach ($document['document_metadata']['links'] ?? array() as $link) {

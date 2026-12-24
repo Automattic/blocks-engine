@@ -1,0 +1,243 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
+
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+
+/**
+ * Root text and link styles for text the source never wrote.
+ *
+ * A builder often sets a base on `body` (10px Arial) that no reader sees,
+ * because every text element states its own family and size. Stated in
+ * theme.json, that base styles exactly the text without captured styles: a
+ * new page, search results, the 404, a plugin's pages. So when next to none
+ * of the site's body text renders the source's root value, theme.json states
+ * the value most of it does, and the link colour most text links have.
+ *
+ * Captured text may still measure from the source's base (an `em` line, a
+ * strut). A stylesheet only captured documents load gives it back to them,
+ * and one only the other routes load gives it to the captured chrome they
+ * render.
+ *
+ * @internal
+ */
+final class PrevailingTextStyles
+{
+    /** The share of body text up to which the source's root value counts as unseen. */
+    private const UNSEEN_SHARE = 0.1;
+
+    /** The WCAG ratio body text needs. */
+    private const READABLE_CONTRAST = 4.5;
+
+    private const FIELDS = array('font_family' => 'fontFamily', 'font_size' => 'fontSize', 'line_height' => 'lineHeight');
+
+    /** Template parts of captured chrome; the generated title is a part too. */
+    private const CHROME = '.wp-block-template-part:not(:has(>.wp-block-post-title))';
+
+    /**
+     * @param array<string,mixed> $theme theme.json with the prevailing values stated.
+     * @param array<string,string> $source The source's root values the theme no longer states, by usage field.
+     * @param bool $link Whether the theme states a link colour the source does not.
+     */
+    private function __construct(public readonly array $theme, private readonly array $source, private readonly bool $link)
+    {
+    }
+
+    /**
+     * Null when the source's own root text is what its pages show.
+     *
+     * @param array<string,mixed> $theme Projected theme.json.
+     * @param array<string,array<string,mixed>> $usageBySource
+     * @param array<int,array<string,mixed>> $documents
+     * @param array<int,array<string,mixed>> $assets Source stylesheets.
+     */
+    public static function decide(array $theme, array $usageBySource, array $documents, array $assets, DesignSystem $system): ?self
+    {
+        $runs = $families = $sizes = $links = array();
+        foreach ($usageBySource as $usage) {
+            $rows = array_filter($usage['text'] ?? array(), static fn(array $row): bool => empty($row['conditional']) && ($row['weight'] ?? 0) > 0);
+            $body = array_filter($rows, static fn(array $row): bool => 'body' === ($row['role'] ?? null));
+            $mass = array_sum(array_column($body, 'weight'));
+            // Every document has equal say.
+            foreach ($body as $row) $runs[] = array('family' => DesignSystem::familyKey((string) $row['font_family']), 'size' => CssLength::format((float) $row['font_size_px']), 'share' => $row['weight'] / $mass) + $row;
+            $rows = array_filter($rows, static fn(array $row): bool => 'link' === ($row['role'] ?? null) && null !== CssColor::hex((string) $row['color']));
+            $mass = array_sum(array_column($rows, 'weight'));
+            foreach ($rows as $row) $links[CssColor::hex($row['color'])] = ($links[CssColor::hex($row['color'])] ?? 0) + $row['weight'] / $mass;
+        }
+        if (array() === $runs) return null;
+        $total = array_sum(array_column($runs, 'share'));
+        foreach ($runs as $run) {
+            $families[$run['family']] = ($families[$run['family']] ?? 0) + $run['share'];
+            $sizes[$run['size']] = ($sizes[$run['size']] ?? 0) + $run['share'];
+        }
+        $loaded = HeadingElementStyles::loadedFamilies($documents, $assets);
+        $stacks = array_column($system->fontFamilies, 'fontFamily', 'key');
+        $families = array_filter($families, static fn(string $key): bool => isset($stacks[$key]) && HeadingElementStyles::painted($stacks[$key], $loaded), ARRAY_FILTER_USE_KEY);
+
+        $typography = is_array($theme['styles']['typography'] ?? null) ? $theme['styles']['typography'] : array();
+        $source = array();
+        $family = self::literal($typography['fontFamily'] ?? null, array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug'));
+        $key = DesignSystem::familyKey($family);
+        if ('' !== $family && array() !== $families && self::unseen($runs, 'family', $key, $total)) {
+            $key = self::first($families);
+            $source['font_family'] = $typography['fontFamily'];
+            $typography['fontFamily'] = 'var:preset|font-family|' . $system->fontFamilySlug($stacks[$key]);
+        }
+        $size = CssLength::toPx(self::literal($typography['fontSize'] ?? null, array_column($theme['settings']['typography']['fontSizes'] ?? array(), 'size', 'slug')), $system->rootPx);
+        if (null !== $size && self::unseen($runs, 'size', CssLength::format($size), $total)) {
+            // The size the prevailing family is read at, where it has one.
+            $ofFamily = array();
+            foreach ($runs as $run) if ($run['family'] === $key) $ofFamily[$run['size']] = ($ofFamily[$run['size']] ?? 0) + $run['share'];
+            $value = self::first(array() === $ofFamily ? $sizes : $ofFamily);
+            $slug = $system->fontSizeSlug($value);
+            $source['font_size'] = $typography['fontSize'];
+            $typography['fontSize'] = null === $slug ? $value : 'var:preset|font-size|' . $slug;
+            $size = CssLength::toPx($value);
+        }
+        if (array() === $source) return null;
+        if (null !== $size && is_string($typography['lineHeight'] ?? null)) {
+            $heights = array();
+            foreach ($runs as $run) {
+                if ($run['family'] !== $key || $run['size'] !== CssLength::format($size)) continue;
+                $height = self::unitless((string) ($run['line_height'] ?? ''), $size);
+                if (null !== $height) $heights[$height] = ($heights[$height] ?? 0) + $run['share'];
+            }
+            $height = array() === $heights ? null : self::first($heights);
+            if (null !== $height && $height !== $typography['lineHeight']) {
+                $source['line_height'] = $typography['lineHeight'];
+                $typography['lineHeight'] = $height;
+            }
+        }
+        $theme['styles']['typography'] = $typography;
+
+        $color = array() === $links ? null : self::first($links);
+        $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
+        $background = self::literal($theme['styles']['color']['background'] ?? '#ffffff', $palette);
+        $link = null !== $color && 2 * $links[$color] > array_sum($links) && !isset($theme['styles']['elements']['link']['color']['text'])
+            && (CssColor::contrastRatio($color, $background) ?? 0) >= self::READABLE_CONTRAST && !self::statesPlainLink($assets);
+        if ($link) {
+            $slug = $system->colorSlug($color);
+            $theme['styles']['elements']['link']['color']['text'] = null === $slug ? $color : 'var:preset|color|' . $slug;
+        }
+        return new self($theme, $source, $link);
+    }
+
+    /**
+     * A theme with the root text and link colour captured documents render,
+     * which is what their own declarations compare against.
+     *
+     * @param array<string,mixed> $theme
+     * @return array<string,mixed>
+     */
+    public function captured(array $theme): array
+    {
+        foreach ($this->source as $field => $value) $theme['styles']['typography'][self::FIELDS[$field]] = $value;
+        if ($this->link) unset($theme['styles']['elements']['link']['color']);
+        return $theme;
+    }
+
+    /**
+     * The stylesheets that give captured documents and chrome the source's
+     * base, each with the documents that load it, or null for the routes
+     * without captured styles.
+     *
+     * The rules outrank Global Styles (`:root :where(body)`, 0,1,0; `a`,
+     * 0,0,1) and no class rule of the source.
+     *
+     * @param list<string> $documents Captured documents.
+     * @param array<string,list<string>> $raised Documents whose own body declarations outrank Global Styles, by usage field.
+     * @return list<array{asset:array<string,mixed>,sources:list<string>|null}>
+     */
+    public function stylesheets(array $documents, array $raised): array
+    {
+        $sources = array();
+        foreach ($documents as $document) {
+            $values = array_filter($this->source, static fn(string $field): bool => !in_array($document, $raised[$field] ?? array(), true), ARRAY_FILTER_USE_KEY);
+            $css = array() === $values ? '' : 'body:not(.be-c-0){' . self::declarations($values) . "}\n";
+            if ($this->link) $css .= "a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+            if ('' !== $css) $sources[$css][] = $document;
+        }
+        $other = self::CHROME . '{' . self::declarations($this->source) . "}\n";
+        if ($this->link) $other .= ':where(' . self::CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+        // The group that stands for a captured body restates its base, and
+        // the generated templates wrap their content in it too.
+        $other .= '[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . ']:where(:not(.wp-block-template-part *)){' . self::declarations(array_fill_keys(array_keys($this->source), 'inherit')) . "}\n";
+        $sheets = array(array('asset' => self::asset($other), 'sources' => null));
+        foreach ($sources as $css => $loaders) $sheets[] = array('asset' => self::asset($css), 'sources' => $loaders);
+        return $sheets;
+    }
+
+    /** @param array<string,string> $values */
+    private static function declarations(array $values): string
+    {
+        $declarations = array();
+        foreach ($values as $field => $value) $declarations[] = str_replace('_', '-', $field) . ':' . preg_replace('/^var:preset\|([\w-]+)\|([\w-]+)$/', 'var(--wp--preset--$1--$2)', $value);
+        return implode(';', $declarations);
+    }
+
+    /** @return array<string,mixed> */
+    private static function asset(string $css): array
+    {
+        $hash = hash('sha256', $css);
+        $path = 'assets/css/engine-support-source-text-' . substr($hash, 0, 16) . '.css';
+        return array('source' => 'engine-support', 'path' => $path, 'target_path' => $path, 'kind' => 'css', 'role' => 'stylesheet', 'stylesheet_placement' => 'after-author', 'stylesheet_target' => 'both', 'mime_type' => 'text/css', 'media_type' => 'text/css', 'bytes' => strlen($css), 'encoding' => 'utf-8', 'binary' => false, 'content' => $css, 'hash' => $hash, 'source_hash' => $hash);
+    }
+
+    /** @param list<array<string,mixed>> $runs */
+    private static function unseen(array $runs, string $field, string $value, float $total): bool
+    {
+        $share = 0;
+        foreach ($runs as $run) if ($value === $run[$field]) $share += $run['share'];
+        return $share <= self::UNSEEN_SHARE * $total;
+    }
+
+    /** @param array<string,int|float> $votes */
+    private static function first(array $votes): string
+    {
+        ksort($votes, SORT_STRING);
+        arsort($votes, SORT_NUMERIC);
+        return (string) array_key_first($votes);
+    }
+
+    /** A line height as the multiple other sizes can follow, or null. */
+    private static function unitless(string $value, float $size): ?string
+    {
+        if ('normal' === $value) return $value;
+        if (1 !== preg_match('/^(\d*\.?\d+)(em|%|px)?$/', $value, $match)) return null;
+        $number = (float) $match[1] / match ($match[2] ?? '') { '%' => 100, 'px' => $size, default => 1 };
+        return $number > 0 ? (string) round($number, 3) : null;
+    }
+
+    /**
+     * Whether a source rule colours links by tag alone. Restoring the
+     * browser's link colour on captured documents would outrank it.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     */
+    private static function statesPlainLink(array $assets): bool
+    {
+        $states = false;
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$states): void {
+                if ($states || null === PresetValues::declared(PresetValues::declarationPairs($body), 'color')) return;
+                foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+                    $selector = (string) preg_replace('/:where\((?:[^()]++|\((?:[^()]++)*\))*\)/', '', $selector);
+                    if (1 === preg_match('/(?:^|[\s>+~])(?:a|\*)\s*$/i', $selector) && 1 !== preg_match('/[.#\[:]/', $selector)) $states = true;
+                }
+            });
+        }
+        return $states;
+    }
+
+    /** @param array<string,string> $presets By slug. */
+    private static function literal(mixed $value, array $presets): string
+    {
+        if (!is_string($value)) return '';
+        return 1 === preg_match('/^var:preset\|[\w-]+\|([\w-]+)$/', $value, $match) ? (string) ($presets[$match[1]] ?? '') : $value;
+    }
+}
