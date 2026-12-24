@@ -11,9 +11,11 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedDialogBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ScopedAnchorSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedNavigationPanels;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMDocument;
 use DOMElement;
@@ -917,6 +919,16 @@ final class CapturedDialogProjector
         $sourceId = $fragment['id'];
         if ('' !== $sourceId && $sourceId !== $dialogId && $this->documentHoldsId($document, $sourceId)) {
             $dialogElement->setAttribute('class', trim($dialogElement->getAttribute('class') . ' ' . EngineMarker::editorAnchorClass($sourceId)));
+            // What opening changed, so a rule about the closed state is not
+            // taken to describe this open copy.
+            $changed = array();
+            foreach ((new DOMXPath($document))->query('//*[@id=' . $this->xpathLiteral($sourceId) . ']') ?: array() as $holder) {
+                $closed = $holder instanceof DOMElement ? self::stateAttributes($holder) : array();
+                foreach ($closed + $fragment['state'] as $name => $_) {
+                    if (($closed[$name] ?? null) !== ($fragment['state'][$name] ?? null)) $changed[$name] = $fragment['state'][$name] ?? null;
+                }
+            }
+            if (array() !== $changed) $dialogElement->setAttribute(ScopedAnchorSelectorProjection::OPENED_ATTRIBUTES, json_encode($changed, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
         }
         // The producer observed whether the source panel was modal or a
         // dropdown. A dropdown opens without trapping the page and keeps the
@@ -2252,6 +2264,7 @@ final class CapturedDialogProjector
             'nodes' => iterator_to_array($container->childNodes),
             'class' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('class')) : '',
             'id' => $sourceRoot instanceof DOMElement ? SourceDom::safeAnchor($sourceRoot->getAttribute('id')) : '',
+            'state' => $sourceRoot instanceof DOMElement ? self::stateAttributes($sourceRoot) : array(),
             'aria_label' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-label')) : '',
             'aria_labelledby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-labelledby')) : '',
             'aria_describedby' => $sourceRoot instanceof DOMElement ? trim($sourceRoot->getAttribute('aria-describedby')) : '',
@@ -2262,6 +2275,18 @@ final class CapturedDialogProjector
                 || in_array(CssValueInspector::declared(SourceDeclarations::inline($sourceRoot), 'position'), array( 'absolute', 'fixed', 'sticky' ), true)
             ),
         );
+    }
+
+    /** @return array<string, string> Source attributes, besides id and class, that a selector can read as state. */
+    private static function stateAttributes(DOMElement $element): array
+    {
+        $state = array();
+        foreach ($element->attributes as $attribute) {
+            $name = strtolower($attribute->name);
+            if (in_array($name, array('id', 'class'), true) || str_starts_with($name, 'data-blocks-engine-') || ! SourceAttribute::isSelectorAttribute($name)) continue;
+            $state[$name] = $attribute->value;
+        }
+        return $state;
     }
 
     /**
