@@ -32,7 +32,7 @@ use DOMXPath;
  * The imported page must render as before, so an arm stays unguarded when an
  * emitted element that already sets the property matches it: the source rule
  * overrode that imported value (often at one breakpoint only) and still must.
- * The imported value of a button or group does not count when every important
+ * The imported value of a button, or padding of a group, does not count when every important
  * rule reaching it gives that same value: whichever of them yields, it renders alike.
  *
  * Padding is guarded per side, on paragraphs, headings, button links and

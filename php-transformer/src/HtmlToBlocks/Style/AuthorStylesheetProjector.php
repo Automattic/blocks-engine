@@ -2462,7 +2462,7 @@ final class AuthorStylesheetProjector
     }
 
     /**
-     * Whether an emitted button link's or group's inline value for `$property`
+     * Whether an emitted button link's inline value, or a group's inline padding, for `$property`
      * is what every important author rule gives its source element, at any width
      * and in any interaction state. The block then renders that value whichever
      * of those rules applies, so none of them has to override it.
@@ -2470,7 +2470,9 @@ final class AuthorStylesheetProjector
     private function restatesImportantSource(DOMElement $block, string $property, AuthorStylesheetProjectionContext $context): bool
     {
         $value = SourceDeclarations::inline($block)[$property] ?? '';
-        if ( '' === $value ) {
+        // A group's colour keeps the preset its important rules read, so only
+        // its padding is answered here.
+        if ( '' === $value || ( SourceDom::hasClass($block, 'wp-block-group') && ! str_starts_with($property, 'padding-') ) ) {
             return false;
         }
         $sources = $this->importantSourceElements($block, $context);
