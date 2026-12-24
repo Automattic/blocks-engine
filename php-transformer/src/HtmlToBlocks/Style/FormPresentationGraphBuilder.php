@@ -863,7 +863,9 @@ final class FormPresentationGraphBuilder
                 $this->carryLabelSiblingGapOntoLabel($row, $control, $labelGapFact, $customPropertyAnalysis['rules']);
             }
             if ( $roles['label'] instanceof DOMElement ) {
-                $this->carryInlineLabelLineBox($row, $roles['label'], $control, $analysis['rules'], $customPropertyAnalysis['rules']);
+                // A label that wraps its control is the line's box; the element before the control is its caption.
+                $caption = $control->parentNode?->isSameNode($roles['label']) ? self::previousElementSibling($control) : $roles['label'];
+                if ( null !== $caption ) $this->carryInlineLabelLineBox($row, $caption, $control, $analysis['rules'], $customPropertyAnalysis['rules']);
             }
             $this->carryFieldGroupGapOntoLabel($row, $control, $exclusiveAncestors[$index] ?? array(), $analysis['rules'], $customPropertyAnalysis['rules']);
             if ( $roles['label'] instanceof DOMElement ) {
@@ -2628,8 +2630,8 @@ final class FormPresentationGraphBuilder
     }
 
     /**
-     * An inline label alone on its line, above a block-level control in a
-     * block container, is as tall as that container's line box: its parent's
+     * An inline label alone on its line, above a block-level or full-width
+     * control in a block container, is as tall as that container's line box: its parent's
      * strut, not its own smaller line-height. A provider renders the label as
      * a block, so recreate the parent strut when the output can carry it.
      * Padding is a box-height fallback, not a faithful baseline: changing
@@ -2653,9 +2655,14 @@ final class FormPresentationGraphBuilder
         $labelDisplay = $display($label);
         $parentDisplay = $display($parent);
         $controlDisplay = $display($control);
+        // An inline control as wide as its container never fits beside the label.
+        $width = CssValueInspector::comparable($this->styles(array_intersect_key($this->layoutFacts($control, $rules, null), array( 'width' => true )), $control, null, $customRules, true)['width'] ?? '');
+        $controlOwnsLine = str_starts_with($controlDisplay, 'inline') || '' === $controlDisplay
+            ? '100%' === $width
+            : self::isBlockLevelDisplay($controlDisplay);
         if ( ! in_array($labelDisplay, array( '', 'inline' ), true)
             || ! in_array($parentDisplay, array( 'block', 'flow-root', 'list-item' ), true) && ! ( '' === $parentDisplay && in_array(strtolower($parent->tagName), self::BLOCK_FLOW_TAGS, true) )
-            || ! self::isBlockLevelDisplay($controlDisplay) || str_starts_with($controlDisplay, 'inline') ) {
+            || ! $controlOwnsLine ) {
             return;
         }
         $parentLine = $this->lineHeightPixels($parent, $rules, $customRules);
