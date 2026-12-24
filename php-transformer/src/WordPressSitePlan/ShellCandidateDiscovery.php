@@ -90,8 +90,9 @@ final class ShellCandidateDiscovery
                     $identity = ChromeIdentity::document($sibling);
                     $variants[$device]['opening'] ??= $opening;
                     $variants[$device]['closing'] ??= $closing;
-                    $variants[$device]['siblings'][$identity]['markup'] ??= $sibling;
+                    $variants[$device]['siblings'][$identity]['copies'][$sibling][(string) $page['source_path']] = true;
                     $variants[$device]['siblings'][$identity]['position'] = $side;
+                    $variants[$device]['siblings'][$identity]['sides'][$side] = true;
                     $variants[$device]['siblings'][$identity]['sources'][(string) $page['source_path']] = true;
                     $removals[] = $range;
                 }
@@ -105,11 +106,11 @@ final class ShellCandidateDiscovery
         $shared = '';
         foreach ($variants as $variant) {
             $leading = ''; $trailing = '';
-            foreach ($variant['siblings'] as $sibling) {
-                if (count($sibling['sources']) === $postCount) {
-                    if ('leading' === $sibling['position']) $leading .= $sibling['markup']; else $trailing .= $sibling['markup'];
-                    continue;
-                }
+            [$placed, $omitted] = self::sharedDocumentSiblings($variant['siblings'], $postCount);
+            foreach ($placed as $sibling) {
+                if ('leading' === $sibling['position']) $leading .= $sibling['markup']; else $trailing .= $sibling['markup'];
+            }
+            foreach ($omitted as $sibling) {
                 preg_match('/"anchor"\s*:\s*"([^"]+)"|\bid="([^"]+)"|\bclass="([^"]+)"/', $sibling['markup'], $label);
                 $anchor = $label[1] ?? '';
                 if ('' === $anchor) $anchor = $label[2] ?? '';
@@ -122,6 +123,49 @@ final class ShellCandidateDiscovery
         }
         if ('' !== $shared) $chrome['single'] = $shared;
         return array('pages' => $pages, 'chrome' => $chrome, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * The siblings every post holds, and those that stay out of the template.
+     *
+     * Siblings on one side with the same content are copies of one element. A
+     * post can hold several of them (a hidden and a visible one), so as many
+     * are placed as every post has, those most posts agree on first.
+     *
+     * @param array<string,array{copies:array<string,array<string,true>>,position:string,sides:array<string,true>,sources:array<string,true>}> $siblings
+     * @return array{0:list<array{markup:string,position:string}>,1:list<array{markup:string,sources:array<string,true>}>}
+     */
+    private static function sharedDocumentSiblings(array $siblings, int $postCount): array
+    {
+        // Sorts are stable, so source order settles a tie.
+        $mostPosts = static fn(array $left, array $right): int => count($right) <=> count($left);
+        $groups = array();
+        foreach ($siblings as $identity => $sibling) {
+            uasort($sibling['copies'], $mostPosts);
+            $siblings[$identity]['markup'] = (string) array_key_first($sibling['copies']);
+            $group = 1 === count($sibling['sides']) ? $sibling['position'] . ChromeIdentity::documentContent($siblings[$identity]['markup']) : $identity;
+            $groups[$group][$identity] = $sibling['sources'];
+        }
+        $placed = array();
+        $omitted = array();
+        foreach ($groups as $members) {
+            $held = array_count_values(array_merge(...array_map('array_keys', array_values($members))));
+            $shared = count($held) === $postCount ? min($held) : 0;
+            $slots = array_slice(array_keys($members), 0, $shared);
+            uasort($members, $mostPosts);
+            $chosen = array_slice(array_keys($members), 0, $shared);
+            // A copy first seen on a later post takes the place of the one it replaces.
+            $moved = array_diff($chosen, $slots);
+            foreach ($slots as $slot) $placed[$slot] = $siblings[in_array($slot, $chosen, true) ? $slot : array_shift($moved)];
+            // A post is only missing a copy when it holds more than were placed.
+            foreach (array_diff(array_keys($members), $chosen) as $identity) {
+                $sources = array_filter($members[$identity], static fn(string $source): bool => $held[$source] > $shared, ARRAY_FILTER_USE_KEY);
+                if (array() !== $sources) $omitted[$identity] = array('sources' => $sources) + $siblings[$identity];
+            }
+        }
+        // Placed and omitted siblings keep the order the posts have them in.
+        $inOrder = static fn(array $rows): array => array_values(array_intersect_key(array_replace($siblings, $rows), $rows));
+        return array($inOrder($placed), $inOrder($omitted));
     }
 
     /**

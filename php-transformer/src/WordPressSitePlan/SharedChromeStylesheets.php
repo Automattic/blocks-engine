@@ -2122,7 +2122,8 @@ final class SharedChromeStylesheets
             // source-equal header, so the part carries one capture's marker
             // while the other routes' stylesheets style theirs. Its rules
             // follow the part, or adopting routes lose their collapsed menu.
-            if (preg_match_all('/\bblocks-engine-(?:native-navigation-toggle|navigation-overlay)-[a-f0-9]{12}(?![\w-])/', $markup, $matches)) foreach ($matches[0] as $class) $classes[$class] = true;
+            // So do the rules of a disclosure summary it carries.
+            if (preg_match_all('/\bblocks-engine-(?:native-navigation-toggle|navigation-overlay|disclosure-summary)-[a-f0-9]{12}(?![\w-])/', $markup, $matches)) foreach ($matches[0] as $class) $classes[$class] = true;
             // The chrome's own authored hooks: rules written for them styled it
             // on every page, so they follow it into the shared part.
             foreach (self::authoredChromeElementHooks($markup) as $element) {

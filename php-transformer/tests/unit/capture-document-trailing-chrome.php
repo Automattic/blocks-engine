@@ -16,11 +16,13 @@ $assert = static function (bool $condition, string $message): void {
 $header = '<header><p>Shared header</p></header>';
 $footer = '<footer><p>Shared footer</p></footer>';
 $wrap = static function (string $main, string $source): string {
-    $html = '<html><body>';
+    // Each document's own CSS reaches the sidebar, as a post's pasted CSS does.
+    $html = '<html><head><style>summary{letter-spacing:' . strlen($source) . 'px}</style></head><body>';
     foreach (array('desktop', 'mobile') as $device) {
         $html .= '<div class="data-blocks-engine-capture-' . $device . '-document" data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope=""><a href="#content">Skip to content</a>'
             . '<div class="wp-site-blocks"><header><p>Shared header</p></header>' . $main . '<footer><p>Shared footer</p></footer></div>'
             . '<div class="subscription-modal"><p>Subscribe</p></div><div><div class="profile-map">Profile</div></div>'
+            . '<aside><details><summary>Archive</summary><p>2024</p></details></aside>'
             . '<div id="loading-overlay-' . $device . '" style="display:none"><p>Loading</p></div>'
             . '<div id="other-readers-' . $device . '"><p>Readers for ' . $source . '</p></div>'
             . '<img id="stats-' . $device . '" src="https://example.com/stats.gif" alt=""><p id="speak-' . $device . '">Notifications</p></div>';
@@ -76,6 +78,9 @@ foreach ($plan['pages'] as $page) {
 }
 $assert(1 === count(array_filter($plan['templates'], static fn(array $template): bool => 'single' === $template['slug'])), 'One shared single template is emitted.');
 $assert(array() === array_filter(array_keys($templates), static fn(string $slug): bool => str_starts_with($slug, 'single-post-')), 'No document chrome per-post templates are emitted.');
+$assert(2 === preg_match_all('/<details class="[^"]*(blocks-engine-disclosure-summary-[a-f0-9]{12})/', $templates['single']['canonical_block_markup'], $summaries), 'Each device document has one sidebar in the post template.');
+$everywhere = implode('', array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null) && 'global' === ($asset['scopes'][0]['kind'] ?? null)), 'content'));
+foreach (array_unique($summaries[1]) as $class) $assert(str_contains($everywhere, '.' . $class . '>summary{'), 'The shared summary keeps its rule on every post, whichever post it came from.');
 $archive = $templates['category-field-notes']['canonical_block_markup'];
 foreach (array('desktop', 'mobile') as $device) {
     $assert(1 === substr_count($archive, 'id="loading-overlay-' . $device . '"'), 'The archive retains one scaffold per device, outside the query cards.');
@@ -117,17 +122,34 @@ $mixed = $separate($group('data-blocks-engine-capture-desktop-document', $root .
 $assert(str_contains($mixed['pages'][0]['canonical_block_markup'], 'Once per page') && !str_contains($mixed['pages'][0]['canonical_block_markup'], 'Shared scaffold'), 'One bound sibling does not prevent extracting its unbound neighbor.');
 $assert(str_contains($mixed['chrome']['single'], 'Shared scaffold'), 'Unbound chrome survives beside a runtime-bound sibling.');
 
-// Shared identity ignores only generated classes and responsive id suffixes.
+// A sidebar is one element while its content agrees, whatever its look. The
+// copy placed is the one most posts have, and the first on a tie.
+$sidebar = static fn(string $look, string $text = 'Archive', string $marker = '0'): string => $group('sidebar blocks-engine-semantic-' . str_repeat($marker, 12) . '-0', '<!-- wp:details {"className":"blocks-engine-disclosure-summary-' . str_repeat($marker, 12) . '"} --><details class="wp-block-details blocks-engine-disclosure-summary-' . str_repeat($marker, 12) . '" style="' . $look . '"><summary>' . $text . '</summary><!-- wp:paragraph --><p><a href="/2024">2024</a> <mark style="' . $look . '">new</mark></p><!-- /wp:paragraph --></details><!-- /wp:details -->');
+$red = $sidebar('color:red', 'Archive', 'a'); $blue = $sidebar('color:blue', 'Archive', 'b'); $plain = $sidebar('', 'Archive', 'c');
+foreach (array(
+    'most posts agree on a look' => array(array($red, $blue, $blue), $blue, 0),
+    'every look differs' => array(array($red, $blue, $plain), $red, 0),
+    'each post holds two copies' => array(array($red . $plain, $plain . $blue, $plain . $blue), $blue . $plain, 0),
+    'the text differs' => array(array($red, $sidebar('color:red', 'Reader 1', 'a'), $sidebar('color:red', 'Reader 2', 'a')), '', 3),
+    'an image named by a style differs' => array(array($sidebar('background:url(1.png)'), $sidebar('background:url(2.png)'), $sidebar('background:url(3.png)')), '', 3),
+) as $case => [$sidebars, $placed, $omitted]) {
+    $posts = array();
+    foreach ($sidebars as $index => $markup) $posts[] = array('post_type' => 'post', 'source_path' => 'post-' . $index . '.html', 'canonical_block_markup' => $group('data-blocks-engine-capture-desktop-document', $root . $markup));
+    $result = (new ShellCandidateDiscovery(new RouteLinks('', '', array(), array(), null, array(), array())))->separateCaptureDocumentChrome($posts, array());
+    $expected = '' === $placed ? array() : array('single' => $group('data-blocks-engine-capture-desktop-document', '<!-- wp:post-content /-->' . $placed));
+    $assert($expected === $result['chrome'], 'Sidebar shared when ' . $case . '.');
+    $assert(array_fill(0, $omitted, 'wordpress_site_plan_document_chrome_varying_omitted') === array_column($result['diagnostics'], 'code'), 'Sidebar diagnosed when ' . $case . '.');
+    foreach ($result['pages'] as $page) $assert(!str_contains($page['canonical_block_markup'], '<details'), 'No post keeps its own sidebar when ' . $case . '.');
+}
+
+// Shared identity ignores responsive id suffixes.
 $posts = array();
-foreach (array('aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc') as $index => $hash) {
-    $scaffold = $group('stable-scaffold be-inline-geometry-' . $hash, '<!-- wp:paragraph {"anchor":"scaffold' . (1 === $index ? '--data-blocks-engine-capture-mobile' : '') . '"} --><p id="scaffold' . (1 === $index ? '--data-blocks-engine-capture-mobile' : '') . '">Shared</p><!-- /wp:paragraph -->');
-    $varying = $group('request-output', '<!-- wp:paragraph --><p>Reader ' . $index . '</p><!-- /wp:paragraph -->');
-    $posts[] = array('post_type' => 'post', 'source_path' => 'post-' . $index . '.html', 'canonical_block_markup' => $group('data-blocks-engine-capture-desktop-document', $root . $scaffold . $varying));
+foreach (array(0, 1, 2) as $index) {
+    $scaffold = $group('stable-scaffold', '<!-- wp:paragraph {"anchor":"scaffold' . (1 === $index ? '--data-blocks-engine-capture-mobile' : '') . '"} --><p id="scaffold' . (1 === $index ? '--data-blocks-engine-capture-mobile' : '') . '">Shared</p><!-- /wp:paragraph -->');
+    $posts[] = array('post_type' => 'post', 'source_path' => 'post-' . $index . '.html', 'canonical_block_markup' => $group('data-blocks-engine-capture-desktop-document', $root . $scaffold));
 }
 $shared = (new ShellCandidateDiscovery(new RouteLinks('', '', array(), array(), null, array(), array())))->separateCaptureDocumentChrome($posts, array());
-$assert(1 === substr_count($shared['chrome']['single'], '<p id="scaffold">Shared</p>'), 'Generated identity differences do not split shared chrome.');
-$assert(!str_contains($shared['chrome']['single'], 'Reader '), 'Per-request sibling content is not frozen into the template.');
-$assert(3 === count($shared['diagnostics']), 'Every dropped per-post sibling is diagnosed.');
+$assert(1 === substr_count($shared['chrome']['single'], '<p id="scaffold">Shared</p>'), 'A device id suffix does not split shared chrome.');
 $posts[] = array('post_type' => 'post', 'source_path' => 'without-chrome.html', 'canonical_block_markup' => $root);
 $intersection = (new ShellCandidateDiscovery(new RouteLinks('', '', array(), array(), null, array(), array())))->separateCaptureDocumentChrome($posts, array());
 $assert(array() === $intersection['chrome'], 'The intersection includes posts with no capture chrome.');
