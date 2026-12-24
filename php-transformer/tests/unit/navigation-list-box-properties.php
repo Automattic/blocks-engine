@@ -63,7 +63,7 @@ foreach (require dirname(__DIR__) . '/fixtures/navigation-list-box-properties.ph
         $landmark = array_values(array_filter($flatten($result['blocks']), static fn(array $b): bool => 'nav' === ($b['attrs']['tagName'] ?? '')));
         $assert(array('strip blocks-engine-scrolling-navigation-landmark' . ($unclipped ? ' blocks-engine-unclipped-navigation-submenu' : '')) === array_column(array_column($landmark, 'attrs'), 'className'), "$name: the landmark keeps its own box and records whether its submenus escape it");
         $css = implode("\n", array_column($result['assets'], 'content'));
-        $assert(str_contains($css, ':where(.wp-block-group:not(.blocks-engine-scrolling-navigation-landmark):has('), 'a submenu does not release the scrolling landmark');
+        $assert(str_contains($css, ':where(.wp-block-group:not(.blocks-engine-scrolling-navigation-landmark):not(:has(main)):has('), 'a submenu does not release the scrolling landmark');
         $item = '.blocks-engine-unclipped-navigation-submenu:not(:has(.is-menu-open)) .wp-block-navigation__container>.wp-block-navigation-item';
         $assert($unclipped === str_contains($css, $item . '{position:static!important}'), "$name: top-level items are unpositioned only when the source leaves them so");
         $assert($unclipped === str_contains($css, $item . '>.wp-block-navigation__submenu-container{inset:auto!important}'), "$name: an open submenu takes its place under the item");

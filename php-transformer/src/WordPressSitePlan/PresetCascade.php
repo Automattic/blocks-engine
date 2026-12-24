@@ -37,7 +37,7 @@ final class PresetCascade
 
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool,values:list<string>}>> `!important` rules per property family, with the values they declare. */
     private array $importantRules = array();
-    /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool}>> Style-text readers by property family. */
+    /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool,side:string|null}>> Style-text readers by property family. */
     private array $styleTextRules = array();
     /** @var array<string,array<string,list<int>>> Per-family buckets for decidable readers. */
     private array $styleReaderBuckets = array();
@@ -50,7 +50,7 @@ final class PresetCascade
     private const STYLE_MEMO_KEY_BYTES = 512;
     /** @var array<string,bool|null> Bounded, run-local results, oldest first. */
     private array $styleReaderMemo = array();
-    /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button box family (`border-radius`, `padding`), the declarations of rules naming each control marker. */
+    /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button family (`border-radius`, `padding`, `color`), the declarations of rules naming each control marker. */
     private array $controlBoxRules = array();
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,compound?:array<string,mixed>}>> Subjects of interaction-state rules, per family. */
     private array $stateTokens = array();
@@ -62,6 +62,8 @@ final class PresetCascade
 
     /** @var array<string,array<string,list<string>>> Unconditional single-class colour and font-size declarations. */
     private array $classColors = array();
+    /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
+    private array $deviceClassColors = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
     private array $subjectBuckets = array();
 
@@ -143,6 +145,43 @@ final class PresetCascade
         }
     }
 
+    /**
+     * Record the text colour a device stylesheet gives a plain class.
+     *
+     * @param list<string> $ancestors
+     * @param array<string,array<string,true>> $devices Devices the stylesheet renders on, by document.
+     */
+    public function indexDeviceClassColors(string $prelude, string $body, array $ancestors, array $devices): void
+    {
+        $color = array() === $ancestors ? PresetValues::declared(PresetValues::declarationPairs($body), 'color') : null;
+        if (null === $color) return;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+            // Projection adds zero-specificity scopes and role conditions
+            // around the author's class.
+            if (1 !== preg_match('/^(?::where\([^()]*\)\s+)?\.([\w-]+)(?::where\([^()]*\)|:not\(:where\([^()]*\)\))*$/', trim($selector), $match)) continue;
+            foreach ($devices as $source => $named) {
+                foreach ($named as $device => $_) $this->deviceClassColors['class:' . $match[1]][$source][$device] = $color;
+            }
+        }
+    }
+
+    /**
+     * Whether the device stylesheets of some document give one of these
+     * classes different text colours, or only some of them give it one.
+     *
+     * @param array<string,true> $tokens
+     * @param array<string,array<string,true>> $devices Every captured device by document.
+     */
+    public function colorVariesByDevice(array $tokens, array $devices): bool
+    {
+        foreach (array_intersect_key($this->deviceClassColors, $tokens) as $documents) {
+            foreach ($documents as $source => $colors) {
+                if (1 !== count(array_unique($colors)) || array() !== array_diff_key($devices[$source] ?? array(), $colors)) return true;
+            }
+        }
+        return false;
+    }
+
     public function safe(string $property, array $tokens, array $addedClasses, bool $staysInline = false, bool $addsDeclaration = false, ?string &$reason = null, bool $statesRendered = false, bool $preservesStyleText = false): bool
     {
         $finalClasses = $tokens;
@@ -154,7 +193,7 @@ final class PresetCascade
             $reason = 'style_selector';
             // A class-only handoff leaves style="..." byte-for-byte intact,
             // including the presence/absence tested by reset selectors.
-            if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
+            if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $property, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
             if ($staysInline) continue;
             $reason = 'important';
             foreach ($this->reachingImportantRules($family, $tokens, $addedClasses) as $_) return false;
@@ -214,9 +253,9 @@ final class PresetCascade
     }
 
     /**
-     * A rule body's button box declarations per family, as the longhands the
-     * theme button element is compared on (`border-radius` per corner value,
-     * `padding-<side>`), with the rule's own custom properties substituted
+     * A rule body's button box and text colour declarations per family, as
+     * the longhands the theme button element is compared on (`border-radius`
+     * per corner value, `padding-<side>`, `color`), with the rule's own custom properties substituted
      * (`.btn{--edge:15px;padding-inline:var(--edge)}`).
      *
      * @return array<string,list<array{0:string,1:string}>>
@@ -237,6 +276,10 @@ final class PresetCascade
         foreach ($declarations as [$property, $value]) {
             for ($depth = 0; $depth < 5 && str_contains($value, 'var('); $depth++) {
                 $value = (string) preg_replace_callback('/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/', static fn(array $match): string => $locals[$match[1]] ?? $match[0], $value);
+            }
+            if ('color' === $property) {
+                $boxes['color'][] = array('color', $value);
+                continue;
             }
             $values = CssValueSplitter::splitTopLevelWhitespace($value) ?: array($value);
             $values = array_values(array_filter(array_map('trim', $values), static fn(string $part): bool => '' !== $part));
@@ -572,10 +615,12 @@ final class PresetCascade
         // One selector may read several fragments of a family. It blocks an
         // inline handoff if any of those fragments tests more than presence.
         $families = array();
+        $sides = array();
         foreach ($fragments as $fragment) {
             $lower = strtolower($fragment);
             $trimmed = trim($lower, ' :;');
             $presenceOnly = 1 === preg_match('/^[a-z-]*:?$/', trim($lower, ' ;'));
+            $sides[$trimmed] = true;
             foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
                 // `border-color` or `background-color` names another property;
                 // a `color` declaration can neither add nor remove that text.
@@ -603,9 +648,11 @@ final class PresetCascade
         // after the selector matcher's shared parse cache evicts them.
         $matchData = null === $parsed ? null : serialize(array('supported' => true, 'compounds' => $parsed['compounds'], 'combinators' => array()));
         $reader = array('id' => $this->nextStyleReader++, 'parsed' => $matchData, 'negated' => array_flip($subject['negated'] ?? array()));
+        // `[style*="padding-top"]` cannot see another side being added.
+        $side = 1 === count($sides) && 1 === preg_match('/^(?:padding|margin)-(?:top|right|bottom|left)$/', (string) array_key_first($sides)) ? (string) array_key_first($sides) : null;
         foreach ($families as $family => $presenceOnly) {
             $index = count($this->styleTextRules[$family] ?? array());
-            $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly);
+            $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly, 'side' => $side);
             foreach ($fallback ?: array('') as $token) {
                 if (null === $parsed) $this->styleFallbackBuckets[$family][$token][] = $index;
                 else $this->styleReaderFallbackBuckets[$family][$token][] = $index;
@@ -633,7 +680,7 @@ final class PresetCascade
      * @param array<string,true> $finalClasses
      * @param array{?\DOMElement,?\DOMElement,array<string,true>,?string,?string}|null $elements Matched elements and memo keys shared across property families.
      */
-    private function styleTextBlocks(string $family, array $tokens, array $finalClasses, bool $allowsPresenceTest, ?array &$elements): bool
+    private function styleTextBlocks(string $family, string $property, array $tokens, array $finalClasses, bool $allowsPresenceTest, ?array &$elements): bool
     {
         $exact = $this->styleReaderBuckets[$family] ?? array();
         if (array() !== $exact && null === $elements) {
@@ -660,7 +707,7 @@ final class PresetCascade
         // gives the same reason, so the buckets need not be sorted.
         foreach ($indexes as $index => $_) {
             $rule = $this->styleTextRules[$family][$index];
-            if ($allowsPresenceTest && $rule['presence_only']) continue;
+            if ($rule['presence_only'] && ($allowsPresenceTest || (null !== $rule['side'] && $rule['side'] !== $property && str_starts_with($property, $family . '-')))) continue;
             $reads = null;
             if (null !== $rule['parsed'] && null !== $before) {
                 $reads = $this->styleReaderMatches($rule['id'], $rule['parsed'], $before, $beforeKey);

@@ -300,6 +300,9 @@ final class StyleResolver implements ElementPresentationResolver
             $this->resolvedAuthorPaintDeclarations($element, $declarations),
             fn (string $value): string => $this->customProperties->resolve($value, $element)
         );
+        if ( ! isset($mapped['style']['border']['width']) && $this->inlineStyleClearsAuthorBorder($element) ) {
+            $mapped['style']['border']['width'] = '0px';
+        }
         $forcedGeometryDeclarations = array() === $forcedGeometryProperties
             ? array()
             : SourceDeclarations::parse((string) ($this->styleAttributeMapper()->serialize($mapped['style'] ?? array())['style'] ?? ''));
@@ -580,6 +583,36 @@ final class StyleResolver implements ElementPresentationResolver
         // as markup; the served route restores its current item.
         $this->session->reusableComponentState()->withRestingNavigationEvidence($element, $clone);
         RouteStateProjector::withRestingNavigation($clone);
+        if ( $carrySemanticClasses ) {
+            $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
+            foreach (array_merge(array($element), iterator_to_array($element->getElementsByTagName('*'))) as $index => $source) {
+                if ( 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
+                    // Copy identity only: materializing these descendants would drop
+                    // decorative wrappers and could freeze class-owned CSS inline.
+                    $projections = $this->session->authorSelectorProjectionState();
+                    $path = SourceDom::sourceElementIdentity($source);
+                    $semantic = $projections->semanticMarker($path);
+                    if ( '' !== $semantic ) {
+                        $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
+                            SourceDom::attr($targets[$index], 'class'),
+                            implode(' ', $projections->semanticCarrierClasses($semantic, $path))
+                        ));
+                    }
+                }
+            }
+        }
+        $this->collapseUnpaintedWhitespace($element, $clone);
+        return $clone;
+    }
+
+    /**
+     * Give a RichText value's clone the white space its source paints.
+     *
+     * RichText stores a literal line ending as a line break, so one that
+     * follows a `<br>` would show the author a second break.
+     */
+    public function collapseUnpaintedWhitespace(DOMElement $element, DOMElement $clone): void
+    {
         // RichText parses literal line endings as spaces. Canonicalize collapsed
         // text before saving too, so the initial frontend and editable value
         // agree. Resolve against source ancestry, not the detached clone; pre
@@ -588,19 +621,6 @@ final class StyleResolver implements ElementPresentationResolver
         $targets = array_merge(array($clone), iterator_to_array($clone->getElementsByTagName('*')));
         $paintsSpaces = new \SplObjectStorage();
         foreach ($sources as $index => $source) {
-            if ( $carrySemanticClasses && 'true' !== SourceDom::attr($source, 'aria-hidden') ) {
-                // Copy identity only: materializing these descendants would drop
-                // decorative wrappers and could freeze class-owned CSS inline.
-                $projections = $this->session->authorSelectorProjectionState();
-                $path = SourceDom::sourceElementIdentity($source);
-                $semantic = $projections->semanticMarker($path);
-                if ( '' !== $semantic ) {
-                    $targets[$index]->setAttribute('class', SourceDom::mergeClassNames(
-                        SourceDom::attr($targets[$index], 'class'),
-                        implode(' ', $projections->semanticCarrierClasses($semantic, $path))
-                    ));
-                }
-            }
             $collapse = '';
             for ($ancestor = $source; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $declarations = $this->authorViewport->reference($ancestor, array('white-space', 'white-space-collapse'));
@@ -630,7 +650,6 @@ final class StyleResolver implements ElementPresentationResolver
             self::keepPaintedBoundarySpaces($clone, $paintsSpaces);
             self::keepPaintedBlankLine($clone, $paintsSpaces);
         }
-        return $clone;
     }
 
     /**
@@ -1148,6 +1167,21 @@ final class StyleResolver implements ElementPresentationResolver
     public function hasStateStyleFamily(DOMElement $element, string $family): bool
     {
         return isset($this->session->sourceStyleResolutionState()->stateStyleFamilies($element, $this->computeStateStyleFamilies(...))[$family]);
+    }
+
+    /**
+     * Whether an interaction-state rule matching the element gives the
+     * property a value that a block's own setting would override. An
+     * `!important` one still applies over the setting.
+     */
+    public function hasStateValueBlockSettingOverrides(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'state-families') as $rule ) {
+            if ( isset($rule['declarations'][ $property ]) && ! CssValueInspector::isImportant((string) $rule['declarations'][ $property ]) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -2196,12 +2230,16 @@ final class StyleResolver implements ElementPresentationResolver
         return $outranked;
     }
 
-    /** Carry media-owned image positions onto Core's image, not the emptied background wrapper. */
+    /**
+     * Carry the image positions Core's focal point cannot hold onto Core's
+     * image, not the emptied background wrapper: an offset by length, and the
+     * positions media rules own.
+     */
     public function responsiveCoverPositionClassName(DOMElement $element): string
     {
         $resolver = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverStyleResolver();
         $style = $this->coverPresentationStyle($element);
-        $base = $resolver->focalPointFromStyle($style);
+        $base = $resolver->objectPositionFromStyle($style);
         $sequence = $this->conditionalStyle()->declarationSequence($element, 'background-position');
         $inlinePosition = SourceDeclarations::inline($element)['background-position'] ?? null;
         $fact = self::stylesheetCascadeFact(...);
@@ -2220,19 +2258,27 @@ final class StyleResolver implements ElementPresentationResolver
         }
         usort($conditional, static fn (array $a, array $b): int => CssCascade::wins($fact($a), $fact($b)) ? (CssCascade::wins($fact($b), $fact($a)) ? 0 : 1) : -1);
         $rules = array();
+        // Core saves no inline position without a focal point, so an editor's
+        // focal point still wins over this rule.
+        if ('' !== $base && '50% 50%' !== $base && null === $resolver->focalPointFromStyle($style)) {
+            $rules[] = '.%s>.wp-block-cover__image-background{object-position:' . $base . '}';
+            // An offset by length can move the image off part of the box,
+            // where the source painted its background colour.
+            $color = $resolver->backgroundColorFromStyle($style);
+            if ('' !== $color) $rules[] = '.%s{background-color:' . $color . '}';
+        }
         foreach ($conditional as $entry) {
-            $position = $resolver->focalPointFromStyle($style . ';background-position:' . $entry['value']);
-            if (null === $position || $position === $base) continue;
+            $position = $resolver->objectPositionFromStyle($style . ';background-position:' . $entry['value']);
+            if ('' === $position || $position === $base) continue;
             // Core saves the base object-position inline, so the scoped override
             // must be important even when the source declaration is not.
-            $rule = '.%s>.wp-block-cover__image-background{object-position:'
-                . (int) round($position['x'] * 100) . '% ' . (int) round($position['y'] * 100) . '%!important}';
+            $rule = '.%s>.wp-block-cover__image-background{object-position:' . $position . '!important}';
             foreach (array_reverse($entry['queries']) as $query) $rule = $query . '{' . $rule . '}';
             $rules[] = $rule;
         }
         if (array() === $rules) return '';
         $className = 'blocks-engine-cover-position-' . substr(hash('sha256', serialize($rules)), 0, 12);
-        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s>', '.' . $className . '>', implode("\n", $rules)));
+        $this->session->layoutGeometryState()->registerRule($className, str_replace('.%s', '.' . $className, implode("\n", $rules)));
         return $className;
     }
 
@@ -2806,6 +2852,37 @@ final class StyleResolver implements ElementPresentationResolver
             || 'none' === CssValueInspector::declared($declarations, 'display');
     }
 
+    /**
+     * Whether the element's own inline style removes a border its stylesheet
+     * rules paint. The mapper omits a border that paints nothing, and those
+     * rules still reach the block, so the reset has to be stated.
+     */
+    private function inlineStyleClearsAuthorBorder(DOMElement $element): bool
+    {
+        if ( ! str_contains(strtolower(SourceDom::attr($element, 'style')), 'border') ) {
+            return false;
+        }
+        $paints = fn (array $declarations): bool => array() !== array_diff_key($this->styleAttributeMapper()->paintedBorder($declarations), array( 'radius' => true ));
+        if ( $paints($this->presentationDeclarations($element)) ) {
+            return false;
+        }
+        foreach ( array( 'static', 'static-conditional' ) as $collection ) {
+            $declarations = array();
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, $collection) as $rule ) {
+                foreach ( $rule['declarations'] as $property => $value ) {
+                    // A later declaration also moves behind the ones it follows.
+                    unset($declarations[ $property ]);
+                    $declarations[ $property ] = $value;
+                }
+            }
+            if ( $paints($declarations) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function hasAuthorClassSelector(string $className): bool
     {
         foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
@@ -3144,19 +3221,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function generatedContentDataAttributes(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        $names = array();
-        foreach ($state->pseudoElementRules() as $rule) {
-            $content = $rule['declarations']['content'] ?? null;
-            if (!is_string($content) || !in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
-                || !preg_match_all('/\battr\(\s*(data-[a-z0-9_.-]+)/i', $content, $matches)
-                || !$state->matches($element, (string) $rule['selector'])) continue;
-            foreach ($matches[1] as $name) {
-                $name = strtolower($name);
-                if ($element->hasAttribute($name)) $names[$name] = true;
-            }
-        }
-        return array_keys($names);
+        return $this->session->sourceStyleResolutionState()->generatedContentDataAttributes($element);
     }
 
     public function specificityResolvedSvgCascadeValue(DOMElement $element, string $property): ?string

@@ -31,6 +31,9 @@ final class FormCustomPropertyResolver
     /** @var array<string, array<string, array{node: DOMElement, rules: list<int|string>}>> Rule set key, then node path. */
     private array $matchingRules = array();
 
+    /** @var array<string, array<string, array{node: DOMElement, conditions: array<string, array<string, mixed>>}>> Rule set key, then node path. */
+    private array $matchingConditions = array();
+
     /** @var list<array{0: list<array<string, mixed>>, 1: string}> Rule lists already keyed, oldest first. */
     private array $ruleSetKeys = array();
 
@@ -67,9 +70,33 @@ final class FormCustomPropertyResolver
             return array();
         }
         $base = $this->resolve($value, $element, null, $rules, $unconditionalBase);
-        // Rules that match the element or one of its ancestors, from the
-        // per-node match lists propertiesAt() already keeps.
+        $conditions = array();
+        foreach ( $this->conditionsMatching($element, $rules) as $key => $condition ) {
+            if ( $this->resolve($value, $element, $condition, $rules) !== $base ) {
+                $conditions[$key] = $condition;
+            }
+        }
+        return array_values($conditions);
+    }
+
+    /**
+     * The distinct conditions of the rules that match the element or one of
+     * its ancestors, in rule order. They do not depend on the value being
+     * resolved, so the ancestors are walked once per element and rule set
+     * instead of once per value.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return array<string, array<string, mixed>> Encoded condition to condition.
+     */
+    private function conditionsMatching(DOMElement $element, array $rules): array
+    {
         $ruleSet = $this->ruleSetKey($rules);
+        $path = (string) $element->getNodePath();
+        $known = $this->matchingConditions[$ruleSet][$path] ?? null;
+        if ( null !== $known && $known['node']->isSameNode($element) ) {
+            return $known['conditions'];
+        }
+        // From the per-node match lists propertiesAt() already keeps.
         $matchedRules = array();
         for ( $ancestor = $element; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode instanceof DOMElement ? $ancestor->parentNode : null ) {
             foreach ( $this->rulesMatching($ancestor, $rules, $ruleSet) as $index ) {
@@ -77,24 +104,69 @@ final class FormCustomPropertyResolver
             }
         }
         $conditions = array();
-        $resolved = array();
         foreach ( $rules as $index => $rule ) {
             $condition = $rule['condition'] ?? null;
-            if ( null === $condition || ! isset($matchedRules[$index]) ) {
-                continue;
-            }
-            // A condition resolves the same value whichever of its rules
-            // brought it here, so each is resolved once.
-            $key = json_encode($condition);
-            if ( isset($resolved[$key]) ) {
-                continue;
-            }
-            $resolved[$key] = true;
-            if ( $this->resolve($value, $element, $condition, $rules) !== $base ) {
-                $conditions[$key] = $condition;
+            if ( null !== $condition && isset($matchedRules[$index]) ) {
+                $conditions[json_encode($condition)] ??= $condition;
             }
         }
-        return array_values($conditions);
+        $this->matchingConditions[$ruleSet][$path] = array( 'node' => $element, 'conditions' => $conditions );
+        return $conditions;
+    }
+
+    /**
+     * $value with a live reference to each custom property that another
+     * captured device's own stylesheets set to another value, falling back to
+     * the desktop value: `var(--label-font,14px/1.4 serif)`. Null when every
+     * device resolves $value alike.
+     *
+     * The capture limits such a sheet to a device by attribute, not by media,
+     * so no condition can state the other value. The device's sheet still
+     * declares the property on the source element, which the reference reads.
+     * A property that several ancestors declare stays resolved: if output drops
+     * the nearest one, the reference would read a value the source never used.
+     *
+     * @param list<array<string, mixed>> $rules
+     */
+    public function deviceReference(string $value, DOMElement $element, array $rules): ?string
+    {
+        $devices = array_unique(array_merge(...array_column($rules, 'capture_devices')));
+        if ( array() === $devices || ! str_contains($value, 'var(') ) {
+            return null;
+        }
+        $at = fn (string $device): array => $this->propertiesAt($element, null, array_values(array_filter(
+            $rules,
+            static fn (array $rule): bool => ! isset($rule['capture_devices']) || in_array($device, $rule['capture_devices'], true)
+        )), true);
+        $desktop = $at('desktop');
+        $differing = array();
+        foreach ( array_diff($devices, array( 'desktop' )) as $device ) {
+            $differing += array_diff_assoc($desktop, $at($device));
+        }
+        $live = array();
+        $reference = CssVariableExpander::expand($value, function (string $name) use ($desktop, $differing, $element, $rules, &$live): ?string {
+            if ( ! isset($differing[$name]) || ! $this->isDeclaredOnce($name, $element, $rules) ) {
+                return $desktop[$name] ?? null;
+            }
+            $live['{' . $name . '}'] = 'var(' . $name . ',' . $differing[$name] . ')';
+            return '{' . $name . '}';
+        });
+        return null === $reference || array() === $live ? null : strtr($reference, $live);
+    }
+
+    /** @param list<array<string, mixed>> $rules */
+    private function isDeclaredOnce(string $name, DOMElement $element, array $rules): bool
+    {
+        $ruleSet = $this->ruleSetKey($rules);
+        $declaring = 0;
+        for ( $ancestor = $element; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode instanceof DOMElement ? $ancestor->parentNode : null ) {
+            $names = array_column(CssRuleAnalyzer::declarations($ancestor->getAttribute('style'), array( '--*' )), 'name');
+            foreach ( $this->rulesMatching($ancestor, $rules, $ruleSet) as $index ) {
+                $names = array_merge($names, array_column($rules[$index]['declarations'], 'name'));
+            }
+            $declaring += in_array($name, $names, true) ? 1 : 0;
+        }
+        return 1 === $declaring;
     }
 
     /**

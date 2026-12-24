@@ -1054,7 +1054,7 @@ final class AuthorSelectorSemanticPreparer
                 $layoutTable = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
                 if (in_array($tag, array('table', 'tr', 'td'), true)
                     && $layoutTable instanceof DOMElement
-                    && $this->context->lowersTableElement($layoutTable)
+                    && $this->context->lowersTablePart($element, $layoutTable)
                 ) {
                     $projections->ensureSemanticMarker($element->getNodePath() ?? '');
                     continue;

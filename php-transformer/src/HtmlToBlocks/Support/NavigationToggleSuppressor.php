@@ -1782,7 +1782,7 @@ final class NavigationToggleSuppressor
             if ( ! $candidate instanceof DOMElement
                 || $candidate->isSameNode($navigationRoot)
                 || SourceDom::documentVariantRoot($candidate) !== $variantRoot
-                || $this->isInsideProjectedNavigationSuppressed($candidate)
+                || $this->session->navigationProjectionState()->isInsideSuppressed($candidate)
                 || $this->isInsideNativeDisclosure($candidate)
                 || $this->isInsideAdoptedRestingPanel($candidate)
                 || SourceDom::elementContains($navigationRoot, $candidate)
@@ -1823,17 +1823,6 @@ final class NavigationToggleSuppressor
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
             if ( $tag === strtolower($node->tagName) || $role === SourceDom::role($node) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function isInsideProjectedNavigationSuppressed(DOMElement $element): bool
-    {
-        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( $this->isProjectedNavigationSuppressed($node) ) {
                 return true;
             }
         }

@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScoping;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedSupportStylesheetState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -205,7 +206,7 @@ final class NavigationResponsiveProjection
      * @param array<int, array<string, mixed>> $links
      * @return array<int, array<string, mixed>>
      */
-    public function markDirectNavigationLinkColors(array $links): array
+    public function markDirectNavigationLinkColors(array $links, GeneratedSupportStylesheetState $styles): array
     {
         foreach ( $links as &$link ) {
             $attrs = ArrayField::array($link, 'attrs');
@@ -213,11 +214,15 @@ final class NavigationResponsiveProjection
             if ( '' !== $color ) {
                 $link['attrs'] = $this->withClassName(
                     $attrs,
-                    self::DIRECT_NAVIGATION_LINK_COLOR_PREFIX . substr(hash('sha256', $color), 0, 12)
+                    self::DIRECT_NAVIGATION_LINK_COLOR_PREFIX . substr(NavigationStyleProjector::navigationColorHash(
+                        $color,
+                        null,
+                        $styles->navigationLinkConditionalColors(SourceDom::tokens((string) ($attrs['className'] ?? '')))
+                    ), 0, 12)
                 );
             }
             if ( is_array($link['innerBlocks'] ?? null) ) {
-                $link['innerBlocks'] = $this->markDirectNavigationLinkColors($link['innerBlocks']);
+                $link['innerBlocks'] = $this->markDirectNavigationLinkColors($link['innerBlocks'], $styles);
             }
         }
         unset($link);
@@ -990,6 +995,81 @@ final class NavigationResponsiveProjection
         return '' === $color || 'inherit' === strtolower($color) ? null : $color;
     }
 
+    /**
+     * Let the navigation own the colour, font size and font weight its
+     * top-level links all declare, so a plain link added beside them takes
+     * them too. Read from the resolved cascade: an author class counts the
+     * same as an inline style. A property stays on the items unless every
+     * submenu link declares its own value, because those would inherit it.
+     *
+     * @param array<string, mixed> $attrs
+     * @param array<int, array<string, mixed>> $links
+     * @param list<DOMElement> $directAnchors
+     * @param list<DOMElement> $listItems
+     * @return array<string, mixed>
+     */
+    public function withSharedLinkText(array $attrs, array $links, array $directAnchors, array $listItems, DOMElement $navigation, NavigationPatternContext $context): array
+    {
+        $top = $nested = array();
+        foreach ( array( ...$directAnchors, ...$listItems ) as $item ) {
+            $anchor = 'a' === strtolower($item->tagName) ? $item : $this->discovery->primaryNavigationAnchor($item);
+            if ( null === $anchor ) {
+                return $attrs;
+            }
+            $isNested = array() !== array_filter($listItems, static fn (DOMElement $other): bool => ! $other->isSameNode($item) && str_starts_with($item->getNodePath() ?? '', ($other->getNodePath() ?? '') . '/'));
+            if ( ! $isNested ) {
+                $top[] = array( $item, $anchor );
+                // A submenu may hold its links in list items or directly.
+                foreach ( $item->getElementsByTagName('a') as $descendant ) {
+                    if ( ! $descendant->isSameNode($anchor) ) {
+                        $nested[] = $descendant;
+                    }
+                }
+            }
+        }
+        // Every rendered item must be one of these links, or a value could
+        // reach something that was not checked.
+        if ( array() === $top || count($top) !== count($links) || count($top) + count($nested) !== $this->navigationLinkCount($links) ) {
+            return $attrs;
+        }
+
+        $shared = array();
+        foreach ( array( 'color', 'font-size', 'font-weight' ) as $property ) {
+            $values = array_unique(array_map(static fn (array $link): string => CssValueInspector::comparable($context->restingLinkText($link[1], $property)), $top));
+            if ( 1 === count($values) && '' !== $values[0] && ! CssValueInspector::isTransparentColor($values[0])
+                && 1 !== preg_match('/var\(|^(?:currentcolor|bolder|lighter|larger|smaller)$|[\d.](?:%|em|ex|ch)(?![a-z])/i', 'color' === $property ? str_replace('%', '', $values[0]) : $values[0])
+                && array() === array_filter($nested, static fn (DOMElement $anchor): bool => '' === $context->restingLinkText($anchor, $property))
+            ) {
+                $shared[ $property ] = $context->restingLinkText($top[0][1], $property);
+            }
+        }
+        if ( isset($attrs['textColor']) || isset($attrs['customTextColor']) ) {
+            unset($shared['color']);
+        }
+        $shared = $context->retainInheritedItemText($navigation, array_column($top, 0), $attrs, $shared);
+        $style = ( new StyleAttributeMapper() )->map($shared)['style'] ?? array();
+        if ( isset($style['color']['text']) ) {
+            $attrs['customTextColor'] = $style['color']['text'];
+        }
+
+        return isset($style['typography']) ? array_replace_recursive($attrs, array( 'style' => array( 'typography' => $style['typography'] ) )) : $attrs;
+    }
+
+    /** @param array<int, array<string, mixed>> $blocks The links and submenus at every level, or -1 when anything else is among them. */
+    private function navigationLinkCount(array $blocks): int
+    {
+        $count = 0;
+        foreach ( $blocks as $block ) {
+            $inner = $this->navigationLinkCount(ArrayField::array($block, 'innerBlocks'));
+            if ( $inner < 0 || ! in_array($block['blockName'] ?? '', array( 'core/navigation-link', 'core/navigation-submenu' ), true) ) {
+                return -1;
+            }
+            $count += 1 + $inner;
+        }
+
+        return $count;
+    }
+
     /** @param array<string, mixed> $linkAttrs */
     private function restingNavigationLinkColorClass(array $linkAttrs): ?string
     {
@@ -1133,6 +1213,7 @@ final class NavigationResponsiveProjection
         if ( ( $navigationContext->hasSubmenuToggleIndicatorWithin($source)
                 || $navigationContext->hasUnindicatedSubmenuParentWithin($source) ) ) {
             $attrs['showSubmenuIcon'] = false;
+            return $this->withClassName($attrs, NavigationPatternContext::NO_SUBMENU_ICON_CLASS);
         }
         return $attrs;
     }
@@ -1196,13 +1277,14 @@ final class NavigationResponsiveProjection
 
     /**
      * Every bounded class the block carries, engine markers included: the set
-     * WordPress copies onto core/navigation's inner container list.
+     * WordPress copies onto core/navigation's inner container list. The
+     * editor-only icon marker is left out: front-end selectors never need it.
      *
      * @return array<int, string>
      */
     private function carriedClassNames(string $className): array
     {
-        $classes = SourceDom::tokens($className);
+        $classes = array_diff(SourceDom::tokens($className), array( NavigationPatternContext::NO_SUBMENU_ICON_CLASS ));
 
         return array_values(array_filter($classes, SourceDom::isBoundedClassToken(...)));
     }

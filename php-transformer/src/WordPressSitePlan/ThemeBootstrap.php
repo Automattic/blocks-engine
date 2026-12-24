@@ -227,8 +227,10 @@ PHP;
             self::EDITOR_LINK_INTERACTION_CSS,
             self::EDITOR_SHELL_TRANSPORT_INTERACTION_CSS,
             self::FRONTEND_SHELL_TRANSPORT_CSS,
+            WholePageWrappers::FRONTEND_CSS,
             self::LISTING_QUERY_CSS,
             self::EDITOR_LISTING_QUERY_CSS,
+            IntrinsicFeaturedImage::CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
     }
@@ -548,7 +550,9 @@ PHP;
             // and 404s on others once the server URL-decodes the request path.
             // Percent-encode every segment in the emitted URL only, leaving the
             // on-disk path -- and therefore the theme-file lookup -- untouched.
-            $lines[] = "    \$references = array(); foreach ( \$blocks_engine_template_asset_tokens as \$token => \$path ) { if ( isset( \$blocks_engine_template_attachment_ids[ \$token ] ) ) { \$references[ \$token ] = wp_get_attachment_url( \$blocks_engine_template_attachment_ids[ \$token ] ) ?: ''; continue; } \$uri = get_theme_file_uri( \$path ); \$references[ \$token ] = str_ends_with( \$uri, \$path ) ? substr( \$uri, 0, -strlen( \$path ) ) . implode( '/', array_map( 'rawurlencode', explode( '/', \$path ) ) ) : \$uri; }";
+            // Look up only the tokens this content holds: an attachment URL costs
+            // queries, and this runs for every template and rendered part.
+            $lines[] = "    \$references = array(); foreach ( \$blocks_engine_template_asset_tokens as \$token => \$path ) { if ( ! str_contains( \$content, \$token ) ) continue; if ( isset( \$blocks_engine_template_attachment_ids[ \$token ] ) ) { \$references[ \$token ] = wp_get_attachment_url( \$blocks_engine_template_attachment_ids[ \$token ] ) ?: ''; continue; } \$uri = get_theme_file_uri( \$path ); \$references[ \$token ] = str_ends_with( \$uri, \$path ) ? substr( \$uri, 0, -strlen( \$path ) ) . implode( '/', array_map( 'rawurlencode', explode( '/', \$path ) ) ) : \$uri; }";
             $lines[] = '    return strtr( $content, $references );';
             $lines[] = '};';
             $lines[] = "add_filter( 'get_block_file_template', static function ( \$template, string \$id, string \$type ) use ( \$blocks_engine_resolve_template_assets ) { if ( \$template instanceof WP_Block_Template && \$template->has_theme_file && get_stylesheet() === \$template->theme ) \$template->content = \$blocks_engine_resolve_template_assets( \$template->content ); return \$template; }, 10, 3 );";
@@ -681,7 +685,7 @@ PHP;
         // Authored landmark boxes remain intact.
         self::serve($lines, $served, $units, 'editor_stylesheets');
         if (array() !== $parts) {
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS, true) . " ); } );";
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS . (self::markupContains($pages, WholePageWrappers::MARKER) ? WholePageWrappers::FRONTEND_CSS : ''), true) . " ); } );";
         }
         // Decorative boxes must remain direct DOM children of their frame:
         // display:contents alone cannot preserve child or sibling selectors.
@@ -950,6 +954,10 @@ PHP, array(
             $lines[] = NavigationReferenceItemsRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_reference_items');
+        if (self::markupContains($documentsWithMenus, AlternateLanguageLinks::LINKS_KEY)) {
+            $lines[] = AlternateLanguageLinks::source($pages, self::servedRouteExpression($pages));
+        }
+        self::serve($lines, $served, $units, 'alternate_language_links');
         if (self::markupContains($documentsWithMenus, 'blocksEngineNavigationAnchor')) {
             $lines[] = NavigationAnchorRuntime::source();
         }
@@ -991,6 +999,12 @@ PHP, array(
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-collection-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-collection-transport' ); wp_add_inline_style( 'blocks-engine-collection-transport', " . var_export($collectionCss, true) . " ); } );";
         }
         self::serve($lines, $served, $units, 'listing_query');
+        if (self::markupContains(array_merge($pages, $templates, $parts), IntrinsicFeaturedImage::CLASS_NAME)) {
+            $editorCss .= IntrinsicFeaturedImage::CSS;
+            $lines[] = IntrinsicFeaturedImage::RENDERER;
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-intrinsic-featured-image', false, array(), null ); wp_enqueue_style( 'blocks-engine-intrinsic-featured-image' ); wp_add_inline_style( 'blocks-engine-intrinsic-featured-image', " . var_export(IntrinsicFeaturedImage::CSS, true) . " ); } );";
+        }
+        self::serve($lines, $served, $units, 'intrinsic_featured_image');
         $lines[] = "add_filter( 'block_editor_settings_all', static function ( array \$settings ): array { \$settings['styles'][] = array( 'css' => " . var_export($editorCss, true) . ", '__unstableType' => 'theme' ); return \$settings; }, 20 );";
         self::serve($lines, $served, $units, 'editor_interaction');
         foreach ($scripts as $script) {

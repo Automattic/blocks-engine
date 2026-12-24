@@ -86,11 +86,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         // Directional article pagination is not a menu. Its surrounding
         // captions (outside the anchors) are visible content, which reducing
         // the landmark to navigation-link labels would silently discard.
-        foreach ( $element->getElementsByTagName('a') as $link ) {
-            $relations = SourceDom::tokens(strtolower(SourceDom::attr($link, 'rel')));
-            if ( array() !== array_intersect(array( 'prev', 'next' ), $relations) ) {
-                return null;
-            }
+        if ( $this->linksAdjacentEntry($element) ) {
+            return null;
         }
         // A table of contents in the page's own content is part of the post:
         // its list of same-document anchor links stays editable content
@@ -392,11 +389,13 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withProjectedFontFamily($navigationAttrs, $navigationSource, $navigationContext);
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($navigationSource, 'never' === ($navigationAttrs['overlayMenu'] ?? '') ? $listSource : null, 'default' === ($navigationAttrs['layout']['type'] ?? '') ? ($navigationAttrs['style']['spacing']['blockGap'] ?? null) : null));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $element, $navigationContext);
+        $ownsLinkColor = isset($navigationAttrs['customTextColor']);
+        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $navigationSource);
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.
         $scopedClasses = $this->responsive->scopedNavigationClasses($authorClasses, $navigation);
-        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource), isset($navigationAttrs['customTextColor']));
+        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource), $ownsLinkColor);
         // WordPress copies the emitted block's classes onto its inner list.
         $navigationContext->recordNavigationContainerReset(
             $navigationSource,
@@ -540,11 +539,22 @@ final class NavigationPattern implements PatternRecognizerInterface
         return in_array($overflowY, array('hidden', 'clip'), true);
     }
 
+    /** Whether a link names the previous or next entry, which is pagination rather than a menu destination. */
+    private function linksAdjacentEntry(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('a') as $link ) {
+            if ( array() !== array_intersect(array( 'prev', 'next' ), SourceDom::tokens(strtolower(SourceDom::attr($link, 'rel')))) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function recognizeLabeledSection(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
     {
         $converter = $context->recursiveConverter();
         $navigationContext = $context->navigationContext();
-        if ( 'nav' === strtolower($element->tagName) || null === $converter || null === $navigationContext ) {
+        if ( 'nav' === strtolower($element->tagName) || null === $converter || null === $navigationContext || $this->linksAdjacentEntry($element) ) {
             return null;
         }
 
@@ -905,7 +915,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             );
         if ( $isDirectDivCascadeCollision ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, self::DIRECT_NAVIGATION_CLASS);
-            $links = $this->responsive->markDirectNavigationLinkColors($links);
+            $links = $this->responsive->markDirectNavigationLinkColors($links, $navigationContext->session()->generatedSupportStylesheetState());
             foreach ( array( 'margin', 'padding', 'max-width' ) as $family ) {
                 if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), $family)
                     && ! $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($cluster), $family)
@@ -931,6 +941,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withProjectedFontFamily($navigationAttrs, $cluster, $navigationContext);
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($cluster));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $cluster, $navigationContext);
+        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $cluster, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $cluster);
         // The cluster's classes travel onto this block and, through WordPress,
         // onto its inner list; keep what the cluster states placed once.

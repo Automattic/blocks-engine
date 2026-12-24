@@ -245,7 +245,10 @@ final class RouteStateProjector
                 $menus[$menu][$index]['self'] = ($menus[$menu][$index]['self'] ?? 0) + (int) $self;
                 $menus[$menu][$index]['explicit'] = ($menus[$menu][$index]['explicit'] ?? false) || $current;
                 $key = $menu . ':' . $target . ':' . implode('/', $shape) . ':' . trim($label->textContent);
-                $groups[$key][] = array('index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName), 'landmark' => $landmark);
+                // A menu in the page's own content is saved per page, so it
+                // keeps the state its own route painted; chrome is shared.
+                $content = $xpath->query('ancestor::main[1]', $navigation)?->item(0) instanceof DOMElement && 'body' === substr(self::navigationRegion($xpath, $navigation), -4);
+                $groups[$key][] = array('content' => $content, 'index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName), 'landmark' => $landmark);
             }
         }
         $changed = array();
@@ -354,7 +357,7 @@ final class RouteStateProjector
                     }
                     ksort($binding['routes'], SORT_STRING);
                 }
-                if (array() !== $restingItem['rest']) {
+                if (array() !== $restingItem['rest'] && array() !== array_filter($rows, static fn(array $row): bool => !$row['content'])) {
                     // Native navigation re-derives the served item itself, so
                     // the evidence only rests a menu kept as markup.
                     foreach ($rows as $row) {
@@ -402,7 +405,7 @@ final class RouteStateProjector
     }
 
     /** Use the same route identity for self-target evidence and replay bindings. */
-    private static function labelRoute(string $path): string
+    public static function labelRoute(string $path): string
     {
         return '/' . trim((string) preg_replace('~(?:^|/)index(?:\\.html?)?$|\\.html?$~i', '', ArtifactPath::stripQueryAndFragment($path)), '/');
     }
@@ -576,7 +579,7 @@ final class RouteStateProjector
                     }
                     $boxed = false;
                     if (null === $link && 'li' === strtolower($item->tagName)) {
-                        // A boxed submenu toggle is evidence only of its section.
+                        // A link may sit in a box inside its item.
                         foreach ($xpath->query('.//a | .//button', $item) ?: array() as $candidate) {
                             for ($cursor = $candidate->parentNode; $cursor instanceof DOMElement && !$cursor->isSameNode($item); $cursor = $cursor->parentNode) {
                                 if (in_array(strtolower($cursor->tagName), array('ul', 'ol'), true) || 'menu' === $cursor->getAttribute('role')) continue 2;
@@ -589,7 +592,16 @@ final class RouteStateProjector
                     if (null === $link) continue;
                     $key = $position . $itemPaths[$item] . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
                     $items[$key][$index] = array('navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
-                    if ($boxed) $items[$key][$index]['current'] = false;
+                    // A boxed submenu toggle is evidence only of its section. A
+                    // plain boxed link's item is current by its own mark, its
+                    // link's, or that of a box between them.
+                    if ($boxed && $items[$key][$index]['section']) {
+                        $items[$key][$index]['current'] = false;
+                        $items[$key][$index]['section_only'] = true;
+                    } elseif ($boxed) {
+                        for ($cursor = $link; !$current && $cursor instanceof DOMElement && !$cursor->isSameNode($item); $cursor = $cursor->parentNode) $current = self::marksCurrent($cursor);
+                        $items[$key][$index]['current'] = $current;
+                    }
                 }
             }
         }
@@ -615,6 +627,7 @@ final class RouteStateProjector
                     $changed[$index] = true;
                 }
             }
+            if ($first['section_only'] ?? false) continue;
             $current = array_keys(array_filter($rows, static fn(array $row): bool => $row['current']));
             if (count($current) === count($rows) || (array() === $current && !isset($marking[$first['navigation']]))) continue;
             $named = array(); $targeted = false;

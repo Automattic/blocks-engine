@@ -104,6 +104,7 @@ final class RuntimeEntityCollector
      */
     public function collections(array $fallbacks): array
     {
+        $fallbacks = self::withoutCardCaptions($fallbacks);
         foreach ( $fallbacks as $fallback ) {
             if ( ! is_array($fallback) ) continue;
             $code = (string) ($fallback['diagnostic_code'] ?? $fallback['kind'] ?? '');
@@ -161,6 +162,48 @@ final class RuntimeEntityCollector
             array('capability' => 'shop', 'type' => 'order_lookups', 'aliases' => array('order_lookup', 'order_lookups'), 'entities' => array_values($this->orderLookups), 'schema' => 'generic/order-lookups/v1'),
             array('capability' => 'form', 'type' => 'forms', 'aliases' => array('form', 'forms'), 'entities' => array_values($this->forms), 'schema' => 'generic/forms/v1'),
         );
+    }
+
+    /**
+     * A grid of one product cannot tell its card's caption ("Excl. tax") from
+     * the product's description, so it follows what the site's other grids
+     * show on every card: such a text stays in the card template and out of
+     * the product.
+     *
+     * @param array<int,mixed> $fallbacks
+     * @return array<int,mixed>
+     */
+    private static function withoutCardCaptions(array $fallbacks): array
+    {
+        $isGrid = static fn (mixed $fallback): bool => is_array($fallback) && 'html_product_grid_fallback' === ($fallback['diagnostic_code'] ?? $fallback['kind'] ?? null);
+        $captions = array();
+        foreach ( array_filter($fallbacks, $isGrid) as $fallback ) {
+            $captions += array_fill_keys(ArrayField::array($fallback, 'card_captions'), true);
+        }
+        if ( array() === $captions ) return $fallbacks;
+
+        foreach ( $fallbacks as $index => $fallback ) {
+            if ( ! $isGrid($fallback) ) continue;
+            $products = array_filter(ArrayField::array($fallback, 'products'), 'is_array');
+            $texts = array_unique(array_map(static fn (array $product): string => ArrayField::string($product, 'description'), $products));
+            if ( 1 !== count($texts) || ! isset($captions[reset($texts)]) ) continue;
+            $removed = array();
+            foreach ( $fallback['item_template']['slots'] ?? array() as $slot ) {
+                if ( 'description' === $slot['role'] ) $removed[$slot['id']] = true;
+            }
+            foreach ( array_keys($products) as $productIndex ) {
+                unset($fallback['products'][$productIndex]['description']);
+                if ( isset($fallback['products'][$productIndex]['template_slots']) ) {
+                    $fallback['products'][$productIndex]['template_slots'] = array_diff_key($fallback['products'][$productIndex]['template_slots'], $removed);
+                }
+            }
+            if ( array() !== $removed ) {
+                $fallback['item_template']['slots'] = array_values(array_filter($fallback['item_template']['slots'], static fn (array $slot): bool => ! isset($removed[$slot['id']])));
+            }
+            $fallbacks[$index] = $fallback;
+        }
+
+        return $fallbacks;
     }
 
     /** @param array<string,mixed> $fallback */

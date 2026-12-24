@@ -7,7 +7,6 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityShimCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
@@ -193,7 +192,10 @@ final class RouteStylesheetDeliveries
             }
             $specialized = isset($sheets[$index]);
             $sheetSpelled = $spelled ?? array();
-            $compose = static fn(array $decision): string|false|null => self::routeCopyContent($asset['content'], $decision, $specialized, $sheetSpelled, $rootTokens);
+            // Every route's copy starts from the same selectors: read them once.
+            $required = new AbsentClasses(self::CLASS_SPELLING, false);
+            $unmatched = new AbsentClasses(self::CLASS_SPELLING, true);
+            $compose = static fn(array $decision): string|false|null => self::routeCopyContent($asset['content'], $decision, $specialized, $sheetSpelled, $rootTokens, $required, $unmatched);
             $contents = array_map($compose, $decisions);
             $groups = self::nearCopyGroups($decisions, $contents, $compose);
             $byKey = array();
@@ -232,12 +234,14 @@ final class RouteStylesheetDeliveries
      * @param array{required:array<string,true>,apart:array<string,true>,excluded:array<string,true>,unmatched:array<string,true>,present:array<string,true>,absent:array<string,true>} $decision
      * @param array<string,bool> $spelled
      * @param array<string,true>|null $rootTokens
+     * @param AbsentClasses $required Readings of $css, shared by its routes.
+     * @param AbsentClasses $unmatched The same with comments left out.
      */
-    private static function routeCopyContent(string $css, array $decision, bool $specialized, array $spelled, ?array $rootTokens): string|false|null
+    private static function routeCopyContent(string $css, array $decision, bool $specialized, array $spelled, ?array $rootTokens, AbsentClasses $required, AbsentClasses $unmatched): string|false|null
     {
         $present = array_map('strval', array_keys($decision['present']));
         $absent = array_map('strval', array_keys($decision['absent']));
-        $content = self::withoutRequiredClasses($css, $decision['required'], true);
+        $content = self::withoutRequiredClasses($css, $decision['required'], $required, true);
         if ($specialized) {
             $content = self::withoutArmsRequiringApart($content, $decision['apart'], $spelled);
             $content = self::withoutArms($content, $decision['excluded']);
@@ -254,7 +258,7 @@ final class RouteStylesheetDeliveries
             // Apply the compiled-class proof to the CSS this route
             // would otherwise receive, not to an undelivered copy.
             if (!self::worthCopying($css, $content)) $content = $css;
-            $content = self::withoutRequiredClasses($content, $decision['unmatched'], false);
+            $content = self::withoutRequiredClasses($content, $decision['unmatched'], $unmatched, false);
         }
         if ('' === trim($content) && '' !== trim($css)) return false;
         return self::worthCopying($css, $content) ? $content : null;
@@ -366,14 +370,9 @@ final class RouteStylesheetDeliveries
     }
 
     /** @param array<string,true> $set */
-    private static function withoutRequiredClasses(string $css, array $set, bool $compactGuards): string
+    private static function withoutRequiredClasses(string $css, array $set, AbsentClasses $readings, bool $compactGuards): string
     {
-        if (array() === $set) return $css;
-        // A framework sheet's uncarried classes can outgrow a regex alternation.
-        return AbsentCarrierSelectors::withoutArmsRequiring($css, static function (string $text) use ($set, $compactGuards): bool {
-            if (!$compactGuards) $text = CssSyntaxScanner::withoutComments($text);
-            return preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set);
-        }, $compactGuards);
+        return array() === $set ? $css : AbsentCarrierSelectors::withoutArmsRequiring($css, $readings->select($set), $compactGuards);
     }
 
     /**
@@ -381,7 +380,8 @@ final class RouteStylesheetDeliveries
      * arms the document's own values exclude ({@see ExcludedGuardArms}). A
      * document's markup is indexed once and read against every sheet
      * delivered to it before the next document's is indexed. The common
-     * markup's index is shared; each sheet's arms are read once.
+     * markup's index and what the records and scripts name are shared; each
+     * sheet's arms are read once.
      *
      * @param list<array<string,mixed>> $assets
      * @param array<int,mixed> $sheets The assets a copy can be specialized for, by index.
@@ -402,19 +402,27 @@ final class RouteStylesheetDeliveries
             }
         }
         $generated = static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class);
-        $guarded = $arms = $reliable = array();
+        $total = count($bySource);
+        if (0 === $total) return array();
+        $guarded = $arms = $reliable = $scripted = array();
+        // Bounded by the classes the sheets' arms name, which $arms holds.
+        $namedByScript = static function (string $class) use ($carried, &$scripted): bool {
+            return $scripted[$class] ??= str_contains($carried['scripts'], $class);
+        };
+        // The records are the same for every document: read them once.
+        $recordTokens = self::tokens($records);
+        foreach (array_replace(...array_values($bySource)) as $index => $_) $reliable[$index] = array_diff_key(self::markupOnlyClasses((string) $assets[$index]['content'], $carried), $recordTokens);
+        unset($recordTokens);
         $sharedIndex = null;
         $done = 0;
-        $total = count($bySource);
-        if ($total > 0) $timer?->progress('compose.site_plan.asset_writes.route_guards', 0, $total);
+        $timer?->progress('compose.site_plan.asset_writes.route_guards', 0, $total);
         foreach ($bySource as $source => $indexes) {
             $markup = (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n";
             if (count($bySource) > 1 && '' !== $common) $sharedIndex ??= new ExcludedGuardArms($common);
             $document = null === $sharedIndex ? new ExcludedGuardArms($markup . $common) : new ExcludedGuardArms($markup, $sharedIndex);
-            $loose = self::tokens($records . "\n" . json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
+            $loose = self::tokens(json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
             foreach ($indexes as $index => $_) {
-                $content = (string) $assets[$index]['content'];
-                $excluded = $document->excluded($arms[$index] ??= ExcludedGuardArms::arms($content), array_diff_key($reliable[$index] ??= self::markupOnlyClasses($content, $carried), $loose), $carried['scripts'], $generated);
+                $excluded = $document->excluded($arms[$index] ??= ExcludedGuardArms::arms((string) $assets[$index]['content']), array_diff_key($reliable[$index], $loose), $namedByScript, $generated);
                 ksort($excluded, SORT_STRING);
                 $guarded[$index][(string) $source] = $excluded;
             }
@@ -730,7 +738,9 @@ final class RouteStylesheetDeliveries
      * There the guard is true of every element it tests, and it weighs
      * nothing, so leaving it out changes neither matching nor specificity.
      * With no known root tokens (a script whose bytes are not known could
-     * add any class) only guards after a combinator leave.
+     * add any class) only guards after a combinator leave, and the pairs a
+     * gate writes: `:where(:root) X` beside `X:where(:root)` select X below
+     * the root and X as the root, which is every X.
      *
      * @param array<string,true>|null $rootTokens
      */
@@ -742,7 +752,9 @@ final class RouteStylesheetDeliveries
             foreach ($ancestors as $ancestor) if (1 === preg_match('/^@scope\b/i', $ancestor)) return $prelude;
             $arms = CssStylesheetTransformer::splitSelectorList($prelude);
             if (null === $arms) return $prelude;
-            $changed = false;
+            $written = count($arms);
+            $arms = self::withoutRootGuardPairs(array_map('trim', $arms));
+            $changed = count($arms) !== $written;
             foreach ($arms as &$arm) {
                 $satisfied = self::withoutSatisfiedArmGuards(trim($arm), $rootTokens);
                 if ($satisfied === trim($arm)) continue;
@@ -752,6 +764,38 @@ final class RouteStylesheetDeliveries
             unset($arm);
             return $changed ? implode(',', array_map('trim', $arms)) : $prelude;
         });
+    }
+
+    /**
+     * The arms with each `:where(:root) X` whose list also has X with
+     * `:where(:root)` on its leading compound written as one plain X.
+     *
+     * @param list<string> $arms
+     * @return list<string>
+     */
+    private static function withoutRootGuardPairs(array $arms): array
+    {
+        $guard = ':where(:root)';
+        $roots = array();
+        foreach ($arms as $index => $arm) {
+            $at = strpos($arm, $guard);
+            if (false === $at || 0 === $at || str_contains($arm, '&')) continue;
+            $tokens = CssSelectorTokenizer::tokenize($arm);
+            // Only a guard on the leading compound itself, not one in an argument.
+            if (!$tokens['supported'] || array() === $tokens['compounds']) continue;
+            $leading = $tokens['compounds'][0];
+            $bare = self::withoutSubjectGuards($leading, $guard);
+            $span = $tokens['compound_spans'][0];
+            if ($bare !== $leading) $roots[substr($arm, 0, $span['start']) . $bare . substr($arm, $span['end'])] = $index;
+        }
+        foreach (array() === $roots ? array() : $arms as $index => $arm) {
+            if (!str_starts_with($arm, $guard . ' ')) continue;
+            $rest = ltrim(substr($arm, strlen($guard)));
+            if (!isset($roots[$rest])) continue;
+            $arms[$index] = $rest;
+            unset($arms[$roots[$rest]], $roots[$rest]);
+        }
+        return array_values($arms);
     }
 
     /** @param array<string,true>|null $rootTokens */
@@ -782,10 +826,9 @@ final class RouteStylesheetDeliveries
         return $arm;
     }
 
-    /** $compound without its top-level `:where(:root *)` guards (none inside parentheses or strings). */
-    private static function withoutSubjectGuards(string $compound): string
+    /** $compound without its top-level root guards (none inside parentheses or strings). */
+    private static function withoutSubjectGuards(string $compound, string $guard = ':where(:root *)'): string
     {
-        $guard = ':where(:root *)';
         $out = '';
         $depth = 0;
         $quote = null;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\NavigationBlockNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
@@ -77,8 +78,12 @@ final class GlobalShellArtifacts
             $converted = $this->tree->element($child, $shellFallbacks, true);
             $converted = null === $converted ? array() : (isset($converted['blockName']) ? array($converted) : $converted);
             $converted = $this->navigationBlockNormalizer->normalize($converted, $this->session->transformationProvenanceState()->sources(), $this->session->transformationProvenanceState()->sourceBaseHiddenStates(), $this->session->transformationProvenanceState()->sourceCollapsedWrapperHiddenStates());
-            if ( 1 === count($converted) && 'core/group' !== ($converted[0]['blockName'] ?? null) && $area === ($converted[0]['attrs']['tagName'] ?? null) ) {
-                // A landmark block of its own (a scroll-state carrier) is the box.
+            if ( 1 === count($converted) && (
+                ('core/group' !== ($converted[0]['blockName'] ?? null) && $area === ($converted[0]['attrs']['tagName'] ?? null))
+                || self::isDeviceTaggedBox($child, $converted[0])
+            ) ) {
+                // A landmark block of its own (a scroll-state carrier, or the
+                // layout shell of a device-tagged landmark) is the box.
                 $bindingBlocks = $converted;
                 $markup = $this->runtime->serializeBlocks($bindingBlocks);
             } else {
@@ -114,6 +119,30 @@ final class GlobalShellArtifacts
         foreach ($removals as $child) $child->parentNode?->removeChild($child);
 
         return $artifacts;
+    }
+
+    /**
+     * Whether a block is the layout shell a device-tagged landmark lowers to.
+     * Its outermost wrapper is then the landmark element itself, unlike the
+     * shell of a tagged element inside a landmark that has no box of its own.
+     *
+     * @param array<string, mixed> $block
+     */
+    private static function isDeviceTaggedBox(DOMElement $landmark, array $block): bool
+    {
+        if ( ! SourceDom::isDeviceVisibilityCarrier($landmark) || ! str_ends_with((string) ($block['blockName'] ?? ''), '/layout-shell') ) {
+            return false;
+        }
+        $wrapper = $block['attrs']['wrappers'][0] ?? null;
+        if ( ! is_array($wrapper) || strtolower($landmark->tagName) !== ($wrapper['tagName'] ?? null) ) {
+            return false;
+        }
+        foreach ( array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) as $name ) {
+            if ( $landmark->getAttribute($name) !== (string) ($wrapper['attributes'][$name] ?? '') ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static function holdsNavigation(DOMElement $element): bool

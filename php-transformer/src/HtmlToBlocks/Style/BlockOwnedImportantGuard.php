@@ -7,12 +7,14 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Closure;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
 
 /**
- * Lets a block's own colour, font size and text padding win over an `!important` rule.
+ * Lets a block's own colour, font size and text, button or group padding win over an `!important` rule.
  *
  * The editor saves a block's text colour, background colour and font size as
  * an inline declaration (custom value) or a preset class, and marks colours
@@ -30,10 +32,12 @@ use DOMXPath;
  * The imported page must render as before, so an arm stays unguarded when an
  * emitted element that already sets the property matches it: the source rule
  * overrode that imported value (often at one breakpoint only) and still must.
+ * A button's imported padding does not count when every important rule reaching
+ * the button gives that same value: whichever of them yields, it renders alike.
  *
- * Padding is guarded per side, on paragraphs and headings only: container
- * padding is also handed from the stylesheet to the block (PresetCascade), and
- * a guard there would take that handoff away.
+ * Padding is guarded per side, on paragraphs, headings, button links and
+ * groups. A group's guard names the group itself, so everything else the rule
+ * selects keeps it as authored.
  */
 final class BlockOwnedImportantGuard
 {
@@ -49,7 +53,7 @@ final class BlockOwnedImportantGuard
         'padding-left' => ':not([style*="padding-left"])',
     );
 
-    /** Property => the emitted elements that already set it; the text tags => every emitted text block. */
+    /** Property => the emitted elements that already set it; a padding subject => every such emitted element. */
     private const OWNERS = array(
         'color' => '//*[contains(concat(" ", normalize-space(@class), " "), " has-text-color ")]',
         'background-color' => '//*[contains(concat(" ", normalize-space(@class), " "), " has-background ")]',
@@ -59,25 +63,39 @@ final class BlockOwnedImportantGuard
         'padding-bottom' => '//*[contains(@style, "padding-bottom")]',
         'padding-left' => '//*[contains(@style, "padding-left")]',
         self::TEXT_TAGS => '//p|//h1|//h2|//h3|//h4|//h5|//h6',
+        self::BUTTON_LINK => '//*[contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")]',
+        self::GROUP => '//*[contains(concat(" ", normalize-space(@class), " "), " wp-block-group ")]',
     );
 
     /** The text blocks whose padding is guarded. */
     private const TEXT_TAGS = 'p,h1,h2,h3,h4,h5,h6';
 
+    /** The element core/button saves its padding on, guarded as well. */
+    private const BUTTON_LINK = '.wp-block-button__link';
+
+    /** The container whose padding is guarded. */
+    private const GROUP = '.wp-block-group';
+
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
 
-    private function __construct(private readonly DOMDocument $document)
+    /** @param Closure(DOMElement, string): bool $restatesSource */
+    private function __construct(private readonly DOMDocument $document, private readonly Closure $restatesSource)
     {
     }
 
-    /** `$css` with its important block-controlled declarations guarded, checked against the emitted markup's `$document`. */
-    public static function stylesheet(string $css, DOMDocument $document): string
+    /**
+     * `$css` with its important block-controlled declarations guarded, checked against the emitted markup's `$document`.
+     *
+     * @param Closure(DOMElement, string): bool $restatesSource Whether the padding side an emitted
+     *     button link carries is the value of every important source rule for it.
+     */
+    public static function stylesheet(string $css, DOMDocument $document, Closure $restatesSource): string
     {
         if ( ! str_contains($css, 'important') ) {
             return $css;
         }
-        $guard = new self($document);
+        $guard = new self($document, $restatesSource);
         return ( new CssStylesheetTransformer() )->transformStyleRules($css, static fn (string $prelude, string $body): string => $guard->rule($prelude, $body));
     }
 
@@ -154,8 +172,8 @@ final class BlockOwnedImportantGuard
     }
 
     /**
-     * Important padding, guarded side by side on the text blocks the rule can
-     * select and as authored on everything else; null when it stays whole.
+     * Important padding, guarded side by side on the text blocks, button links
+     * and groups the rule can select and as authored on everything else; null when it stays whole.
      *
      * @param list<array{0:string,1:string}> $declarations
      */
@@ -172,40 +190,72 @@ final class BlockOwnedImportantGuard
                 return null;
             }
         }
-        $text = array();
+        $owned = array();
         $other = array();
+        $groups = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm ) {
             $arm = trim($arm);
             $span = self::restingSubject($arm);
-            $tag = null !== $span && 1 === preg_match('/^[a-z][a-z0-9-]*/i', substr($arm, $span['start']), $match) ? strtolower($match[0]) : null;
-            if ( null === $span || ( null !== $tag && ! in_array($tag, explode(',', self::TEXT_TAGS), true) ) ) {
+            $subject = null === $span ? '' : substr($arm, $span['start'], $span['end'] - $span['start']);
+            // A restatement that yields to any inline padding needs no guard.
+            if ( null === $span || str_contains($subject, ':not([style*="padding"])') ) {
                 $other[] = $arm;
-            } elseif ( null !== $tag ) {
-                $text[] = $arm;
-            } elseif ( ! $this->reachesOwner($arm, self::TEXT_TAGS) ) {
-                // A rule no text block meets stays whole: splitting it guards
-                // nothing and grows the stylesheet every later pass reads.
-                $other[] = $arm;
+                continue;
+            }
+            $tag = 1 === preg_match('/^[a-z][a-z0-9-]*/i', $subject, $match) ? strtolower($match[0]) : null;
+            if ( in_array($tag, explode(',', self::TEXT_TAGS), true) ) {
+                $owned[] = $arm;
+                continue;
+            }
+            // A rule none of these blocks meets stays whole: splitting it
+            // guards nothing and grows the stylesheet every later pass reads.
+            $reached = array_filter(
+                null === $tag ? array( self::TEXT_TAGS, self::BUTTON_LINK ) : array( self::BUTTON_LINK ),
+                fn (string $blocks): bool => $this->reachesOwner($arm, $blocks)
+            );
+            $rest = $arm;
+            if ( array() === $reached ) {
+                // Only groups are left to guard, below.
+            } elseif ( str_contains($subject, self::BUTTON_LINK) ) {
+                $owned[] = $arm;
+                continue;
             } else {
                 $scope = static fn (string $condition): string => substr($arm, 0, $span['end']) . $condition . substr($arm, $span['end']);
-                $text[] = $scope(':where(' . self::TEXT_TAGS . ')');
-                $other[] = $scope(':where(:not(' . self::TEXT_TAGS . '))');
+                foreach ( $reached as $blocks ) $owned[] = $scope(':where(' . $blocks . ')');
+                $rest = $scope(':where(:not(' . implode(',', $reached) . '))');
+            }
+            // A guard on a subject that names nothing (`.card>:first-child`) could
+            // read any group, which would stop them all taking that side as a setting.
+            $named = 1 === preg_match('/^[a-z.#]/i', $subject);
+            $free = array_filter(array_keys($sides), fn (string $side): bool => $named && ! $this->reachesOwner($arm, $side, true));
+            if ( array() !== $free && $this->reachesOwner($arm, self::GROUP) ) {
+                $groups[] = array( $rest, $free );
+            } else {
+                $other[] = $rest;
             }
         }
-        if ( array() === $text ) {
+        if ( array() === $owned && array() === $groups ) {
             return null;
         }
         $css = array() === $other ? '' : implode(',', $other) . '{' . implode(';', array_map(static fn (array $declaration): string => implode(':', $declaration), $declarations)) . '}';
         foreach ( $sides as $side => $values ) {
-            $css .= self::prelude(implode(',', $text), $side, fn (string $arm): bool => $this->reachesOwner($arm, $side)) . '{' . implode(';', array_map(static fn (string $value): string => $side . ':' . $value, $values)) . '}';
+            $arms = array() === $owned ? array() : array( self::prelude(implode(',', $owned), $side, fn (string $arm): bool => $this->reachesOwner($arm, $side)) );
+            foreach ( $groups as [ $arm, $free ] ) {
+                $end = (int) ( self::restingSubject($arm)['end'] ?? strlen($arm) );
+                $arms[] = in_array($side, $free, true) ? substr($arm, 0, $end) . ':where(:not(' . self::GROUP . '[style*="' . $side . '"]))' . substr($arm, $end) : $arm;
+            }
+            $css .= implode(',', $arms) . '{' . implode(';', array_map(static fn (string $value): string => $side . ':' . $value, $values)) . '}';
         }
         return $css;
     }
 
-    /** Whether the arm can reach an emitted element that already sets `$property`; unknown counts as yes. */
-    private function reachesOwner(string $arm, string $property): bool
+    /** Whether the arm can reach an emitted element, or `$groupsOnly` a group, that already sets `$property`; unknown counts as yes. */
+    private function reachesOwner(string $arm, string $property, bool $groupsOnly = false): bool
     {
         $owners = $this->owners($property);
+        if ( $groupsOnly ) {
+            $owners = array_values(array_filter($owners, static fn (DOMElement $owner): bool => SourceDom::hasClass($owner, ltrim(self::GROUP, '.'))));
+        }
         if ( array() === $owners ) {
             return false;
         }
@@ -223,7 +273,7 @@ final class BlockOwnedImportantGuard
                 $nodes = $xpath->query($query);
                 $this->owners[$name] = array();
                 foreach ( false === $nodes ? array() : $nodes as $node ) {
-                    if ( $node instanceof DOMElement ) $this->owners[$name][] = $node;
+                    if ( $node instanceof DOMElement && ! ( str_starts_with($name, 'padding-') && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
                 }
             }
         }

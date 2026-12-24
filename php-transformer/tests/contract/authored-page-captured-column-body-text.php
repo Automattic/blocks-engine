@@ -67,6 +67,16 @@ foreach (array('' => false, 'width:198px' => true, 'flex:1' => true) as $size =>
     apcbt_check($expected === str_contains($item['authored-page'] ?? '', 'margin-left:60px'), "a row flex item styled '{$size}' " . ($expected ? 'proves' : 'does not prove') . ' a column', $item);
 }
 
+// Nor is a one-line label in a box of its own (a tab), however deep; text that
+// wraps in such a box fills it.
+foreach (array(20 => false, 60 => true) as $height => $expected) {
+    $label = apcbt_templates('<div class="bar">', '</div>', '<div data-blocks-engine-node-id="tabs"><div class="tab"><p data-blocks-engine-node-id="label">Forum</p></div></div><style>.tab{margin:0}</style>', array(
+        'tabs' => array('box' => array(18, 200, 1404, 40), 'styles' => array('display' => 'flex', 'flex-direction' => 'row')),
+        'label' => array('box' => array(18, 200, 42, $height), 'styles' => array('font-size' => '16px')),
+    ));
+    apcbt_check($expected === str_contains($label['authored-page'] ?? '', 'margin-left:18px'), "a {$height}px tall label " . ($expected ? 'proves' : 'does not prove') . ' a column', $label);
+}
+
 // Body text beside them still proves the column, links in its prose included.
 $text = apcbt_templates('<div class="bar" role="banner">', '</div>', '<div class="copy" data-blocks-engine-node-id="copy">Find us by the canal, or <a href="/visit/">plan a visit</a>.</div>', $chrome + array('copy' => array('box' => array(45, 200, 120, 72))));
 apcbt_check(str_contains($text['authored-page'] ?? '', 'margin-left:45px'), 'new pages join the captured body text column', $text);

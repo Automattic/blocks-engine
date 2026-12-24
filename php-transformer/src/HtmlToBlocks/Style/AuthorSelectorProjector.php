@@ -591,8 +591,8 @@ final class AuthorSelectorProjector
         }
         $entrancePose = $this->projectEntrancePoseSelector($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
         if ( null !== $entrancePose ) {
-            array_push($arms, ...$entrancePose);
-            return $arms;
+            array_push($arms, ...$entrancePose['arms']);
+            if ($entrancePose['complete']) return $arms;
         }
         $runtimeProjection = $this->projectRuntimeAttributeSelector($selector, $context);
         if ( null !== $runtimeProjection ) {
@@ -639,6 +639,7 @@ final class AuthorSelectorProjector
             }
         }
         if ( array() === $matches ) {
+            array_push($arms, ...$this->projectDeviceStateNavigation($selector, $context));
             $hostChildGuard = $this->innerHostChildGuard($hostChildArms, $context);
             $dormantControls = $this->projectDormantAncestorControlSelector($selector, $parsed, $context, $controlWrapper, $subjectArms, $hostChildGuard);
             if ( array() !== $dormantControls ) {
@@ -841,7 +842,12 @@ final class AuthorSelectorProjector
      * into an attribute-state marker.
      * Stylesheet selector arms can include whitespace before the brace.
      *
-     * @return array<int, string>|null
+     * A selector can also match subjects that never replay: a device copy
+     * whose document saw no entrance shares its rule with the copy that did.
+     * The live arms then name only the replay owners, and the caller still
+     * projects the captured pose of the others.
+     *
+     * @return array{arms: array<int, string>, complete: bool}|null
      */
     private function projectEntrancePoseSelector(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): ?array
     {
@@ -863,13 +869,15 @@ final class AuthorSelectorProjector
                 $state = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
                 return is_array($state) && array_key_exists($pose[2], $state['attributes'] ?? array());
             });
-            if (array() !== $driven && count($driven) === count($subjects)) {
+            if (array() !== $driven) {
+                $complete = count($driven) === count($subjects);
+                $owner = $complete ? '' : ':where([' . CaptureEvidence::VIEWPORT_ENTRANCE . '])';
                 $projected = $this->rewriteSelectorPreludeOnce($base, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
                 $arms = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($projected) ?? array() as $target) {
-                    $arms[] = $target . $pose[1];
+                    $arms[] = $target . $owner . $pose[1];
                 }
-                return $arms;
+                return array('arms' => $arms, 'complete' => $complete);
             }
         }
         return null;
@@ -1074,6 +1082,34 @@ final class AuthorSelectorProjector
             $navigationSubjects[$navigationProjection] = true;
         }
         return array(array_keys($navigationSubjects), $otherSubjects);
+    }
+
+    /**
+     * Arms for a rule gated by a body class only one device's document wears
+     * (`:where([…-device-document="desktop"]).phone .menu a`).
+     *
+     * The capture's device runtime puts that class on the document's scope
+     * element after load, so the whole selector matches nothing here and its
+     * authored spelling stays live. A menu link's other rules move to Core's
+     * link through {@see projectNavigationSubjects()}, whose carrier baseline
+     * outranks any authored spelling. This rule has to follow them there, or
+     * the device state it describes never shows. The state stays a live
+     * predicate with its own weight.
+     *
+     * @return list<string>
+     */
+    private function projectDeviceStateNavigation(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        $attribute = '(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . ')';
+        if (1 !== preg_match('/^\s*(:where\(\[' . $attribute . '="[a-z]+"\]\))((?:\.-?[_a-zA-Z][\w-]*)+)\s+(?![>+~])(.+)$/sD', $selector, $gate)) return array();
+        $state = $context->sourceStyles->parsedSelector($gate[1] . $gate[2]);
+        $resting = $gate[1] . ' ' . $gate[3];
+        $parsed = $context->sourceStyles->parsedSelector($resting);
+        if (! $state['supported'] || ! $parsed['supported']
+            || array() !== $this->matchingSourceElements($gate[1] . $gate[2], $state, $context)) return array();
+        [$arms] = $this->projectNavigationSubjects($resting, $parsed, $this->matchingSourceElements($resting, $parsed, $context), $context);
+
+        return array_map(static fn (string $arm): string => ':root ' . $gate[1] . $gate[2] . substr($arm, strlen(':root')), $arms);
     }
 
     /**
@@ -1494,6 +1530,10 @@ final class AuthorSelectorProjector
                 $semanticLeaves[] = $marker;
             } elseif ( '' !== ($marker = $context->selectorProjections->semanticMarker($path)) ) {
                 $semanticLeaves[] = $marker;
+                // A leaf kept verbatim inside another block's content (an
+                // icon span in a button label) has its authored classes but
+                // no marker, so only the authored arm reaches it.
+                $hasNonProjected = $hasNonProjected || self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup);
             } else {
                 $hasNonProjected = true;
             }
@@ -1626,6 +1666,35 @@ final class AuthorSelectorProjector
         return ($parsed['supported'] ?? false) && AuthorSelectorSemanticPreparer::isSiblingStructuralSelector($parsed)
             ? ':not(:where(.' . self::SEMANTIC_ROLE_CLASS . '))'
             : '';
+    }
+
+    /**
+     * Whether a semantic leaf came out under its authored classes alone: no
+     * emitted element has its marker, and one outside every semantic carrier
+     * has all of its classes.
+     */
+    private static function isEmittedWithoutMarker(DOMElement $element, string $marker, string $markup): bool
+    {
+        static $cachedMarkup = null;
+        static $markers = array();
+        static $unmarked = array();
+        if ( $cachedMarkup !== $markup ) {
+            $cachedMarkup = $markup;
+            $markers = $unmarked = array();
+            preg_match_all('/<[a-z][^<>]*?\sclass="([^"]*)"/i', $markup, $found);
+            foreach ( array_unique($found[1]) as $value ) {
+                $classes = array_fill_keys(preg_split('/\s+/', html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+                $markers += $classes;
+                if ( isset($classes[self::SEMANTIC_ROLE_CLASS]) ) continue;
+                foreach ( array_keys($classes) as $class ) $unmarked[$class][] = $classes;
+            }
+        }
+        $classes = preg_split('/\s+/', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        if ( array() === $classes || isset($markers[$marker]) ) return false;
+        foreach ( $unmarked[$classes[0]] ?? array() as $emitted ) {
+            if ( array() === array_diff_key(array_flip($classes), $emitted) ) return true;
+        }
+        return false;
     }
 
     /**
@@ -1857,7 +1926,8 @@ final class AuthorSelectorProjector
      */
     private function projectRetainedControlRootSelector(string $selector, AuthorStylesheetProjectionContext $context): array
     {
-        if ( ! $context->selectorProjections->hasRetainedSourcePaths() ) {
+        $materializedSvg = str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') && 1 === preg_match('/\bsvg\b/i', $selector);
+        if ( ! $materializedSvg && ! $context->selectorProjections->hasRetainedSourcePaths() ) {
             return array();
         }
         $selector = trim($selector);
@@ -1891,7 +1961,10 @@ final class AuthorSelectorProjector
 
         $subjects = array_values(array_filter(
             $match($join($last)),
-            static fn (DOMElement $element): bool => $context->selectorProjections->isRetainedSourcePath($element->getNodePath() ?? '')
+            // A label's SVG is saved as a bare image under its own classes,
+            // whether or not the label retains the rest of its source.
+            static fn (DOMElement $element): bool => ($materializedSvg && 'svg' === strtolower($element->tagName))
+                || $context->selectorProjections->isRetainedSourcePath($element->getNodePath() ?? '')
         ));
         if ( array() === $subjects ) {
             return array();
@@ -2864,7 +2937,7 @@ final class AuthorSelectorProjector
         $table = 'table' === $tag ? $element : SourceDom::ancestorElement($element, 'table');
         if (in_array($tag, array('table', 'tr', 'td'), true)
             && $table instanceof DOMElement
-            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersToColumns($table)
+            && (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy())->lowersTablePart($element)
         ) {
             $marker = $context->selectorProjections->semanticMarker($element->getNodePath() ?? '');
             if ('' !== $marker) {

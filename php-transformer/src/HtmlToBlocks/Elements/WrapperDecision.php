@@ -108,6 +108,9 @@ final class WrapperDecision
 
     public const STAGES = array(self::STAGE_GEOMETRY, self::STAGE_IDENTITY, self::STAGE_RESTATEMENT);
 
+    /** An author rule could read other siblings once the child takes the wrapper's place. */
+    public const NEIGHBOUR_RULE_CHANGED = 'neighbour_rule_changed';
+
     /**
      * The decision paths a single-child wrapper can fold through. Each
      * refusal on one of them is recorded in the {@see WrapperRefusalLedger}
@@ -144,8 +147,28 @@ final class WrapperDecision
      */
     public function decide(DOMElement $wrapper, array $childBlock): WrapperDisposition
     {
-        return $this->preflight($wrapper, $childBlock)
+        return $this->neighbourRules($wrapper, $childBlock)
+            ?? $this->preflight($wrapper, $childBlock)
             ?? $this->resolve($wrapper, $childBlock)['disposition'];
+    }
+
+    /**
+     * Keeps the wrapper when an author rule could read other neighbours once
+     * its child takes its place, whichever path would fold it (#9254):
+     * `.inner + .note` would start to match, `.inner:only-child` would stop.
+     * `detail` names the selector.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function neighbourRules(DOMElement $wrapper, array $childBlock): ?WrapperDisposition
+    {
+        $selector = $this->signals->neighbourRuleChangedByFold($wrapper, $childBlock);
+
+        return null === $selector ? null : $this->refuse(
+            self::PATH_SINGLE_CHILD_COALESCING,
+            $wrapper,
+            WrapperDisposition::preserve(self::NEIGHBOUR_RULE_CHANGED, self::STAGE_RESTATEMENT)->withDetail($selector)
+        );
     }
 
     /**
@@ -168,18 +191,27 @@ final class WrapperDecision
     }
 
     /**
-     * Whether a preflight refusal rests only on the child's record of the
-     * classes a script had added at capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}).
-     * That record is kept for chrome comparison: it restores no attribute,
-     * entrance or interaction state on the child. Every other preflight guard
-     * must still pass without it.
+     * Whether a preflight refusal rests only on attributes of the child that
+     * do not depend on its wrapper: the classes a script had added at
+     * capture ({@see CaptureEvidence::RUNTIME_STATE_CLASSES}), kept for chrome
+     * comparison; the original id hash links name
+     * ({@see CaptureEvidence::RESPONSIVE_FRAGMENT}), which the runtime only
+     * scrolls to: the fold keeps the child and its box, so a link still lands
+     * there; and an authored `data-*` attribute only author CSS reads
+     * ({@see RestatedWrapperIdentity::isReadByAuthorCssOnly()}), which the
+     * child keeps, and whose selectors the fold proves with every other. None
+     * restores an entrance or interaction state. Every other preflight guard
+     * must still pass without them.
      *
      * @param array<string, mixed> $childBlock
      */
-    public function onlyRuntimeStateClassesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock): bool
+    public function onlyWrapperIndependentAttributesKeep(WrapperDisposition $refusal, DOMElement $wrapper, array $childBlock, RestatedWrapperIdentity $identity): bool
     {
-        if ('child_has_runtime_attributes' !== $refusal->reason
-            || array(CaptureEvidence::RUNTIME_STATE_CLASSES) !== array_keys($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])) return false;
+        if ('child_has_runtime_attributes' !== $refusal->reason) return false;
+        foreach ($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] as $name => $value) {
+            if (! in_array($name, array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT), true)
+                && ! (is_string($value) && $identity->isReadByAuthorCssOnly((string) $name, $value))) return false;
+        }
         unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
         return null === $this->preflight($wrapper, $childBlock);
     }
@@ -970,9 +1002,10 @@ final class WrapperDecision
      *
      * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
+     * @param bool $linkRestated The wrapper is a link whose destination the child's content already carries: only its box is left.
      * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, restates_nothing: bool}
      */
-    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge): array
+    public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge, bool $linkRestated = false): array
     {
         $sourceChild = null;
         $attrs = array();
@@ -1015,13 +1048,13 @@ final class WrapperDecision
             return $child instanceof DOMElement && array('inline') === array_values(array_unique($evidence->usedValues($wrapper, 'display') ?? array()))
                 && $evidence->isTransparent($wrapper, $child);
         };
-        $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, &$carriesNothing): bool {
+        $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, $linkRestated, &$carriesNothing): bool {
             if (null !== $carriesNothing) return $carriesNothing;
             if ('' !== $wrapperId || array() !== SourceDom::classNames($wrapper)) return $carriesNothing = false;
             foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                 $name = strtolower($attribute->nodeName);
                 if (in_array($name, array('class', 'id'), true)) continue;
-                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false)[0]) return $carriesNothing = false;
+                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false, $linkRestated)[0]) return $carriesNothing = false;
             }
             return $carriesNothing = true;
         };
@@ -1030,7 +1063,7 @@ final class WrapperDecision
             // A span takes part when it is an inline box around one block: the group
             // it would become is a box its source never had. So does an element
             // name HTML does not define: it means and renders nothing by itself.
-            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
+            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! $linkRestated && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && $inlineShell())),
             // Any child block whose saved root takes a class can carry the wrapper's.
             array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;
@@ -1050,11 +1083,11 @@ final class WrapperDecision
             // Besides the class and the id, an inert attribute is dropped, a
             // read one moves, and one only author CSS reads is projected to
             // an engine-owned class; any other keeps the wrapper.
-            array(self::STAGE_IDENTITY, 'unrestatable_wrapper_attribute', static function () use ($wrapper, $identity, &$movedAttributes, &$projectedAttributes, &$detail): bool {
+            array(self::STAGE_IDENTITY, 'unrestatable_wrapper_attribute', static function () use ($wrapper, $identity, $linkRestated, &$movedAttributes, &$projectedAttributes, &$detail): bool {
                 foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                     $name = strtolower($attribute->nodeName);
                     if (in_array($name, array('class', 'id'), true)) continue;
-                    [$use, $useDetail] = $identity->attributeUse($wrapper, $name);
+                    [$use, $useDetail] = $identity->attributeUse($wrapper, $name, true, $linkRestated);
                     if (RestatedWrapperIdentity::DROP === $use) continue;
                     if (RestatedWrapperIdentity::PROJECT === $use) {
                         $projectedAttributes[$name] = (string) $attribute->nodeValue;
@@ -1095,10 +1128,11 @@ final class WrapperDecision
             }, 'child_block_not_from_sole_child'),
             // A moved attribute lands only where the child does not already
             // carry a different value of it.
-            array(self::STAGE_IDENTITY, 'child_has_moved_attribute', static function () use (&$sourceChild, &$movedAttributes, &$detail): bool {
+            array(self::STAGE_IDENTITY, 'child_has_moved_attribute', static function () use ($wrapper, $identity, &$sourceChild, &$movedAttributes, &$detail): bool {
                 foreach ($movedAttributes as $name => $value) {
                     if (! $sourceChild->hasAttribute($name)) continue;
-                    if ($value === $sourceChild->getAttribute($name)) {
+                    if ($value === $sourceChild->getAttribute($name)
+                        || (CaptureEvidence::RESPONSIVE_FRAGMENT === $name && null === $identity->fragmentReference($wrapper, $value))) {
                         unset($movedAttributes[$name]);
                         continue;
                     }
@@ -1148,6 +1182,9 @@ final class WrapperDecision
             // child is laid out in, even when their boxes coincide.
             array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', function () use ($evidence, $wrapper, $inlineShell, &$detail): bool {
                 if ($inlineShell()) return false;
+                // The declaration proof decides whether a column of one block dissolves.
+                $item = $this->signals->soleElementChildOf($wrapper);
+                if ($item instanceof DOMElement && $evidence->isColumnOfOneBlock($wrapper, $item)) return false;
                 foreach ($evidence->usedValues($wrapper, 'display') ?? array('unobserved' => '') as $viewport => $display) {
                     if ('block' === $display) continue;
                     // Hidden, it is laid out as the peer that is shown.
@@ -1288,10 +1325,14 @@ final class WrapperDecision
         // alone does not need a layout shell.
         // A captured document root still does, and so does a variant holding
         // a page landmark: shared chrome pairs those variants by their shell.
+        // Once it has, the site plan lowers the ones it left in place
+        // (DeviceVariantGroups). A variant inside a header or footer that is
+        // a variant itself is placed with it, and pairs nothing of its own:
+        // it stays a shell only for what a Group would lose.
         $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
-            && !self::holdsGlobalShellLandmark($element);
+            && !($signals->pairsLandmarkVariants() && self::holdsGlobalShellLandmark($element) && !self::isGroupInsideVariantLandmark($element));
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));
@@ -1338,6 +1379,34 @@ final class WrapperDecision
         }
 
         return WrapperDisposition::fold('no_script_state', self::STAGE_IDENTITY);
+    }
+
+    /**
+     * Whether a header or footer that shared chrome pairs as a device variant
+     * already holds the element, and a Group carries all it states: a dialog's
+     * `role` or `aria-modal` would be lost, a nav's name is the Group's label.
+     */
+    private static function isGroupInsideVariantLandmark(DOMElement $element): bool
+    {
+        foreach ($element->attributes ?? array() as $attribute) {
+            $name = strtolower($attribute->nodeName);
+            if (!str_starts_with($name, 'data-') && !in_array($name, array('id', 'class', 'style'), true)
+                && !('tabindex' === $name && '-1' === trim((string) $attribute->nodeValue))
+                && !('dir' === $name && strtolower(trim((string) $attribute->nodeValue)) === self::inheritedDirection($element))
+                && !('aria-label' === $name && 'nav' === strtolower($element->tagName))) return false;
+        }
+        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            if (in_array(strtolower($ancestor->tagName), array('header', 'footer'), true) && SourceDom::isDeviceVisibilityCarrier($ancestor)) return true;
+        }
+        return false;
+    }
+
+    private static function inheritedDirection(DOMElement $element): string
+    {
+        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            if ($ancestor->hasAttribute('dir')) return strtolower(trim($ancestor->getAttribute('dir')));
+        }
+        return 'ltr';
     }
 
     private static function holdsGlobalShellLandmark(DOMElement $element): bool

@@ -161,7 +161,7 @@ final class ButtonsPattern
         $createBlock = $this->createBlock->createBlock(...);
         $resolvedButtonStyle = trim($buttons->resolvedStyle($button));
         $attrs = $this->buttonPresentationAttributes($button, $context, $buttons);
-        if ( $buttons->isGridItem($button) ) {
+        if ( $buttons->needsGridWidthPreset($button) ) {
             $attrs['width'] = 100;
         }
         if ( 100 === (int) ($attrs['width'] ?? 0) && $resolvedButtonStyle !== trim($button->getAttribute('style')) ) {
@@ -170,6 +170,7 @@ final class ButtonsPattern
         $text = 'input' === strtolower($button->tagName)
             ? HtmlSerialization::text($button->getAttribute('value'))
             : $this->buttonText($button, $buttons->richText($button), $buttons);
+        $attrs = array_replace_recursive($attrs, $this->nativeButtonLabelTextAttributes($button, $text, $buttons));
         $attrs = $buttons->withLabelInset($button, $text, $attrs);
         $decorations = '' === trim($text) ? '' : $buttons->installEdgeDecorations($button, $text);
         if ( '' !== $decorations ) {
@@ -197,6 +198,25 @@ final class ButtonsPattern
                 'title'   => $accessibleTitle,
             )
         ), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== $value), array(), $button);
+    }
+
+    /**
+     * The text styling of the boxes that hold a native button's whole label.
+     * core/button keeps at most the innermost of them, so a rule reaching the
+     * label through an outer one (`.box.compact .label`) loses its subject.
+     *
+     * @return array<string, mixed>
+     */
+    private function nativeButtonLabelTextAttributes(DOMElement $button, string $text, ButtonPatternContext $buttons): array
+    {
+        $attrs = $this->buttonLabelPresentationAttributes($button, $buttons, false);
+        // A label the control still renders would apply a relative size twice.
+        $size = (string) ($attrs['style']['typography']['fontSize'] ?? '');
+        if ( '' !== $size && 1 !== preg_match('/^(?:var\(|[\d.]+(?:px|rem|pt|vw)$)/i', $size) && str_contains($text, '<') ) {
+            unset($attrs['style']['typography']['fontSize']);
+        }
+
+        return $attrs;
     }
 
     /** @return array<string, mixed>|null */
@@ -437,7 +457,14 @@ final class ButtonsPattern
         $style = array();
         foreach ($anchor->getElementsByTagName('*') as $label) {
             if (!$label instanceof DOMElement || '' === $text || $this->plainText(SourceDom::innerHtml($label)) !== $text) continue;
-            $native = $this->styleResolver->nativeAttributes($buttons->nativePresentationStyle($label))['style'] ?? array();
+            $presentation = $buttons->nativePresentationStyle($label);
+            // A block box is stripped from the label, and its `font: var(--x)`
+            // with it. That value is resolved here, so its longhands are known.
+            if (preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $label->tagName)) {
+                $declarations = SourceDeclarations::parse($presentation);
+                $presentation = implode(';', array_map(static fn (string $name, string $value): string => $name . ':' . $value, array_keys($declarations), $declarations));
+            }
+            $native = $this->styleResolver->nativeAttributes($presentation)['style'] ?? array();
             // 100% on a label inherits the control's winning size.
             if ('100%' === ($native['typography']['fontSize'] ?? '')) unset($native['typography']['fontSize']);
             if ($absorbsBoxes && $label !== $keptLabel) {
@@ -577,7 +604,7 @@ final class ButtonsPattern
         $html = $buttons->materializeSvgImages($element, $html, $this->outOfFlowDecorationImage($element, $buttons)) ?? (preg_replace('/<svg\b[^>]*>.*?<\/svg>/is', '', $html) ?? $html);
         // aria-hidden controls accessibility, not paint. Keep decorative label
         // boxes and their wrapper topology so projected author CSS can paint them.
-        $html = $this->inlineDecorationWrappers($html);
+        $html = $this->inlineDecorationWrappers($html, $element, $buttons);
         $html = preg_replace('/<\/?(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')\b[^>]*>/i', '', $html) ?? $html;
         $html = $this->unwrapPresentationalSpan(trim($html));
         if ( '' !== trim($this->plainText($html)) || preg_match('/<img\b[^>]*>/i', $html) ) {
@@ -594,10 +621,12 @@ final class ButtonsPattern
      * as spans with the same attributes so their author rules keep a
      * subject: a text-free box that holds an icon, and a styled text box
      * that lays out part of the label (a wordmark row beside an icon) or
-     * arranges several label runs (a name stacked over a tagline). A box
-     * around the whole label alone still folds: the link absorbs it.
+     * arranges several label runs (a name stacked over a tagline, a caption
+     * beside its icon). A box around the whole label alone still folds: the
+     * control absorbs it. A box kept inside a folded one states what rules
+     * through the folded one gave it, as those no longer match.
      */
-    private function inlineDecorationWrappers(string $html): string
+    private function inlineDecorationWrappers(string $html, DOMElement $control, ButtonPatternContext $buttons): string
     {
         $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
         $body = $document->getElementsByTagName('body')->item(0);
@@ -606,7 +635,8 @@ final class ButtonsPattern
         $runs = static function (DOMElement $node): int {
             $count = 0;
             foreach ( $node->childNodes as $child ) {
-                $count += '' !== trim($child->textContent ?? '') && ( $child instanceof DOMElement || $child instanceof \DOMText ) ? 1 : 0;
+                $isImage = $child instanceof DOMElement && ( 'img' === $child->tagName || $child->getElementsByTagName('img')->length > 0 );
+                $count += $isImage || ( '' !== trim($child->textContent ?? '') && ( $child instanceof DOMElement || $child instanceof \DOMText ) ) ? 1 : 0;
             }
             return $count;
         };
@@ -620,15 +650,44 @@ final class ButtonsPattern
                 $wrappers[] = $node;
             }
         }
-        foreach ( $wrappers as $node ) {
+        $owed = array();
+        foreach ( $wrappers as $index => $node ) {
+            $folded = array();
+            for ( $ancestor = $node->parentNode; $ancestor instanceof DOMElement && $ancestor !== $body; $ancestor = $ancestor->parentNode ) {
+                if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $ancestor->tagName) && ! in_array($ancestor, $wrappers, true) ) {
+                    $folded = array_merge($folded, SourceDom::classNames($ancestor));
+                }
+            }
+            $source = array() === $folded ? null : $this->labelBoxSource($node, $body, $control);
+            $owed[$index] = null === $source ? '' : $buttons->declarationsOwedToAncestorClasses($source, $folded);
+        }
+        foreach ( $wrappers as $index => $node ) {
             $span = $document->createElement('span');
             foreach ( $node->attributes as $attribute ) {
                 $span->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
+            }
+            if ( '' !== $owed[$index] ) {
+                $style = rtrim($span->getAttribute('style'), '; ');
+                $span->setAttribute('style', $owed[$index] . ('' === $style ? '' : ';' . $style));
             }
             while ( null !== $node->firstChild ) $span->appendChild($node->firstChild);
             $node->parentNode?->replaceChild($span, $node);
         }
         return SourceDom::innerHtml($body);
+    }
+
+    /** The control's element a label box was serialized from, or null when that is ambiguous. */
+    private function labelBoxSource(DOMElement $box, DOMElement $label, DOMElement $control): ?DOMElement
+    {
+        $alike = static fn (DOMElement $root): array => array_values(array_filter(
+            iterator_to_array($root->getElementsByTagName($box->tagName)),
+            static fn (DOMElement $node): bool => $node->getAttribute('class') === $box->getAttribute('class')
+        ));
+        $boxes = $alike($label);
+        $sources = $alike($control);
+        $index = array_search($box, $boxes, true);
+
+        return count($boxes) === count($sources) && is_int($index) ? $sources[$index] : null;
     }
 
     /**

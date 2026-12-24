@@ -22,8 +22,8 @@ $assert = static function (bool $condition, string $message, string $detail = ''
     ++$failures;
     fwrite(STDERR, 'FAIL: ' . $message . ('' !== $detail ? ' - ' . $detail : '') . PHP_EOL);
 };
-$titles = static function (array $files): array {
-    $result = ( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => $files ))->toArray();
+$titles = static function (array $files, string $entry = 'index.html'): array {
+    $result = ( new ArtifactCompiler() )->compile(array( 'entrypoint' => $entry, 'files' => $files ))->toArray();
     return array_column($result['source_reports']['wordpress_site_plan']['pages'] ?? array(), 'title', 'source_path');
 };
 $page = static fn (string $title, string $h1): string => '<!doctype html><html><head><title>' . $title . '</title></head><body><main><h1>' . $h1 . '</h1><p>Body</p></main></body></html>';
@@ -258,6 +258,23 @@ foreach ( array('Example Studio - Pricing Plans', 'Pricing Plans | Example Studi
 }
 $named = $titles(array('index.html' => $headless('Example Studio'), 'services/pricing/index.html' => $headless('Other Brand - Pricing Plans')));
 $assert('Other Brand - Pricing Plans' === ($named['services/pricing/index.html'] ?? null), 'a leading segment other than the site name stays', json_encode($named));
+
+// Routes titled like the front page carry only the site name, so the site's
+// own menu names them ahead of a marketing heading. A route no menu links to
+// keeps its heading, and a section link does not name the route.
+$menu = static fn (string $title, string $h1): string => str_replace('<main>', '<header><nav><a href="/">Home</a><a href="/contact/#map">Find us</a><a href="/contact/">Contact</a><a href="gallery/">Gallery &amp; Press</a><a href="/caf%C3%A9/">Our Café</a></nav></header><main>', $page($title, $h1));
+foreach ( array('', 'website/') as $root ) {
+    $named = $titles(array(
+        $root . 'index.html' => $menu('Example Studio', 'Welcome'),
+        $root . 'contact/index.html' => $menu('Example Studio', 'Get in touch'),
+        $root . 'gallery/index.html' => $page('Example Studio', 'Our best work'),
+        $root . 'caf%C3%A9/index.html' => $page('Example Studio', 'Fresh coffee'),
+        $root . 'thanks/index.html' => $page('Example Studio', 'Message sent'),
+    ), $root . 'index.html');
+    foreach ( array('contact/index.html' => 'Contact', 'gallery/index.html' => 'Gallery & Press', 'caf%C3%A9/index.html' => 'Our Café', 'thanks/index.html' => 'Message sent') as $path => $expected ) {
+        $assert($expected === ($named[$root . $path] ?? null), "site-name title $root$path", json_encode($named, JSON_UNESCAPED_UNICODE));
+    }
+}
 
 if ( $failures > 0 ) {
     fwrite(STDERR, "document title page names: {$failures} failed, {$passes} passed\n");

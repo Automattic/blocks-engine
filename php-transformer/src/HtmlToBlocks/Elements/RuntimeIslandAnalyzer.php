@@ -591,6 +591,10 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
     public function runtimeAttributesCarriedBy(DOMElement $element, string $blockName): array
     {
         $attributes = $this->authorSelectorAttributesCarriedBy($element);
+        // Generated content reads its text from the element's own attribute
+        // (`content:attr(data-initials)`), which no core block saves.
+        $read = array_flip($this->session->sourceStyleResolutionState()->generatedContentDataAttributes($element));
+        if (array() !== $read) $attributes += array_intersect_key(\Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::staticAttributes(SourceDom::htmlAttributes($element)), $read);
         if (! ('core/navigation' === $blockName && 'nav' === strtolower($element->tagName))
             && ! ('core/paragraph' === $blockName && $this->retainsRuntimeParagraph($element))) return $attributes;
         if (! $this->isRuntimeDomTarget($element)) return $attributes;

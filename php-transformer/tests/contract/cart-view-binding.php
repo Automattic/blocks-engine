@@ -4,6 +4,9 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarationPromotion;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 
 /**
  * Contract coverage for a client-side cart page: a script-owned region with an
@@ -113,7 +116,7 @@ $cartPageShop = '<!doctype html><html><head><title>Shop</title></head><body><hea
     . '</div></main><footer>Our store</footer></body></html>';
 $cartPage = <<<'HTML'
 <!doctype html><html><head><title>Your cart</title></head><body>
-<header><a href="/">Store</a></header>
+<header><a href="/">Store</a><button id="open-cart" class="cart-btn" aria-label="Open cart">Cart</button></header>
 <main id="MainContent">
  <h1>Your cart</h1>
  <div class="cart-item"><h2>Canvas tote</h2><span>$20.00</span></div>
@@ -151,5 +154,28 @@ foreach ($cartPageBindings as $cartPageIndex => $binding) {
 }
 $cartPageDeclined = array_filter($cartPageResult['diagnostics'] ?? array(), static fn (array $diagnostic): bool => 'runtime_binding_declined' === ($diagnostic['code'] ?? null) && 'cart_link_inside_cart_scope' === ($diagnostic['context']['reason'] ?? null));
 $assert(1 === count($cartPageDeclined), 'The dropped cart link records one runtime_binding_declined diagnostic.');
+
+// A separate form can push the site over the inline budget (#9627). Exercise
+// both storage shapes without building a multi-megabyte form.
+$promotion = new RuntimeDeclarationPromotion();
+$forms = RuntimeEntityManifest::fromEntities('generic/forms/v1', array(array('source_path' => 'contact.html', 'selector' => 'form', 'bindings' => array())));
+$cartScope = $declaration($cartPageResult['source_reports']['compiled_site'], 'carts');
+$links = $promotion->cartLinkRuntimeDeclarations(array(), $cartPageResult['diagnostics'], 'index.html');
+foreach (array(false, true) as $stored) {
+    $scope = $cartScope;
+    $records = $forms['records'];
+    if ($stored) {
+        $manifest = RuntimeEntityManifest::fromEntities('generic/carts/v1', $scope['payload']['entities']);
+        $scope['payload'] = $manifest['payload'];
+        unset($scope['payload_hash'], $scope['content_hash']);
+        $records = array_merge($records, $manifest['records']);
+    }
+    $rows = RuntimeDeclarations::normalizeList(array($scope, $links[0], array('kind' => 'entity_collection', 'type' => 'forms', 'source_path' => 'contact.html', 'payload' => $forms['payload'])));
+    $declines = array();
+    $kept = $promotion->withoutCartLinksInsideCartScopes($rows, $records, $declines);
+    $remaining = $declaration(array('runtime_declarations' => $kept), 'cart_links')['payload']['entities'] ?? array();
+    $assert(1 === count($remaining) && str_contains($remaining[0]['bindings'][0]['search_block_markup'], 'id="open-cart"'), 'Only the opener outside the cart survives with an unrelated form manifest.');
+    $assert(1 === count($declines), 'The checkout link inside the cart is declined once.');
+}
 
 echo "cart-view-binding: ok\n";

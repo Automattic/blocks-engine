@@ -18,7 +18,9 @@ $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
 $fail = static function (string $message): never { fwrite(STDERR, "FAIL: {$message}\n"); exit(1); };
 if (str_contains($templates['page'] ?? '', 'wp:post-title') || str_contains($templates['page'] ?? '', 'contentSize')) $fail('captured pages keep their content-owned page.html');
 $authored = $templates['authored-page'] ?? $fail('new pages need their own template');
-foreach (array('<!-- wp:post-title {"level":1} /-->', '"contentSize":"1240px"', '"padding":{"left":"20px","right":"20px"}', 'style="padding-right:20px;padding-left:20px"') as $needle) {
+// The column's 20px gutter follows the theme's 20px spacing preset.
+$spacing = array_column(json_decode(array_column($plan['writes'], null, 'target_path')['theme.json']['payload']['data'], true)['settings']['spacing']['spacingSizes'] ?? array(), 'slug', 'size')['20px'] ?? $fail('the theme lacks a 20px spacing preset');
+foreach (array('<!-- wp:post-title {"level":1} /-->', '"contentSize":"1240px"', '"padding":{"left":"var:preset|spacing|' . $spacing . '","right":"var:preset|spacing|' . $spacing . '"}', 'style="padding-right:var(--wp--preset--spacing--' . $spacing . ');padding-left:var(--wp--preset--spacing--' . $spacing . ')"') as $needle) {
     if (!str_contains($authored, $needle)) $fail("new-page template lacks {$needle}");
 }
 
@@ -75,7 +77,7 @@ foreach (array('single', 'authored-page') as $slug) {
     if (empty($framed[$slug]['shell_frame']) || !str_contains($markup, 'wp:post-content')) $fail("{$slug} must retain its shell and content slot");
     if (1 !== substr_count($markup, 'wp:template-part {"slug":"authored-title"') || str_contains($markup, 'wp:post-title')) $fail("{$slug} must reference the shared title instead of duplicating it");
 }
-if (!str_contains($framed['single']['canonical_block_markup'], '<main class="wp-block-group">')) $fail('single must retain its main landmark');
+if (!str_contains($framed['single']['canonical_block_markup'], '<main class="wp-block-group"')) $fail('single must retain its main landmark');
 if (!str_contains($framed['authored-page']['canonical_block_markup'], '"contentSize":"1240px"')) $fail('authored pages must retain their prose column');
 $decoration = array_column($framedPlan['template_parts'], null, 'slug')['frame-decoration'] ?? null;
 if (!str_contains($decoration['canonical_block_markup'] ?? '', 'frame-stripe')) $fail('the repeated painted frame box should be stored in a shared part');

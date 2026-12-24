@@ -131,7 +131,7 @@ $assert(strlen((string) $simple['serialized_blocks']) === ($simple['metrics']['o
 $assert(2 === ($simple['metrics']['block_count'] ?? null), 'artifact metrics expose nested block count');
 $assert(0 === ($simple['metrics']['fallback_count'] ?? null), 'artifact metrics expose fallback count');
 $assert(0 === ($simple['metrics']['diagnostic_count'] ?? null), 'artifact metrics expose diagnostic count');
-$assert(is_float($simple['metrics']['transform_duration_ms'] ?? null), 'artifact metrics expose transform duration');
+$assert(is_float($simple['metrics']['transform_duration_ms'] ?? null), 'artifact metrics expose transform duration', get_debug_type($simple['metrics']['transform_duration_ms'] ?? null) . ' ' . var_export($simple['metrics']['transform_duration_ms'] ?? null, true));
 $assert(!isset($simple['source_reports']['materialization_plan']), 'artifact omits the superseded materialization plan projection');
 $assert('index.html' === ($simple['source_reports']['wordpress_site_plan']['source']['entry_path'] ?? ''), 'canonical plan exposes entry path');
 

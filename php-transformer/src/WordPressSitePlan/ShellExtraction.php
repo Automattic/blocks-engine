@@ -56,6 +56,7 @@ final class ShellExtraction
     public function withSourceSharedShellIdentity(array $pages, array $artifacts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array()): array
     {
         $this->bindings->resolveManifestEntities($runtimeDeclarations, $runtimeEntityRecords);
+        $pages = $this->withSharedMenuEvidence($pages, $artifacts, $runtimeDeclarations);
         $identities = array();
         foreach ($pages as $page) foreach ($page['shell_candidates'] ?? array() as $candidate) {
             $identities[$candidate['area']][$candidate['identity_markup'] ?? $candidate['markup']] = true;
@@ -70,7 +71,7 @@ final class ShellExtraction
                 $area = $candidate['area'];
                 $variant = ($variants[$area] ?? 0) + 1;
                 $variants[$area] = $variant;
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $candidate['markup']);
                 if (null === $artifact) continue;
                 $key = $artifact['canonical_block_markup'];
                 $markup = $candidate['markup'];
@@ -91,7 +92,7 @@ final class ShellExtraction
                 $sourceRows[$page['source_path']][$area] = $this->discovery->nestedLandmarkCandidates($index, '', $area);
                 foreach ($sourceRows[$page['source_path']][$area] as $position => $row) {
                     $variantIdentities[$area][$position + 1][$row['identity_markup']] = true;
-                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1);
+                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1, $row['markup']);
                     if (null !== $artifact) $adoptable['variant'][$area][$position + 1][$row['identity_markup']][(string) $artifact['source_path']] = $artifact;
                 }
             }
@@ -100,7 +101,7 @@ final class ShellExtraction
                 $variant = ($variants[$candidate['area']] ?? 0) + 1;
                 $variants[$candidate['area']] = $variant;
                 if (null !== ShellCandidateDiscovery::responsiveVariantClass($candidate) || !empty($candidate['device_document_bundle'])) continue;
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']);
                 if (null !== $artifact) $adoptable['primary'][$candidate['area']][$variant][$candidate['identity_markup'] ?? $candidate['markup']][(string) $artifact['source_path']] = $artifact;
             }
         }
@@ -114,7 +115,7 @@ final class ShellExtraction
                     ++$variant;
                     $class = ShellCandidateDiscovery::responsiveVariantClass($row);
                     if (null === $class || !empty($row['capture_scope_edge']) || count($variantIdentities[$area][$variant]) < 2) continue;
-                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
+                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $row['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
                     if (null === $artifact) continue;
                     // Source rows count every landmark, compiled rows only those
                     // that kept content: an empty `<footer></footer>` leaves no
@@ -164,7 +165,7 @@ final class ShellExtraction
                     if ($bindings['blocked']) continue;
                     $bound = array() !== $bindings['refs'];
                 }
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
@@ -184,8 +185,79 @@ final class ShellExtraction
         return $pages;
     }
 
-    /** @return array<int,string> Visible text runs of block markup. */
-    private static function sourceSharedShellArtifact(array $artifacts, array $page, string $area, int $variant): ?array
+    /**
+     * The capture opens a menu on some routes only, but the toggle and panel
+     * are the site's: routes with the same header at rest take the copy
+     * compiled on the route that opened it, before any pass compares them.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $artifacts @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @return array<int,array<string,mixed>>
+     */
+    private function withSharedMenuEvidence(array $pages, array $artifacts, array $runtimeDeclarations): array
+    {
+        $byPath = array_flip(array_map('strval', array_column($pages, 'source_path')));
+        foreach ($artifacts as $artifact) {
+            $placement = $artifact['placement'] ?? array();
+            $donor = $pages[$byPath[$placement['evidence_source_path'] ?? ''] ?? -1] ?? null;
+            if (null === $donor || empty($placement['resting_source_paths'])) continue;
+            $area = (string) $artifact['area'];
+            $opened = $this->soleShellCandidate($donor, $area);
+            if (null === $opened || array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $donor, array($opened))['refs']) continue;
+            // Source markup equality misses a route that differs only in what an
+            // earlier pass made equal, such as the link to its own translation.
+            // Its compiled shell equals a resting member's, so it joins them.
+            $paths = array_fill_keys(array_map('strval', $placement['resting_source_paths']), true);
+            $restingIdentities = array();
+            foreach (array_keys($paths) as $path) {
+                $resting = isset($byPath[$path]) ? $this->soleShellCandidate($pages[$byPath[$path]], $area) : null;
+                if (null !== $resting) $restingIdentities[$resting['identity_markup'] ?? $resting['markup']] = true;
+            }
+            foreach ($byPath as $path => $index) {
+                $resting = $this->soleShellCandidate($pages[$index], $area);
+                if (null === $resting || (!isset($paths[$path]) && !isset($restingIdentities[$resting['identity_markup'] ?? $resting['markup']]))) continue;
+                $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($resting));
+                if ($bindings['blocked'] || array() !== $bindings['refs']) continue;
+                $markup = substr_replace($pages[$index]['canonical_block_markup'], $opened['markup'], $resting['offset'], $resting['length']);
+                $candidates = self::withShiftedCandidateOffsets($pages[$index]['shell_candidates'], array(array('end' => $resting['offset'] + $resting['length'], 'delta' => $opened['length'] - $resting['length'])));
+                foreach ($candidates as &$candidate) {
+                    if ($area === $candidate['area']) $candidate = array_merge($candidate, array_intersect_key($opened, array_flip(array('markup', 'identity_markup', 'template_part_markup', 'length'))));
+                }
+                unset($candidate);
+                $pages[$index] = array_merge($pages[$index], array('canonical_block_markup' => $markup, 'content_hash' => WordPressSitePlan::contentHash($markup), 'shell_candidates' => $candidates));
+            }
+        }
+        return $pages;
+    }
+
+    /**
+     * The page's one shell of an area, at its current range. A later pass can
+     * change the page and the candidate together and leave the recorded range
+     * behind, so the range is read from the page again.
+     *
+     * @param array<string,mixed> $page
+     * @return array<string,mixed>|null
+     */
+    private function soleShellCandidate(array $page, string $area): ?array
+    {
+        $rows = array_values(array_filter($page['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === $candidate['area']));
+        if (1 !== count($rows) || !isset($rows[0]['offset'], $rows[0]['length']) || isset($rows[0]['legacy_content_markup']) || array() !== ($rows[0]['additional_ranges'] ?? array())) return null;
+        $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']);
+        $range = $this->discovery->topLevelShellRange($index, $area, $rows[0]['markup'], $rows[0]['offset']);
+        if (null === $range || $rows[0]['markup'] !== substr($index->markup, $range['offset'], $range['length'])) return null;
+        return array_merge($rows[0], $range);
+    }
+
+    /**
+     * The isolated group that compiled this page's landmark at one position.
+     * The two sides count positions apart: source landmarks include copies the
+     * page's own rows leave out, so one position can name the phone copy on one
+     * side and the desktop copy on the other. Both hold the same menu text, so
+     * the capture's device ids must agree as well.
+     *
+     * @param array<int,array<string,mixed>> $artifacts @param array<string,mixed> $page
+     * @return array<string,mixed>|null
+     */
+    private static function sourceSharedShellArtifact(array $artifacts, array $page, string $area, int $variant, string $markup): ?array
     {
         $matches = array_values(array_filter($artifacts, static fn(array $artifact): bool =>
             ($artifact['area'] ?? null) === $area
@@ -194,7 +266,7 @@ final class ShellExtraction
             && in_array($page['source_path'], $artifact['placement']['source_paths'] ?? array(), true)
         ));
         // Membership and authored position must identify exactly one group.
-        return 1 === count($matches) ? $matches[0] : null;
+        return 1 === count($matches) && ShellCandidateDiscovery::deviceCopies($markup) === ShellCandidateDiscovery::deviceCopies((string) $matches[0]['canonical_block_markup']) ? $matches[0] : null;
     }
 
     /**
@@ -1866,13 +1938,18 @@ final class ShellExtraction
      * between the shells, a main landmark inside the frame, a second reference,
      * or a runtime binding anchored in the frame.
      *
+     * A native archive is left alone too: its captured markup becomes its own
+     * template, with no post-content slot to frame, so a hoisted wrapper would
+     * be lost with the page template it moved to.
+     *
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
+     * @param array<int,string> $archiveSources Source paths of native archives.
      * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,generic_source:?string}
      */
-    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array()): array
+    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array(), array $archiveSources = array()): array
     {
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
@@ -1914,10 +1991,11 @@ final class ShellExtraction
             }
         }
         $mixedHeaders = array_keys(array_filter($placements, static fn(array $kinds): bool => 2 === count($kinds)));
+        $archives = array_fill_keys($archiveSources, true);
         $frames = array();
         $split = array();
         foreach ($pages as $index => $page) {
-            if (!empty($page['synthetic'])) continue;
+            if (!empty($page['synthetic']) || isset($archives[$page['source_path'] ?? ''])) continue;
             $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
             $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader) ?? ($invariant[$index] ?? null);
             if (null === $frame) continue;
@@ -1935,10 +2013,11 @@ final class ShellExtraction
             unset($frame['route_footer']);
             $split[$index] = self::withSharedDialogId($frame, $parts);
         }
+        $split = $this->discovery->closedDialogTails->withRouteDialogsInContent($split);
         $split = RouteShellVariants::withoutRouteListViewNames($split);
         // Frames that differ only by each route's own container identity are
         // one layout; RouteFrameIdentities::stylesheets() follows the rename.
-        ['frames' => $split, 'aliases' => $routeAliases] = RouteFrameIdentities::shared($split, $pages, $parts);
+        ['frames' => $split, 'aliases' => $routeAliases] = RouteFrameIdentities::shared($split, $pages, $parts, $assets);
         // The generic page template carries the frame most inner pages share in
         // structure (compared without per-document marker seeds and dialog ids),
         // so a page made later in WordPress gets the site chrome. Its marker
@@ -3205,7 +3284,10 @@ final class ShellExtraction
      * whole member copy rather than combining evidence across members: the
      * member that observed the most entrances among those the cluster's own
      * preferences (the entry route's wordmark, scroll state) treat alike.
-     * Ties keep the cluster's copy, then the earliest member.
+     * Among equal entrance counts, prefer the member that observed the most
+     * startup canvases: the runtime cannot prove an entrance on a canvas its
+     * evidence does not name. Ties keep the cluster's copy, then the earliest
+     * member.
      *
      * @param array<int,array<string,mixed>> $pages @param array<string,mixed> $first @param list<int> $indexes @param array<int,array<int,array<string,mixed>>> $candidates
      * @return array<string,mixed>
@@ -3213,7 +3295,11 @@ final class ShellExtraction
     private static function entranceRepresentative(array $pages, array $first, array $indexes, array $candidates): array
     {
         foreach ($indexes as $index) if (!empty($first['wordmark_route_state']) && !empty($pages[$index]['entrypoint']) && ($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) return $first;
-        $entrances = static fn(array $row): int => substr_count((string) ($row['template_part_markup'] ?? ''), CaptureEvidence::VIEWPORT_ENTRANCE);
+        $entrances = static function (array $row): array {
+            $markup = (string) ($row['template_part_markup'] ?? '');
+            // The evidence's quotes are literal, entities, or block-comment escapes of either.
+            return array(substr_count($markup, CaptureEvidence::VIEWPORT_ENTRANCE), (int) preg_match_all('/started(?:"|&quot;|\\\\u0022|\\\\u0026quot;):/', $markup));
+        };
         $best = $first;
         $most = $entrances($first);
         foreach ($indexes as $index) {

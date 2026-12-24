@@ -75,6 +75,9 @@ final class ConvertedSourceClassSelectors
             if (preg_match_all('/"className"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $text, $matches)) {
                 foreach ($matches[1] as $classes) $this->addClassSet(stripcslashes($classes));
             }
+            // Elements held as HTML in a block attribute, such as responsive
+            // media, render too, but JSON escapes their class quotes.
+            foreach (BlockCommentClasses::attributeHtmlValues($text) as $classes) $this->addClassSet($classes);
             // Every token outside a class list too: a class named anywhere
             // else may be applied in a way this reading does not see.
             // Set keys in place: a union (`+=`) copies the whole set per

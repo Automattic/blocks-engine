@@ -41,4 +41,20 @@ foreach (array('#393c3e' => 'rgb(57, 60, 62)', '#0b1c10' => 'rgb(11, 28, 16)') a
     $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
     if (!str_contains($dom, '>' . $expected . '</pre>')) $fail("The title link must show the control's colour $link: " . strstr($dom, '<pre'));
 }
+// Links of one section with different colours, set through its id and their own
+// class: no block owns them, but a block given a link colour still shows it.
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>a{color:#007bff}#blog a{color:#393c3e}#blog ul li a.current{color:#9f5920}#blog .buy{color:#fff;background:#123456;padding:9px}</style></head><body><main>'
+        . '<div id="blog"><h2><a href="/a">All posts</a></h2><ul><li><a class="current" href="/b">Ageing</a></li><li><a href="/c">Care</a></li></ul><p>Read <a href="/d">more</a> here.</p><a class="buy" href="/e">Buy</a></div></main></body></html>',
+)))->toArray();
+$sheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+$markup = preg_replace('/<!--.*?-->/s', '', $result['serialized_blocks']);
+$links = array('/a', '/b', '/c', '/d');
+foreach (array('rgb(57, 60, 62) rgb(159, 89, 32) rgb(57, 60, 62) rgb(57, 60, 62)' => $markup, implode(' ', array_fill(0, 4, 'rgb(11, 28, 16)')) => str_replace('<div id="blog" class="', '<div id="blog" class="probe has-link-color ', $markup)) as $expected => $content) {
+    $file = HeadlessChrome::tempDirectory() . '/links.html';
+    file_put_contents($file, '<!doctype html><style>.probe a:where(:not(.wp-element-button)){color:#0b1c10}</style><style>' . $sheet . '</style>' . $content
+        . '<script>document.body.innerHTML="<pre id=measurement>"+' . json_encode($links) . '.map(h=>getComputedStyle(document.querySelector(`a[href="${h}"]`)).color).join(" ")+"</pre>"</script>');
+    $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+    if (!str_contains($dom, '>' . $expected . '</pre>')) throw new RuntimeException("The section's links must show $expected: " . strstr($dom, '<pre'));
+}
 echo "Text link colour control passed\n";

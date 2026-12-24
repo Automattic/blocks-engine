@@ -45,8 +45,7 @@ final class ListingReadMoreProjection
         // (relocated author typography lives on them). Mixed content and
         // other dates keep their native path.
         if ('paragraph' !== PostBlocks::sourceBlockName($slice)) return array();
-        $document = new \DOMDocument();
-        if (!@$document->loadHTML('<?xml encoding="UTF-8">' . $slice, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD)) return array();
+        $document = PostBlocks::document($slice);
         $paragraph = $document->documentElement;
         if (null === $paragraph || 'p' !== $paragraph->tagName) return array();
         $paint = static function (\DOMElement $element): array {

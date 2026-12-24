@@ -123,11 +123,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function classOwnedResponsiveDeclarations(DOMElement $element, array $declarations): array
     {
-        if (array() === $declarations || array() === $this->session->sourceStyleResolutionState()->conditionalRules()) {
+        if (array() === $declarations) {
             return $declarations;
         }
 
-        $conditionalFamilies = $this->conditionalFamiliesInPlay($element);
+        $conditionalFamilies = array() === $this->session->sourceStyleResolutionState()->conditionalRules()
+            ? array()
+            : $this->conditionalFamiliesInPlay($element);
+        // A sheet the capture limits to one device is conditional too, although
+        // its rules carry no condition of their own. Margins and paddings are
+        // read per side, so a side every device agrees on stays native.
+        foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
+            if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property)) {
+                unset($declarations[$property]);
+            } else {
+                $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
+            }
+        }
 
         if (array() === $conditionalFamilies) {
             return $declarations;
@@ -448,12 +460,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 if (null === $specificity || $candidate > $specificity) $specificity = $candidate;
             }
             if (null === $specificity) continue;
-            $conditions = array();
-            foreach ($rule['conditions'] ?? array() as $condition) {
-                $condition = trim((string) preg_replace('#/\*.*?\*/#s', '', (string) $condition));
-                if ('' !== $condition && !preg_match('/^@layer\b/i', $condition)) $conditions[] = $condition;
-            }
-            $key = implode('{', $conditions);
+            $key = self::conditionKey($rule['conditions'] ?? array());
             $groups[$key] ??= array();
             foreach ($rule['declarations'] ?? array() as $property => $value) {
                 if (!isset($requested[$property])) continue;
@@ -475,6 +482,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             $result[$condition] = array_map(static fn(array $fact): string => $fact['value'], $facts);
         }
         return $result;
+    }
+
+    /**
+     * The at-rule stack a declaration sits in, as one key. A cascade layer
+     * orders declarations without conditioning them, so it is left out.
+     *
+     * @param array<int, mixed> $conditions
+     */
+    private static function conditionKey(array $conditions): string
+    {
+        $queries = array();
+        foreach ($conditions as $condition) {
+            $condition = trim((string) preg_replace('#/\*.*?\*/#s', '', (string) $condition));
+            if ('' !== $condition && !preg_match('/^@layer\b/i', $condition)) $queries[] = $condition;
+        }
+
+        return implode('{', $queries);
     }
 
     /**
@@ -597,10 +621,201 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      */
     public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
     {
+        return $this->collectDeclaredPresentation($element, $property, array());
+    }
+
+    /**
+     * The values a carrier has to restate per condition for one property.
+     *
+     * Unlike `declaredPresentation()->conditional()`, a longhand also loses to
+     * a shorthand that resets it: `.b{padding:0}` ends an earlier media rule's
+     * `padding-left` just as `.b{padding-left:0}` does. Only shorthands among
+     * `$carried`, the properties the caller restates, count: dropping a
+     * longhand for one the caller leaves out would lose the value.
+     *
+     * @param list<string> $carried
+     * @param ?callable(string): bool $excludeSelector Selectors that do not count, as current-item rules do not at rest.
+     * @return array<string, string>
+     */
+    public function restatableConditionalValues(DOMElement $element, string $property, array $carried, ?callable $excludeSelector = null): array
+    {
+        $shorthands = StyleResolver::BOX_SHORTHAND_LONGHANDS + array('gap' => array('row-gap', 'column-gap'));
+        $resets = array_keys(array_filter(
+            array_intersect_key($shorthands, array_flip($carried)),
+            static fn (array $longhands): bool => in_array($property, $longhands, true)
+        ));
+
+        return array_filter(
+            $this->collectDeclaredPresentation($element, $property, $resets, $excludeSelector)->conditional(),
+            static fn (string $value): bool => '' !== $value
+        );
+    }
+
+    /**
+     * The text colours the source gives an element per condition, in cascade
+     * order, as values a generated rule can restate: custom properties are
+     * substituted, and a value that is unsafe or cannot be substituted is
+     * left out. A colour read from a custom property also changes where a
+     * condition redefines that property.
+     *
+     * `base` is the unconditional colour those conditions apply over, or ''
+     * when the colour has no conditions: the caller's own value then stands.
+     *
+     * @param ?callable(string): bool $excludeSelector Selectors that do not count.
+     * @param bool $inline Whether the element's inline style counts.
+     * @return array{base: string, conditional: array<string, string>}
+     */
+    public function restatableTextColor(DOMElement $element, string $declared, ?callable $excludeSelector = null, bool $inline = true): array
+    {
+        $inlineColor = $inline ? (SourceDeclarations::inline($element)['color'] ?? null) : null;
+        // The caller's value may have its custom properties substituted
+        // already; the declaration still names the ones it reads.
+        $source = $inlineColor ?? $this->alwaysDeclaredValue($this->collectDeclaredPresentation($element, 'color', array(), $excludeSelector));
+        $base = $this->substitutedVariants(CssValueInspector::withoutImportant(str_contains($source, 'var(') ? $source : $declared), $element);
+        $conditional = $base['conditional'];
+        foreach ( $this->restatableConditionalValues($element, 'color', array( 'color' ), $excludeSelector) as $condition => $value ) {
+            // An inline colour beats every normal stylesheet rule.
+            if ( null !== $inlineColor && ( CssValueInspector::isImportant($inlineColor) || ! CssValueInspector::isImportant($value) ) ) {
+                continue;
+            }
+            $variants = $this->substitutedVariants(CssValueInspector::withoutImportant($value), $element);
+            if ( '' === $variants['base'] ) {
+                continue;
+            }
+            // A condition stated again wins from its last position.
+            unset($conditional[$condition]);
+            $conditional[$condition] = $variants['base'];
+            foreach ( $variants['conditional'] as $nested => $nestedValue ) {
+                $key = $nested === $condition ? $condition : $condition . '{' . $nested;
+                unset($conditional[$key]);
+                $conditional[$key] = $nestedValue;
+            }
+        }
+        $conditional = array_filter(
+            $conditional,
+            static fn (string $value, string $condition): bool => 1 !== preg_match('~[{}<>;]|/\*|(?:expression|url)\s*\(|javascript\s*:~i', $value)
+                && 'revert-layer' !== strtolower($value)
+                && array() !== SourceDeclarations::parse('color:' . $value)
+                && 1 !== preg_match('~[};]|</|/\*~', $condition),
+            ARRAY_FILTER_USE_BOTH
+        );
+        // Conditions that all restate the unconditional colour change nothing.
+        if ( '' === $base['base'] || array() === array_filter($conditional, static fn (string $value): bool => $value !== $base['base']) ) {
+            return array( 'base' => '', 'conditional' => array() );
+        }
+
+        return array( 'base' => $base['base'], 'conditional' => $conditional );
+    }
+
+    /** The value that wins under no condition; a cascade layer is not one. */
+    private function alwaysDeclaredValue(DeclaredPresentation $declared): string
+    {
+        return $declared->resolvedValueWhere(static fn (array $conditions): bool => array() === preg_grep('/^@layer\b/i', $conditions, PREG_GREP_INVERT));
+    }
+
+    /**
+     * A value with its custom properties substituted: once with their
+     * unconditional definitions, and once per condition that redefines one of
+     * them. `base` is '' when a property it reads has no value.
+     *
+     * @return array{base: string, conditional: array<string, string>}
+     */
+    private function substitutedVariants(string $value, DOMElement $element): array
+    {
+        if ( ! str_contains($value, 'var(') ) {
+            return array( 'base' => $value, 'conditional' => array() );
+        }
+        $resolved = $this->customProperties->resolve($value, $element);
+        $static = str_contains($this->customProperties->resolveCascaded($resolved, $element), 'var(') ? '' : $resolved;
+        // A palette the colour scheme switches stays a live reference, which
+        // follows every condition on its own.
+        if ( str_contains($resolved, 'var(') ) {
+            return array( 'base' => $static, 'conditional' => array() );
+        }
+        $properties = $this->cascade->customProperties($element, true);
+        $definitions = $this->conditionalCustomProperties($value, $properties, $element);
+        $base = $this->customProperties->expand($value, $properties);
+        if ( array() === $definitions || str_contains($base, 'var(') ) {
+            return array( 'base' => $static, 'conditional' => array() );
+        }
+        $conditional = array();
+        foreach ( $definitions as $condition => $redefined ) {
+            $variant = $this->customProperties->expand($value, array_replace($properties, $redefined));
+            if ( ! str_contains($variant, 'var(') ) {
+                $conditional[$condition] = $variant;
+            }
+        }
+
+        return array( 'base' => $base, 'conditional' => $conditional );
+    }
+
+    /**
+     * The definitions screen conditions give the custom properties a value
+     * reads, directly or through one another, on the element or the nearest
+     * ancestors that declare them.
+     *
+     * @param array<string, string> $properties The unconditional definitions.
+     * @return array<string, array<string, string>>
+     */
+    private function conditionalCustomProperties(string $value, array $properties, DOMElement $element): array
+    {
+        $names = array();
+        $stated = array();
+        $pending = array( $value );
+        while ( null !== ( $text = array_pop($pending) ) ) {
+            preg_match_all('/var\(\s*(--[A-Za-z0-9_-]+)/', $text, $references);
+            foreach ( $references[1] as $name ) {
+                if ( isset($names[$name]) ) {
+                    continue;
+                }
+                $names[$name] = true;
+                $pending[] = $properties[$name] ?? '';
+                foreach ( $this->session->authorStyleAnalysis()->styleRules() as $index => $rule ) {
+                    if ( array() !== ( $rule['conditions'] ?? array() ) && isset($rule['declarations'][$name]) ) {
+                        $condition = self::conditionKey($rule['conditions']);
+                        $stated[$condition] = max($stated[$condition] ?? 0, $index);
+                        $pending[] = (string) $rule['declarations'][$name];
+                    }
+                }
+            }
+        }
+        $definitions = array();
+        for ( $node = $element; array() !== $stated && array() !== $names && $node instanceof DOMElement; $node = $node->parentNode ) {
+            $groups = $this->authoredControlPresentation($node, array_keys($names));
+            // An ancestor's definition stops at one that always applies.
+            $names = array_diff_key($names, $groups[''] ?? array());
+            unset($groups['']);
+            $groups = array_filter($groups, static fn (string $condition): bool => array() === array_filter(
+                explode('{', $condition),
+                static fn (string $query): bool => 1 === preg_match('/^@media\s*(.*)$/is', trim($query), $media) && ! MediaCondition::targetsScreen($media[1])
+            ), ARRAY_FILTER_USE_KEY);
+            // The condition stated last in the source wins where several hold.
+            uksort($groups, static fn (string $left, string $right): int => ( $stated[$left] ?? 0 ) <=> ( $stated[$right] ?? 0 ));
+            // The nearest definition wins, so it is stated last.
+            foreach ( $groups as $condition => $group ) {
+                $farther = $definitions[$condition] ?? array();
+                unset($definitions[$condition]);
+                $definitions[$condition] = array_replace($farther, array_map(CssValueInspector::withoutImportant(...), $group));
+            }
+        }
+
+        return $definitions;
+    }
+
+    /**
+     * @param list<string> $resets Shorthands that end `$property` where they follow it, entered with an empty value.
+     * @param ?callable(string): bool $excludeSelector
+     */
+    private function collectDeclaredPresentation(DOMElement $element, string $property, array $resets, ?callable $excludeSelector = null): DeclaredPresentation
+    {
         $entries = array();
         foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
+            if ( null !== $excludeSelector && $excludeSelector((string) $rule['selector']) ) {
+                continue;
+            }
             $declared = trim((string) ( $rule['declarations'][ $property ] ?? ('vertical-align' === $property ? ($rule['sourceVerticalAlign'] ?? '') : '') ));
             $important = CssValueInspector::isImportant($declared);
+            $reset = null;
             // A `font` shorthand left whole at parse time (a fluid or var()
             // size) still declares every font longhand, and beats the rule's
             // own longhand unless that longhand follows it. Skipping it let a
@@ -617,7 +832,17 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                     $declared .= $important ? ' !important' : '';
                 }
             }
-            if ( '' === $declared ) {
+            foreach ( $rule['declarations'] as $name => $value ) {
+                if ( $name === $property ) {
+                    $reset = null;
+                } elseif ( in_array($name, $resets, true) ) {
+                    $reset = CssValueInspector::isImportant((string) $value);
+                }
+            }
+            if ( null !== $reset && ( $reset || ! $important ) ) {
+                $declared  = '';
+                $important = $reset;
+            } elseif ( '' === $declared ) {
                 continue;
             }
 
@@ -665,7 +890,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * and speech rules never paint a screen and are left out; a caller that
      * needs one resting value reads `queries` to refuse a viewport variant.
      *
-     * @return list<array{selector: string, value: string, queries: list<string>, important: bool}>
+     * @return list<array{selector: string, value: string, queries: list<string>, important: bool, layer: int|null}>
      */
     public function declaringRules(DOMElement $element, string $property): array
     {
@@ -700,6 +925,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             'value' => $entry['value'],
             'queries' => $entry['queries'],
             'important' => $entry['important'],
+            'layer' => $entry['layer'],
         ), $entries);
     }
 
@@ -1061,16 +1287,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
      * agree and one of them applies at every width (`@media (max-width:
      * 576px){.intro p{color:#345}}` beside its `min-width: 577px` twin), or
      * ''. No resting rule sets it, yet it varies no more than one that does.
+     * A rule that a stronger one overrides under the same conditions
+     * (`.list li` beside `.list li.active`) paints nothing and is not compared.
      */
     public function viewportInvariantConditionalValue(DOMElement $element, string $property): string
     {
-        $value = '';
+        $winners = array();
         foreach ( $this->declaringRules($element, $property) as $rule ) {
-            if ( array() === $rule['queries'] || $rule['important'] || str_contains($rule['value'], 'var(')
-                || ( '' !== $value && CssValueInspector::comparable($value) !== CssValueInspector::comparable($rule['value']) ) ) {
+            if ( array() === $rule['queries'] || $rule['important'] || str_contains($rule['value'], 'var(') ) {
                 return '';
             }
-            $value = $rule['value'];
+            $winners[ (string) json_encode($rule['queries']) ] = $rule['value'];
+        }
+        $value = (string) reset($winners);
+        foreach ( $winners as $winner ) {
+            if ( CssValueInspector::comparable($value) !== CssValueInspector::comparable($winner) ) {
+                return '';
+            }
         }
 
         return '' !== $value && $this->hasPropertyValueAtEveryViewport($element, $property, $value) ? $value : '';

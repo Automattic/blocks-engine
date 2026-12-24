@@ -32,6 +32,9 @@ final class UnstyledDocuments
 
     private const HEADINGS = array('h1', 'h2', 'h3', 'h4', 'h5', 'h6');
 
+    /** The browser's heading sizes at its default 16px text. */
+    private const BROWSER_HEADING_SIZES = array('h1' => '32px', 'h2' => '24px', 'h3' => '18.72px', 'h4' => '16px', 'h5' => '13.28px', 'h6' => '10.72px');
+
     /** `<body>` attributes the browser maps to author-origin declarations, which `revert` would undo. */
     private const PRESENTATIONAL_BODY = '/<body\b[^>]*\s(?:background|bgcolor|text|link|vlink|alink)\s*=/i';
 
@@ -91,6 +94,10 @@ final class UnstyledDocuments
         foreach (self::HEADINGS as $level) $selectors[$level] = array($level);
         foreach ($selectors as $element => $subjects) {
             $values = is_array($elements[$element] ?? null) ? $elements[$element] : array();
+            if (isset(self::BROWSER_HEADING_SIZES[$element]) && !isset($styles['typography']['fontSize']) && !isset($elements['heading']['typography']['fontSize'])
+                && self::BROWSER_HEADING_SIZES[$element] === self::literalFontSize($theme, $values['typography']['fontSize'] ?? null)) {
+                unset($values['typography']['fontSize']);
+            }
             $states = array('' => $values) + array_filter($values, static fn(mixed $value, string $key): bool => is_array($value) && str_starts_with($key, ':'), ARRAY_FILTER_USE_BOTH);
             foreach ($states as $state => $value) {
                 $selector = implode(',', array_map(static fn(string $subject): string => $subject . $state . ':not(be-t-0)', $subjects));
@@ -102,6 +109,17 @@ final class UnstyledDocuments
             if (array() !== $properties) $css .= $selector . '{' . implode(';', array_map(static fn(string $property): string => $property . ':revert', $properties)) . "}\n";
         }
         return $css;
+    }
+
+    /**
+     * A font size with its preset reference resolved.
+     *
+     * @param array<string,mixed> $theme
+     */
+    private static function literalFontSize(array $theme, mixed $value): mixed
+    {
+        if (!is_string($value) || !str_starts_with($value, 'var:preset|font-size|')) return $value;
+        return array_column(ArrayField::array($theme['settings']['typography'] ?? array(), 'fontSizes'), 'size', 'slug')[substr($value, strlen('var:preset|font-size|'))] ?? $value;
     }
 
     /**

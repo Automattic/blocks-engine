@@ -63,6 +63,8 @@ final class AuthorStyleAnalysis
     private ?array $typeSubjectSelectors = null;
     /** Selector text that reads an element's position among, or relation to, its siblings. */
     private const NEIGHBOUR_READER = '/[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:has\(/i';
+    private const READS_BEFORE = 1;
+    private const READS_AFTER = 2;
 
     private readonly string $markerSeed;
     private int $markerCounter = 0;
@@ -949,9 +951,17 @@ final class AuthorStyleAnalysis
      */
     private static function chainMayReach(DOMElement $element, array $compounds, array $combinators, int $index): bool
     {
-        if ( ! self::compoundMayBe($element, $compounds[$index]) ) {
-            return false;
-        }
+        return self::compoundMayBe($element, $compounds[$index]) && self::ancestorsMayReach($element, $compounds, $combinators, $index);
+    }
+
+    /**
+     * Whether the compounds before `$index` could be the element's ancestors.
+     *
+     * @param list<string> $compounds
+     * @param list<string> $combinators
+     */
+    private static function ancestorsMayReach(DOMElement $element, array $compounds, array $combinators, int $index): bool
+    {
         $combinator = $combinators[$index - 1] ?? null;
         if ( ! in_array($combinator, array( ' ', '>' ), true) ) {
             return true;
@@ -979,33 +989,92 @@ final class AuthorStyleAnalysis
         if ( 0 === preg_match_all('/[.#][\w-]+|\[[\w-]+/', $compound, $named) ) {
             return true;
         }
+
+        return array() !== array_intersect($named[0], self::selectorNames($element));
+    }
+
+    /** @return list<string> The element's classes, id and attributes as a compound names them. */
+    private static function selectorNames(DOMElement $element): array
+    {
         $names = array_map(static fn (string $class): string => '.' . $class, SourceDom::classNames($element));
         $names[] = '#' . trim(SourceDom::attr($element, 'id'));
         foreach ( $element->attributes as $attribute ) {
             $names[] = '[' . $attribute->nodeName;
         }
 
-        return array() !== array_intersect($named[0], $names);
+        return $names;
+    }
+
+    /**
+     * The author selector that may read other neighbours once `$folded`, the
+     * boxes a single-child wrapper folds into, innermost included, stand in
+     * the wrapper's place among its siblings; null when none can. They lose
+     * the position of an only child, and their names gain the wrapper's
+     * neighbours. A side on which the wrapper has no sibling reads the same
+     * before and after, and so does a compound that already names the wrapper
+     * itself. Names count as in {@see self::neighboursMayBeRead()}, so rules
+     * that match nothing yet count too.
+     *
+     * @param list<DOMElement> $folded
+     */
+    public function neighbourRuleChangedByFold(DOMElement $wrapper, array $folded): ?string
+    {
+        $sides = ( null !== $wrapper->previousElementSibling ? self::READS_BEFORE : 0 )
+            | ( null !== $wrapper->nextElementSibling ? self::READS_AFTER : 0 );
+        if ( 0 === $sides ) {
+            return null;
+        }
+        foreach ( $this->neighbourReaders ??= $this->collectNeighbourReaders() as [$compounds, $combinators, $reads, $positional, $selector] ) {
+            if ( 0 === ( $reads & $sides ) ) {
+                continue;
+            }
+            $last = count($compounds) - 1;
+            $namesWrapper = self::compoundNames($wrapper, $compounds[$last]);
+            foreach ( $folded as $element ) {
+                if ( ! self::compoundMayBe($element, $compounds[$last]) ) {
+                    continue;
+                }
+                if ( ( $positional && self::chainMayReach($element, $compounds, $combinators, $last) )
+                    || ( ! $namesWrapper && self::ancestorsMayReach($wrapper, $compounds, $combinators, $last) ) ) {
+                    return $selector;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** Whether the element carries every name of the compound, where {@see self::compoundMayBe()} asks for one. */
+    private static function compoundNames(DOMElement $element, string $compound): bool
+    {
+        if ( str_contains($compound, '\\') || ! self::compoundMayBe($element, $compound) ) {
+            return false;
+        }
+        preg_match_all('/[.#][\w-]+|\[[\w-]+/', $compound, $named);
+
+        return array() === array_diff($named[0], self::selectorNames($element));
     }
 
     /**
      * Each compound whose position or neighbours a rule reads, with those
-     * before it, all without their arguments.
+     * before it, all without their arguments; the sides it reads siblings
+     * on, whether by position, and the selector it comes from.
      *
-     * @return list<array{0: list<string>, 1: list<string>}>
+     * @return list<array{0: list<string>, 1: list<string>, 2: int, 3: bool, 4: string}>
      */
     private function collectNeighbourReaders(): array
     {
         $readers = array();
         // Of an attribute only the name counts; a value could change.
-        $collect = static function ( string $selector, bool $all = false ) use ( &$collect, &$readers ): void {
+        $collect = static function ( string $selector, string $source, bool $all = false ) use ( &$collect, &$readers ): void {
+            $followsSibling = 1 === preg_match('/^\s*[+~]/', $selector);
             $selector = (string) preg_replace(array( '/\[\s*([\w-]+)[^\]]*\]/', '/\[(?![\w-]+\])[^\]]*\]/' ), array( '[$1]', '' ), $selector);
             if ( 1 !== preg_match(self::NEIGHBOUR_READER, $selector) && ! $all ) {
                 return;
             }
             $tokens = CssSelectorTokenizer::tokenize(ltrim($selector, " \t\n\r\f>+~"));
             if ( ! $tokens['supported'] ) {
-                $readers['*'] = array( array( '*' ), array() );
+                $readers['*'] = array( array( '*' ), array(), self::READS_BEFORE | self::READS_AFTER, true, $source );
                 return;
             }
             $plain = array_map(static function ( string $compound ): string {
@@ -1017,15 +1086,19 @@ final class AuthorStyleAnalysis
             foreach ( $tokens['compounds'] as $index => $compound ) {
                 $beside = array_intersect(array( $tokens['combinators'][$index - 1] ?? '', $tokens['combinators'][$index] ?? '' ), array( '+', '~' ));
                 if ( $all || array() !== $beside || 1 === preg_match(self::NEIGHBOUR_READER, $compound) ) {
-                    $reader = array( array_slice($plain, 0, $index + 1), array_slice($tokens['combinators'], 0, $index) );
-                    $readers[json_encode($reader)] = $reader;
+                    $position = self::positionSides($compound);
+                    $reads = $position
+                        | ( ( 0 === $index && $followsSibling ) || in_array($tokens['combinators'][$index - 1] ?? '', array( '+', '~' ), true) ? self::READS_BEFORE : 0 )
+                        | ( in_array($tokens['combinators'][$index] ?? '', array( '+', '~' ), true) || 1 === preg_match('/:has\((?:[^()]*,)?\s*[+~]/i', $compound) ? self::READS_AFTER : 0 );
+                    $reader = array( array_slice($plain, 0, $index + 1), array_slice($tokens['combinators'], 0, $index), $reads, 0 !== $position );
+                    $readers[json_encode($reader)] = array( ...$reader, $source );
                 }
             }
             // `:has()` reads whatever its argument names, wherever that is.
             preg_match_all('/:has(\((?:[^()]++|(?1))*\))/i', $selector, $relations);
             foreach ( $relations[1] as $argument ) {
                 foreach ( CssStylesheetTransformer::splitSelectorList(substr($argument, 1, -1)) ?? array( '*' ) as $relative ) {
-                    $collect($relative, true);
+                    $collect($relative, $source, true);
                 }
             }
         };
@@ -1035,14 +1108,27 @@ final class AuthorStyleAnalysis
             }
             $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
             if ( null === $selectors ) {
-                $readers['*'] = array( array( '*' ), array() );
+                $readers['*'] = array( array( '*' ), array(), self::READS_BEFORE | self::READS_AFTER, true, $prelude );
             }
             foreach ( $selectors ?? array() as $selector ) {
-                $collect($selector);
+                $collect($selector, trim($selector));
             }
         });
 
         return array_values($readers);
+    }
+
+    /** The sides a compound's own pseudo-classes read siblings on, those in its arguments included. */
+    private static function positionSides(string $compound): int
+    {
+        // The argument of `:has()` names other elements, collected apart.
+        $compound = (string) preg_replace('/:has(\((?:[^()]++|(?1))*\))/i', '', $compound);
+        $sides = 1 === preg_match('/:(?:first|only)-(?:child|of-type)|:nth-(?:child|of-type)/i', $compound) ? self::READS_BEFORE : 0;
+        $sides |= 1 === preg_match('/:(?:last|only)-(?:child|of-type)|:nth-last-/i', $compound) ? self::READS_AFTER : 0;
+        // A sibling combinator inside `:is()` or `:not()` may read either side.
+        $arguments = (string) preg_replace('/:nth-[\w-]+\([^()]*\)/i', '', $compound);
+
+        return 1 === preg_match('/[+~]/', $arguments) ? self::READS_BEFORE | self::READS_AFTER : $sides;
     }
 
     /**

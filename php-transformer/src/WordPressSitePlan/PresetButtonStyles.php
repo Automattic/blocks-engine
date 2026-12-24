@@ -64,6 +64,10 @@ final class PresetButtonStyles
             foreach (array('text' => 'color', 'background' => 'background-color') as $key => $property) {
                 $value = $style->color->{$key} ?? null;
                 if (!is_string($value) || !$this->matchesButtonElement($property, $value)) continue;
+                // A rule on this control that repeats the element's text
+                // colour and stays in the stylesheet hides the element from
+                // the control, so the block keeps the colour it can edit.
+                if ('text' === $key && $this->controlRuleHidesColor($tokens)) continue;
                 $slug = $this->values->matchBindingPresetSlug('color', $value, null);
                 $added = null === $slug ? array() : array('text' === $key ? 'has-text-color' : 'has-background', 'has-' . $slug . ('text' === $key ? '-color' : '-background-color'));
                 // Native button elements need explicit palette bindings; link
@@ -185,6 +189,19 @@ final class PresetButtonStyles
                 if (!$this->matchesButtonElement($property, $value)) return true;
             }
         }
+        return false;
+    }
+
+    /**
+     * Whether a rule projected onto this block's control states a text colour
+     * that cannot yield to the theme's button element.
+     *
+     * @param array<string,true> $tokens
+     */
+    private function controlRuleHidesColor(array $tokens): bool
+    {
+        if (!$this->competesWithButtonElement('color')) return false;
+        foreach ($this->cascade->controlBoxDeclarations('color') as $marker => $_) if (isset($tokens['class:' . $marker])) return true;
         return false;
     }
 }

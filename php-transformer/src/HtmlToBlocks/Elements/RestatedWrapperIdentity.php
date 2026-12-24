@@ -48,7 +48,11 @@ final class RestatedWrapperIdentity
         'core/group', 'core/paragraph', 'core/heading', 'core/image', 'core/buttons', 'core/list', 'core/quote',
         'core/columns', 'core/separator', 'core/table', 'core/details', 'core/code', 'core/preformatted',
         'core/gallery', 'core/media-text', 'core/cover', 'core/pullquote', 'core/video', 'core/audio', 'core/file',
+        'core/tabs',
     );
+
+    /** What an `<a>` states about its destination; its content's own link carries what applies there. */
+    private const LINK_ATTRIBUTES = array('href', 'target', 'rel', 'download');
 
     /** Attributes whose value names other elements' ids (IDREF or IDREFS). */
     private const IDREF_ATTRIBUTES = array(
@@ -90,20 +94,29 @@ final class RestatedWrapperIdentity
      * read keeps the wrapper. `dir` moves. Anything else keeps the wrapper.
      * An inline style that only sets custom properties is dropped only when
      * `$childTakesClass`: its values reach the child on the presentation
-     * carrier the child takes with the wrapper's classes.
+     * carrier the child takes with the wrapper's classes. With
+     * `$linkRestated` the wrapper's content already carries its link, so the
+     * attributes naming the destination are dropped.
      *
      * @return array{0: string, 1: string}
      */
-    public function attributeUse(DOMElement $wrapper, string $name, bool $childTakesClass = true): array
+    public function attributeUse(DOMElement $wrapper, string $name, bool $childTakesClass = true, bool $linkRestated = false): array
     {
         $name = strtolower($name);
+        if ($linkRestated && in_array($name, self::LINK_ATTRIBUTES, true)) return array(self::DROP, $name);
         if ('dir' === $name) return array(self::MOVE, $name);
         // A viewport entrance plays on the box the runtime observes, which the
         // geometry proof showed the child shares; the state attributes it sets
         // go with it, so what reads them reads the child that now takes them.
         if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) return array(self::MOVE, $name);
+        // The original id a hash link names, when the element's own id was
+        // renamed per device document: the box that takes the wrapper's place
+        // is where the link lands.
+        if (CaptureEvidence::RESPONSIVE_FRAGMENT === $name) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
+        // An empty style, left when nothing it stated applies, states nothing.
+        if ('style' === $name && '' === trim($wrapper->getAttribute('style')) && array() === $this->attributeSelectorReaders('style', '')) return array(self::DROP, $name);
         // An ordinary inline style goes where the wrapper's classes go; the
         // fold's declaration proof reads it as the wrapper's strongest rule.
         if ('style' === $name && $childTakesClass && null !== self::provableInlineDeclarations($wrapper)) return array(self::DROP, $name);
@@ -397,6 +410,33 @@ final class RestatedWrapperIdentity
         $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
         if ('' !== $script && str_contains($script, $id)) return 'script';
         return null;
+    }
+
+    /**
+     * What navigates to the fragment `$fragment` in `$element`'s document: an
+     * attribute holding a `#fragment` reference, or page script text naming
+     * it. Null when nothing does. Selectors do not count: they read the id.
+     */
+    public function fragmentReference(DOMElement $element, string $fragment): ?string
+    {
+        $document = $element->ownerDocument;
+        if ($document instanceof DOMDocument) {
+            $urls = $this->documentReferences($document)['urls'];
+            if (isset($urls[$fragment])) return $urls[$fragment];
+        }
+        $script = $this->session->boxTreeWrapperEvidence()->sourceScriptText();
+        return '' !== $script && '' !== $fragment && str_contains($script, $fragment) ? 'script' : null;
+    }
+
+    /**
+     * Whether `$name` is an authored `data-*` attribute that author CSS
+     * selectors read and nothing else known to this compile does: no script
+     * selector, and no script text it was given.
+     */
+    public function isReadByAuthorCssOnly(string $name, string $value): bool
+    {
+        return str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') && ! str_starts_with($name, 'data-wp-')
+            && array('css') === $this->dataAttributeReaders($name, $value);
     }
 
     /** @return list<string> What reads a `data-*` attribute carrying `$value`, of `css`, `runtime_selector` and `script`; empty when nothing does. */

@@ -199,10 +199,12 @@ final class RouteShellVariants
                 $partSourcePath = 'wordpress-site-plan/shared/' . $slug . '#' . $area;
                 $variantDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $partSourcePath);
                 $variants = $this->edgeVariantParts($pages, $edges, array(array('indexes' => array($index), 'length' => 1)), $area, array_fill_keys(array_column($parts, 'slug'), true), $variantDeclarations, $slug);
-                // Routes whose variant is byte-identical to an earlier route's
-                // render that route's part rather than a copy of it.
-                $twin = null === $hoist && 1 === count($variants['parts']) ? self::routeVariantTwin($parts, $variants['parts'][0]) : null;
+                // Routes whose variant is an earlier route's, apart from which
+                // menu item is current, render that part rather than a copy.
+                [$twin, $twinMarkup] = (null === $hoist && 1 === count($variants['parts']) ? self::routeVariantTwin($parts, $variants['parts'][0], $pages) : null) ?? array(null, '');
                 if (null !== $twin) {
+                    $parts[$twin]['canonical_block_markup'] = $twinMarkup;
+                    $parts[$twin]['content_hash'] = WordPressSitePlan::contentHash($twinMarkup);
                     $reserved = array_fill_keys(array_column($parts, 'slug'), true);
                     unset($reserved[$parts[$twin]['slug']]);
                     $shared = $this->edgeVariantParts($pages, $edges, array(array('indexes' => array($index), 'length' => 1)), $area, $reserved, $variantDeclarations, $parts[$twin]['slug']);
@@ -381,15 +383,60 @@ final class RouteShellVariants
     }
 
     /**
-     * Key of the route variant part with the same area and markup as `$variant`.
+     * Key of the route variant part that is the same chrome as `$variant`,
+     * with the markup that serves both routes: their common markup, or its
+     * resting form where they differ only in which menu item is current.
      *
-     * @param array<int,array<string,mixed>> $parts @param array<string,mixed> $variant
+     * @param array<int,array<string,mixed>> $parts @param array<string,mixed> $variant @param array<int,array<string,mixed>> $pages
+     * @return array{0:int,1:string}|null
      */
-    private static function routeVariantTwin(array $parts, array $variant): ?int
+    private static function routeVariantTwin(array $parts, array $variant, array $pages): ?array
     {
-        foreach ($parts as $key => $part) {
-            if ('route_variant' === ($part['provenance']['reason'] ?? null) && $variant['area'] === ($part['area'] ?? null) && $variant['canonical_block_markup'] === ($part['canonical_block_markup'] ?? null)) return $key;
+        $markup = (string) $variant['canonical_block_markup'];
+        $twins = array_filter($parts, static fn(array $part): bool => 'route_variant' === ($part['provenance']['reason'] ?? null) && $variant['area'] === ($part['area'] ?? null));
+        foreach ($twins as $key => $part) if ($markup === ($part['canonical_block_markup'] ?? null)) return array($key, $markup);
+        $resting = self::restingVariantMarkup($variant, $pages);
+        if (null === $resting) return null;
+        $identity = self::withOrderedNavigationItems($resting);
+        foreach ($twins as $key => $part) {
+            $shared = self::restingVariantMarkup($part, $pages);
+            if (null !== $shared && $identity === self::withOrderedNavigationItems($shared)) return array($key, $shared);
         }
+        return null;
+    }
+
+    /**
+     * Markup whose menu items list their attributes and classes in one order.
+     * A rested current item takes them from its peers, in the peers' order.
+     */
+    private static function withOrderedNavigationItems(string $markup): string
+    {
+        return preg_replace_callback('/(<!--\s*wp:navigation-(?:link|submenu)\s+)(\{.*?\})(\s*\/?-->)/s', static function (array $match): string {
+            $attrs = json_decode($match[2], true);
+            if (!is_array($attrs)) return $match[0];
+            if (is_string($attrs['className'] ?? null)) {
+                $classes = preg_split('/\s+/', $attrs['className'], -1, PREG_SPLIT_NO_EMPTY) ?: array();
+                sort($classes, SORT_STRING);
+                $attrs['className'] = implode(' ', $classes);
+            }
+            ChromeIdentity::ksortRecursive($attrs);
+            return $match[1] . BlockAttributes::encode($attrs) . $match[3];
+        }, $markup) ?? $markup;
+    }
+
+    /**
+     * A route variant with no menu item current. Null where a plain link is
+     * marked current: the theme restores the current item of navigation
+     * blocks only, so a shared part would lose that mark.
+     *
+     * @param array<string,mixed> $part @param array<int,array<string,mixed>> $pages
+     */
+    private static function restingVariantMarkup(array $part, array $pages): ?string
+    {
+        $markup = (string) ($part['canonical_block_markup'] ?? '');
+        if (1 === preg_match('/<a\b[^>]*\saria-current\s*=/i', $markup)) return null;
+        $source = $part['placement']['source_paths'][0] ?? null;
+        foreach ($pages as $page) if ($source === $page['source_path']) return self::withoutEdgeCurrentState($markup, $page);
         return null;
     }
 
@@ -696,6 +743,49 @@ final class RouteShellVariants
             $diagnostics[] = array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a repeated route-specific {$area} as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => count($sources), 'source_paths' => $sources);
         }
         return compact('pages', 'parts', 'diagnostics');
+    }
+
+    /**
+     * One part where two route variants of an area are the same chrome and
+     * differ only because one was compiled from routes captured without a box
+     * tree {@see UncompiledRouteCopy}. The variant more routes use keeps its
+     * name and takes the markup that serves both; the other one's routes
+     * reference it. A variant that owns a runtime binding stays apart.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $runtimeDeclarations @param array<int,array<string,mixed>> $assets
+     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,diagnostics:list<array<string,mixed>>}
+     */
+    public static function sharedAcrossBoxTrees(array $pages, array $parts, array $runtimeDeclarations, array $assets): array
+    {
+        $diagnostics = array(); $inventory = null; $declared = null;
+        $variants = array_filter($parts, static fn(array $part): bool => 'route_variant' === ($part['provenance']['reason'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null));
+        $serves = static fn(int $key): array => array($parts[$key]['slug'] === $parts[$key]['area'], count($parts[$key]['provenance']['sources'] ?? array()));
+        foreach (array_keys($variants) as $left) foreach (array_keys($variants) as $right) {
+            if ($left >= $right || !isset($parts[$left], $parts[$right]) || $parts[$left]['area'] !== $parts[$right]['area']) continue;
+            if (UncompiledRouteCopy::isCompiled($parts[$left]['canonical_block_markup']) === UncompiledRouteCopy::isCompiled($parts[$right]['canonical_block_markup'])) continue;
+            $inventory ??= self::stylesheetReferencedShellIds($assets, self::pageSourcePaths($pages));
+            $markup = UncompiledRouteCopy::serving($parts[$left]['canonical_block_markup'], $parts[$right]['canonical_block_markup'], $inventory);
+            if (null === $markup) continue;
+            $declared ??= (string) json_encode($runtimeDeclarations, JSON_UNESCAPED_SLASHES);
+            if (str_contains($declared, $parts[$left]['placement']['source_path']) || str_contains($declared, $parts[$right]['placement']['source_path'])) continue;
+            [$kept, $dropped] = $serves($right) > $serves($left) ? array($right, $left) : array($left, $right);
+            $from = '"slug":"' . $parts[$dropped]['slug'] . '","area":"' . $parts[$dropped]['area'] . '"';
+            $to = '"slug":"' . $parts[$kept]['slug'] . '","area":"' . $parts[$kept]['area'] . '"';
+            foreach ($pages as &$page) {
+                if (!str_contains((string) $page['canonical_block_markup'], $from)) continue;
+                $page['canonical_block_markup'] = str_replace($from, $to, $page['canonical_block_markup']);
+                $page['content_hash'] = WordPressSitePlan::contentHash($page['canonical_block_markup']);
+            }
+            unset($page);
+            $parts[$kept]['canonical_block_markup'] = $markup;
+            $parts[$kept]['content_hash'] = WordPressSitePlan::contentHash($markup);
+            $parts[$kept]['placement']['source_paths'] = array_values(array_unique(array_merge($parts[$kept]['placement']['source_paths'], $parts[$dropped]['placement']['source_paths'])));
+            $parts[$kept]['provenance']['sources'] += $parts[$dropped]['provenance']['sources'];
+            ksort($parts[$kept]['provenance']['sources'], SORT_STRING);
+            $diagnostics[] = array('code' => 'wordpress_site_plan_shell_route_variants_shared', 'severity' => 'info', 'message' => "Shared one {$parts[$kept]['area']} between routes captured with and without a box tree.", 'area' => $parts[$kept]['area'], 'slug' => $parts[$kept]['slug'], 'replaced_slug' => $parts[$dropped]['slug'], 'source_paths' => $parts[$dropped]['placement']['source_paths']);
+            unset($parts[$dropped]);
+        }
+        return array('pages' => $pages, 'parts' => array_values($parts), 'diagnostics' => $diagnostics);
     }
 
     /**
@@ -1755,11 +1845,11 @@ final class RouteShellVariants
      * through their carrier's style attribute (`mark[style*=…]`) as well as
      * classes, and any marker a selector names is identity, not noise.
      *
-     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,markers:array<string,true>,device_scoped_styles:bool}
+     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,class_patterns:list<string>,markers:array<string,true>,device_scoped_styles:bool}
      */
     public static function stylesheetReferencedShellIds(array $assets, array $sourcePaths): array
     {
-        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'markers' => array(), 'device_scoped_styles' => false);
+        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'class_patterns' => array(), 'markers' => array(), 'device_scoped_styles' => false);
         if (array() === $sourcePaths) return $inventory;
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || '' === trim($asset['content']) || !StylesheetActivation::active($asset)) continue;
@@ -1774,6 +1864,7 @@ final class RouteShellVariants
                     }
                 }
                 foreach ((bool) preg_match_all('/\.(-?[_a-zA-Z][\w-]*)/', $prelude, $classes) ? $classes[1] : array() as $class) $inventory['classes'][(string) $class] = true;
+                foreach ((bool) preg_match_all('/\[\s*class\s*[*~^$|]?=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s]+))/i', $prelude, $patterns, PREG_SET_ORDER) ? $patterns : array() as $pattern) $inventory['class_patterns'][] = trim((string) end($pattern));
                 foreach ((bool) preg_match_all(EngineMarker::pattern(), $prelude, $markers) ? $markers[0] : array() as $marker) $inventory['markers'][(string) $marker] = true;
                 foreach (self::selectorIdReferences($prelude) as $reference) {
                     if (is_string($reference)) $inventory['ids'][$reference] = true;

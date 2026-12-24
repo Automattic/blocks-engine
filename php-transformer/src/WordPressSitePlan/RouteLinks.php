@@ -95,6 +95,17 @@ final class RouteLinks
             return str_replace($match[1], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]);
         }, $content) ?? $content;
         $content = $this->unresolvedNavigationLinks($content, $origin);
+        // WordPress prints the comment form's cancel link with the viewed
+        // post's own URL. Its bare fragment names the same place on any post.
+        if (str_contains($content, 'cancel-comment-reply-link') && isset($this->routeSources[$origin])) {
+            $content = preg_replace('~(<a\b(?=[^>]*\sid="cancel-comment-reply-link")[^>]*\shref=")' . preg_quote($this->routeSources[$origin], '~') . '(?=#)~i', '$1', $content) ?? $content;
+        }
+        return $this->bound($content, $origin);
+    }
+
+    /** Block markup with values equal to a design-system preset bound to it. */
+    public function bound(string $content, ?string $origin = null): string
+    {
         return null === $this->presetBinding ? $content : $this->presetBinding->bind($content, $origin);
     }
 

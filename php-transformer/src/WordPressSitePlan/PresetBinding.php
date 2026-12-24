@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -142,6 +143,8 @@ final class PresetBinding
     private readonly PresetBlockBinding $blocks;
     private readonly PresetStylesheetBinding $stylesheets;
     private readonly PresetBindingTally $tally;
+    /** @var array<string,array<string,true>> Every captured device by document. */
+    private readonly array $devices;
 
     /**
      * @param array<int,array<string,mixed>> $assets
@@ -150,8 +153,9 @@ final class PresetBinding
      *                                   known: tells which phrasing elements with their own font
      *                                   (`code`, `kbd`, ...) the site renders.
      * @param list<string> $bodyClasses Classes the documents put on `<body>`.
+     * @param array{devices?:array<string,array<string,true>>,sheets?:array<int,array<string,array<string,true>>>} $deviceSheets PageStylesheets::deviceSheets() for `$assets`.
      */
-    public function __construct(private readonly DesignSystem $system, array $assets, array $usageBySource = array(), ?array $markups = null, array $bodyClasses = array())
+    public function __construct(private readonly DesignSystem $system, array $assets, array $usageBySource = array(), ?array $markups = null, array $bodyClasses = array(), array $deviceSheets = array())
     {
         $this->tally = new PresetBindingTally();
         $this->values = new PresetValues($system, $usageBySource);
@@ -159,11 +163,13 @@ final class PresetBinding
         $this->theme = new PresetThemeStyles($this->values, $this->cascade, $usageBySource, $markups, is_array($system->root['raised'] ?? null) ? $system->root['raised'] : array(), $bodyClasses);
         $buttons = new PresetButtonStyles($system, $this->values, $this->cascade);
         $visitor = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
+        $this->devices = $deviceSheets['devices'] ?? array();
+        foreach ($assets as $index => $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            $devices = $deviceSheets['sheets'][$index] ?? null;
             $conditional = !in_array(strtolower(trim((string) ($asset['media'] ?? ''))), array('', 'all'), true);
             $printOnly = $conditional && !MediaCondition::targetsScreen((string) $asset['media']);
-            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors = array()) use ($conditional, $printOnly, $asset, $buttons): void {
+            $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body, array $ancestors = array()) use ($conditional, $printOnly, $asset, $buttons, $devices): void {
                 // A rule that never renders on screen (print or speech
                 // media) cannot override a screen preset, so it does not
                 // block binding.
@@ -171,13 +177,14 @@ final class PresetBinding
                     $this->cascade->indexRule($prelude, $body);
                     $buttons->indexButtonLink($prelude, $body);
                 }
-                $this->values->indexVariables($prelude, $body, $conditional ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')));
+                $this->values->indexVariables($prelude, $body, $conditional && null === $devices ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')), $devices);
                 $this->theme->indexFonts($prelude, $body, $ancestors);
-                $this->theme->indexHeadingColors($prelude, $body);
+                $this->theme->indexColors($prelude, $body, $ancestors);
                 $this->cascade->indexClassColors($prelude, $body, $ancestors);
+                if (null !== $devices) $this->cascade->indexDeviceClassColors($prelude, $body, $ancestors, $devices);
             });
         }
-        $this->values->finishVariables();
+        $this->values->finishVariables($this->devices);
         $this->blocks = new PresetBlockBinding($system, $this->values, $this->cascade, $this->theme, $buttons, $this->tally);
         $this->stylesheets = new PresetStylesheetBinding($system, $this->values, $this->cascade, $buttons, $this->tally);
     }
@@ -318,6 +325,7 @@ final class PresetBinding
     {
         $markup = $this->bindNavigations($markup);
         $markup = $this->bindSiteTitles($markup);
+        $markup = $this->bindSocialIconColors($markup);
         $pattern = '/<!-- wp:([\w-]+) (\{.*?\}) (\/)?-->/s';
         $result = '';
         $offset = 0;
@@ -420,6 +428,39 @@ final class PresetBinding
             if (!$changed) return $match[0];
             PresetMarkup::prune($attributes);
             return '<!-- wp:site-title ' . BlockAttributes::encode($attributes) . ' /-->';
+        }, $markup);
+    }
+
+    /**
+     * Core paints social icons with an inline copy of the chosen colour, and
+     * only the preset class beside it follows the palette. A literal palette
+     * colour therefore names its preset, as the editor's colour picker saves
+     * it, where the `!important` class would not change the cascade of any of
+     * the row's links (safe()). Only exact palette values bind.
+     */
+    private function bindSocialIconColors(string $markup): string
+    {
+        if (!str_contains($markup, 'customIcon')) return $markup;
+        return (string) preg_replace_callback('/<!-- wp:social-links (\{(?:(?!-->).)*\}) -->(.*?)<!-- \/wp:social-links -->/s', function (array $match): string {
+            $attributes = json_decode($match[1], false);
+            if (!$attributes instanceof \stdClass || BlockAttributes::encode($attributes) !== $match[1]) return $match[0];
+            preg_match_all('/<!-- wp:social-link (\{(?:(?!-->).)*\}) \/-->/s', $match[2], $links);
+            $changed = false;
+            foreach (array('customIconColor' => array('iconColor', 'iconColorValue', 'color', 'has-%s-color'), 'customIconBackgroundColor' => array('iconBackgroundColor', 'iconBackgroundColorValue', 'background-color', 'has-%s-background-color')) as $custom => [$preset, $value, $property, $class]) {
+                if (isset($attributes->$preset) || !is_string($attributes->$custom ?? null) || $attributes->$custom !== ($attributes->$value ?? null)) continue;
+                $slug = $this->system->colorSlug($attributes->$custom);
+                if (null === $slug) continue;
+                foreach ($links[1] as $json) {
+                    $link = json_decode($json, true);
+                    $classes = 'wp-social-link wp-social-link-' . ($link['service'] ?? '') . ' wp-block-social-link ' . ($link['className'] ?? '');
+                    if (!$this->cascade->safe($property, $this->cascade->tagTokens('<li>', $classes), array(sprintf($class, $slug)))) continue 2;
+                }
+                unset($attributes->$custom);
+                $attributes->$preset = $slug;
+                ++$this->tally->bound;
+                $changed = true;
+            }
+            return $changed ? '<!-- wp:social-links ' . BlockAttributes::encode($attributes) . substr($match[0], strlen('<!-- wp:social-links ' . $match[1])) : $match[0];
         }, $markup);
     }
 
@@ -572,7 +613,11 @@ final class PresetBinding
             $changed = false;
             foreach ($declarations as &$declaration) {
                 [$property, $value] = $declaration;
-                if (!in_array($property, array('color', 'font-family'), true) || str_contains($value, 'var(')) continue;
+                if (!in_array($property, array('color', 'font-family'), true)) continue;
+                // A colour may read the author's custom property; a value that
+                // already reads a preset is bound.
+                if (str_contains($value, 'color' === $property ? 'var(--wp--' : 'var(')) continue;
+                if ('color' === $property && $this->cascade->colorVariesByDevice($tokens, $this->devices)) continue;
                 $slug = $this->values->matchBindingPresetSlug($property, $value, null);
                 $derived = null === $slug && 'color' === $property ? $this->system->derivedColorSlug($this->values->resolve($value)) : null;
                 if ((null === $slug && null === $derived) || !$this->cascade->safe($property, $tokens, array(), true, false, $reason, true)) continue;
@@ -652,10 +697,14 @@ final class PresetBinding
         $carrier = in_array($name, array('mark', 'span'), true)
             && array() === array_diff(array_keys($values), array('class', 'style', 'role'))
             && 'none' === ($values['role'] ?? 'none')
-            && !PresetValues::paints(PresetValues::declared($declarations, 'background'));
+            && !CssBackgroundShorthand::paints(PresetValues::declared($declarations, 'background') ?? '');
         if (!$carrier || null === $color || ('span' === $name && (null === self::closingTag($html, 'span', $after) || $this->cascade->selectsMarks()))) return null;
         $slug = $this->values->matchBindingPresetSlug('color', $color, null, $reason);
         $tokens = $this->cascade->tagTokens('<mark>', implode(' ', $classes)) + $this->cascade->tagTokens('<' . $name . '>', '');
+        if (null !== $slug && $this->cascade->colorVariesByDevice($tokens, $this->devices)) {
+            $reason = 'breakpoint_variant';
+            return null;
+        }
         $added = null === $slug ? array() : array('has-inline-color', 'has-' . $slug . '-color');
         if (null === $slug || !$this->cascade->safe('color', $tokens, $added, false, false, $reason)) return null;
         $kept = array_values(array_filter($declarations, static fn(array $declaration): bool => !in_array($declaration[0], array('color', 'background-color'), true)));
@@ -702,7 +751,7 @@ final class PresetBinding
         $own = array_flip(array_column($declarations, 0));
         $moved = array();
         foreach (PresetValues::declarationPairs($outerValues['style']) as [$property, $value]) {
-            if ('color' === $property || (in_array($property, array('background', 'background-color'), true) && !PresetValues::paints($value))) continue;
+            if ('color' === $property || (in_array($property, array('background', 'background-color'), true) && !CssBackgroundShorthand::paints($value))) continue;
             if (isset($own[$property]) || (!str_starts_with($property, '--') && !in_array($property, self::INHERITED_TEXT_PROPERTIES, true))) return null;
             $moved[] = array($property, $value);
         }
@@ -715,7 +764,7 @@ final class PresetBinding
     private static function paintedBackground(array $declarations): ?string
     {
         $background = PresetValues::declared($declarations, 'background-color') ?? PresetValues::declared($declarations, 'background');
-        return PresetValues::paints($background) ? $background : null;
+        return null !== $background && CssBackgroundShorthand::paints($background) ? $background : null;
     }
 
     /**

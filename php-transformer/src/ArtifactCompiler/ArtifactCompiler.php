@@ -506,7 +506,7 @@ final class ArtifactCompiler
             'block_count'           => $this->countBlocks($entryBlocks['blocks']),
             'fallback_count'        => \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic::countableFallbackCount($allFallbacks),
             'diagnostic_count'      => count($diagnostics),
-            'transform_duration_ms' => (hrtime(true) - $startedAt) / 1000000,
+            'transform_duration_ms' => (hrtime(true) - $startedAt) / 1e6,
             'output_bytes'          => strlen($serializedBlocks),
         );
         $sourceReports['conversion_report'] = ConversionReportProjection::fromResultParts('artifact', $entryBlocks['blocks'], $allFallbacks, $sourceReports, $assets, $provenance, $metrics);

@@ -90,7 +90,7 @@ final class QuotePattern implements PatternRecognizerInterface
         }
 
         $citation = $quotes->citationFromElement($element);
-        $value = $quotes->quotationContent($element, SourceDom::innerHtmlWithoutTags($element, array( 'cite', 'footer' )));
+        $value = $quotes->quotationContent($element);
         if ( ! $this->runtime->hasVisibleText($value) ) {
             // Hand-made pages indent images with a bare blockquote. Keep the
             // lowered children; only a blockquote that lowers to nothing is dropped.
@@ -181,7 +181,7 @@ final class QuotePattern implements PatternRecognizerInterface
             }
         }
 
-        $value = $quotes->quotationContent($blockquote, SourceDom::innerHtmlWithoutTags($blockquote, array( 'cite', 'footer' )));
+        $value = $quotes->quotationContent($blockquote);
         if ( ! $this->runtime->hasVisibleText($value) ) {
             return null;
         }

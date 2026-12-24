@@ -4,9 +4,11 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJournalStore;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CoreHtmlFallbackEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BlockCompilationOutput;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CatalogProductEvidence;
@@ -276,11 +278,14 @@ final class ArtifactPageCompiler
             'project_only_matched_author_rules' => 'artifact-shared-shell' === $sourceScope,
             'layout_geometry_proof'      => $this->layoutGeometryProofForSource($files, $sourcePath),
             'box_tree'                   => $boxTrees->forSource($files, $sourcePath, $this->localBoxTrees),
+            // Only a projected dialog carries the ids of an opened state.
+            'state_box_trees'            => str_contains($html, BoxTree::NODE_ATTRIBUTE) ? CapturedInteractionReport::stateBoxTrees($files) : array(),
         ));
         $blockCompilationOutput = $result->blockCompilationOutput;
         if (!$blockCompilationOutput instanceof BlockCompilationOutput) {
             throw new \LogicException('HTML compilation must provide BlockCompilationOutput.');
         }
+        $intrinsicImages = $this->assets->intrinsicWidthImages($html, $sourcePath, $files);
 
         return array(
             'step_timings'      => $result->metrics['step_timings'] ?? array(),
@@ -312,7 +317,7 @@ final class ArtifactPageCompiler
             'runtime_script_projections' => $blockCompilationOutput->runtimeScriptProjections,
             'shell_artifacts' => $blockCompilationOutput->shellArtifacts,
             'document_root_markers' => $blockCompilationOutput->documentRootMarkers,
-            'design_usage' => $blockCompilationOutput->designUsage,
+            'design_usage' => $blockCompilationOutput->designUsage + (array() === $intrinsicImages ? array() : array('intrinsic_images' => $intrinsicImages)),
         );
     }
 
@@ -565,7 +570,7 @@ final class ArtifactPageCompiler
 
     private static function withoutBoxTreeNodeIds(string $markup): string
     {
-        return preg_replace('/\s' . preg_quote(\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $markup) ?? $markup;
+        return preg_replace('/\s' . preg_quote(BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $markup) ?? $markup;
     }
 
     private function membersSharingLandmarkStyles(array $members, string $area, int|string $variant, array $files, string $entryPath): array
@@ -592,6 +597,59 @@ final class ArtifactPageCompiler
         $conforming = array_filter($members, static fn(string $path): bool => array() === array_diff_key(array_flip($shared), $loaded[$path]), ARRAY_FILTER_USE_KEY);
         $sharing = $conforming;
         return array($conforming, $sharing);
+    }
+
+    /**
+     * A landmark at rest that differs from one whose menu the capture opened
+     * only in the classes of the items linking to its own route is that
+     * landmark, so it takes its source identity and shares its evidence.
+     *
+     * @param array<string,array{content:string,rows:array<string,list<array<string,mixed>>>,route_path:string}> $documents
+     * @return array<string,array{content:string,rows:array<string,list<array<string,mixed>>>,route_path:string}>
+     */
+    private static function withRouteItemsAtRest(array $documents, string $area, string $entryPath): array
+    {
+        $chrome = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup(...);
+        $hash = static fn(string $identity): string => 'markup:' . hash('sha256', $chrome($identity));
+        $withoutClasses = static fn(string $identity): string => hash('sha256', (string) preg_replace('/\sclass="[^"]*"/', '', $chrome($identity)));
+        $known = array(); $unmatched = array();
+        foreach ($documents as $document) foreach ($document['rows'][$area] as $variant => $row) $known[$variant] = ($known[$variant] ?? array()) + $row['resting_identities'];
+        foreach ($documents as $document) foreach ($document['rows'][$area] as $variant => $row) {
+            if (array() !== $known[$variant] && array() === $row['resting_identities'] && !isset($known[$variant][$row['source_identity']])) $unmatched[$variant] = true;
+        }
+        $opened = array();
+        foreach ($documents as $document) foreach ($document['rows'][$area] as $variant => $row) {
+            if (!isset($unmatched[$variant]) || array() === $row['resting_identities']) continue;
+            $adopted = SourceShells::hasAdoptedDialog($row['markup']);
+            foreach (SourceShells::restingDialogIdentities($row['markup']) as $identity => $keepsContent) {
+                // Only a panel with content is evidence other routes can use.
+                if ($adopted || $keepsContent) $opened[$variant][$hash($identity)] ??= $identity;
+            }
+        }
+        if (array() === $opened) return $documents;
+        $candidates = array();
+        foreach ($opened as $variant => $identities) foreach ($identities as $source => $identity) $candidates[$variant][$withoutClasses($identity)][$source] = $identity;
+        // A root-relative reference starts at the site root, the entry's directory.
+        $route = static function (string $reference, string $from) use ($entryPath): string {
+            $target = '/' === $reference ? $entryPath : ArtifactPath::resolveRelativePath(ltrim($reference, '/'), str_starts_with($reference, '/') ? $entryPath : $from);
+            return '' === $target ? '' : rawurldecode(RouteStateProjector::labelRoute($target));
+        };
+        foreach ($documents as $path => &$document) {
+            $routes = array_filter(array(rawurldecode(RouteStateProjector::labelRoute((string) $path)), $route($document['route_path'], $entryPath)));
+            // A query, a fragment or another site is not the served page.
+            $namesRoute = static fn(string $href): bool => 1 !== preg_match('~[?#]|^//|^[a-z][a-z0-9+.-]*:~i', trim($href)) && in_array($route(trim($href), (string) $path), $routes, true);
+            foreach ($document['rows'][$area] as $variant => &$row) {
+                if (!isset($candidates[$variant]) || array() !== $row['resting_identities'] || isset($opened[$variant][$row['source_identity']])) continue;
+                foreach ($candidates[$variant][$withoutClasses($row['identity'])] ?? array() as $source => $identity) {
+                    if ($source !== $hash(SourceShells::withRouteItemsAtRest($row['identity'], $identity, $namesRoute))) continue;
+                    $row['source_identity'] = $source;
+                    break;
+                }
+            }
+            unset($row);
+        }
+        unset($document);
+        return $documents;
     }
 
     /**
@@ -626,14 +684,20 @@ final class ArtifactPageCompiler
             $walk($body);
             foreach ($rows as &$areaRows) foreach ($areaRows as &$row) {
                 $row['source_identity'] = 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($row['identity']));
-                $row['resting_identities'] = array_map(static fn(string $identity): string => 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($identity)), SourceShells::restingDialogIdentities($row['markup']));
+                $row['resting_identities'] = \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::memo('resting-dialog-identities', $row['markup'], static function () use ($row): array {
+                    $resting = array();
+                    foreach (SourceShells::restingDialogIdentities($row['markup']) as $identity => $keepsContent) {
+                        $resting['markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($identity))] ??= (int) $keepsContent;
+                    }
+                    return $resting;
+                });
                 // Include provenance describes transport, not a different shell.
                 // An expanded include and identical inline markup must share the
                 // same compilation group and its canonical support assets.
             }
             unset($areaRows, $row);
             // Shared stylesheet comparison must not see route-specific capture IDs.
-            $documents[(string) $file['path']] = array('content' => $dom->documentElement instanceof DOMElement ? SourceDom::outerHtml($dom->documentElement) : (string) $file['content'], 'rows' => $rows);
+            $documents[(string) $file['path']] = array('content' => $dom->documentElement instanceof DOMElement ? SourceDom::outerHtml($dom->documentElement) : (string) $file['content'], 'rows' => $rows, 'route_path' => trim((string) ($file['metadata']['route_path'] ?? '')));
         }
         if (count($documents) < 2) return array('artifacts' => array(), 'assets' => array(), 'author_stylesheet_projections' => array(), 'runtime_script_projections' => array());
 
@@ -643,6 +707,7 @@ final class ArtifactPageCompiler
         $authorStylesheetProjections = array();
         $runtimeScriptProjections = array();
         foreach (array('header', 'footer') as $area) {
+            $documents = self::withRouteItemsAtRest($documents, $area, $entryPath);
             // A route whose capture opened a panel joins the routes that show
             // the same landmark at rest.
             $atRest = array();
@@ -650,10 +715,16 @@ final class ArtifactPageCompiler
                 foreach ($document['rows'][$area] as $variant => $row) if (array() === $row['resting_identities']) $atRest[$variant][$row['source_identity']] = true;
             }
             $groups = array();
+            // Routes whose evidence rests as a header others carry, panel content included.
+            $opened = array();
             foreach ($documents as $path => $document) {
                 foreach ($document['rows'][$area] as $variant => $row) {
                     $identity = $row['source_identity'];
-                    foreach ($row['resting_identities'] as $resting) if (isset($atRest[$variant][$resting])) { $identity = $resting; break; }
+                    foreach ($row['resting_identities'] as $resting => $keepsContent) if (isset($atRest[$variant][$resting])) {
+                        $identity = $resting;
+                        if ($keepsContent) $opened[$variant][$path] = true;
+                        break;
+                    }
                     $groups[$variant][$identity][$path] = $document;
                 }
             }
@@ -669,8 +740,10 @@ final class ArtifactPageCompiler
                 // When that panel was already adopted as a dialog it rests
                 // closed like every other member's, and only it records what
                 // the trigger opens: the shell is compiled from it instead, so
-                // the shared toggle still opens its menu.
+                // the shared toggle still opens its menu. The same holds when
+                // every member's panel has the content the capture opened.
                 $canonicalMembers = array_filter($styleMembers, static fn(array $member): bool => SourceShells::hasAdoptedDialog($member['rows'][$area][$variant]['markup']))
+                    ?: array_intersect_key($styleMembers, $opened[$variant] ?? array())
                     ?: array_filter($styleMembers, static fn(array $member): bool => array() === $member['rows'][$area][$variant]['resting_identities'])
                     ?: $styleMembers;
                 $sourcePath = isset($canonicalMembers[$entryPath]) ? $entryPath : (string) array_key_first($canonicalMembers);
@@ -721,7 +794,9 @@ final class ArtifactPageCompiler
                     'source_paths' => array_keys($members),
                     'source_hash' => hash('sha256', $canonicalMarkup),
                     'variant' => $variant + 1,
-                    'placement' => array('kind' => 'inline_shared_shell', 'source_path' => 'wordpress-site-plan/shared/' . $slug, 'source_paths' => array_keys($members), 'variant' => $variant + 1, 'equal_source_identity' => true, 'evidence_source_path' => $evidenceSourcePath),
+                    'placement' => array('kind' => 'inline_shared_shell', 'source_path' => 'wordpress-site-plan/shared/' . $slug, 'source_paths' => array_keys($members), 'variant' => $variant + 1, 'equal_source_identity' => true, 'evidence_source_path' => $evidenceSourcePath)
+                        // Routes at rest whose menu another member opened.
+                        + (isset($opened[$variant][$evidenceSourcePath]) ? array('resting_source_paths' => array_keys(array_diff_key($members, $opened[$variant]))) : array()),
                 ));
                 foreach ($compiled['assets'] as $asset) {
                     if (!is_array($asset)) continue;

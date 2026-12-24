@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeclaredContent;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use InvalidArgumentException;
@@ -64,12 +65,15 @@ final class ArchiveEntities
         return '/' !== $route && PageRoute::isCanonical($route) && !str_contains($route, '_');
     }
 
+    /** The most taxonomy terms a plan carries. */
+    public const MAX_TERMS = 256;
+
     public static function assertTerms(array $entities, array $pagesBySource): void
     {
         $seen = array();
         $byTerm = array();
         foreach ($entities as $entity) if (is_array($entity) && is_string($entity['taxonomy'] ?? null) && is_string($entity['slug'] ?? null)) $byTerm[$entity['taxonomy'] . ':' . $entity['slug']] = $entity;
-        if (count($entities) > 256) throw new InvalidArgumentException('WordPress site plan taxonomy entity count exceeds its bound.');
+        if (count($entities) > self::MAX_TERMS) throw new InvalidArgumentException('WordPress site plan taxonomy entity count exceeds its bound.');
         foreach ($entities as $entity) {
             if (!is_array($entity) || 'taxonomy_term' !== ($entity['kind'] ?? null) || !in_array($entity['taxonomy'] ?? null, array('category', 'post_tag'), true) || !is_string($entity['slug'] ?? null) || !RouteSlug::isPublicTermSlug($entity['slug']) || !is_string($entity['name'] ?? null) || '' === trim($entity['name'])) throw new InvalidArgumentException('WordPress site plan taxonomy entity is structurally invalid.');
             WordPressSitePlan::unique($seen, $entity['taxonomy'] . ':' . $entity['slug'], 'taxonomy term');
@@ -85,7 +89,7 @@ final class ArchiveEntities
             } elseif ('category' === $entity['taxonomy'] && preg_match('~(?:^|/)category/[^/]+/[^/]+~', $archive['source_route'])) {
                 throw new InvalidArgumentException('WordPress site plan hierarchical category lacks its parent.');
             }
-            } elseif (('category' !== $entity['taxonomy'] && 'metadata:content_index' !== ($entity['provenance'] ?? null)) || isset($entity['parent'])) {
+            } elseif (('category' !== $entity['taxonomy'] && !in_array($entity['provenance'] ?? null, array(DeclaredContent::PROVENANCE, TaxonomyProjection::LINK_PROVENANCE), true)) || isset($entity['parent'])) {
                 throw new InvalidArgumentException('WordPress site plan section must be an unparented category.');
             }
             $members = $entity['membership_source_paths'] ?? null;

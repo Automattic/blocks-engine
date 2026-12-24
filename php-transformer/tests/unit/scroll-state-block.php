@@ -70,4 +70,20 @@ $assert('core/group' === ($headerBlock['blockName'] ?? ''), 'the header remains 
 $assert(in_array($release[1], explode(' ', (string) ($headerBlock['attrs']['className'] ?? '')), true) && str_contains((string) ($headerResult['serialized_blocks'] ?? ''), $release[1]), 'the scroll-state header carries the marker its release rule targets');
 $assert('pass' === ($headerResult['source_reports']['wp_block_validity']['status'] ?? null), 'the projected scroll-state header stays editor-valid');
 
+// A device copy that also changes on scroll stays hidden where the source
+// hides it: a desktop header must not join the phone header on a phone.
+$copy = static fn (string $attribute): string => '<header id="bar" class="hdr" data-blocks-engine-capture-device-' . $attribute . '="mobile" data-blocks-engine-scroll-state="true" data-blocks-engine-scroll-state-config="' . $configAttr . '"><p>Brand</p></header>';
+$visibility = '<style data-blocks-engine-capture-device-visibility="">html[data-blocks-engine-capture-selected-document="mobile"] [data-blocks-engine-capture-device-hide~="mobile"]{display:none!important}</style>';
+foreach (array('hide' => array('mobile' => false), 'only' => array('tablet' => false, 'desktop' => false)) as $attribute => $viewports) {
+    $native = (new HtmlTransformer())->transform('<html><body>' . $copy($attribute) . '</body></html>', array())->toArray();
+    $assert($viewports === ($native['blocks'][0]['attrs']['metadata']['blockVisibility']['viewport'] ?? null), 'a scroll-state device-' . $attribute . ' copy keeps its core block visibility');
+    $assert(isset($native['blocks'][0]['attrs']['metadata']['blocksEngineScrollState']), 'and its scroll behavior');
+
+    $selected = (new HtmlTransformer())->transform('<html><head>' . $visibility . '</head><body>' . $copy($attribute) . '</body></html>', array())->toArray();
+    $class = 'blocks-engine-device-' . $attribute . '-mobile';
+    $assert(in_array($class, explode(' ', (string) ($selected['blocks'][0]['attrs']['className'] ?? '')), true), 'a scroll-state device-' . $attribute . ' copy selected by document keeps its device class');
+    $assert(1 === preg_match('/<header id="bar" class="[^"]*\b' . $class . '\b/', (string) ($selected['serialized_blocks'] ?? '')), 'and saves it on the wrapper');
+    $assert('pass' === ($selected['source_reports']['wp_block_validity']['status'] ?? null), 'a scroll-state device copy is editor-valid');
+}
+
 fwrite(STDOUT, "Scroll state companion tests passed\n");

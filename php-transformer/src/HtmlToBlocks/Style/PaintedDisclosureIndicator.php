@@ -16,6 +16,10 @@ use DOMElement;
  * indicator's resolved box and pseudo-element boxes, closed and open, are
  * restated on that slot so the row keeps its indicator and its height.
  *
+ * The bars may instead be two empty elements laid over each other in an empty
+ * wrapper. The wrapper is then the indicator, and the slot's two generated
+ * boxes draw its bars.
+ *
  * The open state is resolved by the source's own disclosure state: the nearest
  * `<details>` with `open`, or the control with `aria-expanded="true"`.
  */
@@ -122,18 +126,47 @@ final class PaintedDisclosureIndicator
     /** The control's one empty, visible element that paints a box or generated boxes. */
     private function indicator(DOMElement $control): ?DOMElement
     {
-        $found = null;
+        $found = array();
         foreach ( $control->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement || '' !== trim($element->textContent) ) continue;
             if ( in_array(strtolower($element->tagName), array('svg', 'img', 'picture', 'video', 'canvas', 'iframe', 'input', 'br', 'wbr', 'template', 'script', 'style'), true) ) continue;
             if ( null !== $element->firstElementChild ) continue;
             if ( CssValueInspector::hidesBox($this->styles->resolvedPresentationDeclarations($element)) ) continue;
             if ( ! $this->paints($element) ) continue;
-            if ( null !== $found ) return null;
-            $found = $element;
+            $found[] = $element;
+        }
+        if ( 2 !== count($found) ) return $found[0] ?? null;
+        $wrapper = $found[0]->parentNode;
+
+        return $wrapper instanceof DOMElement && ! $wrapper->isSameNode($control) && $found === $this->bars($wrapper) ? $wrapper : null;
+    }
+
+    /**
+     * The two bars an empty wrapper lays over each other, or an empty array.
+     *
+     * A generated box of the slot stands in for a bar only when the bar is out
+     * of flow, has no generated box of its own, and is placed by the wrapper:
+     * the slot is positioned, so an offset that the source measures from an
+     * outer box would move.
+     *
+     * @return list<DOMElement>
+     */
+    private function bars(DOMElement $wrapper): array
+    {
+        if ( '' !== trim($wrapper->textContent) || $this->styles->generatesPseudoElementBox($wrapper) ) return array();
+        $positioned = ! in_array($this->declared($wrapper, array('position'))['position'] ?? 'static', array('static', 'initial', 'unset', 'revert'), true);
+        $bars = array();
+        foreach ( $wrapper->childNodes as $bar ) {
+            if ( ! $bar instanceof DOMElement ) continue;
+            if ( null !== $bar->firstElementChild || $this->styles->generatesPseudoElementBox($bar) ) return array();
+            $placement = $this->declared($bar, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
+            if ( 'absolute' !== ( $placement['position'] ?? '' ) ) return array();
+            unset($placement['position']);
+            if ( ! $positioned && array() !== array_diff($placement, array('auto')) ) return array();
+            $bars[] = $bar;
         }
 
-        return $found;
+        return 2 === count($bars) ? $bars : array();
     }
 
     private function paints(DOMElement $element): bool
@@ -153,6 +186,13 @@ final class PaintedDisclosureIndicator
     private function resolve(DOMElement $indicator): array
     {
         $resolved = array('box' => $this->declared($indicator, self::BOX_PROPERTIES), 'before' => array(), 'after' => array());
+        if ( null !== $indicator->firstElementChild ) {
+            foreach ( $this->bars($indicator) as $index => $bar ) {
+                $resolved[ 0 === $index ? 'before' : 'after' ] = array('content' => '""') + $this->declared($bar, self::PSEUDO_PROPERTIES);
+            }
+
+            return $resolved;
+        }
         foreach ( array('before', 'after') as $pseudo ) {
             $declarations = $this->declared($indicator, self::PSEUDO_PROPERTIES, $pseudo);
             $content = strtolower($declarations['content'] ?? '');
@@ -188,11 +228,19 @@ final class PaintedDisclosureIndicator
         $clonedControl = $control->isSameNode($root) ? $clone : self::counterpart($root, $clone, $control);
         if ( null === $clonedControl ) return null;
         if ( 'details' === strtolower($clone->tagName) ) $clone->setAttribute('open', '');
-        if ( $clonedControl->hasAttribute('aria-expanded') ) $clonedControl->setAttribute('aria-expanded', 'true');
+        if ( $clonedControl->hasAttribute('aria-expanded') ) {
+            $clonedControl->setAttribute('aria-expanded', 'true');
+            // Collapse scripts mark the closed control with this class and
+            // remove it together with the attribute's `false`.
+            $classes = preg_split('/\s+/', $clonedControl->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            if ( in_array('collapsed', $classes, true) ) $clonedControl->setAttribute('class', implode(' ', array_diff($classes, array('collapsed'))));
+        }
 
         $parent->replaceChild($clone, $root);
         try {
-            $indicator = $this->indicator($clonedControl) ?? self::counterpart($control, $clonedControl, $elements[0]);
+            // The open state may hide one bar; both still belong to the wrapper.
+            $indicator = ( null === $elements[0]->firstElementChild ? $this->indicator($clonedControl) : null )
+                ?? self::counterpart($control, $clonedControl, $elements[0]);
             $open = null === $indicator ? null : $this->resolve($indicator);
         } finally {
             $parent->replaceChild($root, $clone);

@@ -123,7 +123,9 @@ final class EngineSupportCss
             $parts[] = ':root .blocks-engine-accordion-panel[hidden]{display:none!important}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-row')) {
-            $parts[] = ':root .blocks-engine-social-source-row{font-size:inherit;line-height:inherit}';
+            // A preset the owner chooses for icons at their files' sizes applies.
+            $parts[] = ':root .blocks-engine-social-source-row{line-height:inherit}'
+                . ':root .blocks-engine-social-source-row:where(:not(.' . SocialSourceStyleProjector::IMAGE_SIZE_CLASS . ':is(' . SocialSourceStyleProjector::SIZE_PRESETS . '))){font-size:inherit}';
             $parts[] = ':root .blocks-engine-social-source-row>:where(.wp-social-link)>a{line-height:inherit}';
             // The list and its items have no box here, so core's flex anchors would
             // stack in the source row. Authored displays still win.
@@ -710,11 +712,12 @@ final class EngineSupportCss
             // class, so it cannot reach blocks a host adds later.
             $parts[] = ':root :where(.blocks-engine-source-code)>code{display:inline;overflow-wrap:normal;text-align:inherit;white-space:inherit;direction:inherit}';
         }
-        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS) ) {
+        foreach ( array( SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS => 'before', SourceBlockAttributeProjector::SYNTHETIC_TEXT_GAP_CLASS => 'after' ) as $gapClass => $side ) {
+            if ( ! str_contains($serializedBlocks, $gapClass) ) continue;
             // A collapsing space, not an estimated em/ch margin: the browser
             // measures it in the parent font and can discard it at a line edge.
-            $parts[] = ':root .' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS . '{font:inherit;letter-spacing:inherit;word-spacing:inherit}'
-                . ':root .' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_GAP_CLASS . '::before{content:" ";white-space:normal}';
+            $parts[] = ':root .' . $gapClass . '{font:inherit;letter-spacing:inherit;word-spacing:inherit}'
+                . ':root .' . $gapClass . '::' . $side . '{content:" ";white-space:normal}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::CSS_OWNED_INLINE_FLOW_CLASS) ) {
             // Block delimiters may acquire whitespace when Gutenberg saves the
@@ -975,6 +978,14 @@ final class EngineSupportCss
             $parts[] = $item . '>.wp-block-navigation__submenu-icon{display:none}'
                 . "\n" . $item . '>.wp-block-navigation-submenu__toggle{padding-right:0}'
                 . "\n" . '@media (hover:hover){' . $item . ':not(.is-menu-open *):hover>.wp-block-navigation__submenu-container{visibility:visible;overflow:visible;opacity:1;width:auto;height:auto;min-width:200px}}';
+        }
+        if (str_contains($serializedBlocks, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::NO_SUBMENU_ICON_CLASS)) {
+            // Gutenberg's submenu edit view treats every editing mode but the
+            // default as open-on-click, and then draws its icon whatever
+            // showSubmenuIcon says. Only that state is matched: in the default
+            // mode core honours the setting, so an owner's icon shows.
+            $parts[] = ':root .editor-styles-wrapper .wp-block-navigation.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::NO_SUBMENU_ICON_CLASS
+                . ' .wp-block-navigation-item.open-on-click>.wp-block-navigation__submenu-icon{display:none}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-social-source-non-list')) {
             // Lowering a div/span to ul must not introduce UA list margins.
@@ -1352,11 +1363,13 @@ final class EngineSupportCss
             // Zero specificity lets an authored !important overflow remain
             // authoritative, and leaves Core's mobile overlay untouched. A
             // landmark that scrolls its menu keeps its clip: released, the row
-            // widens the page.
+            // widens the page. So does a wrapper that also holds <main>: it
+            // clips at the page edge, not at the menu, and the submenu opens
+            // inside it over the content.
             $released = str_contains($serializedBlocks, NavigationPattern::SCROLLING_LANDMARK_CLASS)
                 ? '.wp-block-group:not(.' . NavigationPattern::SCROLLING_LANDMARK_CLASS . ')'
                 : '.wp-block-group';
-            $parts[] = ':where(' . $released . ':has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
+            $parts[] = ':where(' . $released . ':not(:has(main)):has(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-submenu)){overflow:visible!important}';
             if ( str_contains($serializedBlocks, NavigationPattern::UNCLIPPED_SUBMENU_CLASS) ) {
                 // Core positions the menu and its items, which would put the
                 // submenu's containing block inside the scrolling landmark and

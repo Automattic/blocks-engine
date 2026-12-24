@@ -88,22 +88,24 @@ $north = $pages['2026/04/north-field.html'];
 $stone = $pages['2026/03/stone-bridge.html'];
 $shared = $north['route_template'] ?? 'single';
 $assert($shared === ($stone['route_template'] ?? 'single'), 'posts with the same layout share a single template', array($shared, $stone['route_template'] ?? null));
-$single = $writes['templates/' . $shared . '.html']['payload']['data'] ?? '';
+// Chrome that several designs print is a template part.
+$parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug');
+$rendered = static fn(string $slug): string => (string) preg_replace_callback('~<!-- wp:template-part \{"slug":"([^"]+)"[^>]*/-->~', static fn(array $match): string => $parts[$match[1]] ?? '', $writes['templates/' . $slug . '.html']['payload']['data'] ?? '');
+$single = $rendered($shared);
 foreach (array('post-date', 'post-title', 'post-content') as $block) $assert(str_contains($single, '<!-- wp:' . $block), 'the shared template renders ' . $block);
 $assert(str_contains($single, 'Blog Archive'), 'the sidebar stays in the template');
-$assert(!str_contains($writes['templates/single.html']['payload']['data'] ?? '', 'blocksEngineSingleChrome'), 'captured chrome slots stay out of the generic single lifecycle');
+$assert(2 === count(array_filter($plan['pages'], static fn(array $entry): bool => 'post' === $entry['post_type'] && !isset($entry['route_template']))), 'a design posts share is the generic single template');
+$assert(str_contains($rendered('single'), 'Blog Archive'), 'a new post gets the sidebar');
 $frameHooks = array();
 foreach ($plan['theme']['bootstrap_units'] as $unit) {
     if ('template_frame' === $unit['feature']) $frameHooks[] = $unit['hook'];
 }
-foreach (array('render_block_core/html', 'render_block_core/group') as $hook) {
-    $assert(in_array($hook, $frameHooks, true), 'the shared single chrome renderer is reported under template_frame: ' . $hook);
-}
+$assert(in_array('render_block_core/group', $frameHooks, true), 'the shared single chrome renderer is reported under template_frame');
 $mill = $pages['2025/10/old-mill.html']['route_template'] ?? 'single';
-$assert($mill !== $shared && str_contains($writes['templates/' . $mill . '.html']['payload']['data'] ?? '', 'Mill Archive'), 'a different sidebar keeps its own template');
+$assert($mill !== $shared && str_contains($rendered($mill), 'Mill Archive'), 'a different sidebar keeps its own template');
 foreach (array($north, $stone) as $post) {
     $assert(!str_contains($post['canonical_block_markup'], 'Blog Archive'), 'the article body excludes the sidebar');
-    $fragments = json_decode($post['metadata']['post_meta']['_blocks_engine_single_chrome'] ?? '{}', true);
+    $fragments = json_decode($post['metadata']['post_meta']['blocks_engine_single_chrome'] ?? '{}', true);
     $assert(str_contains($fragments['post-footer'] ?? '', 'https://comments.example.org/post/' . crc32($post['source_path'])), 'the footer keeps its own comment link');
 }
 $template = static function (string $label) use ($writes, $assert): string {

@@ -7,7 +7,8 @@ declare(strict_types=1);
  * A section's layouts merge into one template that keeps the chrome all of
  * them share. When the whole article sits in one wrapper, a post that differs
  * near the top left nothing to share: every post, and each post written later,
- * got a template that was only its content slot, without a title.
+ * got a template that was only its content slot, without a title. A control all
+ * posts repeat after the article is still shared, and must not hide that.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -25,16 +26,17 @@ $posts = array(
     'epsilon' => array('hero', 'media empty'), 'eta' => array('hero', 'media empty'),
     'outlier' => array('hero alternate', 'media'),
 );
+foreach (array('', '<div class="floating"><p>Call the office.</p></div>') as $after) {
 $files = array('index.html' => '<!doctype html><html><head><title>Home</title></head><body><h1>Home</h1><p>Welcome.</p></body></html>');
 $day = 10;
 foreach ($posts as $slug => [$hero, $media]) {
     $title = ucfirst($slug) . ' story';
     $date = '2024-01-' . ++$day;
-    $files['news/' . $slug . '/index.html'] = '<!doctype html><html><head><title>' . $title . '</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body><div class="page"><div class="' . $hero . '"><p class="post-date"><time datetime="' . $date . '">' . $date . '</time></p><h1 class="post-title">' . $title . '</h1></div><div class="' . $media . '"><p>Shared media caption.</p></div><div class="post-body"><p>' . $title . ' opening paragraph.</p><p>' . $title . ' closing paragraph.</p></div></div></body></html>';
+    $files['news/' . $slug . '/index.html'] = '<!doctype html><html><head><title>' . $title . '</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body><div class="page"><div class="' . $hero . '"><p class="post-date"><time datetime="' . $date . '">' . $date . '</time></p><h1 class="post-title">' . $title . '</h1></div><div class="' . $media . '"><p>Shared media caption.</p></div><div class="post-body"><p>' . $title . ' opening paragraph.</p><p>' . $title . ' closing paragraph.</p></div></div>' . $after . '</body></html>';
 }
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
-$assert(1 === substr_count($templates['single'], '<!-- wp:post-title') && 1 === substr_count($templates['single'], '<!-- wp:post-content'), 'The single template keeps the shared title: ' . $templates['single']);
+$assert(1 === substr_count($templates['single'], '<!-- wp:post-title') && 1 === substr_count($templates['single'], '<!-- wp:post-content') && ('' === $after || str_contains($templates['single'], 'Call the office.')), 'The single template keeps the shared title: ' . $templates['single']);
 foreach ($plan['pages'] as $page) {
     $slug = basename(dirname($page['source_path']));
     if (!isset($posts[$slug])) continue;
@@ -44,6 +46,7 @@ foreach ($plan['pages'] as $page) {
     // The title is a paragraph lead too: count its heading, or the title slot.
     $assert(1 === substr_count($rendered, '<!-- wp:post-title') + substr_count($rendered, '>' . $own . '</h1>'), $slug . ' renders its title once.');
     foreach (array($own . ' opening paragraph.', $own . ' closing paragraph.', 'Shared media caption.', 'outlier' === $slug ? 'hero alternate' : 'hero') as $text) $assert(str_contains($rendered, $text), $slug . ' still renders ' . $text);
+}
 }
 
 echo "post-design-merge-outlier-layout: ok\n";

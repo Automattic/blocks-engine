@@ -1681,7 +1681,7 @@ final class SharedChromeStylesheets
      * @param list<array<string,string>> $collisions Receives one row per projection given a suffixed target.
      * @return array<int,array<string,mixed>>
      */
-    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null): array
+    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null, ?SharedNavigationRouteGates $navigationGates = null): array
     {
         $routeClasses = array();
         foreach ($pages as $page) {
@@ -1807,11 +1807,17 @@ final class SharedChromeStylesheets
 
         // A route-owned chrome control's rules stay on the routes carrying it
         // and follow the part, gated away from those routes, everywhere else.
+        // So do a shared menu's rules, on the routes rendering it that load
+        // none of the stylesheets its chosen capture had.
         $controlMatcher = self::generatedClassMatcher($routeOwnedControls);
-        $liftsGated = static function (array $asset) use ($routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $routeClasses): ?callable {
-            $gate = array() === $routeOwnedControls ? null : self::routeOwnedRulesGate($asset, $routeClasses);
+        $liftsGated = static function (array $asset) use ($routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $routeClasses, $navigationGates): ?callable {
+            $gate = array() === $routeOwnedControls && null === $navigationGates ? null : self::routeOwnedRulesGate($asset, $routeClasses);
             if (null === $gate) return null;
-            return static function (string $selector) use ($gate, $routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers): ?string {
+            return static function (string $selector) use ($gate, $routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $navigationGates): ?string {
+                if (null !== ($others = $navigationGates?->copyExclusion($selector, $gate))) {
+                    if (null !== $liveElementMarkers && null === ($selector = DeadElementMarkers::withoutDead($selector, $liveElementMarkers))) return null;
+                    return self::gatedAwayFromRoutes($reanchor($selector), array($others));
+                }
                 if (!self::selectorTargetsGeneratedClass($selector, $controlMatcher)) return null;
                 preg_match_all(self::GENERATED_CLASS_PATTERN, CssSelectorCompoundInspector::positiveSelector($selector), $named);
                 foreach (array_unique($named[0]) as $class) {
@@ -2122,7 +2128,8 @@ final class SharedChromeStylesheets
             // source-equal header, so the part carries one capture's marker
             // while the other routes' stylesheets style theirs. Its rules
             // follow the part, or adopting routes lose their collapsed menu.
-            if (preg_match_all('/\bblocks-engine-(?:native-navigation-toggle|navigation-overlay)-[a-f0-9]{12}(?![\w-])/', $markup, $matches)) foreach ($matches[0] as $class) $classes[$class] = true;
+            // So do the rules of a disclosure summary it carries.
+            if (preg_match_all('/\bblocks-engine-(?:native-navigation-toggle|navigation-overlay|disclosure-summary)-[a-f0-9]{12}(?![\w-])/', $markup, $matches)) foreach ($matches[0] as $class) $classes[$class] = true;
             // The chrome's own authored hooks: rules written for them styled it
             // on every page, so they follow it into the shared part.
             foreach (self::authoredChromeElementHooks($markup) as $element) {

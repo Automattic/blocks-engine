@@ -70,6 +70,8 @@ final class NavigationEntityProjection
             usort($occurrences, static fn(array $left, array $right): int =>
                 ('header' === $left['area'] ? 0 : 1) <=> ('header' === $right['area'] ? 0 : 1)
                 ?: ('part' === $left['kind'] ? 0 : 1) <=> ('part' === $right['kind'] ? 0 : 1)
+                // Chrome renders on every route, so its copy keeps the recorded translation links.
+                ?: str_contains($right['inner'], AlternateLanguageLinks::LINKS_KEY) <=> str_contains($left['inner'], AlternateLanguageLinks::LINKS_KEY)
                 ?: strcmp($left['source_path'], $right['source_path'])
                 ?: $left['block']['offset'] <=> $right['block']['offset']);
             $canonical = $occurrences[0];

@@ -43,6 +43,57 @@ final class ChromeIdentity
         return self::runtimeStateIdentity($markup, $references);
     }
 
+    /** Classes the engine names itself. Its device visibility classes say which variant a copy is, so they stay. */
+    private const GENERATED_CLASS = '/^(?:blocks-engine-(?!device-(?:only|hide)-)|be-inline-geometry-|' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[a-f0-9]{10,}$|be-[tci]-\d+$)/';
+    /** Classes core writes on saved HTML for a block's colour and type settings. */
+    private const PRESET_CLASS = '/^has-(?:text-color|background|link-color|border-color|(?:custom|[\w-]+)-(?:color|font-size|font-family|gradient-background))$/';
+    /** Block attributes behind those classes. */
+    private const PRESET_ATTRIBUTES = array('textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily');
+
+    /**
+     * What {@see self::document()} compares, less how it looks: text,
+     * elements, links, media (also an image a style names) and authored
+     * classes and ids. A post's own CSS can leak onto a sidebar and give the
+     * same sidebar other generated classes and styles on each post.
+     */
+    public static function documentContent(string $markup): string
+    {
+        $classes = static fn(string $value, bool $saved): string => implode(' ', array_filter(
+            preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array(),
+            static fn(string $class): bool => 1 !== preg_match(self::GENERATED_CLASS, $class) && (!$saved || 1 !== preg_match(self::PRESET_CLASS, $class))
+        ));
+        $images = static function (mixed $style): string {
+            preg_match_all('/url\([^)]*\)|"url":"[^"]*"/i', is_string($style) ? $style : BlockAttributes::encode((array) $style), $matches);
+            return implode(' ', $matches[0]);
+        };
+        $html = static fn(string $value): string => preg_replace_callback('/<([a-zA-Z][^\s\/>]*)(?:[^<>"\']++|"[^"]*"|\'[^\']*\')*>/', static function (array $tag) use ($classes, $images): string {
+            $attrs = HtmlTagScanner::attributes($tag[0]);
+            if (isset($attrs['class'])) $attrs['class'] = $classes($attrs['class'], true);
+            foreach (array('style', CaptureEvidence::DEVICE_INLINE) as $name) if (isset($attrs[$name])) $attrs[$name] = $images($attrs[$name]);
+            foreach (array('class', 'style', CaptureEvidence::DEVICE_INLINE) as $name) if ('' === ($attrs[$name] ?? null)) unset($attrs[$name]);
+            ksort($attrs, SORT_STRING);
+            return '<' . $tag[1] . HtmlSerialization::attributes($attrs, array_keys($attrs)) . '>';
+        }, $value) ?? $value;
+        $walk = static function (array $attrs) use (&$walk, $classes, $images, $html): array {
+            foreach ($attrs as $name => $value) {
+                $key = (string) $name;
+                if (CaptureEvidence::DEVICE_INLINE === $key || 'style' === $key || (is_string($value) && str_ends_with($key, 'Style') && str_contains($value, ':'))) $kept = $images($value);
+                elseif (is_string($value)) $kept = 'class' === $key || str_ends_with(strtolower($key), 'classname') ? $classes($value, false) : $html($value);
+                else $kept = is_array($value) ? $walk($value) : $value;
+                // Dropped only when presentation was all it held.
+                if ($kept !== $value && in_array($kept, array('', array()), true)) unset($attrs[$name]); else $attrs[$name] = $kept;
+            }
+            return $attrs;
+        };
+        $pieces = preg_split('/(<!--.*?-->)/s', self::document($markup), -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup);
+        return implode('', array_map(static function (string $piece) use ($walk, $html): string {
+            if (!preg_match('/^<!--\s*(wp:\S+)\s+(?:(\{.*\})\s*)?(\/?)-->$/s', $piece, $block)) return $html($piece);
+            $attrs = $walk(array_diff_key(json_decode($block[2] ?: '{}', true) ?? array('unreadable' => $block[2]), array_flip(self::PRESET_ATTRIBUTES)));
+            self::ksortRecursive($attrs);
+            return '<!-- ' . $block[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . $block[3] . '-->';
+        }, $pieces));
+    }
+
     /** Normalize the observation on its own element or block, never on its peers. */
     private static function runtimeStateIdentity(string $markup, ?array $references = null): string
     {
@@ -380,6 +431,7 @@ final class ChromeIdentity
     public static function markup(string $markup): string
     {
         $markup = self::withoutRouteStateAliases($markup);
+        $markup = self::withoutDialogOpeningObservations($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
         // Emission-only landmark transport must not prevent producer/capture matching.
@@ -466,6 +518,37 @@ final class ChromeIdentity
         preg_match_all('/' . EngineMarker::patternBody() . '/', $markup, $markers);
         foreach (array_unique($markers[0]) as $marker) $subjects[EngineMarker::subjectClassClass($marker)] = true;
         return ShellLandmarkPolicy::withoutSubjectClasses($markup, $subjects);
+    }
+
+    private const DIALOG_OPENING_OBSERVATIONS = array(CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, 'data-blocks-engine-ancestor-state', 'ancestorState', 'ancestorUnverified');
+
+    /**
+     * What opening a dialog toggles outside its panel (a scroll lock on the
+     * body, a class on the trigger) is recorded only on the routes where the
+     * capture could close the dialog again and verify every change was undone.
+     * A route with the record, one without it and one with the reason it is
+     * missing show the same chrome at rest. The dialog, the closed trigger
+     * and the content of both still compare.
+     */
+    private static function withoutDialogOpeningObservations(string $markup): string
+    {
+        if (!str_contains($markup, CaptureEvidence::DIALOG_TRIGGER_STATE) && !str_contains($markup, 'ncestor-state') && !str_contains($markup, 'ncestorState') && !str_contains($markup, 'ncestor-unverified') && !str_contains($markup, 'ncestorUnverified')) return $markup;
+        $walk = static function (array $attrs) use (&$walk): array {
+            foreach (self::DIALOG_OPENING_OBSERVATIONS as $name) unset($attrs[$name]);
+            // A control keeps its source attributes as a list of name/value rows.
+            $list = array_is_list($attrs);
+            foreach ($attrs as $key => $value) {
+                if (!is_array($value)) continue;
+                if (in_array($value['name'] ?? null, self::DIALOG_OPENING_OBSERVATIONS, true)) unset($attrs[$key]); else $attrs[$key] = $walk($value);
+            }
+            return $list ? array_values($attrs) : $attrs;
+        };
+        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk): string {
+            $attrs = json_decode($match[2], true);
+            return is_array($attrs) && $attrs !== ($kept = $walk($attrs)) ? '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($kept) . ' ' . $match[3] . '-->' : $match[0];
+        }, $markup) ?? $markup;
+        $names = implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), self::DIALOG_OPENING_OBSERVATIONS));
+        return preg_replace('/\s(?:' . $names . ')=(?:"[^"]*"|\'[^\']*\')/', '', $markup) ?? $markup;
     }
 
     /**
@@ -579,7 +662,7 @@ final class ChromeIdentity
             if (!preg_match('/^<!--\s*wp:(\S+)\s+(\{.*\})\s*(\/?)-->$/s', $match[0], $parts)) return $match[0];
             $attrs = json_decode($parts[2], true);
             if (!is_array($attrs)) return $match[0];
-            unset($attrs['config'], $attrs['metadata']['blocksEngineScrollState'], $attrs['metadata']['blocksEngineNavigationOpener']);
+            unset($attrs['config'], $attrs['metadata']['blocksEngineScrollState'], $attrs['metadata']['blocksEngineNavigationOpener'], $attrs['metadata'][AlternateLanguageLinks::LINKS_KEY]);
             if (isset($attrs['metadata']) && array() === $attrs['metadata']) unset($attrs['metadata']);
             if (in_array($attrs['metadata']['name'] ?? null, array('Header', 'Footer'), true) && 1 === count($attrs['metadata'])) unset($attrs['metadata']);
             if (array('typography' => array('lineHeight' => '1')) === ($attrs['style'] ?? null)) unset($attrs['style']);
@@ -624,7 +707,7 @@ final class ChromeIdentity
     }
 
     /** @param array<string,mixed> $value */
-    private static function ksortRecursive(array &$value): void
+    public static function ksortRecursive(array &$value): void
     {
         ksort($value);
         foreach ($value as &$child) if (is_array($child)) self::ksortRecursive($child);

@@ -22,11 +22,14 @@ final class ShellCandidateDiscovery
     /** @var array<string,array<string,array<int,array<string,mixed>>>> Unattributed landmark rows of page markup, by area and markup. */
     private array $documentLandmarks = array();
     private static int $landmarkScans = 0;
+    /** What the captured pages say follows their footers. */
+    public readonly ClosedDialogTails $closedDialogTails;
 
     public function __construct(
         private readonly RouteLinks $links,
         private readonly ShellRuntimeBindings $bindings = new ShellRuntimeBindings()
     ) {
+        $this->closedDialogTails = new ClosedDialogTails();
     }
 
     /**
@@ -87,8 +90,9 @@ final class ShellCandidateDiscovery
                     $identity = ChromeIdentity::document($sibling);
                     $variants[$device]['opening'] ??= $opening;
                     $variants[$device]['closing'] ??= $closing;
-                    $variants[$device]['siblings'][$identity]['markup'] ??= $sibling;
+                    $variants[$device]['siblings'][$identity]['copies'][$sibling][(string) $page['source_path']] = true;
                     $variants[$device]['siblings'][$identity]['position'] = $side;
+                    $variants[$device]['siblings'][$identity]['sides'][$side] = true;
                     $variants[$device]['siblings'][$identity]['sources'][(string) $page['source_path']] = true;
                     $removals[] = $range;
                 }
@@ -102,11 +106,11 @@ final class ShellCandidateDiscovery
         $shared = '';
         foreach ($variants as $variant) {
             $leading = ''; $trailing = '';
-            foreach ($variant['siblings'] as $sibling) {
-                if (count($sibling['sources']) === $postCount) {
-                    if ('leading' === $sibling['position']) $leading .= $sibling['markup']; else $trailing .= $sibling['markup'];
-                    continue;
-                }
+            [$placed, $omitted] = self::sharedDocumentSiblings($variant['siblings'], $postCount);
+            foreach ($placed as $sibling) {
+                if ('leading' === $sibling['position']) $leading .= $sibling['markup']; else $trailing .= $sibling['markup'];
+            }
+            foreach ($omitted as $sibling) {
                 preg_match('/"anchor"\s*:\s*"([^"]+)"|\bid="([^"]+)"|\bclass="([^"]+)"/', $sibling['markup'], $label);
                 $anchor = $label[1] ?? '';
                 if ('' === $anchor) $anchor = $label[2] ?? '';
@@ -119,6 +123,49 @@ final class ShellCandidateDiscovery
         }
         if ('' !== $shared) $chrome['single'] = $shared;
         return array('pages' => $pages, 'chrome' => $chrome, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * The siblings every post holds, and those that stay out of the template.
+     *
+     * Siblings on one side with the same content are copies of one element. A
+     * post can hold several of them (a hidden and a visible one), so as many
+     * are placed as every post has, those most posts agree on first.
+     *
+     * @param array<string,array{copies:array<string,array<string,true>>,position:string,sides:array<string,true>,sources:array<string,true>}> $siblings
+     * @return array{0:list<array{markup:string,position:string}>,1:list<array{markup:string,sources:array<string,true>}>}
+     */
+    private static function sharedDocumentSiblings(array $siblings, int $postCount): array
+    {
+        // Sorts are stable, so source order settles a tie.
+        $mostPosts = static fn(array $left, array $right): int => count($right) <=> count($left);
+        $groups = array();
+        foreach ($siblings as $identity => $sibling) {
+            uasort($sibling['copies'], $mostPosts);
+            $siblings[$identity]['markup'] = (string) array_key_first($sibling['copies']);
+            $group = 1 === count($sibling['sides']) ? $sibling['position'] . ChromeIdentity::documentContent($siblings[$identity]['markup']) : $identity;
+            $groups[$group][$identity] = $sibling['sources'];
+        }
+        $placed = array();
+        $omitted = array();
+        foreach ($groups as $members) {
+            $held = array_count_values(array_merge(...array_map('array_keys', array_values($members))));
+            $shared = count($held) === $postCount ? min($held) : 0;
+            $slots = array_slice(array_keys($members), 0, $shared);
+            uasort($members, $mostPosts);
+            $chosen = array_slice(array_keys($members), 0, $shared);
+            // A copy first seen on a later post takes the place of the one it replaces.
+            $moved = array_diff($chosen, $slots);
+            foreach ($slots as $slot) $placed[$slot] = $siblings[in_array($slot, $chosen, true) ? $slot : array_shift($moved)];
+            // A post is only missing a copy when it holds more than were placed.
+            foreach (array_diff(array_keys($members), $chosen) as $identity) {
+                $sources = array_filter($members[$identity], static fn(string $source): bool => $held[$source] > $shared, ARRAY_FILTER_USE_KEY);
+                if (array() !== $sources) $omitted[$identity] = array('sources' => $sources) + $siblings[$identity];
+            }
+        }
+        // Placed and omitted siblings keep the order the posts have them in.
+        $inOrder = static fn(array $rows): array => array_values(array_intersect_key(array_replace($siblings, $rows), $rows));
+        return array($inOrder($placed), $inOrder($omitted));
     }
 
     /**
@@ -1160,14 +1207,32 @@ final class ShellCandidateDiscovery
      */
     private static function withoutDeviceCopyIdentity(string $identity): string
     {
-        // Block attributes JSON-escape the suffix's hyphens (`\u002d\u002d`).
-        $suffix = '(?:--|\\\\u002d\\\\u002d)' . preg_quote(substr(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, 2), '/');
-        $identity = preg_replace('/' . $suffix . '[a-z0-9]+(?![\w-])/', '', $identity) ?? $identity;
+        $identity = preg_replace(self::deviceIdSuffixPattern(), '', $identity) ?? $identity;
         $identity = preg_replace('/\s' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '="[^"]*"/', '', $identity) ?? $identity;
         $identity = preg_replace('/"' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '":"[^"]*",?/', '', $identity) ?? $identity;
         $identity = str_replace(array(',}', '"blocksEngineRuntimeAttributes":{}'), array('}', ''), $identity);
         $identity = preg_replace('/,?"metadata":\{,?\}/', '', $identity) ?? $identity;
         return str_replace(array('{,', ',}'), array('{', '}'), $identity);
+    }
+
+    /** A capture's device id suffix; block attributes JSON-escape its hyphens (`\u002d\u002d`). */
+    private static function deviceIdSuffixPattern(): string
+    {
+        return '/(?:--|\\\\u002d\\\\u002d)' . preg_quote(substr(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, 2), '/') . '([a-z0-9]+)(?![\w-])/';
+    }
+
+    /**
+     * The devices named by the ids in a landmark copy, in name order. The
+     * desktop copy keeps the source ids and names none.
+     *
+     * @return list<string>
+     */
+    public static function deviceCopies(string $markup): array
+    {
+        preg_match_all(self::deviceIdSuffixPattern(), $markup, $matches);
+        $devices = array_values(array_unique($matches[1]));
+        sort($devices);
+        return $devices;
     }
 
     /**
@@ -1280,11 +1345,13 @@ final class ShellCandidateDiscovery
                 if (!is_array($open) || empty($open['candidate'])) continue;
                 $length = $offset + strlen($token['token']) - $open['offset']; $candidateMarkup = substr($markup, $open['offset'], $length);
                 // A section/div named footer is the route's footer only when no
-                // block follows it in its top-level document block, or only its
-                // own responsive copy does (checked once every row is known).
+                // block follows it in its top-level document block, or only
+                // closed dialogs do, or only its own responsive copy does
+                // (checked once every row is known).
                 $tailStart = $offset + strlen($token['token']);
                 $followed = !empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $tailStart, $open['document_end'] - $tailStart));
-                $rows[] = ($followed ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'page_landmark' => !empty($open['page_landmark']), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'named_page_footer' => !empty($open['named_page_footer']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
+                $dialogsOnly = $this->closedDialogTails->holds(substr($markup, $tailStart, $open['document_end'] - $tailStart));
+                $rows[] = ($followed && !$dialogsOnly ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + ($dialogsOnly ? array('dialog_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'page_landmark' => !empty($open['page_landmark']), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'named_page_footer' => !empty($open['named_page_footer']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
                 continue;
             }
             $name = $token['name']; $attributes = $token['attributes']; $attrs = '' === $attributes ? array() : json_decode($attributes, true);
@@ -1297,13 +1364,14 @@ final class ShellCandidateDiscovery
                     $edgeLandmark = $edgeLandmark && count($stack) === count(array_filter($tokens, static fn(array $t): bool => $t['offset'] < $offset));
                 } else {
                     // After the landmark closes, only enclosing block closings
-                    // may remain: it ends the document, not merely a section.
-                    $depth = 0; $ended = false;
+                    // may remain, or closed dialogs: it ends the document, not
+                    // merely a section.
+                    $depth = 0; $ended = null;
                     foreach ($tokens as $following) {
                         if ($following['offset'] < $offset) continue;
-                        if ($ended && !$following['closing']) { $edgeLandmark = false; break; }
+                        if (null !== $ended && !$following['closing']) { $edgeLandmark = $this->closedDialogTails->holds(substr($markup, $ended)); break; }
                         if (!$following['self_closing']) $depth += $following['closing'] ? -1 : 1;
-                        if (0 === $depth) $ended = true;
+                        if (0 === $depth) $ended ??= $following['offset'] + strlen($following['token']);
                     }
                 }
             }
@@ -1398,7 +1466,7 @@ final class ShellCandidateDiscovery
             $outerEnd = $end;
         }
         $rows = $includeCaptureEdges ? $this->captureScopeEdges($index, $disjoint, $area) : $disjoint;
-        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope'], $row['followed_tail']); $row['variant'] = $variant; } unset($row);
+        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope'], $row['followed_tail'], $row['dialog_tail']); $row['variant'] = $variant; } unset($row);
         return $rows;
     }
 
@@ -1801,6 +1869,8 @@ final class ShellCandidateDiscovery
     private static function endsWithOwnCopies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $row, array $rows): bool
     {
         [$from, $to] = $row['followed_tail'];
+        // Closed dialogs after the last copy end the page with it.
+        foreach ($rows as $copy) if ($copy['offset'] >= $from && $to === ($copy['dialog_tail'][1] ?? null)) $to = $copy['dialog_tail'][0];
         $copies = array_filter($rows, static fn(array $copy): bool => $copy['document_scope'] === $row['document_scope'] && $copy['offset'] >= $from && $copy['offset'] < $to && $copy['identity_markup'] === $row['identity_markup']);
         if (array() === $copies) return false;
         $ends = array();
@@ -1818,7 +1888,7 @@ final class ShellCandidateDiscovery
     }
 
     /** An element named footer by one of its classes or by its id. */
-    private static function footerAreaFromName(string $className, string $anchor): ?string
+    public static function footerAreaFromName(string $className, string $anchor): ?string
     {
         // Non-primary document ids carry an engine suffix; it is not part
         // of the authored landmark name (block JSON has already been decoded).

@@ -80,6 +80,16 @@ $depth = static function (string $markup): int {
     }
     return $deepest;
 };
+// A capture numbers every element, each page by its own count.
+$number = static function (string $body, int $next): string {
+    return (string) preg_replace_callback('/<[a-z]+\b/', static function (array $tag) use (&$next): string {
+        return $tag[0] . ' data-blocks-engine-node-id="n' . $next++ . '"';
+    }, $body);
+};
+foreach ($cases as $name => $case) {
+    $case['pages'] = array_map($number, $case['pages'], array_map(static fn (int $index): int => 10 * $index + 1, array_keys($case['pages'])));
+    $cases[$name . ', in a numbered capture'] = $case;
+}
 $failures = array();
 foreach ($cases as $name => $case) {
     $files = array();

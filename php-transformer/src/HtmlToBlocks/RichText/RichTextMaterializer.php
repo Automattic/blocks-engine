@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -230,6 +231,9 @@ final class RichTextMaterializer implements RichTextMaterialization
             $inline = $this->inlineVisualDeclarations($sourceInline);
             $inline = $this->withoutKeptFormatTagDeclarations($sourceInline, $inline);
             $marker = $this->inlinePolicy->richTextMarker($sourceInline);
+            if ( '' === $marker && 'span' === strtolower($sourceInline->tagName) ) {
+                $inline += $this->inlineAlignmentDeclarations($sourceInline);
+            }
             if ( '' !== $marker ) {
                 $headerCarrier = array_intersect_key($inline, array( 'place-items' => true, 'box-shadow' => true ));
                 if ( array() !== $headerCarrier && SourceDom::hasAncestorTag($sourceInline, array( 'header' )) ) {
@@ -249,12 +253,24 @@ final class RichTextMaterializer implements RichTextMaterialization
                 strtolower($sourceInline->tagName) === strtolower($targetInline->tagName)
             );
             $this->carryStrippedLegacyFontSize($sourceInline, $marker, $projected, $inline);
+            if ( '' === $marker ) {
+                // A tag rule (`span{background:0 0}`) cannot match the mark this
+                // becomes, and past this point its values look like the source's
+                // own inline style. A marker's projected rules restate them.
+                $ruleBox = array_filter(
+                    array_diff_key($inline, SourceDeclarations::inline($sourceInline)),
+                    static fn (string $property): bool => 1 === preg_match('/^(?:background|border|margin|padding)(?:-|$)/', $property),
+                    ARRAY_FILTER_USE_KEY
+                );
+                $this->carryDeclarationsIntoDeviceStyles($targetInline, $ruleBox);
+            }
             // The resolved `size` hint is final here, where the full source
             // cascade is visible; a later pass over the detached content must
             // not re-derive it.
             if ( 'font' === strtolower($targetInline->tagName) ) {
                 $targetInline->removeAttribute('size');
             }
+            $this->carryInlineTextShadow($sourceInline, $targetInline);
             $existing = SourceDeclarations::inline($targetInline);
             // So is whether a text metric only restates the inherited one.
             $restated = array_diff_key(array_intersect_key($existing, self::TEXT_METRIC_INITIALS), $projected);
@@ -278,6 +294,36 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return SourceDom::innerHtml($body);
+    }
+
+    /**
+     * The capture's device runtime replaces the whole style attribute with the
+     * recorded device style. That style describes the source element, so it
+     * must also state what the carrier added, or the swap drops the marker
+     * projected rules select by and exposes the user-agent mark paint. The
+     * carrier's declarations go first: a longhand the device states has to
+     * outlast a carried shorthand.
+     *
+     * @param array<string, string> $carrierDeclarations
+     */
+    public function carryDeclarationsIntoDeviceStyles(DOMElement $mark, array $carrierDeclarations): void
+    {
+        $deviceStyles = json_decode($mark->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        if ( ! is_array($deviceStyles) || array() === $deviceStyles || array() === $carrierDeclarations ) {
+            return;
+        }
+        foreach ( $deviceStyles as $device => $style ) {
+            if ( ! is_string($style) ) {
+                continue;
+            }
+            $declared = SourceDeclarations::parse($style);
+            if ( isset($declared['background']) ) {
+                $declared['background-color'] = $declared['background'];
+            }
+            $added = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_diff_key($carrierDeclarations, $declared));
+            $deviceStyles[$device] = implode(';', array_filter(array( $added, rtrim(trim($style), '; ') ), static fn (string $part): bool => '' !== $part));
+        }
+        $mark->setAttribute(CaptureEvidence::DEVICE_INLINE, json_encode($deviceStyles, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
     /**
@@ -401,6 +447,43 @@ final class RichTextMaterializer implements RichTextMaterialization
         return $own;
     }
 
+    /**
+     * A shadow or outline the source paints on a run through its own `style`
+     * attribute. WordPress removes `text-shadow` from inline styles, so a
+     * generated class states it, important because an inline declaration beats
+     * every ordinary author rule. One set by a class rule stays with the
+     * retained class. One that only restates the inherited value paints
+     * nothing new and is not carried.
+     */
+    private function carryInlineTextShadow(DOMElement $source, DOMElement $target): void
+    {
+        $value = CssValueInspector::carriableDeclarationValue((string) (SourceDeclarations::inline($source)['text-shadow'] ?? ''));
+        if ( '' === $value ) {
+            return;
+        }
+        $comparable = static function (string $value): string {
+            $value = CssValueInspector::comparable($value);
+            return match ($value) {
+                'inherit', 'unset' => '',
+                'initial' => 'none',
+                default => $value,
+            };
+        };
+        $inherited = '';
+        for ( $ancestor = $source->parentNode; '' === $inherited && $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+            $inherited = $comparable($this->styleResolver->authorViewport->reference($ancestor, array( 'text-shadow' ))['text-shadow'] ?? '');
+        }
+        $ruled = count($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($source, array( 'text-shadow' ))['text-shadow'] ?? array()) > 1;
+        if ( ! $ruled && in_array($comparable($value), array( '', '' === $inherited ? 'none' : $inherited ), true) ) {
+            return;
+        }
+        $body = '{text-shadow:' . $value . ' !important}';
+        $state = $this->session->layoutGeometryState();
+        $className = $state->allocateCarrier('rich-text-shadow' . "\n" . $body);
+        $state->registerRule($className, '.' . $className . $body);
+        $target->setAttribute('class', SourceDom::mergeClassNames(SourceDom::attr($target, 'class'), $className));
+    }
+
     /** A declared text metric for comparison; '' when it takes the inherited value. */
     private static function comparableTextMetric(string $property, string $value): string
     {
@@ -449,6 +532,24 @@ final class RichTextMaterializer implements RichTextMaterialization
         unset($declarations['white-space']);
 
         return $declarations;
+    }
+
+    /**
+     * How a span an author rule aligns sits in its line. A tag reset
+     * (`span{vertical-align:baseline}`) is projected with more specificity
+     * than the class rule it loses to in the source. An alignment that
+     * changes by breakpoint stays with its rules: one value would freeze it.
+     *
+     * @return array<string, string>
+     */
+    private function inlineAlignmentDeclarations(DOMElement $element): array
+    {
+        $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'vertical-align');
+        $value = $declared->base();
+
+        return $declared->isConditional() || in_array(strtolower(CssValueInspector::withoutImportant($value)), array( '', 'baseline', 'initial', 'unset' ), true)
+            ? array()
+            : array( 'vertical-align' => $value );
     }
 
     /** @return array<string, string> */

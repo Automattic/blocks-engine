@@ -673,12 +673,13 @@ final class WrapperCoalescer
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
         $folded = $this->foldedSingleChildWrapper($element, $childBlock);
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextColor($element, $childBlock, $folded));
     }
 
     /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
     private function foldedSingleChildWrapper(DOMElement $element, array $childBlock): ?array
     {
+        if (null !== $this->decision()->neighbourRules($element, $childBlock)) return null;
         // A frame around a background ratio box folds into the box's figure
         // before the generic guards, which keep any wrapper whose geometry
         // differs from its child's (#4397).
@@ -686,11 +687,13 @@ final class WrapperCoalescer
         if (null !== $framed) return $framed;
         $preflight = $this->decision()->preflight($element, $childBlock);
         if ( null !== $preflight ) {
-            // The observation of classes a script had added is chrome
-            // comparison evidence, not script identity. It still keeps the
-            // wrapper from the paths that prove nothing about it, but not
-            // from the fold that proves box, paint, selectors and scripts.
-            return $this->decision()->onlyRuntimeStateClassesKeep($preflight, $element, $childBlock)
+            // The observation of classes a script had added, the id a hash
+            // link names and an attribute only author CSS reads are not script
+            // identity. They still keep the wrapper from the paths that prove
+            // nothing about them, but not from the fold that proves box,
+            // paint, selectors and scripts.
+            $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
+            return $this->decision()->onlyWrapperIndependentAttributesKeep($preflight, $element, $childBlock, $this->restatedIdentity)
                 ? self::withoutAuthoredRuntimeStateClasses($element, $this->restatedWrapperFold($element, $childBlock))
                 : null;
         }
@@ -701,10 +704,15 @@ final class WrapperCoalescer
         // Unpainted wrappers that only set the text's measure (#4397).
         $measured = ($this->textMeasureFrames ??= new TextMeasureFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         if (null !== $measured) return $measured;
+        // A painted box around one bare label is the label's paragraph.
+        $painted = ($this->paintedTextFrames ??= new PaintedTextFrameFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
+        if (null !== $painted) return $painted;
         $resolution = $this->decision()->resolve($element, $childBlock);
         if ( ! $resolution['disposition']->isCoalesce() ) {
             return $this->absorbedPaddingShell($element, $childBlock)
-                ?? $this->restatedWrapperFold($element, $childBlock);
+                ?? $this->restatedWrapperFold($element, $childBlock)
+                // The box around a child that states only padding takes the padding.
+                ?? ($this->paddingOnlyChildren ??= new PaddingOnlyChildFold($this->styleResolver, $this->session, $this->runtimeIslands, $this->sourceElementClassifier, $this->createBlock, $this))->fold($element, $childBlock);
         }
         $proof = $resolution['proof'];
         $attrs = $resolution['attrs'];
@@ -714,10 +722,6 @@ final class WrapperCoalescer
         $childAttrs['className'] = null === $proof
             ? SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element))
             : SourceDom::mergeClassNames((string) ($childAttrs['className'] ?? ''), $this->layoutGeometryProofCarrier($proof));
-        $recipe = null === $proof && $sourceChild instanceof DOMElement
-            ? $this->foldedClassTextColor($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''))
-            : '';
-        if ('' !== $recipe) $childAttrs['style']['color']['text'] = $recipe;
         $transferredTag = $this->transferableGroupTag(strtolower($element->tagName));
         if ( null !== $transferredTag && 'core/group' === ($childBlock['blockName'] ?? null) && ! isset($childAttrs['tagName']) ) {
             $childAttrs['tagName'] = $transferredTag;
@@ -736,8 +740,29 @@ final class WrapperCoalescer
      */
     public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
     {
-        $folded = null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $folded);
+        $folded = null === $this->decision()->neighbourRules($element, $childBlock) && null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextColor($element, $childBlock, $folded));
+    }
+
+    /**
+     * A link wrapper around one block, whose destination that block's content
+     * now carries, folded into the block when the wrapper's evidence and
+     * rules prove its box adds nothing. What the link's own type rules
+     * declare moves with the classes that name its source tag. The guards
+     * are the ones every inline wrapper passes.
+     *
+     * @param array<string, mixed> $childBlock
+     * @param list<string> $carriers The classes the projection matches the link's type rules by.
+     * @return array<string, mixed>|null
+     */
+    public function foldedLinkWrapper(DOMElement $anchor, array $childBlock, array $carriers): ?array
+    {
+        $this->restatedLinkCarriers = $carriers;
+        try {
+            return $this->foldedInlineWrapper($anchor, $childBlock);
+        } finally {
+            $this->restatedLinkCarriers = array();
+        }
     }
 
     /**
@@ -766,7 +791,14 @@ final class WrapperCoalescer
 
     private ?TextMeasureFrameFold $textMeasureFrames = null;
 
+    private ?PaintedTextFrameFold $paintedTextFrames = null;
+
+    private ?PaddingOnlyChildFold $paddingOnlyChildren = null;
+
     private ?RestatedWrapperFold $restatementProof = null;
+
+    /** @var list<string> While a link its content already carries is folded ({@see self::foldedLinkWrapper()}), the classes naming its source tag. */
+    private array $restatedLinkCarriers = array();
 
     /**
      * A wrapper the coalescing guards kept, folded into its only child by
@@ -781,6 +813,7 @@ final class WrapperCoalescer
      */
     private function restatedWrapperFold(DOMElement $element, array $childBlock): ?array
     {
+        $linkCarriers = $this->restatedLinkCarriers;
         $evidence = $this->session->boxTreeWrapperEvidence();
         if (! $evidence->hasEvidence()) return null;
         $this->restatementProof ??= new RestatedWrapperFold($this->session, fn (string $property): bool => $this->isInheritedTextProperty($property), $this->styleResolver);
@@ -790,11 +823,12 @@ final class WrapperCoalescer
             $childBlock,
             $evidence,
             $this->restatedIdentity,
-            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled),
+            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled, array() !== $linkCarriers),
             static function (DOMElement $wrapper): bool {
                 $parent = $wrapper->parentNode;
                 return $parent instanceof DOMElement && in_array(strtolower($parent->tagName), array('body', 'html'), true);
-            }
+            },
+            array() !== $linkCarriers
         );
         $disposition = $decision['disposition'];
         $sourceChild = $decision['source_child'];
@@ -836,7 +870,7 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)));
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass, $rigidClass)), ...$linkCarriers);
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
@@ -859,7 +893,7 @@ final class WrapperCoalescer
         // A moved viewport entrance and its state attributes are restored on
         // every native block root, as they would have been on the wrapper's.
         $carried = array_intersect_key($decision['moved_attributes'], $this->runtimeIslands->runtimeAttributesCarriedBy($sourceChild, (string) $childBlock['blockName'])
-            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
+            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
         if (array() !== $carried) {
             $runtime = is_array($childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? null) ? $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] : array();
             $runtime = array_merge($carried, $runtime);
@@ -905,8 +939,6 @@ final class WrapperCoalescer
             && ! isset($own['color']) && ! $this->styleResolver->hasStateStyleFamily($child, 'color')) {
             $childAttrs['style']['color']['text'] = $text;
         }
-        $recipe = $this->foldedClassTextColor($wrapper, $child, $childAttrs, $childName);
-        if ('' !== $recipe) $childAttrs['style']['color']['text'] = $recipe;
         $family = $paint['style']['typography']['fontFamily'] ?? null;
         if (is_string($family) && ! isset($childAttrs['fontFamily']) && ! isset($childAttrs['style']['typography']['fontFamily'])
             && ! isset($own['font']) && ! isset($own['font-family'])
@@ -917,30 +949,44 @@ final class WrapperCoalescer
     }
 
     /**
-     * The static text colour a class recipe paints the folded block with,
-     * when the fold changes the class list the site plan would bind it by,
-     * else ''. The child's own recipe paints it, or, when the child declares
-     * no colour, the wrapper's, which the child inherited. The merged list
-     * (`.rel.copy`) can paint another colour elsewhere, or appear nowhere in
-     * the source, so no class-list observation describes it; the block then
-     * names the colour itself. A colour that varies by state or media stays
-     * in CSS.
+     * A folded block naming the static text colour a class recipe paints it
+     * with, when the fold changed the class list the site plan would bind
+     * that colour by. Every fold merges class lists, so this runs once on
+     * whatever any of them returns. The merged list (`.rel.copy`) can paint
+     * another colour elsewhere, or appear nowhere in the source, so no
+     * class-list observation describes it; the block then names the colour
+     * itself. The element nearest the text that declares a colour paints it.
+     * A colour that varies by state or media stays in CSS.
      *
-     * @param array<string, mixed> $childAttrs
+     * @param array<string, mixed> $childBlock The wrapper's child before the fold.
+     * @param array<string, mixed> $folded
+     * @return array<string, mixed>
      */
-    private function foldedClassTextColor(DOMElement $wrapper, DOMElement $child, array $childAttrs, string $childName): string
+    private function withFoldedClassTextColor(DOMElement $wrapper, array $childBlock, array $folded): array
     {
-        if (! in_array($childName, array('core/group', 'core/paragraph', 'core/heading'), true)
-            || isset($childAttrs['textColor']) || isset($childAttrs['style']['color']['text'])
-            || $this->styleResolver->hasStateStyleFamily($child, 'color')) return '';
-        $inherits = ! isset(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($child))['color']);
-        [$painted, $folded] = $inherits ? array($wrapper, $child) : array($child, $wrapper);
-        if (array() === array_diff(SourceDom::classNames($folded), SourceDom::classNames($painted))
-            || ($inherits && ($this->styleResolver->hasStateStyleFamily($wrapper, 'color') || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($child, 'color')))) return '';
+        $attrs = ArrayField::array($folded, 'attrs');
+        if ($folded === $childBlock || ! in_array($folded['blockName'] ?? '', array('core/group', 'core/paragraph', 'core/heading'), true)
+            || isset($attrs['textColor']) || isset($attrs['style']['color']['text'])) return $folded;
+        $chain = $this->foldedChainSourceChild($wrapper, $childBlock);
+        if (null === $chain) return $folded;
+        $elements = array($chain[0], ...array_reverse($chain[1]), $wrapper);
+        $painted = null;
+        foreach ($elements as $element) {
+            if ($this->styleResolver->hasStateStyleFamily($element, 'color') || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'color')) return $folded;
+            if (! isset(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element))['color'])) continue;
+            $painted = $element;
+            break;
+        }
+        if (null === $painted) return $folded;
+        $merged = array_intersect(array_merge(...array_map(SourceDom::classNames(...), $elements)), SourceDom::tokens((string) ($attrs['className'] ?? '')));
+        if (array() === array_diff($merged, SourceDom::classNames($painted))) return $folded;
         $color = $this->styleResolver->classRecipeTextColor($painted);
-        if ('' === $color) return '';
+        if ('' === $color) return $folded;
         $mapped = $this->styleResolver->styleAttributeMapper()->map(array('color' => $color), static fn (string $value): string => $value);
-        return (string) ($mapped['style']['color']['text'] ?? '');
+        $color = (string) ($mapped['style']['color']['text'] ?? '');
+        if ('' === $color) return $folded;
+        $attrs['style']['color']['text'] = $color;
+        return ($this->blockFactory ??= new BlockFactory())->rebuild($folded, $attrs);
     }
 
     /** Block style paths whose saved inline declaration is the keyed CSS property. */
@@ -1369,6 +1415,19 @@ final class WrapperCoalescer
             $folded[] = $node;
         }
         return null;
+    }
+
+    /**
+     * The author selector that would read other siblings once the child block
+     * takes the wrapper's place, with every box already folded into it.
+     *
+     * @param array<string, mixed> $childBlock
+     */
+    public function neighbourRuleChangedByFold(DOMElement $element, array $childBlock): ?string
+    {
+        $found = $this->foldedChainSourceChild($element, $childBlock);
+        $folded = null === $found ? array_filter(array(($this->soleElementChild)($element))) : array(...$found[1], $found[0]);
+        return $this->session->authorStyleAnalysis()->neighbourRuleChangedByFold($element, array_values($folded));
     }
 
     /** @param array<string, mixed> $block */

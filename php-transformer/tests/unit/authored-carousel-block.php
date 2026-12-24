@@ -146,7 +146,7 @@ foreach (array(
             });
             $children = array();
             foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $children[] = $toNode($child);
-            return array('display' => $display, 'children' => $children);
+            return array('display' => $display, 'classList' => array(), 'children' => $children);
         };
         $runtimeView = (string) $actual['source_reports']['generated_blocks'][0]['view_js'];
         $runtimeView = preg_replace('/^import[^;]+;/', '', $runtimeView);
@@ -745,6 +745,17 @@ $dots = $xpath->query('//div[contains(@class,"blocks-engine-authored-carousel__d
 $assert(3 === $dots->length, 'span bullets become one source-classed dot per slide');
 foreach ($dots as $index => $dot) {
     $assert((string) $index === $dot->getAttribute('data-carousel-index') && in_array('bullet-active', explode(' ', $dot->getAttribute('data-carousel-active-classes')), true) && !str_contains($dot->getAttribute('class'), 'bullet-active'), 'bullet active class follows carousel selection');
+}
+
+// The status is painted only where the source paints a counter beside the slides.
+foreach (array(
+    'no counter' => array('', false),
+    'a painted counter' => array('<div class="count">1 / 3</div>', true),
+    'a clipped announcer' => array('<div class="clip" aria-live="polite">Slide 1 of 3</div>', false),
+) as $case => [$counter, $painted]) {
+    $output = (new HtmlTransformer())->transform('<style>.clip{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}</style><div class="slider" id="g" data-blocks-engine-capture-gallery data-blocks-engine-capture-gallery-source="#g" data-blocks-engine-capture-gallery-index="0"><div class="track" data-blocks-engine-capture-gallery-stage data-blocks-engine-capture-gallery-initial="0">' . $slides . '</div>' . $counter . '<button aria-label="Previous image">&lt;</button><button aria-label="Next image">&gt;</button></div>')->toArray();
+    $markup = (string) $output['serialized_blocks'];
+    $assert(str_contains($markup, 'blocks-engine-authored-carousel__status') && $painted === str_contains($markup, 'blocks-engine-authored-carousel--show-status'), 'captured gallery with ' . $case . ' paints its status like the source');
 }
 
 // Scoped bullet rules project onto the source bullets' markers only, so each
