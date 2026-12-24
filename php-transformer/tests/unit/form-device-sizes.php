@@ -3,8 +3,9 @@ declare(strict_types=1);
 
 /**
  * A device-selected capture limits a stylesheet to one device by attribute, not
- * by media. A label or field size such a sheet changes through a custom property
- * stays a live reference, so the imported form follows the device that is served.
+ * by media. A label, field or button caption size such a sheet changes through a
+ * custom property stays a live reference, so the imported form follows the device
+ * that is served.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -23,10 +24,10 @@ $assert = static function (bool $ok, string $message, mixed $detail = null) use 
 $sheet = static fn (string $devices, string $css): string => '<style data-blocks-engine-capture-device-style="' . $devices . '" data-blocks-engine-capture-source-media="all" media="not all">' . $css . '</style>';
 $field = static fn (string $id): string => '<div id="' . $id . '-field"><label class="caption" for="' . $id . '">' . $id . '</label><div class="slot"><input id="' . $id . '" name="' . $id . '" type="text" class="box"></div></div>';
 $html = '<!doctype html><html><head>'
-    . $sheet('desktop mobile', '.caption{font:var(--caption-font,1em serif);line-height:1;letter-spacing:var(--tracking)}.box{font:var(--box-font);min-height:var(--box-height);padding:var(--box-inset);padding-inline-start:var(--box-start);color:var(--box-ink)}textarea,.slot{height:var(--box-height)}')
-    . $sheet('mobile', '#name-field{--caption-font:16px/1.4 serif;--tracking:1px;--box-font:15px serif;--box-height:45px;--box-inset:3px;--box-start:12px;--box-ink:#111}#city-field{--caption-font:13px serif}#note-field{--box-height:75px}')
-    . $sheet('desktop', '#name-field{--caption-font:14px/1.4 serif;--tracking:1px;--box-font:14px serif;--box-height:37px;--box-inset:3px;--box-start:10px;--box-ink:#222}#city-field{--caption-font:13px serif}#note-field{--box-height:86px}')
-    . '</head><body><main><form action="/contact" method="post">' . $field('name') . $field('city') . '<div id="note-field"><textarea name="note"></textarea></div><button type="submit">Send</button></form></main></body></html>';
+    . $sheet('desktop mobile', '.caption{font:var(--caption-font,1em serif);line-height:1;letter-spacing:var(--tracking)}.box{font:var(--box-font);min-height:var(--box-height);padding:var(--box-inset);padding-inline-start:var(--box-start);color:var(--box-ink)}textarea,.slot{height:var(--box-height)}.action{font:var(--action-font);color:var(--action-ink)}.action-text{font:var(--action-text-font);letter-spacing:var(--tracking,2px)}')
+    . $sheet('mobile', '#name-field{--caption-font:16px/1.4 serif;--tracking:1px;--box-font:15px serif;--box-height:45px;--box-inset:3px;--box-start:12px;--box-ink:#111}#city-field{--caption-font:13px serif}#note-field{--box-height:75px}.actions{--action-font:17px/1.3 serif;--action-text-font:18px/1.3 serif;--action-ink:#333}')
+    . $sheet('desktop', '#name-field{--caption-font:14px/1.4 serif;--tracking:1px;--box-font:14px serif;--box-height:37px;--box-inset:3px;--box-start:10px;--box-ink:#222}#city-field{--caption-font:13px serif}#note-field{--box-height:86px}.actions{--action-font:20px/1.3 serif;--action-text-font:21px/1.3 serif;--action-ink:#444}')
+    . '</head><body><main><form action="/contact" method="post">' . $field('name') . $field('city') . '<div id="note-field"><textarea name="note"></textarea></div><div class="actions"><button type="submit" class="action"><span class="action-text">Send</span></button><button type="submit" class="action">Save</button><input type="submit" class="action" value="Finish"></div></form></main></body></html>';
 $form = (new HtmlTransformer())->transform($html, array( 'source' => 'fixture' ))->toArray()['fallbacks'][0] ?? array();
 $graph = $form['presentation_graph'] ?? array();
 $slots = array_values(array_filter($form['layout_graph']['nodes'] ?? array(), static fn (array $node): bool => in_array('slot', $node['source']['classes'] ?? array(), true)));
@@ -41,6 +42,10 @@ $assert('var(--box-height,37px)' === ($box['min_height'] ?? null) && 'var(--box-
 $assert('3px' === ($box['padding'] ?? null) && '#222' === ($box['color'] ?? null), 'a shared field padding and the field colour stay resolved', $box);
 $assert('var(--box-height,86px)' === ($rows[2]['control']['styles']['height'] ?? null), 'a textarea height the phone sheet changes follows the device', $rows[2]['control'] ?? null);
 $assert('var(--box-height,37px)' === ($slots[0]['layout']['height'] ?? null) && 'var(--box-height,37px)' === ($slots[0]['presentation']['styles']['height'] ?? null), 'the box around a field follows the device with it', $slots[0] ?? null);
+$buttons = array_map(static fn (int $index): array => $rows[$index]['control']['styles'] ?? array(), array( 3, 4, 5 ));
+$assert('var(--action-text-font,21px/1.3 serif)' === ($buttons[0]['font'] ?? null), 'a caption font the phone sheet changes on the span inside a button follows the device', $buttons[0]);
+$assert('var(--action-font,20px/1.3 serif)' === ($buttons[1]['font'] ?? null) && 'var(--action-font,20px/1.3 serif)' === ($buttons[2]['font'] ?? null), 'a caption font the phone sheet changes on the button itself follows the device', $buttons);
+$assert('2px' === ($buttons[0]['letter_spacing'] ?? null) && '#444' === ($buttons[1]['color'] ?? null), 'a shared caption value and the caption colour stay resolved', $buttons);
 try {
     FormPresentationGraphBuilder::assertValid($graph);
 } catch (InvalidArgumentException $error) {
