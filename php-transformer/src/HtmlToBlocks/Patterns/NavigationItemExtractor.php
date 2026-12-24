@@ -1585,6 +1585,10 @@ final class NavigationItemExtractor
             $itemAttrs['metadata']['blocksEngineCurrentSection'] = true;
         }
 
+        if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext->navigationOverlayRowMarkers($item));
+        }
+
         if ( $isCurrentNavigationItem ) {
             $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' blocks-engine-current-navigation-item');
             if ( array() !== $currentPresentation ) {

@@ -7,7 +7,9 @@ declare(strict_types=1);
  * restates that value in the control's observed state. The capture recorded a
  * box tree for some routes only, so only their copies of the form carry
  * rule-match classes. Neither difference describes the footer: every route
- * shares one footer part and one form entity. A hidden value that does
+ * shares one footer part and one form entity. The server also counts the forms
+ * on a page, so the same form's id ends in another number where more precede it.
+ * That holds on a route whose number no other route has. A hidden value that does
  * describe the form still keeps a route's footer its own.
  */
 
@@ -15,6 +17,7 @@ require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autol
 require_once __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SourceShells;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 
@@ -33,7 +36,7 @@ $compile = static function (array $boxed, callable $view) use ($routes, $input):
         $token = rtrim(strtr(base64_encode(hash('sha256', $title, true)), '+/', '-_'), '=') . '1';
         $files[$path] = '<!doctype html><html lang="en" data-blocks-engine-node-id="h"><head data-blocks-engine-node-id="hd"><title>' . $title . '</title><link rel="stylesheet" href="/site.css" data-blocks-engine-node-id="s"></head><body data-blocks-engine-node-id="b">'
             . '<main data-blocks-engine-node-id="mn"><h1 data-blocks-engine-node-id="t">' . $title . '</h1><p data-blocks-engine-node-id="p">Body text for ' . $title . '.</p></main>'
-            . '<footer data-blocks-engine-node-id="f"><p data-blocks-engine-node-id="fp">Example Co.</p><form action="/subscribe" method="post" data-blocks-engine-node-id="fm">'
+            . '<footer data-blocks-engine-node-id="f"><p data-blocks-engine-node-id="fp">Example Co.</p><form id="form' . (array('Home' => 0, 'Help' => 0, 'Contact' => 3)[$title] ?? 1) . '" action="/subscribe" method="post" data-blocks-engine-node-id="fm">'
             . $input('i1', 'hidden', '__RequestVerificationToken', $token) . $input('i2', 'hidden', 'view', $view($title)) . $input('i3', 'text', 'email', '', 'field')
             . '<button type="submit" data-blocks-engine-node-id="bt">Subscribe</button></form></footer></body></html>';
         if (!in_array($path, $boxed, true)) continue;
@@ -68,6 +71,17 @@ foreach (array('no box tree' => array(), 'a box tree on every route' => array_ke
 }
 $got = $compile(array(), static fn (string $title): string => 'Prices' === $title ? 'quote' : 'signup');
 if (2 !== $got['parts'] + count($got['inline'])) $failures[] = 'a different hidden view name must keep its footer apart, got ' . json_encode($got) . '.';
+
+// The number is a count only while nothing names the id.
+$form = '<footer><form class="f" id="form3"></form></footer>';
+foreach (array(
+    'an unnamed id' => array($form, array('#form31{color:red}'), '<footer><form class="f" id="form"></form></footer>'),
+    'an id a stylesheet names' => array($form, array('#form3{color:red}'), $form),
+    'an id the document names' => array($form . '<button form="form3">Send</button>', array(), $form),
+) as $label => [$document, $stylesheets, $expected]) {
+    $identity = SourceShells::withoutCountedFormIds($form, $document, $stylesheets);
+    if ($expected !== $identity) $failures[] = "{$label}: got {$identity}.";
+}
 
 if (array() !== $failures) {
     fwrite(STDERR, "Shared footer form captured token contract failed:\n- " . implode("\n- ", $failures) . "\n");

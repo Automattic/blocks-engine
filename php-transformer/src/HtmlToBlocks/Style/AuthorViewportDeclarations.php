@@ -85,9 +85,11 @@ final class AuthorViewportDeclarations
      *
      * @param list<string> $properties
      * @param list<string> $stateClasses
+     * @param ?callable(string): bool $excludeSelector Rules whose selector it accepts do not apply.
+     * @param bool $inline Whether the element's own style attribute applies.
      * @return array<string, string>
      */
-    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null): array
+    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null, ?callable $excludeSelector = null, bool $inline = true): array
     {
         $pseudoElement = strtolower($pseudoElement);
         $authorStyles = $this->session->authorStyleAnalysis();
@@ -105,13 +107,14 @@ final class AuthorViewportDeclarations
         // Only rules one of whose selectors' subject the element could match
         // are matched; every other rule is a supported non-match (#6752).
         $rules = $selectorCache->styleRuleCandidates($element, $declaring['collection'], $declaring['index']);
-        $matches = static function (string $selector) use ($element, $selectorCache, $parsedBySelector): bool {
+        $matches = static function (string $selector) use ($element, $selectorCache, $parsedBySelector, $excludeSelector): bool {
             $match = $selectorCache->matches($element, $selector, $parsedBySelector[ $selector ] ?? array());
 
-            return ( $match['supported'] ?? false ) && ( $match['matches'] ?? false );
+            return ( $match['supported'] ?? false ) && ( $match['matches'] ?? false )
+                && ( null === $excludeSelector || ! $excludeSelector($selector) );
         };
 
-        return $this->cascade->declarationsAtViewport($element, $properties, $rules, $matches, $viewportWidth, '' === $pseudoElement, $viewportHeight);
+        return $this->cascade->declarationsAtViewport($element, $properties, $rules, $matches, $viewportWidth, $inline && '' === $pseudoElement, $viewportHeight);
     }
 
     /**
