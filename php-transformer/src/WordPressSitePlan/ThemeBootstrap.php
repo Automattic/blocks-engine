@@ -6,6 +6,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
@@ -361,6 +363,43 @@ PHP;
     }
 
     /**
+     * The device document each part's references sit in, for the parts whose
+     * references all sit in a document of one device. A site that also has
+     * another device's document hides one of them, and a template must never
+     * sit in the hidden one, so such a site gets none.
+     *
+     * @param array<int,array<string,mixed>> $templates
+     * @param array<int,array<string,mixed>> $documents
+     * @return array<string,string>
+     */
+    private static function partDevices(array $templates, array $documents): array
+    {
+        $attribute = '/"(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')":"([a-z]+)"/';
+        $devices = $all = array();
+        foreach ($documents as $document) if (preg_match_all($attribute, (string) ($document['canonical_block_markup'] ?? ''), $matches)) $all += array_flip($matches[1]);
+        if (1 !== count($all)) return array();
+        foreach ($templates as $template) {
+            $markup = (string) ($template['canonical_block_markup'] ?? '');
+            if (!str_contains($markup, 'wp:template-part ')) continue;
+            $index = new BlockMarkupIndex($markup);
+            $tokens = array_column($index->tokens(), null, 'offset');
+            foreach ($index->ranges() as $range) {
+                if ('template-part' !== $tokens[$range['offset']]['name']) continue;
+                $slug = json_decode($tokens[$range['offset']]['attributes'], true)['slug'] ?? null;
+                if (!is_string($slug)) continue;
+                $device = '';
+                for ($parent = $index->parent($range); null !== $parent && '' === $device; $parent = $index->parent($parent)) {
+                    if (preg_match($attribute, $tokens[$parent['offset']]['attributes'], $match)) $device = $match[1];
+                }
+                $devices[$slug][$device] = true;
+            }
+        }
+        $single = array();
+        foreach ($devices as $slug => $found) if (1 === count($found) && !isset($found[''])) $single[$slug] = (string) array_key_first($found);
+        return $single;
+    }
+
+    /**
      * The bootstrap source and the units it emits. Each unit is one top-level
      * hook registration, labelled with the plan feature it serves; a feature
      * contributes units only when the plan contains something it acts on.
@@ -701,6 +740,28 @@ PHP;
             $lines[] = "    if ( isset( \$attrs['theme'] ) && get_stylesheet() !== \$attrs['theme'] ) return \$content;";
             $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
             $lines[] = "}, 10, 2 );";
+        }
+        // A capture scopes a part's rules to the device document around it,
+        // which the theme's templates render. A template the theme did not
+        // write (a plugin's, or one made in the Site Editor) has no such
+        // document, so one goes around the whole template: the capture's
+        // device script finds it there and gives it the device's classes.
+        $devices = self::partDevices($templates, array_merge($templates, $parts, $pages));
+        if (array() !== $devices) {
+            $attribute = EngineMarker::DEVICE_SCOPE_ATTRIBUTE;
+            $document = CaptureEvidence::DEVICE_DOCUMENT;
+            $lines[] = "add_filter( 'template_include', static function ( \$template ) {";
+            $lines[] = '    global $_wp_current_template_content;';
+            $lines[] = '    $content = $_wp_current_template_content; $devices = ' . BootstrapData::literal($devices) . '; $found = array();';
+            $lines[] = "    if ( ! is_string( \$content ) || str_contains( \$content, '{$attribute}' ) || str_contains( \$content, '{$document}' ) ) return \$template;";
+            $lines[] = "    preg_match_all( '/<!--\s+wp:template-part\s+(\{.*?\})\s+\/-->/s', \$content, \$references );";
+            $lines[] = '    foreach ( $references[1] as $json ) {';
+            $lines[] = '        $attrs = json_decode( $json, true ); $slug = $attrs[\'slug\'] ?? null;';
+            $lines[] = "        if ( is_string( \$slug ) && isset( \$devices[ \$slug ] ) && get_stylesheet() === ( \$attrs['theme'] ?? get_stylesheet() ) ) \$found[ \$devices[ \$slug ] ] = true;";
+            $lines[] = '    }';
+            $lines[] = "    if ( 1 === count( \$found ) ) \$_wp_current_template_content = sprintf( '<div class=\"blocks-engine-shell-transport\" {$attribute}=\"%1\$s\" {$document}=\"%1\$s\">', key( \$found ) ) . \$content . '</div>';";
+            $lines[] = '    return $template;';
+            $lines[] = '}, 20 );';
         }
         // A page's layout frame sits in its template around post-content. Core's
         // post-content element would be an extra box in that layout, so the
