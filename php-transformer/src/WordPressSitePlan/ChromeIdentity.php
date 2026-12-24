@@ -43,6 +43,57 @@ final class ChromeIdentity
         return self::runtimeStateIdentity($markup, $references);
     }
 
+    /** Classes the engine names itself. Its device visibility classes say which variant a copy is, so they stay. */
+    private const GENERATED_CLASS = '/^(?:blocks-engine-(?!device-(?:only|hide)-)|be-inline-geometry-|' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[a-f0-9]{10,}$|be-[tci]-\d+$)/';
+    /** Classes core writes on saved HTML for a block's colour and type settings. */
+    private const PRESET_CLASS = '/^has-(?:text-color|background|link-color|border-color|(?:custom|[\w-]+)-(?:color|font-size|font-family|gradient-background))$/';
+    /** Block attributes behind those classes. */
+    private const PRESET_ATTRIBUTES = array('textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily');
+
+    /**
+     * What {@see self::document()} compares, less how it looks: text,
+     * elements, links, media (also an image a style names) and authored
+     * classes and ids. A post's own CSS can leak onto a sidebar and give the
+     * same sidebar other generated classes and styles on each post.
+     */
+    public static function documentContent(string $markup): string
+    {
+        $classes = static fn(string $value, bool $saved): string => implode(' ', array_filter(
+            preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array(),
+            static fn(string $class): bool => 1 !== preg_match(self::GENERATED_CLASS, $class) && (!$saved || 1 !== preg_match(self::PRESET_CLASS, $class))
+        ));
+        $images = static function (mixed $style): string {
+            preg_match_all('/url\([^)]*\)|"url":"[^"]*"/i', is_string($style) ? $style : BlockAttributes::encode((array) $style), $matches);
+            return implode(' ', $matches[0]);
+        };
+        $html = static fn(string $value): string => preg_replace_callback('/<([a-zA-Z][^\s\/>]*)(?:[^<>"\']++|"[^"]*"|\'[^\']*\')*>/', static function (array $tag) use ($classes, $images): string {
+            $attrs = HtmlTagScanner::attributes($tag[0]);
+            if (isset($attrs['class'])) $attrs['class'] = $classes($attrs['class'], true);
+            foreach (array('style', CaptureEvidence::DEVICE_INLINE) as $name) if (isset($attrs[$name])) $attrs[$name] = $images($attrs[$name]);
+            foreach (array('class', 'style', CaptureEvidence::DEVICE_INLINE) as $name) if ('' === ($attrs[$name] ?? null)) unset($attrs[$name]);
+            ksort($attrs, SORT_STRING);
+            return '<' . $tag[1] . HtmlSerialization::attributes($attrs, array_keys($attrs)) . '>';
+        }, $value) ?? $value;
+        $walk = static function (array $attrs) use (&$walk, $classes, $images, $html): array {
+            foreach ($attrs as $name => $value) {
+                $key = (string) $name;
+                if (CaptureEvidence::DEVICE_INLINE === $key || 'style' === $key || (is_string($value) && str_ends_with($key, 'Style') && str_contains($value, ':'))) $kept = $images($value);
+                elseif (is_string($value)) $kept = 'class' === $key || str_ends_with(strtolower($key), 'classname') ? $classes($value, false) : $html($value);
+                else $kept = is_array($value) ? $walk($value) : $value;
+                // Dropped only when presentation was all it held.
+                if ($kept !== $value && in_array($kept, array('', array()), true)) unset($attrs[$name]); else $attrs[$name] = $kept;
+            }
+            return $attrs;
+        };
+        $pieces = preg_split('/(<!--.*?-->)/s', self::document($markup), -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup);
+        return implode('', array_map(static function (string $piece) use ($walk, $html): string {
+            if (!preg_match('/^<!--\s*(wp:\S+)\s+(?:(\{.*\})\s*)?(\/?)-->$/s', $piece, $block)) return $html($piece);
+            $attrs = $walk(array_diff_key(json_decode($block[2] ?: '{}', true) ?? array('unreadable' => $block[2]), array_flip(self::PRESET_ATTRIBUTES)));
+            self::ksortRecursive($attrs);
+            return '<!-- ' . $block[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . $block[3] . '-->';
+        }, $pieces));
+    }
+
     /** Normalize the observation on its own element or block, never on its peers. */
     private static function runtimeStateIdentity(string $markup, ?array $references = null): string
     {
