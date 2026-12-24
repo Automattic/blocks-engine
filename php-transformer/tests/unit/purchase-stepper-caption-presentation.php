@@ -63,6 +63,31 @@ foreach ($cases as $case => [$markup, $styles, $label, $rows, $members, $conditi
     $assertSame($conditional, array_map(static fn (array $variant): array => array($variant['role'], $variant['member_index'] ?? $variant['index'], $variant['condition'], $variant['style_patch']), $variants), "$case: conditional facts.");
 }
 
+// Outside a form, a fieldset's visible legend captions the quantity field that
+// only an ARIA attribute names, above the stepper and with its required marker.
+$fieldset = static fn (string $legend, string $more = ''): string => '<div class="buy"><div class="row"><fieldset><legend class="caption">' . $legend . '</legend><div class="step">'
+    . $minus . '<input type="number" value="1" aria-label="Quantity" required>' . $plus . '</div>' . $more . '</fieldset></div><button type="button" class="cart">Add to Cart</button></div>';
+$required = 'Quantity<span aria-hidden="true">*</span>';
+foreach (array(
+    'a visible legend' => array($fieldset($required), '', array('Quantity', null, '*'), $muted),
+    'a hidden legend' => array($fieldset($required), '.caption{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}', array('Quantity', false, null), null),
+    'a legend over two fields' => array($fieldset($required, '<select aria-label="Size"><option>S</option><option>M</option></select>'), '', array('Quantity', false, null), null),
+) as $case => [$markup, $styles, $facts, $label]) {
+    $entity = $compile($markup, $css . 'fieldset{display:flex;gap:4px}' . $styles);
+    $quantity = array_values(array_filter($entity['controls'], static fn (array $control): bool => 'number' === ($control['type'] ?? null)))[0];
+    $assertSame($facts, array($quantity['label'] ?? null, $quantity['label_visible'] ?? null, $quantity['required_text'] ?? null), "$case: the quantity's label facts.");
+    $assertSame($label, array_column($entity['presentation_graph']['controls'], 'label', 'index')[$quantity['order']]['styles'] ?? null, "$case: the caption's styles.");
+    $assertSame(array(), $entity['presentation_graph']['label_rows'] ?? array(), "$case: a legend shares no row.");
+}
+
+// The provider's form replaces the blocks it is anchored on. A box around the
+// whole purchase keeps its own margin, and so stays outside that anchor.
+foreach (array('.buy{margin-top:20px}' => false, '' => true, '.buy{margin-top:20px;display:flex}' => true) as $styles => $replaced) {
+    $purchase = str_replace(array('<button type="button" class="cart">', 'Cart</button>'), array('<div class="action"><button type="button" class="cart">', 'Cart</button></div>'), $fieldset($required));
+    $markup = $compile($purchase, $css . $styles)['bindings'][0]['search_block_markup'] ?? '';
+    $assertSame(array($replaced, true, true), array(str_contains($markup, '"className":"buy'), str_contains($markup, 'caption'), str_contains($markup, 'Add to Cart')), "the anchor of a purchase box styled '$styles'.");
+}
+
 // A contact form's members keep their flex facts only: its margins stay with the layout graph.
 $document = new DOMDocument();
 $document->loadHTML('<form action="/contact" method="post"><div><div class="field"><input type="email" name="email"></div><div><button type="submit">Send</button></div></div></form>');

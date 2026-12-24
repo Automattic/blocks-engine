@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CustomElementRu
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormControlMetadataBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFallbackFindingContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
@@ -1390,14 +1391,34 @@ final class CommerceFallbackReporter
         return '' !== $text && strlen($text) <= 40 ? $caption : null;
     }
 
+    /** Whether an element is a number input, a `quantity`/`qty` input or a spinbutton. */
+    private static function isQuantityField(DOMElement $element): bool
+    {
+        return 'spinbutton' === SourceDom::role($element)
+            || ('input' === strtolower($element->tagName) && ('number' === strtolower($element->getAttribute('type'))
+                || in_array(strtolower($element->getAttribute('name')), array( 'quantity', 'qty' ), true)));
+    }
+
+    /**
+     * Whether the one box around a purchase is a block-flow box with vertical
+     * margins. The provider's form replaces what it is anchored on, so
+     * anchored on the box it would remove the box's own space.
+     */
+    private function purchaseBoxKeepsItsSpace(DOMElement $box): bool
+    {
+        $styles = $this->formFallbackContext->styleResolver;
+        if ( null === $styles || ! $styles->hasNonZeroStructuralDeclaration($box, array( 'margin', 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end' )) ) return false;
+        // Inside a flex or grid box the form would become one of its items.
+        $display = $styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($box, array( 'display' ))['display'] ?? array();
+        return array() === preg_grep('/flex|grid/i', $display);
+    }
+
     /** Selector of a region's first quantity control (number input, `quantity`/`qty` field or spinbutton). */
     private function firstQuantityControlSelector(DOMElement $region): string
     {
         foreach ( $region->getElementsByTagName('*') as $element ) {
             if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
-            if ( 'spinbutton' === SourceDom::role($element)
-                || ('input' === strtolower($element->tagName) && ('number' === strtolower($element->getAttribute('type'))
-                    || in_array(strtolower($element->getAttribute('name')), array( 'quantity', 'qty' ), true))) ) {
+            if ( self::isQuantityField($element) ) {
                 return SourceDom::elementSelector($element);
             }
         }
@@ -1591,6 +1612,9 @@ final class CommerceFallbackReporter
                     static fn (DOMElement $child): string => SourceDom::elementSelector($child),
                     $run
                 );
+                if ( 1 === count($run) && $run[0] !== $control && $this->purchaseBoxKeepsItsSpace($run[0]) ) {
+                    $binding['_binding_keeps_box'] = true;
+                }
             }
             // Share the form builders and their source-order enumeration. The
             // recognized cart control may be a non-native role=button element.
@@ -1617,12 +1641,30 @@ final class CommerceFallbackReporter
                     unset($controls[$quantity]['label_visible']);
                 }
             }
+            // A quantity field named only by an ARIA attribute can still show its
+            // fieldset's legend as the caption.
+            $captioned = $readout;
+            foreach ( null === $readout ? $emitted : array() as $index => $field ) {
+                if ( ! self::isQuantityField($field) || false !== ($controls[$index]['label_visible'] ?? null) ) continue;
+                $legend = FormControlLabel::soleFieldLegend($field);
+                if ( null === $legend || ($this->formFallbackContext->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($legend) ?? false)
+                    || 1 !== preg_match('/^(.{0,40}?[^\s*])\s*(\*{0,4})$/Du', self::collapsedText($legend), $words) ) continue;
+                $controls[$index]['label'] = $words[1];
+                unset($controls[$index]['label_visible']);
+                if ( '' !== $words[2] ) {
+                    $controls[$index]['required_text'] = $words[2];
+                    unset($controls[$index]['required_indicator']);
+                }
+                $captioned = $field;
+                $caption = $legend;
+                break;
+            }
             $presentationGraph = (new FormPresentationGraphBuilder(
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),
                 fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
                 additionalControls: $additionalControls,
-                controlCaption: null === $caption ? null : array( 'control' => $readout, 'caption' => $caption )
+                controlCaption: null === $caption ? null : array( 'control' => $captioned, 'caption' => $caption )
             ))->build(
                 $element,
                 $this->session->authorStyleAnalysis()->stylesheetAssets(true),
