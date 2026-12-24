@@ -71,7 +71,7 @@ final class ShellExtraction
                 $area = $candidate['area'];
                 $variant = ($variants[$area] ?? 0) + 1;
                 $variants[$area] = $variant;
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $candidate['markup']);
                 if (null === $artifact) continue;
                 $key = $artifact['canonical_block_markup'];
                 $markup = $candidate['markup'];
@@ -92,7 +92,7 @@ final class ShellExtraction
                 $sourceRows[$page['source_path']][$area] = $this->discovery->nestedLandmarkCandidates($index, '', $area);
                 foreach ($sourceRows[$page['source_path']][$area] as $position => $row) {
                     $variantIdentities[$area][$position + 1][$row['identity_markup']] = true;
-                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1);
+                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1, $row['markup']);
                     if (null !== $artifact) $adoptable['variant'][$area][$position + 1][$row['identity_markup']][(string) $artifact['source_path']] = $artifact;
                 }
             }
@@ -101,7 +101,7 @@ final class ShellExtraction
                 $variant = ($variants[$candidate['area']] ?? 0) + 1;
                 $variants[$candidate['area']] = $variant;
                 if (null !== ShellCandidateDiscovery::responsiveVariantClass($candidate) || !empty($candidate['device_document_bundle'])) continue;
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']);
                 if (null !== $artifact) $adoptable['primary'][$candidate['area']][$variant][$candidate['identity_markup'] ?? $candidate['markup']][(string) $artifact['source_path']] = $artifact;
             }
         }
@@ -115,7 +115,7 @@ final class ShellExtraction
                     ++$variant;
                     $class = ShellCandidateDiscovery::responsiveVariantClass($row);
                     if (null === $class || !empty($row['capture_scope_edge']) || count($variantIdentities[$area][$variant]) < 2) continue;
-                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
+                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $row['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
                     if (null === $artifact) continue;
                     // Source rows count every landmark, compiled rows only those
                     // that kept content: an empty `<footer></footer>` leaves no
@@ -165,7 +165,7 @@ final class ShellExtraction
                     if ($bindings['blocked']) continue;
                     $bound = array() !== $bindings['refs'];
                 }
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
@@ -247,8 +247,17 @@ final class ShellExtraction
         return array_merge($rows[0], $range);
     }
 
-    /** @return array<int,string> Visible text runs of block markup. */
-    private static function sourceSharedShellArtifact(array $artifacts, array $page, string $area, int $variant): ?array
+    /**
+     * The isolated group that compiled this page's landmark at one position.
+     * The two sides count positions apart: source landmarks include copies the
+     * page's own rows leave out, so one position can name the phone copy on one
+     * side and the desktop copy on the other. Both hold the same menu text, so
+     * the capture's device ids must agree as well.
+     *
+     * @param array<int,array<string,mixed>> $artifacts @param array<string,mixed> $page
+     * @return array<string,mixed>|null
+     */
+    private static function sourceSharedShellArtifact(array $artifacts, array $page, string $area, int $variant, string $markup): ?array
     {
         $matches = array_values(array_filter($artifacts, static fn(array $artifact): bool =>
             ($artifact['area'] ?? null) === $area
@@ -257,7 +266,7 @@ final class ShellExtraction
             && in_array($page['source_path'], $artifact['placement']['source_paths'] ?? array(), true)
         ));
         // Membership and authored position must identify exactly one group.
-        return 1 === count($matches) ? $matches[0] : null;
+        return 1 === count($matches) && ShellCandidateDiscovery::deviceCopies($markup) === ShellCandidateDiscovery::deviceCopies((string) $matches[0]['canonical_block_markup']) ? $matches[0] : null;
     }
 
     /**
