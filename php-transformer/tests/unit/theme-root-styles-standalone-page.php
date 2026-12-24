@@ -29,7 +29,7 @@ $compile = static function (array $files): array {
             elseif (is_string($scope['source_path'] ?? null)) $sheets[$scope['source_path']][] = $asset['content'];
         }
     }
-    return array($theme, $sheets);
+    return array($theme, $sheets, $plan);
 };
 // Specificity (ids, classes, types) of a simple selector, :where() weightless.
 $specificity = static function (string $selector): array {
@@ -186,5 +186,34 @@ $classed = '<!doctype html><html><head><title>Classed</title><style>body{margin:
 [$theme] = $compile($files + array('classed/index.html' => $classed));
 if (isset($theme['styles']['color']['background'])) throw new RuntimeException('a page painted by its own body class must keep the root background out of Global Styles');
 if (($theme['styles']['color']['text'] ?? null) !== $uniform['color']['text']) throw new RuntimeException('a class rule that only sets the background must not keep the body text colour out of Global Styles');
+
+// A base on body that no text shows (each element states its own family and
+// size) is not the site's text. Text the source never wrote follows
+// theme.json, so that states what readers see; captured pages keep the base.
+$based = static fn(string $title): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/style.css"></head><body><header><h1 class="brand">Workshop</h1></header><footer><h1 class="brand">Workshop</h1></footer><main><h1 class="title">' . $title . '</h1><p class="copy">Text that every page of this site sets in its own size. <a class="more" href="/x">A text link</a></p></main></body></html>';
+$css = 'body{margin:0;font-family:Arial,sans-serif;font-size:10px}.brand{font-family:Verdana,sans-serif;font-size:30px}.title{font-family:Verdana,sans-serif;font-size:56px}.copy{font-family:Georgia,serif;font-size:16px;line-height:1.5}.more{color:#7a2e1d}';
+$based = array('index.html' => $based('Home'), 'about/index.html' => $based('About'), 'notes/index.html' => $based('Notes'));
+[$theme, $sheets, $plan] = $compile(array('style.css' => $css) + $based);
+$settings = $theme['settings'] ?? array();
+$presets = array_column($settings['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug') + array_column($settings['typography']['fontSizes'] ?? array(), 'size', 'slug') + array_column($settings['color']['palette'] ?? array(), 'color', 'slug');
+$literal = static fn(?string $value): ?string => null === $value ? null : ($presets[substr((string) strrchr('|' . $value, '|'), 1)] ?? $value);
+$styles = $theme['styles'] ?? array();
+$stated = array($styles['typography']['fontFamily'] ?? null, $styles['typography']['fontSize'] ?? null, $styles['typography']['lineHeight'] ?? null, $styles['elements']['heading']['typography']['fontFamily'] ?? $styles['elements']['h1']['typography']['fontFamily'] ?? null, $styles['elements']['h1']['typography']['fontSize'] ?? null, $styles['elements']['link']['color']['text'] ?? null);
+$stated = array_map($literal, $stated);
+if (array('Georgia,serif', '16px', '1.5', 'Verdana,sans-serif', '56px', '#7a2e1d') !== array_map(static fn(?string $value): ?string => null === $value ? null : str_replace(', ', ',', $value), $stated)) throw new RuntimeException('an unseen body base must yield to the prevailing text: ' . json_encode($stated));
+foreach (array_keys($based) as $source) {
+    $sizes = array_filter($bodyDeclarations($sheets[$source] ?? array(), array('font-size')), static fn(array $row): bool => $row['specificity'] >= array(0, 1, 1));
+    if (array() === $sizes) throw new RuntimeException("$source must keep the source's base above Global Styles");
+}
+// The captured body's own wrapper restates the base inside generated
+// templates; it lets go of it there, and only there.
+$release = array_values(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains((string) $asset['content'], '[data-be-d]')));
+$bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+if (1 !== count($release) || 1 !== preg_match('/if \( ! \( .*is_front_page\(\).*' . preg_quote(basename($release[0]['target_path']), '/') . '/', $bootstrap)) throw new RuntimeException('the body wrapper must follow Global Styles on every route without a captured document');
+// The base most text renders stays the theme's default.
+[$theme] = $compile(array('style.css' => str_replace('font-family:Georgia,serif;font-size:16px;', '', $css)) + $based);
+$sizes = array_column($theme['settings']['typography']['fontSizes'] ?? array(), 'size', 'slug');
+$size = (string) ($theme['styles']['typography']['fontSize'] ?? '');
+if ('10px' !== ($sizes[substr((string) strrchr('|' . $size, '|'), 1)] ?? $size)) throw new RuntimeException('a visible body base stays the default: ' . json_encode($theme['styles']['typography'] ?? null));
 
 fwrite(STDOUT, "Root styles with a standalone page passed\n");

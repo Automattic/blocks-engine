@@ -1277,6 +1277,11 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         $partTargets += RouteStylesheetDeliveries::deliveryTargets($assets);
         $byTarget = array_column($assets, null, 'target_path');
         foreach ($assets as $index => $asset) {
+            // For the routes the source has no document for, such as search.
+            if (isset($asset['except_scopes'])) {
+                $after[] = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'media' => '');
+                continue;
+            }
             // Empty CSS still owns ordered occurrences and route selection;
             // dropping it can incorrectly activate the global fallback.
             if ('css' !== ($asset['kind'] ?? null) || isset($partTargets[$asset['target_path']])) continue;
@@ -1361,6 +1366,7 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
             $row['scope'] = $scopes[0];
             if (isset($row['scopes']) || count($scopes) > 1) $row['scopes'] = $scopes;
             $row['condition'] = self::compactStylesheetCondition($scopes);
+            if (isset($row['asset']['except_scopes'])) $row['condition'] = '! ( ' . self::compactStylesheetCondition(array_merge(...array_map(static fn(array $scope): array => $designScope($scope, null), $row['asset']['except_scopes']))) . ' )';
             $result[] = $row;
         }
         return $result;
