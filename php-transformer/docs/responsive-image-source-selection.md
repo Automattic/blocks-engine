@@ -28,6 +28,11 @@ file but candidates have distinct queries, the native image replays the
 candidates instead of using observed widths. The queries stay on the resolved
 asset URL so the browser can distinguish candidates without additional files.
 
+Capture copies of one image, each tagged with the device it belongs to
+(`device-only` / `device-hide`), lower to one native image per copy that carries
+its own device visibility. Copies known only by the capture's variant id keep the
+`responsive-media` block, because nothing on either image says when it shows.
+
 Art direction in a raster or SVG `<picture>` now lowers natively too: ordered sources
 replay the authored viewport switch, including crops, without needing pixel
 measurements. Explicit source types must match the fallback image type;
