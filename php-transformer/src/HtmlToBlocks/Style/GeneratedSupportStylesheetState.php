@@ -79,6 +79,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $navigationLinkColors = array();
 
+    /** @var array<string, array<string, string>> Per-condition colours by the hash their marker classes end in. */
+    private array $navigationLinkConditionalColors = array();
+
     /** @var array<string, array{content: string, item_reset: string}> */
     private array $navigationLinkBoxes = array();
 
@@ -314,6 +317,32 @@ final class GeneratedSupportStylesheetState
     public function navigationLinkColor(string $className): string
     {
         return $this->navigationLinkColors[$className] ?? '';
+    }
+
+    /** @param array<string, string> $conditional */
+    public function registerNavigationLinkConditionalColors(string $hash, array $conditional): void
+    {
+        if ( array() !== $conditional ) {
+            $this->navigationLinkConditionalColors[$hash] = $conditional;
+        }
+    }
+
+    /**
+     * The colours an item's or navigation's link-colour marker states per condition.
+     *
+     * @param list<string> $classes
+     * @return array<string, string>
+     */
+    public function navigationLinkConditionalColors(array $classes): array
+    {
+        foreach ( $classes as $class ) {
+            if ( preg_match('/^blocks-engine-navigation-(?:link|current)-color-([a-f0-9]{64})$/', $class, $match)
+                && isset($this->navigationLinkConditionalColors[$match[1]]) ) {
+                return $this->navigationLinkConditionalColors[$match[1]];
+            }
+        }
+
+        return array();
     }
 
     /**

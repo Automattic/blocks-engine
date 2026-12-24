@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScoping;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedSupportStylesheetState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -205,7 +206,7 @@ final class NavigationResponsiveProjection
      * @param array<int, array<string, mixed>> $links
      * @return array<int, array<string, mixed>>
      */
-    public function markDirectNavigationLinkColors(array $links): array
+    public function markDirectNavigationLinkColors(array $links, GeneratedSupportStylesheetState $styles): array
     {
         foreach ( $links as &$link ) {
             $attrs = ArrayField::array($link, 'attrs');
@@ -213,11 +214,15 @@ final class NavigationResponsiveProjection
             if ( '' !== $color ) {
                 $link['attrs'] = $this->withClassName(
                     $attrs,
-                    self::DIRECT_NAVIGATION_LINK_COLOR_PREFIX . substr(hash('sha256', $color), 0, 12)
+                    self::DIRECT_NAVIGATION_LINK_COLOR_PREFIX . substr(NavigationStyleProjector::navigationColorHash(
+                        $color,
+                        null,
+                        $styles->navigationLinkConditionalColors(SourceDom::tokens((string) ($attrs['className'] ?? '')))
+                    ), 0, 12)
                 );
             }
             if ( is_array($link['innerBlocks'] ?? null) ) {
-                $link['innerBlocks'] = $this->markDirectNavigationLinkColors($link['innerBlocks']);
+                $link['innerBlocks'] = $this->markDirectNavigationLinkColors($link['innerBlocks'], $styles);
             }
         }
         unset($link);
