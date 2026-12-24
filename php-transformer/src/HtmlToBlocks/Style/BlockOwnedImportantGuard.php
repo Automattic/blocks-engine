@@ -79,7 +79,11 @@ final class BlockOwnedImportantGuard
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
 
-    /** @param Closure(DOMElement, string): bool $restatesSource */
+    /**
+     * @param Closure(DOMElement, string): bool $restatesSource
+     * @param bool $fragment Whether `$document` is a part its pages share. They load its
+     *     stylesheet too, so important padding also yields to the blocks only they hold.
+     */
     private function __construct(private readonly DOMDocument $document, private readonly Closure $restatesSource, private readonly bool $fragment)
     {
     }
@@ -89,8 +93,6 @@ final class BlockOwnedImportantGuard
      *
      * @param Closure(DOMElement, string): bool $restatesSource Whether the padding side an emitted
      *     button link carries is the value of every important source rule for it.
-     * @param bool $fragment Whether `$document` is a part its pages share. They load this
-     *     stylesheet too, so important padding also yields to the blocks only they hold.
      */
     public static function stylesheet(string $css, DOMDocument $document, Closure $restatesSource, bool $fragment = false): string
     {
