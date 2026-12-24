@@ -954,6 +954,10 @@ PHP, array(
             $lines[] = NavigationReferenceItemsRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_reference_items');
+        if (self::markupContains($documentsWithMenus, AlternateLanguageLinks::LINKS_KEY)) {
+            $lines[] = AlternateLanguageLinks::source($pages, self::servedRouteExpression($pages));
+        }
+        self::serve($lines, $served, $units, 'alternate_language_links');
         if (self::markupContains($documentsWithMenus, 'blocksEngineNavigationAnchor')) {
             $lines[] = NavigationAnchorRuntime::source();
         }

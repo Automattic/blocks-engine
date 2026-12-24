@@ -242,10 +242,11 @@ final class RestatedWrapperFold
      * @param array<string, string> $projectedAttributes Wrapper attributes only author CSS reads, projected to a class.
      * @param array{elements: list<DOMElement>, classes: list<string>, anchor: string} $chain
      * @param bool $rulesCompiled Every rule that could tell the wrapper is there is compiled: skip the selector-survival checks.
+     * @param bool $linkRestated The wrapper is a link its content now carries: the child takes the class naming its source tag, which its type rules are projected to.
      * @return array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}
      *     `exclusions` lists, by wrapper selector, the properties that selector's rule must not apply to the folded child.
      */
-    public function prove(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes = array(), array $chain = array('elements' => array(), 'classes' => array(), 'anchor' => ''), bool $rulesCompiled = false): array
+    public function prove(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes = array(), array $chain = array('elements' => array(), 'classes' => array(), 'anchor' => ''), bool $rulesCompiled = false, bool $linkRestated = false): array
     {
         // Read before a chain is collapsed: the box that takes the wrapper's
         // place in the line is the wrapper's own child, whichever element
@@ -262,13 +263,13 @@ final class RestatedWrapperFold
         try {
             $this->stateSatisfied = true;
             $this->stateRead = false;
-            $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled);
+            $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled, $linkRestated);
             if (null !== $satisfied['failure']) return $satisfied;
             // A proof that read no selector naming a dynamic state reads the
             // same under the other assignment, so it is not run again.
             if (! $this->stateRead) return $satisfied;
             $this->stateSatisfied = false;
-            $unsatisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled);
+            $unsatisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled, $linkRestated);
             if (null !== $unsatisfied['failure']) return $unsatisfied;
             foreach ($unsatisfied['arms'] as $selector => $arms) $satisfied['arms'][$selector] = array_values(array_unique(array_merge($satisfied['arms'][$selector] ?? array(), $arms)));
             foreach ($unsatisfied['exclusions'] as $selector => $properties) $satisfied['exclusions'][$selector] = array_values(array_unique(array_merge($satisfied['exclusions'][$selector] ?? array(), $properties)));
@@ -336,7 +337,7 @@ final class RestatedWrapperFold
      * @param array<string, string> $projectedAttributes
      * @return array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}
      */
-    private function proveFold(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes, bool $collapsed, bool $rulesCompiled = false): array
+    private function proveFold(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes, bool $collapsed, bool $rulesCompiled = false, bool $linkRestated = false): array
     {
         $this->variants = array();
         $this->exclusions = array();
@@ -452,7 +453,7 @@ final class RestatedWrapperFold
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matching($node, $after, $outsideEntries), $outside);
 
             foreach ($wrapperRules as $key => $entry) {
-                if (isset($childAfter[$key])) continue;
+                if (isset($childAfter[$key]) || ($linkRestated && self::namesOnlyLinkType((string) $entry['selector']))) continue;
                 // The child already takes this rule through another selector
                 // of the same list, before and after the fold, at the same
                 // precedence: the rule still reaches it.
@@ -1384,6 +1385,11 @@ final class RestatedWrapperFold
             return self::observedEverywhere($evidence, $child, 'background-image', array('none'))
                 && array() === preg_grep('/^(?:-[a-z]+-)?background(?:-image)?$/i', array_column($competitors, 'property'));
         }
+        // No line is the initial value, which only an element the browser
+        // itself underlines or strikes does not already have.
+        if (in_array($property, array('text-decoration', 'text-decoration-line'), true) && 'none' === $value) {
+            return ! in_array(strtolower($child->tagName), array('a', 'abbr', 'acronym', 'del', 'ins', 's', 'strike', 'u'), true);
+        }
         if ('transition' === $property) return $this->transitionRestatesOnChild($value, $child, $evidence, $competitors);
         if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');
         // Floats are cleared from the same edge by the child that starts there.
@@ -1896,6 +1902,18 @@ final class RestatedWrapperFold
             return (string) $key;
         }
         return null;
+    }
+
+    /**
+     * Whether the selector's subject is `a` and nothing else, in any state.
+     * The projection matches it through the class naming a block's source
+     * tag, which the fold moves onto the child; the child takes the wrapper's
+     * place, so the compounds before the subject still match.
+     */
+    private static function namesOnlyLinkType(string $selector): bool
+    {
+        [$host, $pseudo] = self::withoutPseudoElement($selector);
+        return '' === $pseudo && 1 === preg_match('/(?:^|[\s>+~])(?:a|:(?:where|is)\(\s*a\s*\))$/iD', trim((string) preg_replace(self::statePattern(), '', $host)));
     }
 
     private static function isPlainSelector(string $selector): bool
