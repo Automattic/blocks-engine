@@ -1252,6 +1252,12 @@ final class AuthorStyleAnalysis
         return $this->sourcePaths[$element] ??= $element->getNodePath() ?? '';
     }
 
+    /** Read node paths again after source elements were removed. */
+    public function forgetSourcePaths(): void
+    {
+        $this->sourcePaths = null;
+    }
+
     /** @var \WeakMap<DOMElement, string>|null */
     private ?\WeakMap $sourcePaths = null;
 
