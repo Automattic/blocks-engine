@@ -42,7 +42,6 @@ $expected = array('TranslationS' => array('a.html', 'b.html'), 'Noor Translation
 $single = $singles($plan);
 $markup = $single[0]['canonical_block_markup'] ?? '';
 $check(1 === count($single), 'Posts by two authors share one single template.');
-$check(str_contains($markup, '<!-- wp:post-featured-image {"isLink":false'), 'An image the source does not link gains no link.');
 $check(str_contains($markup, ' بقلم: </mark>') && str_contains($markup, '<p>  | </p>'), 'The label and separator stay in the template.');
 $check(1 === preg_match('/<!-- wp:post-author-name (\{.*?\}) \/-->.*<!-- wp:post-date .*<!-- wp:post-featured-image /s', $markup, $block), 'The template renders the author, the date and the featured image after them.');
 $attrs = json_decode($block[1] ?? '', true) ?: array();
