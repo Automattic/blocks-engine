@@ -1511,6 +1511,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         foreach ($fallbacks as $fallback) {
             if ( is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks'] ) {
                 $readableMarkup .= $this->runtime->serializeBlocks(DefaultCommentAttributes::strip($fallback['readable_blocks']));
+                // A fieldset's legend travels as its group's label, outside the markup.
+                if ( str_contains((string) json_encode($fallback['readable_blocks']), self::LOWERED_PARAGRAPH_CLASS) ) {
+                    $readableMarkup .= ' ' . self::LOWERED_PARAGRAPH_CLASS;
+                }
             }
         }
         $this->fallbackBindings->anchorPurchaseControlRuns($blocks, $fallbacks);

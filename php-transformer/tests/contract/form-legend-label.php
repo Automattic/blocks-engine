@@ -44,3 +44,19 @@ if (3 !== substr_count($text, 'Phone') || 3 !== substr_count($text, '(required)'
     exit(1);
 }
 echo "Legend-labelled fields share label normalization and emit one caption.\n";
+
+// The provider renders a fieldset's caption as a paragraph. A legend has no
+// user-agent block margins, so the caption must not gain the paragraph's.
+$result = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html><head><style>p{margin:0 0 1em}</style></head><body><main><form action="/send" method="post">'
+        . '<fieldset><legend class="cap">Name</legend><label for="a">First</label><input id="a" name="a"><label for="b">Last</label><input id="b" name="b"></fieldset>'
+        . '<button type="submit">Send</button></form></main></body></html>'),
+))->toArray();
+$group = $result['fallbacks'][0]['readable_blocks'][0]['innerBlocks'][0] ?? array();
+$classes = explode(' ', $group['form_field']['label_attributes']['className'] ?? '');
+$css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+if (array('cap', 'blocks-engine-lowered-paragraph') !== $classes || ! str_contains($css, 'p.blocks-engine-lowered-paragraph){margin-block-start:0;margin-block-end:0}')) {
+    fwrite(STDERR, 'Expected the legend caption without paragraph margins; got ' . json_encode($group['form_field'] ?? $group) . "\n");
+    exit(1);
+}

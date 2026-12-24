@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopologyBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
@@ -303,6 +304,12 @@ final class FormFallbackFindingBuilder
                 foreach ($block['innerBlocks'] ?? array() as $child) {
                     if (!empty($child['_form_legend'])) {
                         $block['form_field']['label_attributes'] = array_diff_key($child['attrs'] ?? array(), array('content' => true));
+                        // Outside a radio field, which has its own label, the
+                        // provider renders the caption as a paragraph. A
+                        // legend has no user-agent block margins.
+                        if ('radio' !== $child['_form_legend']) {
+                            $block['form_field']['label_attributes']['className'] = SourceDom::mergeClassNames((string) ($child['attrs']['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+                        }
                     }
                 }
                 // Drop the legend's child slot along with the block, keeping innerContent aligned.
