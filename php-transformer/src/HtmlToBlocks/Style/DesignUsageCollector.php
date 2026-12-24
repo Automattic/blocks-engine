@@ -1266,6 +1266,13 @@ final class DesignUsageCollector
             $origins['font-family'] = $origins['font'];
         }
         $paddingOrigins = $this->paddingObservations($origins, $fontPx);
+        if ('!important' === $resting['color'] && '!context' !== ($origins['color'] ?? '!context')) {
+            // The colour beside the refusal: a rule that yields to a block's
+            // own colour lets the block state it.
+            $color = self::colorObservation(CssValueInspector::withoutImportant($declarations['color']));
+            if (!str_starts_with($color, '!') && $color === $this->withVariants($element, 'color', $color, $parentPx) && !$this->readsConditionalVariable($element, 'color')) $this->classStyles[$key]['important-color'][$color] = true;
+            else $this->classStyles[$key]['important-color']['!'] = true;
+        }
         foreach ($resting as $property => $observation) {
             $origin = match ($property) {
                 'background-color' => $origins['background-color'] ?? $origins['background'] ?? '!context',
