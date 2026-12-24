@@ -303,6 +303,53 @@ final class AuthorSelectorProjectionState
         }
     }
 
+    /** @var array<string, true> Inner parts that are text links, which the block's or an ancestor's link colour control reaches. */
+    private array $innerTextLinks = array();
+
+    /** Whether the rule being projected declares nothing but a resting colour. */
+    private bool $projectsRestingColor = false;
+
+    /** {@see installInnerSubject()} for a text link the block renders afresh. */
+    public function installInnerTextLink(string $path, string $selector): void
+    {
+        $this->installInnerSubject($path, $selector);
+        $this->innerTextLinks[$path] = true;
+    }
+
+    public function isInnerTextLink(string $path): bool
+    {
+        return isset($this->innerTextLinks[$path]);
+    }
+
+    /** Whether the rule being projected has different arms for the document's inner text links than another rule. */
+    public function sparesInnerLinkColors(): bool
+    {
+        return $this->projectsRestingColor && array() !== $this->innerTextLinks;
+    }
+
+    /** Whether the arm for the inner part at `$path` gives way to a block's own link colour. */
+    public function sparesInnerLinkColor(string $path): bool
+    {
+        return $this->projectsRestingColor && $this->isInnerTextLink($path);
+    }
+
+    /**
+     * Projects one rule that declares only a colour: its arms for inner text
+     * links leave out blocks that have their own link colour.
+     *
+     * @param \Closure(): string $project
+     */
+    public function projectingRestingColor(\Closure $project): string
+    {
+        $outer = $this->projectsRestingColor;
+        $this->projectsRestingColor = true;
+        try {
+            return $project();
+        } finally {
+            $this->projectsRestingColor = $outer;
+        }
+    }
+
     /** @var array<string, array{element:DOMElement, host:string, part:string}> Native parts that replace direct children of a lowered host. */
     private array $innerHostChildren = array();
 
@@ -1271,6 +1318,25 @@ final class AuthorSelectorProjectionState
         $this->retainedSourcePaths[$path] = true;
     }
 
+    /**
+     * Run a conversion whose elements the document converts again, dropping
+     * the retained paths it marked. The second conversion marks its own, so
+     * both start from the same state and emit the same carrier classes.
+     *
+     * @template T
+     * @param callable(): T $conversion
+     * @return T
+     */
+    public function withoutRetainingSourcePaths(callable $conversion): mixed
+    {
+        $retained = $this->retainedSourcePaths;
+        try {
+            return $conversion();
+        } finally {
+            $this->retainedSourcePaths = $retained;
+        }
+    }
+
     public function isRetainedSourcePath(string $path): bool
     {
         return isset($this->retainedSourcePaths[$path]);
@@ -1727,6 +1793,47 @@ final class AuthorSelectorProjectionState
     {
         $paths = $this->tableDescendantPaths[$tableId] ??= $buildPaths();
         return $paths[$elementId] ?? '';
+    }
+
+    /**
+     * Follow source elements whose node path changed after selector preparation
+     * recorded facts about them: removing one element renumbers its siblings.
+     *
+     * @param array<string, string|null> $moves Recorded path => current path, null for a removed element.
+     */
+    public function moveSourcePaths(array $moves): void
+    {
+        foreach ( array(
+            &$this->buttonPresentationPaths, &$this->buttonLabelPaths, &$this->controlMarkers, &$this->controlPaths, &$this->supersededControlPaths,
+            &$this->semanticMarkers, &$this->attributeMarkers, &$this->idSubjectMarkers, &$this->idBoundPaths,
+            &$this->stableAttributeMarkers, &$this->ancestorContextAttributeIdentities,
+            &$this->attributeStateMarkers, &$this->attributeStateProjectionMarkers, &$this->rootChildMarkers,
+            &$this->tableMarkers, &$this->richTextMarkers, &$this->inlineLayoutCarrierPaths,
+        ) as &$byPath ) {
+            $byPath = self::movedPaths($byPath, $moves);
+        }
+        unset($byPath);
+        foreach ( $this->attributeStateProjectionVisits as $holder => $visits ) {
+            $this->attributeStateProjectionVisits[$holder] = self::movedPaths($visits, $moves);
+        }
+        $this->tableDescendantPaths = array();
+        $this->authorStyles?->forgetSourcePaths();
+    }
+
+    /**
+     * @template T
+     * @param array<string, T> $byPath
+     * @param array<string, string|null> $moves
+     * @return array<string, T>
+     */
+    private static function movedPaths(array $byPath, array $moves): array
+    {
+        $moved = array();
+        foreach ( $byPath as $path => $fact ) {
+            $current = array_key_exists($path, $moves) ? $moves[$path] : $path;
+            if ( null !== $current ) $moved[$current] = $fact;
+        }
+        return $moved;
     }
 
     /**

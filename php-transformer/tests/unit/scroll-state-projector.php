@@ -94,6 +94,15 @@ $assert(array('sticky-animate') === ($configs[0]['addClasses'] ?? null), 'What t
 $assert(array('phone-stuck') === ($configs[1]['addClasses'] ?? null), 'The phone document replays what was seen there, over the shared observation.');
 $assert('scroll-top' === ($configs[2]['activate'] ?? null) && !isset($configs[0]['activate']), 'A control that returns to the top says so; no other one does.');
 
+$phoneClass = 'data-blocks-engine-capture-mobile-document';
+$renamed = $project($files(array('https://example.test/' => '<html><body><div class="data-blocks-engine-capture-desktop-document"><header id="h">A</header></div><div class="' . $phoneClass . '"><header id="h--data-blocks-engine-capture-mobile">B</header></div></body></html>'), array('https://example.test/' => array(
+    $toggle(array('selector' => '#h', 'tag' => 'header', 'documentScopeClass' => $phoneClass)),
+)), array('data-blocks-engine-capture-desktop-document', $phoneClass)));
+$document = new DOMDocument();
+$document->loadHTML((string) $renamed['files'][0]['content'], LIBXML_NOERROR);
+$marked = (new DOMXPath($document))->query('//*[@data-blocks-engine-scroll-state-config]');
+$assert(1 === $marked->length && 'h--data-blocks-engine-capture-mobile' === $marked->item(0)->getAttribute('id'), 'A phone element is found by its source id after the page renamed its copy.');
+
 // --- id match -------------------------------------------------------------
 $idHtml = '<html><body><header id="site-header" class="hdr"><img id="logo" style="max-height:100px" src="logo.png"></header></body></html>';
 $idResult = $project($files(array('https://example.test/' => $idHtml), array('https://example.test/' => array(

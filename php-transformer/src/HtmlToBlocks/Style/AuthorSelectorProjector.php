@@ -379,7 +379,8 @@ final class AuthorSelectorProjector
     }
 
     /**
-     * {@see projectSelectorArms()}, once per context, selector and flags. The
+     * {@see projectSelectorArms()}, once per context, selector and flags,
+     * with a colour-only rule apart where its arms differ. The
      * projection reads only the context's settled source analysis, so a
      * repeat yields the same arms. One that recorded a conversion diagnostic
      * is not reused: its repeat records the diagnostic again.
@@ -388,7 +389,7 @@ final class AuthorSelectorProjector
      */
     private function rememberedSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
-        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . $selector;
+        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . ($context->selectorProjections->sparesInnerLinkColors() ? '1' : '0') . $selector;
         $remembered = $this->projectedArms[$context] ?? array();
         if ( isset($remembered[$key]) ) {
             ++$this->selectorArmProjectionHits;
@@ -724,7 +725,7 @@ final class AuthorSelectorProjector
             return $arms;
         }
 
-        [$figureArms, $matches] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
+        [$figureArms, $matches, $movedToFigure] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
         array_push($arms, ...$figureArms);
         if ( array() === $matches ) {
             return $arms;
@@ -733,7 +734,9 @@ final class AuthorSelectorProjector
         // figure. The authored arm kept for the other matches (an image left
         // in a responsive-media block) must not also reach the figure's own
         // <img>: a positioned leaf would collapse its figure to no height.
-        $figureLeafExclusion = array() === $figureArms
+        // An arm that kept the declarations on its own leaf moved no box, and
+        // the other images still need the authored arm.
+        $figureLeafExclusion = ! $movedToFigure
             ? ''
             : ':not(:where(' . implode(',', array_map(static fn (string $path): string => '.wp-block-image' . $path, NativeImageLeafPresentation::LEAF_PATHS)) . '))';
 
@@ -1203,7 +1206,13 @@ final class AuthorSelectorProjector
             $baseline = $inner['author_precedence']
                 ? str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 4)
                 : '';
-            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $suffix . $inner['pseudo_element'];
+            // The part's own selector outranks core's link control even when
+            // the source rule does not (`a{color}`), and drops a spare the
+            // source selector carries.
+            $spare = '' === $suffix && $context->selectorProjections->sparesInnerLinkColor($element->getNodePath() ?? '')
+                ? AuthorStylesheetProjector::BLOCK_LINK_COLOR_SPARE
+                : '';
+            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $spare . $suffix . $inner['pseudo_element'];
         }
         return array($innerArms, $remainingSubjects);
     }
@@ -1314,6 +1323,7 @@ final class AuthorSelectorProjector
     private function projectImageFigureSubjects(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context): array
     {
         $figureSubjects = array();
+        $movedToFigure = false;
         $otherMatches = array();
         $namesOnlyPositionedImages = array() === array_filter($matches, fn (DOMElement $element): bool => ! $this->isPositionedImage($element));
         $leafFigureClasses = array();
@@ -1336,9 +1346,11 @@ final class AuthorSelectorProjector
                 $otherMatches[] = $element;
             } else {
                 $figureSubjects[] = $figureSubject;
+                $movedToFigure = $movedToFigure
+                    || '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '');
             }
         }
-        return array(array_values(array_unique($figureSubjects)), $otherMatches);
+        return array(array_values(array_unique($figureSubjects)), $otherMatches, $movedToFigure);
     }
 
     /**

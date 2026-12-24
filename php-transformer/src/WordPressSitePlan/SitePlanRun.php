@@ -417,7 +417,13 @@ final class SitePlanRun
         $projector = new ThemeJsonProjection();
         $themeProjection = $projector->project($assets, array_column($pages, 'source_path'), $this->designSystem, array(), array_column(array_filter($pages, static fn(array $page): bool => true === ($page['synthetic'] ?? false)), 'source_path'), null === $this->designSystem ? array() : $this->unstyledSources);
         $assets = $themeProjection['assets'];
-        if (null !== $this->designSystem) $this->headingStyles = HeadingElementStyles::decide($themeProjection['theme'], array_diff_key(DesignSystem::usageBySource($this->initialDocuments), array_fill_keys($this->unstyledSources, true)), array_column($pages, 'canonical_block_markup', 'source_path'), $this->initialDocuments, $this->initialAssets, $this->designSystem);
+        $prevailingText = null;
+        if (null !== $this->designSystem) {
+            $usageBySource = array_diff_key(DesignSystem::usageBySource($this->initialDocuments), array_fill_keys($this->unstyledSources, true));
+            $prevailingText = PrevailingTextStyles::decide($themeProjection['theme'], $usageBySource, $this->initialDocuments, $this->initialAssets, $this->designSystem);
+            if (null !== $prevailingText) $themeProjection['theme'] = $prevailingText->theme;
+            $this->headingStyles = HeadingElementStyles::decide($themeProjection['theme'], $usageBySource, array_column($pages, 'canonical_block_markup', 'source_path'), $this->initialDocuments, $this->initialAssets, $this->designSystem, null !== $prevailingText);
+        }
         if (null !== $this->headingStyles) $themeProjection['theme'] = $this->headingStyles->theme;
         // Global Styles reaches the documents that author no styles too; their
         // routes alone load the browser defaults they were rendered with.
@@ -426,7 +432,7 @@ final class SitePlanRun
         if (null !== $restoring) foreach (CompiledAssets::rows(array($restoring), $this->unitFindings->record(...)) as $row) {
             $assets[] = array_replace($row, array('scopes' => array_values(array_map(PageStylesheets::documentScope(...), $unstyledDocuments))));
         }
-        $this->presetBinding?->useThemeDefaults($themeProjection['theme']);
+        $this->presetBinding?->useThemeDefaults($prevailingText?->captured($themeProjection['theme']) ?? $themeProjection['theme']);
         $pages = $this->presetBoundPages($pages, $documents);
         // A form provider renders a fallback's readable blocks in place of the
         // page's form, so they bind as the page markup they replace does.
@@ -500,6 +506,17 @@ final class SitePlanRun
         $assets = PageStylesheets::place($assets, $pages, array_merge($pages, $parts, $frameParts));
         $assets = EditorStaticStateAssets::share($assets, $this->references);
         $assets = StylesheetScopes::foldSupport($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments), StylesheetScopes::canonicalDocuments(StylesheetScopes::documentsBySource($assetPages, $rootDocuments)), implode("\n", array_column(array_merge($parts, $frameParts), 'canonical_block_markup')));
+        // After the passes that lend a document's support sheets to new pages:
+        // the source's base is for captured documents alone.
+        if (null !== $prevailingText) {
+            $documentsBySource = array_filter(StylesheetScopes::documentsBySource($pages, $rootDocuments), static fn(array $page): bool => empty($page['synthetic']));
+            $scopes = array_map(PageStylesheets::documentScope(...), $documentsBySource);
+            $styled = array_map('strval', array_keys(array_diff_key($scopes, array_fill_keys($this->unstyledSources, true))));
+            foreach ($prevailingText->stylesheets($styled, ArrayField::array($this->designSystem->root, 'raised')) as $sheet) {
+                $delivery = null === $sheet['sources'] ? array('scopes' => array(array('kind' => 'global')), 'except_scopes' => array_values($scopes)) : array('scopes' => array_values(array_intersect_key($scopes, array_fill_keys($sheet['sources'], true))));
+                foreach (CompiledAssets::rows(array($sheet['asset']), $this->unitFindings->record(...)) as $row) $assets[] = array_replace($row, $delivery);
+            }
+        }
         $tokens = $this->tokens($assets);
         $runtimeDeclarations = $shellDeclarations;
         $this->timer?->start('compose.site_plan.templates');

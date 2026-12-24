@@ -1044,6 +1044,7 @@ final class CapturedDialogProjector
         }
         foreach ($scopes as $scopeIndex => $scope) {
             $nativeScopedWiring = $this->canReplaceScopedDisclosure($document, $scope);
+            $joined = $scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && ! $nativeScopedWiring ? array() : $this->shareRepeatedPanels($scope);
             $groups = array();
             foreach ($xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope) ?: array() as $trigger) {
                 if (! $trigger instanceof DOMElement || $this->insideProjectedDialog($trigger)) continue;
@@ -1097,10 +1098,10 @@ final class CapturedDialogProjector
                 // itself, at its resting presentation, becomes the dialog.
                 $fragment = array() !== $resting ? $this->safeDialogFragment('<div>' . $this->restPanel($document, $panel, $resting, $triggers[0]) . '</div>') : $this->safeDialogFragment($html, (string) $key);
                 if (null === $fragment) continue;
-                // A control the capture saw close the source dialog is its close
-                // control whatever its label, so none is added beside it.
-                if (null !== $nativeDialogHtml && ! $fragment['has_close_control']) {
-                    $closers = (new DOMXPath(HtmlSerialization::parseFragment($nativeDialogHtml)))->query('//button[@' . CaptureEvidence::DIALOG_CLOSE . '=' . $this->xpathLiteral((string) $key) . '][not(@hidden)]');
+                // A control the capture saw close the panel is its close control
+                // whatever its label or tag, so none is added beside it.
+                if (! $fragment['has_close_control']) {
+                    $closers = (new DOMXPath(HtmlSerialization::parseFragment($html)))->query('//*[@' . CaptureEvidence::DIALOG_CLOSE . '=' . $this->xpathLiteral((string) $key) . '][not(@hidden)]');
                     $fragment['has_close_control'] = $closers && 0 < $closers->length;
                 }
                 if (array() !== $resting && (1 !== count($fragment['nodes']) || ! $fragment['nodes'][0] instanceof DOMElement)) continue;
@@ -1126,7 +1127,8 @@ final class CapturedDialogProjector
                 // it (`data-blocks-engine-capture-observed-placement`); the dialog stays there.
                 $scopedPanel = array() === $resting && $nativeScopedWiring && $scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && $dropdown;
                 $sourcePlace = array() !== $resting || ($dropdown && ($scopedPanel || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT))) || $this->isNativeGalleryPanel($panel) ? $panel : null;
-                $stamped = $this->stampedMarkup($document, $states, $triggers);
+                // The panel kept for joined triggers is still its first trigger's evidence.
+                $stamped = $this->stampedMarkup($document, $states, array_values(array_filter($triggers, fn(DOMElement $trigger): bool => ! $this->isAdopted($joined, $trigger))));
                 $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting, $this->modalPanelDialogId($panel, $resting, $placed), $panel);
                 $this->carryStateNodeIds($dialog, $stamped);
                 // The resting panel now holds the opened snapshot as its open
@@ -1162,19 +1164,100 @@ final class CapturedDialogProjector
     }
 
     /**
+     * The capture opens every control on its own and saves what it saw beside
+     * it, so one source popup with several buttons arrives as one panel per
+     * button. Point the later buttons at the first panel, as the capture does
+     * for a panel the source keeps in the page, and drop the repeats: the owner
+     * then edits one dialog.
+     *
+     * Only panels that are the same markup apart from the capture's own key
+     * qualify, so a form that names its product in a hidden field stays apart.
+     * Site chrome is compared between routes and keeps the panels it came with.
+     *
+     * @return list<DOMElement> The triggers that moved to an earlier panel.
+     */
+    private function shareRepeatedPanels(DOMElement $scope): array
+    {
+        $xpath = new DOMXPath($scope->ownerDocument);
+        $bound = array();
+        foreach ($xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope) ?: array() as $trigger) {
+            if ($trigger instanceof DOMElement) $bound[$trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER)][] = $trigger;
+        }
+        $kept = array();
+        $joined = array();
+        foreach ($bound as $key => $triggers) {
+            $trigger = $triggers[0];
+            $panels = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral((string) $key) . ']', $scope);
+            $panel = $panels && 1 === $panels->length ? $panels->item(0) : null;
+            if (1 !== count($triggers) || ! $panel instanceof DOMElement || $trigger->getAttribute('aria-controls') !== (string) $key || ! $this->isPlacelessModalPanel($panel, $trigger)) continue;
+            $markup = $this->keylessPanelMarkup($panel, (string) $key) . "\n" . strtolower(trim($trigger->getAttribute('aria-haspopup')));
+            $ancestors = $trigger->getAttribute(CaptureEvidence::DIALOG_ANCESTOR_STATE);
+            foreach ($kept[$markup] ?? array() as $index => $first) {
+                // One dialog replays one ancestor state for all its triggers.
+                if ($first['count'] >= self::MAX_STATES_PER_PAGE || ('' !== $ancestors && '' !== $first['ancestors'] && $ancestors !== $first['ancestors'])) continue;
+                $trigger->setAttribute(CaptureEvidence::DIALOG_TRIGGER, $first['key']);
+                $trigger->setAttribute('aria-controls', $first['key']);
+                $panel->parentNode?->removeChild($panel);
+                foreach (iterator_to_array($xpath->query('.//button[@hidden][@' . CaptureEvidence::DIALOG_CLOSE . '=' . $this->xpathLiteral((string) $key) . ']', $scope) ?: array()) as $button) $button->parentNode?->removeChild($button);
+                $kept[$markup][$index]['count']++;
+                if ('' === $first['ancestors']) $kept[$markup][$index]['ancestors'] = $ancestors;
+                $joined[] = $trigger;
+                continue 2;
+            }
+            $kept[$markup][] = array('key' => (string) $key, 'count' => 1, 'ancestors' => $ancestors);
+        }
+
+        return $joined;
+    }
+
+    /**
+     * Whether a panel is the capture's own modal wrapper, with nothing that
+     * ties it to where it sits or to the control that opened it.
+     */
+    private function isPlacelessModalPanel(DOMElement $panel, DOMElement $trigger): bool
+    {
+        if (! SourceDom::hasClass($panel, CaptureEvidence::DIALOG_CLASS) || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) || 'true' !== $panel->getAttribute('aria-modal') || ! $panel->hasAttribute('hidden')) return false;
+        if ($panel->hasAttribute(CaptureEvidence::EXISTING_PANEL) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) || $trigger->hasAttribute(CaptureEvidence::DIALOG_PANEL_STATE) || $this->isNativeGalleryPanel($panel)) return false;
+        foreach (array($panel, $trigger) as $node) {
+            for ($parent = $node->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode) {
+                if ($parent->hasAttribute(CaptureEvidence::DIALOG_PANEL) || in_array(ShellLandmarkPolicy::landmarkKind($parent->tagName, trim($parent->getAttribute('role'))), array('header', 'footer', 'nav'), true)) return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** A panel's markup without the key that the capture gave this copy. */
+    private function keylessPanelMarkup(DOMElement $panel, string $key): string
+    {
+        $copy = $panel->cloneNode(true);
+        if (! $copy instanceof DOMElement) return '';
+        foreach (array($copy, ...iterator_to_array($copy->getElementsByTagName('*'))) as $node) {
+            foreach (array('id', CaptureEvidence::DIALOG_PANEL, CaptureEvidence::DIALOG_CLOSE) as $name) {
+                if ($key === $node->getAttribute($name)) $node->removeAttribute($name);
+            }
+        }
+
+        return (string) $panel->ownerDocument?->saveHTML($copy);
+    }
+
+    /**
      * Each document's generated bindings must have local, bounded native
      * endpoints, and no script but the published capture runtimes may drive
      * them. A page whose scripts were all removed before compilation (an
      * inert client-script policy) keeps the wiring evidence with nothing
      * left to drive it: its panels would ship in their captured opened
      * state, so the native dialog replaces that wiring as it does when the
-     * published runtime is present.
+     * published runtime is present. An ordinary modal qualifies only then:
+     * a runtime that is still there opens it in its own document.
      */
     private function canReplaceScopedDisclosure(DOMDocument $document, DOMElement $scope): bool
     {
+        $driven = false;
         foreach ($document->getElementsByTagName('script') as $script) {
             if ($script->hasAttribute(CaptureEvidence::DISCLOSURE_RUNTIME)) {
                 if (!self::isRecognizedRuntimeScript($script, CaptureEvidence::DISCLOSURE_RUNTIME)) return false;
+                $driven = true;
             } elseif ($script->hasAttribute(CaptureEvidence::GALLERY_RUNTIME)) {
                 if (!self::isRecognizedRuntimeScript($script, CaptureEvidence::GALLERY_RUNTIME)) return false;
             } elseif (!$script->hasAttribute(CaptureEvidence::NATIVE_CONTROL_RUNTIME)
@@ -1197,11 +1280,12 @@ final class CapturedDialogProjector
             $gallery = $panel instanceof DOMElement && $this->isNativeGalleryPanel($panel);
             if (!$gallery && !in_array(strtolower($trigger->tagName), array('button', 'a', 'summary'), true) && 'button' !== strtolower($trigger->getAttribute('role'))) return false;
             $sourcePlaced = $panel instanceof DOMElement && ($panel->hasAttribute(CaptureEvidence::EXISTING_PANEL) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT));
+            $modal = !$driven && $panel instanceof DOMElement && SourceDom::hasClass($panel, CaptureEvidence::DIALOG_CLASS) && 'true' === $panel->getAttribute('aria-modal');
             if (!$panel instanceof DOMElement || (!$sourcePlaced && 'div' !== strtolower($panel->tagName))
                 || $key !== $panel->getAttribute(CaptureEvidence::DIALOG_PANEL)
-                || (!$gallery && !$sourcePlaced && !SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS))
+                || (!$gallery && !$sourcePlaced && !$modal && !SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS))
                 || (!$sourcePlaced && !$panel->hasAttribute('hidden'))
-                || (!$gallery && !$sourcePlaced && !$trigger->parentNode?->isSameNode($panel->parentNode))
+                || (!$gallery && !$sourcePlaced && !$modal && !$trigger->parentNode?->isSameNode($panel->parentNode))
                 || strlen((string) $document->saveHTML($panel)) > self::MAX_DIALOG_BYTES
                 || 0 < $panel->getElementsByTagName('script')->length
             ) return false;

@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMDocument;
 use DOMElement;
@@ -316,12 +317,14 @@ final class ScrollStateProjector
         // Each device document has its own chrome, and a path observed in one
         // can fit an unrelated element of another.
         $scopeClass = $target['documentScopeClass'] ?? null;
+        $idSuffix = '';
         if (is_string($scopeClass) && in_array($scopeClass, $documentScopeClasses, true)) {
             $scopes = array_filter($scopes, static fn(DOMElement $scope): bool => in_array($scopeClass, SourceDom::tokens($scope->getAttribute('class')), true));
+            $idSuffix = DocumentVariantIds::suffixForClass($scopeClass) ?? '';
         }
         $elements = array();
         foreach ($scopes as $scope) {
-            $matched = $this->matchInScope($scope, $target);
+            $matched = $this->matchInScope($scope, $target, $idSuffix);
             if (count($matched) > 1) {
                 return array('status' => 'ambiguous', 'elements' => array());
             }
@@ -397,11 +400,16 @@ final class ScrollStateProjector
      * @param array<string, mixed> $target
      * @return array<int, DOMElement>
      */
-    private function matchInScope(DOMElement $scope, array $target): array
+    private function matchInScope(DOMElement $scope, array $target, string $idSuffix): array
     {
         $selector = is_string($target['selector'] ?? null) ? trim($target['selector']) : '';
         if (str_starts_with($selector, '#') && 1 === preg_match('/^#[A-Za-z][A-Za-z0-9_.:-]*$/', $selector)) {
-            $matches = $this->byId($scope, substr($selector, 1));
+            // The capture saw the source id; the page renames a copy another
+            // device document also uses.
+            $matches = '' === $idSuffix ? array() : $this->byId($scope, substr($selector, 1) . $idSuffix);
+            if (array() === $matches) {
+                $matches = $this->byId($scope, substr($selector, 1));
+            }
             if (array() !== $matches) {
                 return $matches;
             }

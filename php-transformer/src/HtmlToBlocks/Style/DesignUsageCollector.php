@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
@@ -821,6 +822,7 @@ final class DesignUsageCollector
             }
             $observation['classes'] = $this->resolver->presentationClassName($element->getAttribute('class'));
             $observation['presentation'] = $this->headingPresentation($element, $parent);
+            if (self::isChrome($element)) $observation['chrome'] = true;
             $this->headingTypography[] = $observation;
         }
         if ('input' === $tag && in_array(strtolower($element->getAttribute('type')), array('submit', 'button'), true) && '' !== trim($element->getAttribute('value'))) {
@@ -853,7 +855,9 @@ final class DesignUsageCollector
      * state, as steps `[from width, value, follows theme]`: the value holds
      * from that viewport width up to the next step. It follows the theme when
      * no declaration on the heading outranks an `h1` rule printed after the
-     * source stylesheets. A value that cannot be stated is null.
+     * source stylesheets. A value that cannot be stated is null. A `font`
+     * shorthand read through a custom property gives its longhands, and an
+     * inline style the capture recorded for phones holds at phone widths.
      *
      * @param array<string,mixed> $parent
      * @return array<string,list<array{0:int|float,1:string|null,2:bool}>>
@@ -862,11 +866,16 @@ final class DesignUsageCollector
     {
         $tag = strtolower($element->tagName);
         $inline = SourceDeclarations::inline($element);
-        $pendingFont = null !== $this->resolver->typography()->restingFontShorthand($element);
+        $devices = json_decode($element->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+        $phone = is_string($devices['mobile'] ?? null) ? SourceDeclarations::verbatim($devices['mobile'], true) : array();
         $presentation = array();
         foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'line-height' => 'line_height', 'color' => 'color') as $property => $field) {
             $rules = $this->resolver->conditionalStyle()->declaringRules($element, $property);
             $widths = array(320.0, StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+            if (isset($phone[$property])) $widths[] = (float) self::PHONE_BELOW;
+            $shorthand = 'color' === $property ? null : $this->resolver->typography()->restingFontShorthand($element, $property, $origin);
+            $longhand = null === $shorthand || array() !== array_filter(array_column($rules, 'queries')) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array('font'))
+                ? null : (CssFontShorthand::expand($this->resolver->customProperties->resolve($shorthand, $element))[$property] ?? null);
             foreach ($rules as $rule) foreach ($rule['queries'] as $query) {
                 preg_match_all('/([\d.]+)(px|r?em)/i', $query, $lengths, PREG_SET_ORDER);
                 foreach ($lengths as $length) {
@@ -883,14 +892,21 @@ final class DesignUsageCollector
                 foreach ($rules as $rule) {
                     if (!$this->resolver->cascade->conditionsApplyAtViewport($rule['queries'], $width)) continue;
                     $declared = $rule['value'];
-                    [$ids, $classes, $types] = $this->resolver->cascade->specificity($rule['selector']);
-                    $followsTheme = !$rule['important'] && (null !== $rule['layer'] || (0 === $ids && 0 === $classes && $types < 2));
+                    $followsTheme = !$rule['important'] && (null !== $rule['layer'] || self::yieldsToElementStyle($this->resolver->cascade->specificity($rule['selector'])));
                 }
                 if (isset($inline[$property])) {
                     $declared = $inline[$property];
                     $followsTheme = false;
                 }
-                $value = $pendingFont && 'color' !== $property ? null : $this->headingValue($element, $property, $declared, $parent, $tag);
+                if (null !== $shorthand) {
+                    $declared = $longhand;
+                    $followsTheme = empty($origin['important']) && (isset($origin['layer']) || self::yieldsToElementStyle($origin['specificity']));
+                }
+                if (isset($phone[$property]) && $width < self::PHONE_BELOW) {
+                    $declared = $phone[$property];
+                    $followsTheme = false;
+                }
+                $value = null !== $shorthand && null === $declared ? null : $this->headingValue($element, $property, $declared, $parent, $tag);
                 // A whole width is an integer, as a receipt read back from JSON has it.
                 $step = array(floor($width) === $width ? (int) $width : $width, $value, $followsTheme);
                 $last = array() === $steps ? null : $steps[array_key_last($steps)];
@@ -899,6 +915,24 @@ final class DesignUsageCollector
             $presentation[$field] = $steps;
         }
         return $presentation;
+    }
+
+    /** Whether a heading sits in the header, navigation or footer of the document, not of a section in it. */
+    private static function isChrome(DOMElement $element): bool
+    {
+        $chrome = false;
+        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            $tag = strtolower($ancestor->tagName);
+            if ('main' === $tag || ShellLandmarkPolicy::isContentRegionTag($tag)) return false;
+            $chrome = $chrome || in_array(ShellLandmarkPolicy::landmarkKind($tag, SourceDom::role($ancestor)), array('header', 'nav', 'footer'), true);
+        }
+        return $chrome;
+    }
+
+    /** @param array<int,int> $specificity Ids, classes and types. */
+    private static function yieldsToElementStyle(array $specificity): bool
+    {
+        return 0 === $specificity[0] && 0 === $specificity[1] && $specificity[2] < 2;
     }
 
     /**
