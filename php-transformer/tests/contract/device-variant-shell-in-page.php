@@ -70,6 +70,7 @@ foreach ($rows as $name => [$chrome, $everywhere, $authorCss, $script, $tag]) {
     foreach (array('phone' => array('blocks-engine-device-only-mobile', 'html:not([data-blocks-engine-capture-selected-document]) .'), 'desk' => array('blocks-engine-device-hide-mobile', 'html[data-blocks-engine-capture-selected-document="mobile"] .')) as $id => [$class, $gate]) {
         $opening = 1 === preg_match('/<!-- wp:group \{[^\n]*?\} -->\s*(<' . $tag . '\b[^>]*\bid="' . $id . '"[^>]*>)/', $markup, $match) ? $match[1] : '';
         $check(1 === preg_match('/class="(?=[^"]*\bwp-block-group\b)(?=[^"]*\bbar\b)[^"]*\b' . $class . '\b/', $opening), "#{$id} is not a {$tag} group with its own class and {$class}.");
+        if (str_contains($authorCss, 'margin-top:1px')) $check(1 === preg_match('/\bblocks-engine-(?:source-div|attribute)-[a-f0-9]{12}-\d+/', $opening, $marker) && str_contains($css, $marker[0]), "#{$id} lost the class its author rule selects by.");
         $check(1 === preg_match('/style="[^"]*padding-top:/', $opening), "#{$id} lost its inline style.");
         $check(1 === preg_match('/' . preg_quote($gate . $class, '/') . '[^{}]*\{\s*display\s*:\s*none/', $css), "no visibility rule reaches .{$class}.");
     }
