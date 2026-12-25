@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -27,11 +28,13 @@ final class AuthorViewportDeclarations
     private ?array $breakpointSource = null;
     /** @var list<float> */
     private array $breakpoints = array();
+    private readonly DeviceDocumentCopies $deviceCopies;
 
     public function __construct(
         private readonly HtmlTransformerSession $session,
         private readonly SourceCascade $cascade
     ) {
+        $this->deviceCopies = new DeviceDocumentCopies();
     }
 
     /**
@@ -198,11 +201,19 @@ final class AuthorViewportDeclarations
         if ( array() === $devices ) {
             return array();
         }
+        // A device the element is not shown on gives it no value at all.
+        $devices = DeviceDocumentCopies::devicesShowing($element, $devices);
+        [ $reference, $elsewhere ] = $this->deviceCopies->of($element, $devices);
+        if ( array() !== $devices && ! in_array($reference, $devices, true) ) {
+            $reference = $devices[0];
+        }
         $requested = array_flip($properties);
         $selectorCache = $authorStyles->selectorMatchCache();
         $rules = array();
         // Only a matching rule limited to a device or a condition can make devices differ.
         $candidates = array();
+        // A device sheet's rule that names no device document reaches every copy.
+        $ungated = array();
         foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
             $declarations = array_intersect_key($rule['declarations'], $requested);
             if ( array() === $declarations ) {
@@ -223,6 +234,11 @@ final class AuthorViewportDeclarations
             $conditions = $rule['conditions'] ?? array();
             if ( array() !== $ruleDevices || array() !== $conditions ) {
                 $candidates += $declarations;
+                foreach ( $selectors as $selector ) {
+                    if ( ! str_contains($selector, CaptureEvidence::DEVICE_DOCUMENT) ) {
+                        $ungated += $declarations;
+                    }
+                }
             }
             $rules[] = array(
                 'selectors' => $selectors,
@@ -243,13 +259,17 @@ final class AuthorViewportDeclarations
             static fn (string $selector): bool => true,
             'mobile' === $device ? StyleResolver::MOBILE_REFERENCE_WIDTH : StyleResolver::DESKTOP_REFERENCE_WIDTH
         );
-        $desktop = $values('desktop');
+        $resting = $values($reference);
         $differing = array();
         foreach ( $devices as $device ) {
-            $current = 'desktop' === $device ? $desktop : $values($device);
-            foreach ( $candidates as $property ) {
+            $compared = in_array($device, $elsewhere, true) ? array_intersect($candidates, array_keys($ungated)) : $candidates;
+            if ( $device === $reference || array() === $compared ) {
+                continue;
+            }
+            $current = $values($device);
+            foreach ( $compared as $property ) {
                 $unstated = self::unstatedValue($element, $property);
-                if ( CssValueInspector::comparable($desktop[ $property ] ?? $unstated) !== CssValueInspector::comparable($current[ $property ] ?? $unstated) ) {
+                if ( CssValueInspector::comparable($resting[ $property ] ?? $unstated) !== CssValueInspector::comparable($current[ $property ] ?? $unstated) ) {
                     $differing[ $property ] = true;
                 }
             }
