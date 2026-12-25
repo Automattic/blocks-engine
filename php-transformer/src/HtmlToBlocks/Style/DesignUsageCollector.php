@@ -179,7 +179,7 @@ final class DesignUsageCollector
         $this->elements = 0;
         $this->proseWidth = null;
         $this->prosePadding = array(0.0, 0.0);
-        ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = DeclarativeProseColumns::collect($body, $this->resolver);
+        ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates, 'centered' => $centeredProse] = DeclarativeProseColumns::collect($body, $this->resolver);
         $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
         $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
@@ -219,6 +219,7 @@ final class DesignUsageCollector
         if (null === $this->proseWidth && array() === $this->proseColumns && null !== ($captured = $this->capturedProseColumns($body))) {
             ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = $captured;
         }
+        if (array() === $this->proseColumns) $this->proseWidth ??= $centeredProse;
         $this->phoneText = self::phoneText($this->proseColumnCandidates);
         // The text of listed entries says where the page sets text on a phone,
         // not which column a page's own text is in.
