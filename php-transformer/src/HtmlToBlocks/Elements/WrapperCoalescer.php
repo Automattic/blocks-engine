@@ -1339,12 +1339,15 @@ final class WrapperCoalescer
         return $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null);
     }
 
-    /** @param array<string, mixed> $childBlock */
-    public function matchingSourceChild(DOMElement $element, array $childBlock): ?DOMElement
+    /**
+     * @param array<string, mixed> $childBlock
+     * @param \WeakMap<DOMElement, string>|null $digests Receives the source digest of each element read, for a caller that reads them again.
+     */
+    public function matchingSourceChild(DOMElement $element, array $childBlock, ?\WeakMap $digests = null): ?DOMElement
     {
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $sourceChild = is_int($provenanceId)
-            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''))
+            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''), $digests)
             : null;
         if ( ! $sourceChild instanceof DOMElement && 'core/image' === ($childBlock['blockName'] ?? null) ) {
             $sourceChild = $this->imageLeafInGroupChain($element);
@@ -1365,14 +1368,16 @@ final class WrapperCoalescer
      */
     public function foldedChainSourceChild(DOMElement $element, array $childBlock): ?array
     {
-        $target = $this->matchingSourceChild($element, $childBlock);
+        /** @var \WeakMap<DOMElement, string> $digests */
+        $digests = new \WeakMap();
+        $target = $this->matchingSourceChild($element, $childBlock, $digests);
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $digest = is_int($provenanceId) ? (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? '') : '';
         if (! $target instanceof DOMElement && '' === $digest) return null;
         $folded = array();
         for ($node = ($this->soleElementChild)($element), $depth = 0; $node instanceof DOMElement && $depth < 32; $node = ($this->soleElementChild)($node), ++$depth) {
             if ($node === $target) return array($node, $folded);
-            if (! $target instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($node, $this->session->authorSelectorProjectionState()->tagMarkers())) === $digest) {
+            if (! $target instanceof DOMElement && ($digests[$node] ?? $this->sourceDigest($node)) === $digest) {
                 return array($node, $folded);
             }
             $folded[] = $node;
@@ -2122,14 +2127,23 @@ final class WrapperCoalescer
         return $className;
     }
 
-    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest): ?DOMElement
+    private function sourceDigest(DOMElement $element): string
+    {
+        return hash('sha256', SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers()));
+    }
+
+    /** @param \WeakMap<DOMElement, string>|null $digests Receives the digest of each element read. */
+    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest, ?\WeakMap $digests): ?DOMElement
     {
         if ( '' === $sourceDigest ) {
             return null;
         }
 
         $child = ($this->soleElementChild)($element);
-        while ( $child instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($child, $this->session->authorSelectorProjectionState()->tagMarkers())) !== $sourceDigest ) {
+        while ( $child instanceof DOMElement ) {
+            $childDigest = $this->sourceDigest($child);
+            if ( null !== $digests ) $digests[$child] = $childDigest;
+            if ( $childDigest === $sourceDigest ) break;
             // A native image block may take its source provenance from the img
             // while retaining an image-only anchor as block attributes.
             $anchorChild = 'a' === strtolower($child->tagName) ? ($this->soleElementChild)($child) : null;
