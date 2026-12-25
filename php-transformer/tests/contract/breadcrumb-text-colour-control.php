@@ -25,9 +25,10 @@ $measure = static function (string $rules, string $wrapper, string $trail, strin
         . '<div class="wp-block-group"' . $wrapper . '><nav class="wp-block-breadcrumbs"' . $trail . '><ol><li><a href="/">Home</a></li><li><a href="/goods/">Goods</a></li><li><span aria-current="page">Lamps</span></li></ol></nav></div>'
         . '<script>document.body.innerHTML="<pre id=measurement>"+getComputedStyle(document.querySelector("nav span")).color+"</pre>"</script>';
     $page = str_replace('"wp-block-group" class="', '"wp-block-group ', str_replace('"wp-block-breadcrumbs" class="', '"wp-block-breadcrumbs ', $page));
-    $file = HeadlessChrome::tempDirectory() . '/trail-text.html';
+    $file = HeadlessChrome::tempDirectory() . '/trail-text-' . getmypid() . '.html';
     file_put_contents($file, $page);
     $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+    unlink($file);
     return 1 === preg_match('~<pre id="measurement">([^<]*)</pre>~', $dom, $match) ? $match[1] : $dom;
 };
 $owned = ' class="has-text-color" style="color:#0b1c10"';
