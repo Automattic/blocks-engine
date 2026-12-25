@@ -1663,6 +1663,8 @@ final class PostChrome
             if ((!$transformed['title'] && !$this->hasDeclaredEmptyTitle($post)) || ('post' === $this->articleType && !$transformed['date'] && !$transformed['shared']) || '' === trim($transformed['body']) || 1 !== substr_count($transformed['template'], '<!-- wp:post-content')) {
                 return array('pages' => $pages, 'single' => null);
             }
+            // Factoring must not change the order the article reads in.
+            if (!empty($transformed['reordered'])) return array('pages' => $pages, 'single' => null);
             // A runtime entity binding anchors one exact block of the document
             // its declaration still owns. Factoring keeps only post-content
             // there, so when an anchored region would move into the single
@@ -1859,6 +1861,45 @@ final class PostChrome
     }
 
     /**
+     * Whether every varying leaf of a candidate body with text belongs to a
+     * card for another post: its title, a short label or date beside it, and
+     * no link but to that post.
+     *
+     * @param array{offset:int,length:int} $body
+     * @param list<array{offset:int,length:int}> $varying
+     * @param array<string,mixed> $post
+     */
+    private function holdsOnlyPeerCards(BlockMarkupIndex $index, array $body, array $varying, array $post): bool
+    {
+        $isCard = array();
+        foreach ($varying as $leaf) {
+            if ($leaf['offset'] < $body['offset'] || $leaf['offset'] + $leaf['length'] > $body['offset'] + $body['length']) continue;
+            if ('' === ListingExcerptProjection::text(substr($index->markup, $leaf['offset'], $leaf['length']))) continue;
+            for ($range = $leaf; null !== $range && $range['length'] <= $body['length']; $range = $index->parent($range)) {
+                if ($isCard[$range['offset']] ??= $this->isPeerCard(substr($index->markup, $range['offset'], $range['length']), $post)) continue 2;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** @param array<string,mixed> $post */
+    private function isPeerCard(string $slice, array $post): bool
+    {
+        if (1 !== preg_match('/<a\b/i', $slice)) return false;
+        // A site can print one title as "7pm" in one place and "7 PM" in another.
+        $plain = static fn(string $text): string => mb_strtolower(preg_replace('/\s+/u', '', $text) ?? $text);
+        $text = $plain(ListingExcerptProjection::text($slice));
+        foreach ($this->allPosts as $peer) {
+            $title = $plain((string) ($peer['title'] ?? ''));
+            $route = (string) ($peer['route']['path'] ?? '');
+            if ('' === $title || '' === $route || ($peer['source_path'] ?? null) === ($post['source_path'] ?? null)) continue;
+            if (str_contains($text, $title) && strlen($text) <= strlen($title) + 60 && $this->listings->linksOnlyToRoute($slice, $route)) return true;
+        }
+        return false;
+    }
+
+    /**
      * Select the smallest post-title-following container owning the most varying
      * text. Only move the slot when every outside variation has a native home;
      * otherwise the original factoring retains all of the authored content.
@@ -1911,7 +1952,9 @@ final class PostChrome
                 $bestCount = $count;
             }
         }
-        if (null === $best) return $fallback;
+        // Posts printing the same article vary only in the links to their
+        // neighbours, which are chrome: the article then has no proven boundary.
+        if (null === $best || $this->holdsOnlyPeerCards($index, $best, $varying, $post)) return $fallback;
         // Ties select the smallest wrapper. Keep authored empty siblings and
         // their enclosing body anchor with the body, not in shared chrome.
         while (true) {
@@ -2280,6 +2323,7 @@ final class PostChrome
         $date = false;
         $sharedChrome = false;
         $content = false;
+        $reordered = false;
         $retained = array();
         $cursor = 0;
         $previousContent = false;
@@ -2304,13 +2348,14 @@ final class PostChrome
             $date = $date || $transformed['date'];
             $sharedChrome = $sharedChrome || $transformed['shared'];
             $content = $content || $transformed['content'];
+            $reordered = $reordered || !empty($transformed['reordered']);
             $retained = array_merge($retained, $transformed['retained']);
             $cursor = $range['offset'] + $range['length'];
         }
         if ($cursor < strlen($markup)) {
             $template .= substr($markup, $cursor);
         }
-        return array('template' => $template, 'body' => $body, 'title' => $title, 'date' => $date, 'shared' => $sharedChrome, 'content' => $content, 'retained' => $retained, 'fields' => $fields, 'featured' => $featured);
+        return array('template' => $template, 'body' => $body, 'title' => $title, 'date' => $date, 'shared' => $sharedChrome, 'content' => $content, 'retained' => $retained, 'fields' => $fields, 'featured' => $featured, 'reordered' => $reordered);
     }
 
     /**
@@ -2396,6 +2441,8 @@ final class PostChrome
         $foundShared = false;
         $emittedContent = false;
         $titleAfterContent = false;
+        $slotChild = 0;
+        $reordered = false;
         $body = '';
         $retained = array();
         $replacements = array();
@@ -2414,6 +2461,11 @@ final class PostChrome
             // would render inside the links' wrappers. It places a slot of
             // its own, which the single template rejects.
             if ($transformed['content'] && $emittedContent && !$titleAfterContent && !self::isLinksOnly($body)) {
+                // Text the template prints between the slot and this content
+                // would render after it all.
+                foreach (array_slice($replacements, $slotChild + 1) as $between) {
+                    $reordered = $reordered || '' !== ListingExcerptProjection::text($between['markup']);
+                }
                 // The subtree leaves the template, and with it any title or
                 // date it placed: neither is found. Shared blocks inside it
                 // leave too, so the body keeps the complete subtree.
@@ -2428,7 +2480,9 @@ final class PostChrome
             $titleAfterContent = $titleAfterContent || ($emittedContent && $transformed['title']);
             $foundTitle = $foundTitle || $transformed['title'];
             $foundDate = $foundDate || $transformed['date'];
+            $reordered = $reordered || !empty($transformed['reordered']);
             if ($transformed['content']) {
+                if (!$emittedContent) $slotChild = count($replacements);
                 $emittedContent = true;
             }
             $replacements[] = array('offset' => $child['offset'], 'length' => $child['length'], 'markup' => $transformed['template']);
@@ -2438,7 +2492,7 @@ final class PostChrome
             $relative = $replacement['offset'] - $range['offset'];
             $slice = substr($slice, 0, $relative) . $replacement['markup'] . substr($slice, $relative + $replacement['length']);
         }
-        return array('template' => $slice, 'body' => $body, 'title' => $foundTitle, 'date' => $foundDate, 'shared' => $foundShared, 'content' => $emittedContent, 'retained' => $retained);
+        return array('template' => $slice, 'body' => $body, 'title' => $foundTitle, 'date' => $foundDate, 'shared' => $foundShared, 'content' => $emittedContent, 'retained' => $retained, 'reordered' => $reordered);
     }
 
     /** Whether the markup has words, and every one is link text. */
