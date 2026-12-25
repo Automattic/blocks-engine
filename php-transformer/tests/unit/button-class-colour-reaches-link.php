@@ -27,6 +27,7 @@ foreach (array(
     'a rule naming another control' => array(".btn,:where(.blocks-engine-control-two-0):not(.be-c-0)$link{color:#212529}", false),
     'a rule naming this control' => array(".btn,:where(.blocks-engine-control-two-0,.blocks-engine-control-one-0):not(.be-c-0)$link{color:#212529}", true),
     'a rule on its subject class' => array(".btn,.$subject:where(.blocks-engine-role-control.blocks-engine-subject)$link{color:#212529}", true),
+    'a rule painting its link another colour' => array(".btn{color:#212529}:where(.blocks-engine-role-control):not(.be-c-0)$link{color:#0055ff}", false),
     'a rule for a hovered link only' => array(".btn{color:#212529}.$subject>:where(.wp-block-button__link):hover:not(be-t-0){color:#212529}", false),
 ) as $case => [$css, $drops]) {
     $bound = (new PresetBinding($system, array(array('kind' => 'css', 'content' => $css . $hover))))->bind($button);
