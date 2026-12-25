@@ -738,9 +738,11 @@ final class CssSelectorMatcher
 
     /**
      * Tokens an element must carry to match the compound: one of each list.
-     * `.class`, `#id`, `[attribute` and `<tag`. An id is also met by the
+     * `.class`, `#id`, `[attribute`, `[attribute="value"]` in lower case
+     * ({@see self::attributeValueToken()}) and `<tag`. An id is also met by the
      * editor anchor class standing in for it. A superset filter: carrying
-     * them does not prove a match.
+     * them does not prove a match. An `:is()` or `:where()` requires a token
+     * of one of its alternatives, unless one of them requires none.
      *
      * @param array<string, mixed> $compound
      * @return list<list<string>>
@@ -755,12 +757,39 @@ final class CssSelectorMatcher
             $required[] = array( '.' . $class );
         }
         foreach ( $compound['attributes'] ?? array() as $attribute ) {
-            $required[] = array( '[' . $attribute['name'] );
+            $required[] = array( '=' === ($attribute['operator'] ?? null) ? self::attributeValueToken($attribute['name'], (string) $attribute['value']) : '[' . $attribute['name'] );
         }
         if ( null !== ($compound['type'] ?? null) ) {
             $required[] = array( '<' . strtolower($compound['type']) );
         }
+        foreach ( $compound['any'] ?? array() as $group ) {
+            $tokens = array();
+            foreach ( $group['alternatives'] ?? array() as $alternative ) {
+                $compounds = $alternative['compounds'] ?? array();
+                $first = array() === $compounds ? null : (self::requiredTokens($compounds[count($compounds) - 1])[0] ?? null);
+                if ( null === $first ) {
+                    continue 2;
+                }
+                array_push($tokens, ...$first);
+            }
+            if ( array() !== $tokens ) {
+                $required[] = array_values(array_unique($tokens));
+            }
+        }
         return $required;
+    }
+
+    /**
+     * The token of an attribute with one exact value. Its case is folded, so
+     * the token holds whether the matcher compares that value with its case
+     * or, as for an `i` flag or an HTML enumerated attribute, without it. A
+     * `class` value is the whole list, which merging class names rewrites, so
+     * its token names the attribute alone.
+     */
+    public static function attributeValueToken(string $name, string $value): string
+    {
+        $name = strtolower($name);
+        return 'class' === $name ? '[class' : '[' . $name . '="' . strtolower($value) . '"]';
     }
 
     /**

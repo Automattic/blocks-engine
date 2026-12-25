@@ -189,7 +189,8 @@ final class RestatedArmSourceMatches
             $isSubject = $index === count($compounds) - 1;
             if (! $isSubject && ! in_array($combinators[$index], array(' ', '>'), true)) break;
             foreach (CssSelectorMatcher::requiredTokens($compounds[$index]) as $alternatives) {
-                if (! in_array($alternatives[0][0], array('.', '#'), true)) continue;
+                // Only classes and ids are indexed.
+                if (array() !== array_filter($alternatives, static fn (string $token): bool => ! in_array($token[0], array('.', '#'), true))) continue;
                 $holders = array();
                 $held = 0;
                 foreach ($alternatives as $token) {
