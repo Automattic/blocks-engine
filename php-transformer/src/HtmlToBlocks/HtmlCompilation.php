@@ -2462,6 +2462,15 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 ),
                 $this->sourceBlockAttributeProjectionContext()
             );
+            // The block is projected as the paragraph it would be, so the
+            // heading keeps every class and style that paragraph has.
+            if ( 'core/paragraph' === $name && $this->isRoleHeadingText($sourceElement, (string) ($attrs['content'] ?? '')) ) {
+                $name = 'core/heading';
+                $attrs['level'] = SourceDom::roleHeadingLevel($sourceElement);
+                $attrs['content'] = $this->richTextMaterializer->headingPhrasingContent((string) $attrs['content']);
+                // A source `p` keeps its user-agent margins; any other source had none.
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS, 'p' === $sourceTagName ? Elements\FormFieldFrame::PARAGRAPH_CLASS : '');
+            }
             $sourceMaterializationFacts = new SourceBlockMaterializationFacts(
                 $sourceElement,
                 $sourceTagName,
@@ -2503,6 +2512,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $block = $this->blockMaterializer->materialize($name, $attrs, $innerBlocks, $sourceMaterializationFacts, $provenance);
 
         return $this->sourceInterItemSpaces->apply($block, $sourceElement, $provenance);
+    }
+
+    /** Whether the element is announced as a heading and holds only the block's text. */
+    private function isRoleHeadingText(DOMElement $element, string $content): bool
+    {
+        return null !== SourceDom::roleHeadingLevel($element)
+            && $this->runtime->hasVisibleText($content)
+            && ! $this->sourceElementClassifier->hasFlowContentChildren($element);
     }
 
     /**
