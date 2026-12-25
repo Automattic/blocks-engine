@@ -255,6 +255,22 @@ final class AuthorSelectorProjectionState
         return $marker;
     }
 
+    /** Excludes a root whose items sit in Core's overlay, which lays out its own container. */
+    public const WITHOUT_OVERLAY = ':not(.blocks-engine-native-responsive-navigation)';
+
+    /** @var array<string, true> Source lists that stack their items at some widths and lay them in a row at others. */
+    private array $stackingNavigationLists = array();
+
+    public function markNavigationListStacks(string $path): void
+    {
+        $this->stackingNavigationLists[$path] = true;
+    }
+
+    public function navigationListStacks(string $path): bool
+    {
+        return isset($this->stackingNavigationLists[$path]);
+    }
+
     /** @var array<string, true> Source lists whose native root also renders the box of the nav around them. */
     private array $listsMergedWithParent = array();
 

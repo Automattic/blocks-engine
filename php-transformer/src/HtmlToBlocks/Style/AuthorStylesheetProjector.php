@@ -4402,6 +4402,12 @@ final class AuthorStylesheetProjector
                 if (isset($rendered['width']) && $context->selectorProjections->isNavigationListMergedWithParent($path)) $rendered['width'] = $this->navigationRootWidth($element, $rendered['width']);
                 if (array() === $rendered) continue;
                 $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
+                $authored = CssValueInspector::comparable(CssValueInspector::withoutImportant($box['display'] ?? ''));
+                if ('flex' === CssValueInspector::withoutImportant($display) && CssValueInspector::isBlockLevelFlow($authored) && $context->selectorProjections->navigationListStacks($path)) {
+                    // Core's flex row would put the stacked items side by side.
+                    $stacked = array('display' => 'block' . substr($display, strlen('flex')));
+                    $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($stacked)][] = ':root ' . $target . ':where(' . AuthorSelectorProjectionState::WITHOUT_OVERLAY . ')' . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
+                }
             }
         }
         $rules = '';
@@ -4497,7 +4503,9 @@ final class AuthorStylesheetProjector
      * The root's display for an authored list display. Hiding transfers; any
      * shown value becomes the list's native shown box (a flex row, or a block
      * for a list laid out in columns), keeping the authored importance. An
-     * inline-level list keeps that outer display (`inline-flex`).
+     * inline-level list keeps that outer display (`inline-flex`). A list that
+     * stacks at some widths and is a row at others gets its block display back
+     * in {@see navigationListBoxRule()}.
      */
     private function navigationListBoxDisplay(?string $display, string $shownDisplay): string
     {

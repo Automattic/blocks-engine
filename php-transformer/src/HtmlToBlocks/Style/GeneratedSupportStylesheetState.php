@@ -258,6 +258,14 @@ final class GeneratedSupportStylesheetState
         $this->nativeButtonRules[$marker] = ($this->nativeButtonRules[$marker] ?? '') . $rule;
     }
 
+    /** @var array<string, true> Menu list markers whose source list stacks where no rule sets its display. */
+    private array $stackedNavigationLists = array();
+
+    public function registerStackedNavigationList(string $marker): void
+    {
+        $this->stackedNavigationLists[$marker] = true;
+    }
+
     /** @var array<string, string> Source link decorations core's button style hides. */
     private array $buttonLinkDecorationRules = array();
 
@@ -590,6 +598,12 @@ final class GeneratedSupportStylesheetState
         foreach ($this->buttonLinkDecorationRules as $marker => $rules) {
             if (str_contains($serializedBlocks, $marker)) {
                 $parts[] = $rules;
+            }
+        }
+        // Weighted like the list's projected author rules, which follow it.
+        foreach (array_keys($this->stackedNavigationLists) as $marker) {
+            if (str_contains($serializedBlocks, $marker)) {
+                $parts[] = ':root .' . $marker . ':where(nav.wp-block-navigation' . AuthorSelectorProjectionState::WITHOUT_OVERLAY . '){display:block}';
             }
         }
 
