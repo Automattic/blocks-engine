@@ -244,8 +244,10 @@ final class StylesheetRuleAnalyzer
                 $baseSelector = trim((string) preg_replace('/::?(?:before|after)\b/i', '', $selector));
                 if ('' !== $baseSelector && ! StyleResolver::selectorCarriesPseudoState($baseSelector) && (array() !== $declarations || isset($rawDeclarations['content']))) {
                     $pseudoDeclarations = $declarations;
-                    if (isset($rawDeclarations['content'])) {
-                        $pseudoDeclarations['content'] = $rawDeclarations['content'];
+                    foreach (array('content', 'margin', 'margin-left', 'margin-right', 'opacity') as $property) {
+                        if (isset($rawDeclarations[$property])) {
+                            $pseudoDeclarations[$property] = $rawDeclarations[$property];
+                        }
                     }
                     $analysis['pseudo'][] = $readingCustomProperties(array('selector' => $baseSelector, 'pseudo' => strtolower($pseudoMatch[1]), 'declarations' => $pseudoDeclarations, 'conditions' => $selectorConditions));
                 }
