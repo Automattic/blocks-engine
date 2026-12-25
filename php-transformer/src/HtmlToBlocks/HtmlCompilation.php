@@ -603,7 +603,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->session,
                 $this->tableClassificationPolicy,
                 $this->paragraphImages,
-                $this->runtimeIslands
+                $this->runtimeIslands,
+                $this->emptyElementFootprint
             ),
             $this->stylesheetAnalysisComposer,
             $this->styleResolver,
@@ -730,7 +731,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
         $runtimeResourceConverter = new RuntimeResourceElementConverter(
             $this->session,
-            $this
+            $this,
+            (new Elements\InertCanvasLowering($this, $this->session, $this->styleResolver, $this->emptyElementFootprint, $this->runtimeIslands))->convert(...)
         );
         $this->formRuntimeIslandRecorder = new FormRuntimeIslandRecorder(
             $formControlMetadataBuilder,

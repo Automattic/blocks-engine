@@ -458,7 +458,7 @@ $decorativeCanvas = ( new HtmlTransformer() )->transform(
 )->toArray();
 $assert('success' === ($decorativeCanvas['status'] ?? ''), 'decorative canvas without runtime selectors does not trip strict fallback gates', (string) ($decorativeCanvas['status'] ?? ''));
 $assert(array() === ($decorativeCanvas['fallbacks'] ?? array()), 'decorative canvas without runtime selectors is preserved without a runtime fallback');
-$assert(str_contains((string) ($decorativeCanvas['serialized_blocks'] ?? ''), '<!-- wp:custom/canvas') && str_contains((string) ($decorativeCanvas['serialized_blocks'] ?? ''), 'aria-hidden="true"'), 'decorative canvas keeps its native accessible surface in a typed block');
+$assert(str_contains((string) ($decorativeCanvas['serialized_blocks'] ?? ''), '<div id="stars" class="wp-block-group') && ! str_contains((string) ($decorativeCanvas['serialized_blocks'] ?? ''), '/canvas'), 'decorative canvas keeps its box in a native group');
 
 $staticCanvas = ( new HtmlTransformer() )->transform(
     '<main><canvas id="static-canvas" class="preview" width="640" height="360"></canvas><h2>Static preview</h2></main>',
@@ -469,14 +469,14 @@ $staticCanvas = ( new HtmlTransformer() )->transform(
 )->toArray();
 $assert('success' === ($staticCanvas['status'] ?? ''), 'static canvas without runtime selectors does not trip strict fallback gates', (string) ($staticCanvas['status'] ?? ''));
 $assert(array() === ($staticCanvas['fallbacks'] ?? array()), 'static canvas without runtime selectors does not emit a runtime fallback');
-$assert(str_contains((string) ($staticCanvas['serialized_blocks'] ?? ''), '<!-- wp:custom/canvas') && str_contains((string) ($staticCanvas['serialized_blocks'] ?? ''), 'id="static-canvas"'), 'static canvas preserves its native element in a typed block');
+$assert(str_contains((string) ($staticCanvas['serialized_blocks'] ?? ''), '<div id="static-canvas" class="wp-block-group preview') && ! str_contains((string) ($staticCanvas['serialized_blocks'] ?? ''), '/canvas'), 'static canvas keeps its id, class and box in a native group');
 
 $starfieldCanvas = ( new HtmlTransformer() )->transform(
     '<main><canvas class="starfield" aria-hidden="true"></canvas><h1>Night sky</h1></main>'
 )->toArray();
 $assert(array() === ($starfieldCanvas['source_reports']['runtime_islands'] ?? array()), 'decorative starfield canvas without runtime selectors is not reported as a runtime island');
 $assert(array() === ($starfieldCanvas['fallbacks'] ?? array()), 'decorative starfield canvas without runtime selectors does not emit runtime fallback diagnostics');
-$assert(str_contains((string) ($starfieldCanvas['serialized_blocks'] ?? ''), '<canvas class="starfield" aria-hidden="true"></canvas>'), 'decorative starfield canvas remains a native element without claiming animation parity');
+$assert(str_contains((string) ($starfieldCanvas['serialized_blocks'] ?? ''), '<div class="wp-block-group starfield'), 'decorative starfield canvas keeps its box without claiming animation parity');
 
 $safeDecorativeSvg = ( new HtmlTransformer() )->transform(
     '<main><svg aria-hidden="true" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"></circle></svg><div class="site-logo"><svg viewBox="0 0 10 10"><path d="M0 0h10v10H0z"></path></svg></div></main>'

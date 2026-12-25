@@ -62,7 +62,29 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
 
     public function isRuntimeCanvasTarget(DOMElement $element): bool
     {
-        return $this->session->fallbackEmitter()->isRuntimeCanvasTarget($element);
+        return $this->session->runtimeSelectorState()->targetsCanvas($element);
+    }
+
+    /**
+     * Whether the element is a canvas that stays blank: no shipped script
+     * names it, and it has no fallback content or accessible name to keep.
+     */
+    public function isInertCanvas(DOMElement $element): bool
+    {
+        if ( 'canvas' !== strtolower($element->tagName) || '' !== trim($element->textContent ?? '') || 0 !== SourceDom::childElementCount($element) ) {
+            return false;
+        }
+        // The effect attribute binds the canvas block's own view script.
+        foreach ( array( 'aria-label', 'aria-labelledby', 'title', 'data-blocks-engine-canvas-effect' ) as $attribute ) {
+            if ( '' !== trim(SourceDom::attr($element, $attribute)) ) {
+                return false;
+            }
+        }
+
+        return array() === SourceDom::eventMetadata($element)
+            && ! $this->isRuntimeCanvasTarget($element)
+            && ! $this->isRuntimeDomTarget($element)
+            && ! DataAttributeReferences::isCanvasScriptReferenced($this->session, $element);
     }
 
     public function isRuntimeDomTarget(DOMElement $element): bool

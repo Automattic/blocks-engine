@@ -768,34 +768,12 @@ final class FallbackEmitter
 
     public function isRuntimeCanvasTarget(DOMElement $element): bool
     {
-        $id = trim(SourceDom::attr($element, 'id'));
-        if ( '' !== $id && $this->runtimeSelectors()->hasCanvas('#' . $id) ) {
-            return true;
-        }
-
-        foreach ( SourceDom::tokens(SourceDom::attr($element, 'class')) as $class ) {
-            if ( '' !== $class && $this->runtimeSelectors()->hasCanvas('.' . $class) ) {
-                return true;
-            }
-        }
-
-        foreach ( array_keys($this->runtimeSelectors()->canvasSelectors()) as $selector ) {
-            if ( $this->elementMatchesRuntimeSelector($element, (string) $selector) ) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->runtimeSelectors()->targetsCanvas($element);
     }
 
     private function runtimeSelectors(): RuntimeSelectorState
     {
         return $this->runtimeSelectors;
-    }
-
-    private function elementMatchesRuntimeSelector(DOMElement $element, string $selector): bool
-    {
-        return RuntimeSelectorVocabulary::matchesElement($element, $selector, array( 'canvas' ));
     }
 
     /**

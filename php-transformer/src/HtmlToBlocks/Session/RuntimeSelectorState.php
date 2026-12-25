@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
+use DOMElement;
+
 /** Per-transform declared and superseded runtime selectors. */
 final class RuntimeSelectorState
 {
@@ -54,6 +58,29 @@ final class RuntimeSelectorState
     public function hasCanvas(string $selector): bool
     {
         return isset($this->canvas[$selector]);
+    }
+
+    /** Whether a script selector for a drawing surface names this element. */
+    public function targetsCanvas(DOMElement $element): bool
+    {
+        $id = trim(SourceDom::attr($element, 'id'));
+        if ( '' !== $id && $this->hasCanvas('#' . $id) ) {
+            return true;
+        }
+
+        foreach ( SourceDom::tokens(SourceDom::attr($element, 'class')) as $class ) {
+            if ( '' !== $class && $this->hasCanvas('.' . $class) ) {
+                return true;
+            }
+        }
+
+        foreach ( array_keys($this->canvas) as $selector ) {
+            if ( RuntimeSelectorVocabulary::matchesElement($element, (string) $selector, array( 'canvas' )) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
