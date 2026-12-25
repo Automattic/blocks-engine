@@ -66,4 +66,8 @@ ucbl_assert(($reference['spacing']['padding'] ?? null) === ($withArrows['spacing
 $important = $compile(true, null, str_replace('@container style(--arrows: off){.arrow{display:none!important}}', '.arrow{display:none !important}', $css));
 ucbl_assert('24px' === ($important['border']['radius'] ?? null), 'controls hidden by an important display:none do not vote: ' . json_encode($important));
 
+// A control shown only once focused (a skip link) states no button colours.
+$revealed = $compile(false, null, $css . '.cta{position:absolute;opacity:0}.cta:focus{opacity:1}');
+ucbl_assert(isset($reference['color']) && ! isset($revealed['color']), 'a control hidden until focused does not colour the button element: ' . json_encode($revealed));
+
 echo "unrendered-controls-button-look: ok\n";

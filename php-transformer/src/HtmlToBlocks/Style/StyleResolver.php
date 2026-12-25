@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -2408,6 +2409,16 @@ final class StyleResolver implements ElementPresentationResolver
         return $this->cascadeWinners($state->matchingRules($element, 'static'), self::DESKTOP_REFERENCE_WIDTH, null, SourceDom::attr($element, 'style'), true);
     }
 
+    /** Whether an unconditional rule gated to one captured device's document sets the property on the element. */
+    public function deviceSheetSets(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static') as $rule ) {
+            $selector = (string) $rule['selector'];
+            if ( isset($rule['declarations'][$property]) && EngineMarker::withoutDeviceDocumentGate($selector) !== $selector ) return true;
+        }
+        return false;
+    }
+
     /**
      * The resting text colour an author class recipe on the element itself
      * paints (`.text-muted{color:…}`), resolved to a static value, or '' when
@@ -2419,13 +2430,32 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function classRecipeTextColor(DOMElement $element): string
     {
-        if ( isset(SourceDeclarations::inline($element)['color']) ) return '';
+        return $this->classRecipeValue($element, 'color');
+    }
+
+    /** The resting font stack a class recipe on the element itself sets, on the terms of {@see classRecipeTextColor()}. */
+    public function classRecipeFontFamily(DOMElement $element): string
+    {
+        return $this->classRecipeValue($element, 'font-family', 'font', $this->typography()->restingFontShorthand($element));
+    }
+
+    /**
+     * @param string|null $shorthand A shorthand whose conditional rules also change the property.
+     * @param string|null $pending The deciding shorthand when only its resolved value names the property (`font:var(--type)`).
+     */
+    private function classRecipeValue(DOMElement $element, string $property, ?string $shorthand = null, ?string $pending = null): string
+    {
+        $properties = null === $shorthand ? array( $property ) : array( $property, $shorthand );
+        if ( array() !== array_intersect_key(SourceDeclarations::inline($element), array_flip($properties)) ) return '';
         $classes = SourceDom::boundedClassTokens(SourceDom::attr($element, 'class'));
         if ( array() === array_filter($classes, static fn (string $class): bool => ! str_starts_with($class, 'blocks-engine-')) ) return '';
-        if ( '0' !== (string) ( $this->staticRecipeOrigins($element)['color'] ?? '' ) ) return '';
-        if ( $this->conditionalStyle()->hasConditionalStyleFamily($element, 'color') || $this->conditionalStyle()->readsConditionalCustomProperty($element, array( 'color' )) ) return '';
-        $value = trim((string) ( SourceDeclarations::parse($this->specificityResolvedPresentationStyle($element))['color'] ?? '' ));
-        if ( '' === $value || CssValueInspector::isImportant($value)
+        if ( '0' !== (string) ( $this->staticRecipeOrigins($element)[null === $pending ? $property : $shorthand] ?? '' ) ) return '';
+        foreach ( $properties as $family ) if ( $this->conditionalStyle()->hasConditionalStyleFamily($element, $family) ) return '';
+        if ( $this->conditionalStyle()->readsConditionalCustomProperty($element, $properties) ) return '';
+        $value = trim(null === $pending
+            ? (string) ( SourceDeclarations::parse($this->specificityResolvedPresentationStyle($element))[$property] ?? '' )
+            : ( CssFontShorthand::expand($this->customProperties->resolveCascaded($pending, $element), true)[$property] ?? '' ));
+        if ( '' === $value || CssValueInspector::isImportant($value) || CssValueInspector::isImportant((string) $pending)
             || in_array(strtolower($value), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor', 'transparent' ), true) ) return '';
         $resolved = trim($this->customProperties->resolve($value, $element));
         // An undefined author custom property has no static value to own.
@@ -2434,10 +2464,13 @@ final class StyleResolver implements ElementPresentationResolver
         return $resolved;
     }
 
-    /** Only a selector that matches the element by itself, with no ancestry or position, defines a portable recipe. */
+    /**
+     * Only a selector that matches the element by itself, with no ancestry or position, defines a portable recipe.
+     * A captured document's device gate is no author scope: every rule of that document carries it.
+     */
     private function isClassRecipeSelector(string $selector): bool
     {
-        $parsed = $this->session->sourceStyleResolutionState()->parsedSelector($selector);
+        $parsed = $this->session->sourceStyleResolutionState()->parsedSelector(EngineMarker::withoutDeviceDocumentGate($selector));
         if (!($parsed['supported'] ?? false) || count($parsed['compounds']) !== 1 || array() !== $parsed['combinators']) return false;
         $compound = $parsed['compounds'][0];
         // Functional selectors can hide ancestry or position constraints.

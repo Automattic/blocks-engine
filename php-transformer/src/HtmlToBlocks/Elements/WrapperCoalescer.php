@@ -667,7 +667,7 @@ final class WrapperCoalescer
     public function coalescedSingleGroupWrapper(DOMElement $element, array $childBlock): ?array
     {
         $folded = $this->foldedSingleChildWrapper($element, $childBlock);
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextColor($element, $childBlock, $folded));
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded));
     }
 
     /** @param array<string, mixed> $childBlock @return array<string, mixed>|null */
@@ -735,7 +735,7 @@ final class WrapperCoalescer
     public function foldedInlineWrapper(DOMElement $element, array $childBlock): ?array
     {
         $folded = null === $this->decision()->neighbourRules($element, $childBlock) && null === $this->decision()->preflight($element, $childBlock) ? $this->restatedWrapperFold($element, $childBlock) : null;
-        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextColor($element, $childBlock, $folded));
+        return null === $folded ? null : FoldedWrapperLanguage::carry($element, $this->withFoldedClassTextStyles($element, $childBlock, $folded));
     }
 
     /**
@@ -943,44 +943,65 @@ final class WrapperCoalescer
     }
 
     /**
-     * A folded block naming the static text colour a class recipe paints it
-     * with, when the fold changed the class list the site plan would bind
-     * that colour by. Every fold merges class lists, so this runs once on
+     * A folded block naming the static text colour and font a class recipe
+     * paints it with, when the fold changed the class list the site plan would
+     * bind them by. Every fold merges class lists, so this runs once on
      * whatever any of them returns. The merged list (`.rel.copy`) can paint
-     * another colour elsewhere, or appear nowhere in the source, so no
-     * class-list observation describes it; the block then names the colour
-     * itself. The element nearest the text that declares a colour paints it.
-     * A colour that varies by state or media stays in CSS.
+     * another value elsewhere, or appear nowhere in the source, so no
+     * class-list observation describes it; the block then names the value
+     * itself. The element nearest the text that declares a property paints it.
+     * A value that varies by state or media stays in CSS.
      *
      * @param array<string, mixed> $childBlock The wrapper's child before the fold.
      * @param array<string, mixed> $folded
      * @return array<string, mixed>
      */
-    private function withFoldedClassTextColor(DOMElement $wrapper, array $childBlock, array $folded): array
+    private function withFoldedClassTextStyles(DOMElement $wrapper, array $childBlock, array $folded): array
     {
-        $attrs = ArrayField::array($folded, 'attrs');
-        if ($folded === $childBlock || ! in_array($folded['blockName'] ?? '', array('core/group', 'core/paragraph', 'core/heading'), true)
-            || isset($attrs['textColor']) || isset($attrs['style']['color']['text'])) return $folded;
+        if ($folded === $childBlock || ! in_array($folded['blockName'] ?? '', array('core/group', 'core/paragraph', 'core/heading'), true)) return $folded;
         $chain = $this->foldedChainSourceChild($wrapper, $childBlock);
         if (null === $chain) return $folded;
         $elements = array($chain[0], ...array_reverse($chain[1]), $wrapper);
+        $attrs = ArrayField::array($folded, 'attrs');
+        $named = $attrs;
+        if (! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])) {
+            $color = $this->foldedClassValue($elements, $attrs, array('color'), $this->styleResolver->classRecipeTextColor(...));
+            if (null !== $color) $named['style']['color']['text'] = $color;
+        }
+        // A group's font reaches its text by inheritance only, so it stays in CSS.
+        if ('core/group' !== $folded['blockName'] && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])) {
+            $family = $this->foldedClassValue($elements, $attrs, array('font-family', 'font'), $this->styleResolver->classRecipeFontFamily(...));
+            if (null !== $family) $named['style']['typography']['fontFamily'] = $family;
+        }
+        return $named === $attrs ? $folded : ($this->blockFactory ??= new BlockFactory())->rebuild($folded, $named);
+    }
+
+    /**
+     * @param list<DOMElement> $elements The folded elements, nearest the text first.
+     * @param array<string, mixed> $attrs
+     * @param non-empty-list<string> $properties The property, then a shorthand that sets it.
+     * @param callable(DOMElement): string $recipe
+     */
+    private function foldedClassValue(array $elements, array $attrs, array $properties, callable $recipe): ?string
+    {
         $painted = null;
         foreach ($elements as $element) {
-            if ($this->styleResolver->hasStateStyleFamily($element, 'color') || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'color')) return $folded;
-            if (! isset(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element))['color'])) continue;
+            foreach ($properties as $property) {
+                if ($this->styleResolver->hasStateStyleFamily($element, $property) || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, $property)) return null;
+            }
+            if (array() === array_intersect_key(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)), array_flip($properties))
+                && (! in_array('font', $properties, true) || null === $this->styleResolver->typography()->restingFontShorthand($element))) continue;
             $painted = $element;
             break;
         }
-        if (null === $painted) return $folded;
+        if (null === $painted) return null;
         $merged = array_intersect(array_merge(...array_map(SourceDom::classNames(...), $elements)), SourceDom::tokens((string) ($attrs['className'] ?? '')));
-        if (array() === array_diff($merged, SourceDom::classNames($painted))) return $folded;
-        $color = $this->styleResolver->classRecipeTextColor($painted);
-        if ('' === $color) return $folded;
-        $mapped = $this->styleResolver->styleAttributeMapper()->map(array('color' => $color), static fn (string $value): string => $value);
-        $color = (string) ($mapped['style']['color']['text'] ?? '');
-        if ('' === $color) return $folded;
-        $attrs['style']['color']['text'] = $color;
-        return ($this->blockFactory ??= new BlockFactory())->rebuild($folded, $attrs);
+        if (array() === array_diff($merged, SourceDom::classNames($painted))) return null;
+        $value = $recipe($painted);
+        if ('' === $value) return null;
+        $mapped = $this->styleResolver->styleAttributeMapper()->map(array($properties[0] => $value), static fn (string $value): string => $value)['style'] ?? array();
+        $mapped = 'color' === $properties[0] ? ($mapped['color']['text'] ?? '') : ($mapped['typography']['fontFamily'] ?? '');
+        return is_string($mapped) && '' !== $mapped ? $mapped : null;
     }
 
     /** Block style paths whose saved inline declaration is the keyed CSS property. */

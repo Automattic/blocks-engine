@@ -68,7 +68,8 @@ final class ContextTextPaint
         // winner belongs to this instance.
         // A text wrapper is an intermediate paint owner, not a layout group.
         // Don't pin inherited color on a page section or a mixed-content card.
-        if ( $group && ! $this->wrapsParagraphText($sourceElement) ) {
+        $looseText = $group && self::wrapsLooseText($sourceElement);
+        if ( $group && ! $looseText && ! $this->wrapsParagraphText($sourceElement) ) {
             return $attrs;
         }
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
@@ -85,22 +86,27 @@ final class ContextTextPaint
         }
         // A `font` shorthand with a fluid size or a token (`clamp(…)/1.3
         // var(--serif)`) stays whole, so it has no family longhand.
-        $fontShorthand = $paragraph ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
-        $setsFont = $paragraph && ( null !== $fontShorthand || isset($resting['font-family']) );
+        // The paragraphs made of a wrapper's loose text have no class to be
+        // observed by, so the wrapper is the only owner their font can have.
+        $ownsFont = $paragraph || $looseText;
+        $fontShorthand = $ownsFont ? $this->styleResolver->typography()->restingFontShorthand($sourceElement) : null;
+        $setsFont = $ownsFont && ( null !== $fontShorthand || isset($resting['font-family']) );
         if ( ! isset($resting['color']) && ! $setsFont ) {
             return $attrs;
         }
         // A contextual typography recipe can bind the wrapper's font and
         // color together. Promote its invariant family with its color,
         // leaving the recipe's responsive sizes in CSS.
-        $typographyRecipe = $group && str_contains($resting['color'], 'var(')
+        $typographyRecipe = $group && str_contains((string) ( $resting['color'] ?? '' ), 'var(')
             && str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(');
         // Only a context selector's paint: a class recipe is the site plan's,
-        // unless the colour it reads is the instance's own or its class list
-        // paints more than one colour (below).
+        // unless one device's own sheet paints it, which another device's may
+        // paint otherwise, the colour it reads is the instance's own or its
+        // class list paints more than one colour (below).
         $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
         $wanted = array();
         $contextColor = '' !== $everyWidthColor || '!context' === ( $origins['color'] ?? null )
+            || ( isset($resting['color']) && $this->styleResolver->deviceSheetSets($sourceElement, 'color') )
             || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) )
             || ( ! $group && isset($resting['color']) && $this->classListVariesInColor($sourceElement) );
         if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
@@ -309,6 +315,34 @@ final class ContextTextPaint
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the group wraps text no text element holds
+     * (`<div><div><span>12 €</span></div></div>`), which imports as synthetic
+     * paragraphs. An icon or a select beside the text is not that text: the
+     * icon takes no text paint, and the select keeps the paint it had.
+     */
+    private static function wrapsLooseText(DOMElement $sourceElement): bool
+    {
+        if ( SourceDom::hasDirectText($sourceElement) ) {
+            return false;
+        }
+        $text = false;
+        $pending = array( $sourceElement );
+        while ( null !== ( $element = array_pop($pending) ) ) {
+            $text = $text || SourceDom::hasDirectText($element);
+            foreach ( $element->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement || in_array(strtolower($child->tagName), array( 'svg', 'img', 'select' ), true) ) {
+                    continue;
+                }
+                if ( ! in_array(strtolower($child->tagName), array( 'div', 'span' ), true) ) {
+                    return false;
+                }
+                $pending[] = $child;
+            }
+        }
+        return $text;
     }
 
     /** Whether a quotation holds only text: inline content or paragraphs, no nested layout. */
