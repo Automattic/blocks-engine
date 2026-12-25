@@ -1123,7 +1123,7 @@ final class TypographyResolver implements TypographyPresentation
         $families = array();
         if ( preg_match_all('/@font-face\s*\{[^{}]*?font-family\s*:\s*([^;{}]+)/i', $this->session->sourceStyleResolutionState()->formLayoutCss(), $matches) ) {
             foreach ( $matches[1] as $family ) {
-                $family = strtolower(trim(preg_replace('/\s*!\s*important\s*$/i', '', trim($family)) ?? '', " \t\n\r\"'"));
+                $family = strtolower(CssFontFamily::name(preg_replace('/\s*!\s*important\s*$/i', '', $family) ?? ''));
                 if ( '' !== $family ) {
                     $families[$family] = true;
                 }
