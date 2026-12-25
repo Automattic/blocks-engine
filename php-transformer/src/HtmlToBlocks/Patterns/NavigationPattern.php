@@ -330,12 +330,11 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $label instanceof DOMElement ) {
             $navigationAttrs = $this->responsive->withLabeledNavigationLayout($navigationAttrs, $element, $listSource, $navigationContext);
         }
-        if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
-            && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {
-            $navigationAttrs['layout'] = array( 'type' => 'default' );
-        } elseif ( null === $listSource && ! $label instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
+        $inlineLinks = null === $listSource && ! $label instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
             && $this->linksAreDirectAnchorsOf($links, $directAnchors, $navigationSource)
-            && $this->responsive->projectInlineLinkFlow($navigationAttrs, $links, $navigationSource, $directAnchors, $navigationContext) ) {
+            && $this->responsive->projectInlineLinkFlow($navigationAttrs, $links, $navigationSource, $directAnchors, $navigationContext);
+        if ( $inlineLinks || $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
+            && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {
             $navigationAttrs['layout'] = array( 'type' => 'default' );
         } else {
             $navigationAttrs = $this->responsive->withResolvedListPackingJustification(
@@ -355,8 +354,11 @@ final class NavigationPattern implements PatternRecognizerInterface
         // hamburger menu functions on the rendered site (#native-interactivity).
         $linkStyles = $navigationContext->session()->generatedSupportStylesheetState();
         $commonTextAttrs = $this->responsive->commonNavigationLinkTextAttributes($links, $linkStyles);
-        if ( $listSource instanceof DOMElement ) {
+        if ( $listSource instanceof DOMElement || $inlineLinks ) {
+            // The links' own text size must not resize the line they sit in.
             unset($commonTextAttrs['style']['typography']);
+        }
+        if ( $listSource instanceof DOMElement ) {
             if ( ! $splitLandmarkOwnership ) {
                 // In-flow core/navigation still owns the source list directly.
                 // Its generated list needs the existing single-box reset.

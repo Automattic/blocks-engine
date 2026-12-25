@@ -840,7 +840,8 @@ final class NavigationResponsiveProjection
      * A row of bare inline links has no item boxes: a link's vertical padding
      * paints over the lines around it and a space in the source separates the
      * links. Core's flex items would make room for that padding and drop the
-     * space, so keep the links in the menu's own line.
+     * space, so keep the links in the menu's own line. A link the source
+     * makes a block at some width still stacks there.
      *
      * @param array<string, mixed> $attrs
      * @param list<array<string, mixed>> $links
@@ -853,7 +854,8 @@ final class NavigationResponsiveProjection
             return false;
         }
         foreach ( $anchors as $index => $anchor ) {
-            if ( 'core/navigation-link' !== ($links[$index]['blockName'] ?? '') || ! $this->displaysOnlyAs($anchor, array( 'inline' ), $context)
+            if ( 'core/navigation-link' !== ($links[$index]['blockName'] ?? '') || ! in_array($context->cascadeDisplay($anchor, true), array( 'inline', 'inline-block' ), true)
+                || ! $this->displaysOnlyAs($anchor, array( 'inline', 'inline-block', 'block' ), $context)
                 || $context->isFloated($anchor) || $context->isOutOfFlow($anchor) ) {
                 return false;
             }
