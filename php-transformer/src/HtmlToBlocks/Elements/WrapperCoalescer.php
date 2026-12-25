@@ -1445,9 +1445,10 @@ final class WrapperCoalescer
      */
     public function neighbourRuleChangedByFold(DOMElement $element, array $childBlock): ?string
     {
-        $found = $this->foldedChainSourceChild($element, $childBlock);
-        $folded = null === $found ? array_filter(array(($this->soleElementChild)($element))) : array(...$found[1], $found[0]);
-        return $this->session->authorStyleAnalysis()->neighbourRuleChangedByFold($element, array_values($folded));
+        return $this->session->authorStyleAnalysis()->neighbourRuleChangedByFold($element, function () use ($element, $childBlock): array {
+            $found = $this->foldedChainSourceChild($element, $childBlock);
+            return array_values(null === $found ? array_filter(array(($this->soleElementChild)($element))) : array(...$found[1], $found[0]));
+        });
     }
 
     /** @param array<string, mixed> $block */

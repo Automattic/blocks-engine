@@ -51,7 +51,8 @@ final class PublicationDate
     {
         $timestamp = $post['publication_timestamp'] ?? null;
         [$parsed, $format] = self::visible($value) ?? array(null, null);
-        if (!is_string($timestamp) || null === $parsed) return false;
+        if (!is_string($timestamp)) return false;
+        if (null === $parsed) return null !== self::yearlessFormat($value, $post);
         $published = is_string($post['publication_local_time'] ?? null) ? $post['publication_local_time'] : $timestamp;
         // Every reprintable format is day-only; a machine timestamp has none.
         return $parsed === $timestamp || (null !== $format && substr($parsed, 0, 10) === substr($published, 0, 10));
@@ -80,12 +81,57 @@ final class PublicationDate
         $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
         [$parsed, $format] = self::visible($value) ?? array(null, null);
         if (null !== $parsed) return substr($parsed, 0, 10) === substr($published, 0, 10) ? $format : null;
+        if (null !== ($yearless = self::yearlessFormat($value, $post))) return $yearless;
         $dayFirst = 1 === preg_match('/^(?<day>\d{1,2}) (?<month>[\p{L}\p{M}]+) (?<year>\d{4})$/u', $value, $match);
         if (!$dayFirst && !preg_match('/^(?<month>[\p{L}\p{M}]+) (?<day>\d{1,2}), (?<year>\d{4})$/u', $value, $match)) return null;
         if ($match['year'] !== substr($published, 0, 4) || (int) $match['day'] !== (int) substr($published, 8, 2)) return null;
         $month = mb_strlen($match['month'], 'UTF-8') <= 3 ? 'M' : 'F';
         $day = '0' === $match['day'][0] ? 'd' : 'j';
         return $dayFirst ? $day . ' ' . $month . ' Y' : $month . ' ' . $day . ', Y';
+    }
+
+    /**
+     * The format that reprints a day and month written without a year, as
+     * builders print a recent post's date. Alone it names no instant, so it
+     * reads as a date only when it is the post's own publication day.
+     *
+     * @param array<string,mixed> $post
+     */
+    private static function yearlessFormat(string $value, array $post): ?string
+    {
+        $published = $post['publication_local_time'] ?? $post['publication_timestamp'] ?? null;
+        $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        if (!is_string($published) || 1 === preg_match('/\d{3}/', $value)) return null;
+        foreach (array(' ' => ' Y', ', ' => ', Y') as $separator => $suffix) {
+            [$parsed, $format] = self::visible($value . $separator . substr($published, 0, 4)) ?? array(null, null);
+            if (null !== $parsed && null !== $format && str_ends_with($format, $suffix)
+                && substr($parsed, 0, 10) === substr($published, 0, 10)) return substr($format, 0, -strlen($suffix));
+        }
+        return null;
+    }
+
+    /**
+     * The English texts PHP prints for the day a localized visible date names,
+     * with its month in full and abbreviated: languages differ in which months
+     * they abbreviate. Empty for text already in English or naming no date.
+     *
+     * @return list<string>
+     */
+    public static function englishRenditions(string $value): array
+    {
+        [$parsed, $format] = self::visible($value) ?? array(null, null);
+        // The weekday follows from the date, so its localized name needs no vocabulary.
+        if (null === $parsed && preg_match('/^[\p{L}\p{M}-]+(,? )(.+)$/u', $value, $match)) {
+            [$parsed, $format] = self::visible($match[2]) ?? array(null, null);
+            if (null !== $format) $format = 'l' . $match[1] . $format;
+        } elseif (null !== $parsed && null !== $format && 'l' === $format[0] && 0 !== stripos($value, (new \DateTimeImmutable($parsed))->format('l'))) {
+            return array();
+        }
+        if (null === $parsed || null === $format) return array();
+        $date = new \DateTimeImmutable($parsed);
+        $full = strtr($format, array('M.' => 'F', 'M' => 'F'));
+        $renditions = array_map(static fn(string $month): string => $date->format(str_replace('F', $month, $full)), array('F', 'M', 'M.'));
+        return in_array($value, $renditions, true) ? array() : $renditions;
     }
 
     /** Whether a visible date names May by the word that is both its full and its abbreviated name. */

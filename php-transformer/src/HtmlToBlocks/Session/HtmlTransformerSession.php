@@ -409,7 +409,8 @@ final class HtmlTransformerSession
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_dom_selectors'),
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_behavioral_selectors'),
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors'),
-            is_array($options['runtime_motion_names'] ?? null) ? array_values(array_filter($options['runtime_motion_names'], is_string(...))) : null
+            is_array($options['runtime_motion_names'] ?? null) ? array_values(array_filter($options['runtime_motion_names'], is_string(...))) : null,
+            is_array($options['runtime_custom_properties'] ?? null) ? array_values(array_filter($options['runtime_custom_properties'], is_string(...))) : null
         ));
         $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'), ArrayField::array($options, 'state_box_trees'));
         $this->wrapperRefusalLedger->reset();

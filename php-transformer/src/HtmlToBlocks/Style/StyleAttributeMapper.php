@@ -638,6 +638,11 @@ final class StyleAttributeMapper
             $sideWidth = trim((string) ($sideComponents['width'] ?? ''));
             $sideStyle = strtolower(trim((string) ($sideComponents['style'] ?? '')));
             $sideColor = $this->cssColor((string) ($sideComponents['color'] ?? ''), $resolveValue);
+            // The stylesheet keeps an unpainted side, where a state rule can
+            // still colour it, unless the block's own border colour covers it.
+            if ( '' === $sideColor && isset($border['color']) && CssValueInspector::isTransparentColor((string) ($sideComponents['color'] ?? '')) ) {
+                $sideColor = 'transparent';
+            }
 
             $sideValues = array();
             $noSideBorder = 'none' === $sideStyle || ( '' !== $sideWidth && (float) $sideWidth === 0.0 && '' === $sideColor && '' === $sideStyle );
@@ -844,7 +849,8 @@ final class StyleAttributeMapper
                 $parsed['width'] = $token;
                 continue;
             }
-            if ( '' !== $this->cssColor($token, $resolveValue) ) {
+            // An omitted border colour is currentColor, so `transparent` counts as stated.
+            if ( CssValueInspector::isTransparentColor($token) || '' !== $this->cssColor($token, $resolveValue) ) {
                 $parsed['color'] = $token;
             }
         }

@@ -51,6 +51,8 @@ final class AuthorStyleAnalysis
     private ?array $stateStyleRules = null;
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
+    /** @var array<string, array<int, array{selector: string, parsed: array<string, mixed>, names: list<string>}>>|null The same entries by attribute name, then position. */
+    private ?array $dataAttributeSelectorCompoundsByName = null;
     /** @var array<string, list<array{rule: array<string, mixed>, families: list<string>}>> */
     private array $propertyFamilyRules = array();
     /** @var array<string, mixed>|null */
@@ -239,6 +241,7 @@ final class AuthorStyleAnalysis
         $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
+        $this->dataAttributeSelectorCompoundsByName = null;
         $this->propertyFamilyRules = array();
         $this->styleRuleCandidateIndex = null;
         $this->subjectRuleCandidateIndex = null;
@@ -350,6 +353,33 @@ final class AuthorStyleAnalysis
             }
         }
         return $this->dataAttributeSelectorCompounds = $entries;
+    }
+
+    /**
+     * The {@see self::dataAttributeSelectorCompounds()} entries reading one of
+     * `$names`, in the same order.
+     *
+     * @param list<string> $names
+     * @return list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>
+     */
+    public function dataAttributeSelectorCompoundsReading(array $names): array
+    {
+        $entries = $this->dataAttributeSelectorCompounds();
+        if ( null === $this->dataAttributeSelectorCompoundsByName ) {
+            $this->dataAttributeSelectorCompoundsByName = array();
+            foreach ( $entries as $position => $entry ) {
+                foreach ( $entry['names'] as $name ) {
+                    $this->dataAttributeSelectorCompoundsByName[$name][$position] = $entry;
+                }
+            }
+        }
+        $reading = array();
+        foreach ( $names as $name ) {
+            $reading += $this->dataAttributeSelectorCompoundsByName[$name] ?? array();
+        }
+        ksort($reading);
+
+        return array_values($reading);
     }
 
     /**
@@ -1087,19 +1117,21 @@ final class AuthorStyleAnalysis
      * itself. Names count as in {@see self::neighboursMayBeRead()}, so rules
      * that match nothing yet count too.
      *
-     * @param list<DOMElement> $folded
+     * @param \Closure(): list<DOMElement> $foldedBoxes Resolved only when a rule reads a side the wrapper has siblings on.
      */
-    public function neighbourRuleChangedByFold(DOMElement $wrapper, array $folded): ?string
+    public function neighbourRuleChangedByFold(DOMElement $wrapper, \Closure $foldedBoxes): ?string
     {
         $sides = ( null !== $wrapper->previousElementSibling ? self::READS_BEFORE : 0 )
             | ( null !== $wrapper->nextElementSibling ? self::READS_AFTER : 0 );
         if ( 0 === $sides ) {
             return null;
         }
+        $folded = null;
         foreach ( $this->neighbourReaders ??= $this->collectNeighbourReaders() as [$compounds, $combinators, $reads, $positional, $selector] ) {
             if ( 0 === ( $reads & $sides ) ) {
                 continue;
             }
+            $folded ??= $foldedBoxes();
             $last = count($compounds) - 1;
             $namesWrapper = self::compoundNames($wrapper, $compounds[$last]);
             foreach ( $folded as $element ) {

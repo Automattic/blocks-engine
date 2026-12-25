@@ -73,4 +73,14 @@ foreach (array($stated, $stated, $measured) as $i => $usage) {
 }
 $shared = AuthoredPostColumn::shared($pages, $documents);
 if (array('width' => 880.0, 'gutters' => array(20, 20)) != $shared) $fail('two of three posts set the column: ' . json_encode($shared));
+// A slot inside a wider captured box records the column the bodies set there.
+$boxed = '<!-- wp:group --><div class="wp-block-group"><!-- wp:post-content {"className":"atelier-post-content"} /--></div><!-- /wp:group -->';
+$width = AuthoredPostColumn::centeredWidth(array(array('viewport' => 402, 'left' => 18, 'width' => 366), array('viewport' => 1440, 'left' => 350, 'width' => 740)));
+if (740.0 !== $width) $fail('a column centred on desktop has a width');
+if (null !== AuthoredPostColumn::centeredWidth(array(array('viewport' => 1440, 'left' => 18, 'width' => 284)))) $fail('a column at one side is not a post column');
+$nested = AuthoredPostColumn::project(array(array('slug' => 'single', 'canonical_block_markup' => $boxed)), null, $width)[0]['canonical_block_markup'];
+preg_match('/<!-- wp:post-content (\{.*?\}) \/-->/', $nested, $slot);
+$attrs = json_decode($slot[1] ?? '', true);
+if ('740px' !== ($attrs['metadata']['blocksEngineAuthoredLayout']['layout']['contentSize'] ?? null)) $fail('a nested slot records the measured column: ' . $nested);
+if ('atelier-post-content' !== ($render(11, $attrs)['className'] ?? null)) $fail('a new post keeps the slot class that carries its text style');
 echo "authored-post-content-column: passed\n";

@@ -450,7 +450,8 @@ happens after stylesheet delivery and selector pruning, so those passes still
 see each box in its original template context. Each reference stays in the
 original box position, and `unwrap_frontend` tells the generated bootstrap to
 remove the transport element so child and sibling selectors still see the
-original frontend structure.
+original frontend structure. A `page-shared-*` template keeps its member
+pages' captured frame, so it references the same parts.
 
 Article templates (`single`, `single-post-article-*`, `page-article-*`) that
 still differ after post factoring store the chrome they repeat byte for byte in

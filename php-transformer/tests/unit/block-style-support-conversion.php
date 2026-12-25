@@ -83,6 +83,16 @@ $assert(
     json_encode($resolvedVariableBorderColor)
 );
 
+// A transparent side is unpainted, not currentColor. It is stated only where the block's own border colour would paint it.
+foreach ( array(
+    '8e: over the block border colour' => array( array( 'border' => '1px solid #dddddd', 'border-top' => '3px solid transparent' ), 'transparent' ),
+    '8f: over a bare block border' => array( array( 'border' => '1px solid', 'border-top' => '3px solid transparent' ), null ),
+    '8g: omitted colour' => array( array( 'border' => '1px solid #dddddd', 'border-top' => '3px solid' ), 'currentColor' ),
+) as $case => [$declarations, $expected] ) {
+    $side = $colorDomainMapper->map($declarations)['style']['border']['top'] ?? array();
+    $assert($expected === ($side['color'] ?? null) && '3px' === ($side['width'] ?? ''), $case, json_encode($side));
+}
+
 $classBorderImage = ( new HtmlTransformer() )->transform(
     '<img class="photo" src="/photo.jpg" alt="Portrait">',
     array('static_css' => '.photo{border-top-width:12.808px;border-right-width:12.808px;border-bottom-width:12.808px;border-left-width:12.808px;border-style:solid;border-color:#fff}')
