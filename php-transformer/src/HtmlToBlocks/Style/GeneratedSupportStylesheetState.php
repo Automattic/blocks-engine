@@ -757,15 +757,27 @@ final class GeneratedSupportStylesheetState
         foreach ($this->accordionIconPresentation as $className => $states) {
             if (!str_contains($serializedBlocks, $className)) continue;
             $toggle = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle';
-            $parts[] = $toggle . '>.wp-block-accordion-heading__toggle-icon{' . $states['closed'] . '}';
-            $parts[] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon{' . $states['open'] . '}';
+            // An indicator the source control generated itself has no slot: the
+            // toggle generates it again.
+            $slot = isset($states['closed']) ? '>.wp-block-accordion-heading__toggle-icon' : '';
+            if ( '' !== $slot ) {
+                $parts[] = $toggle . $slot . '{' . $states['closed'] . '}';
+                $parts[] = $toggle . '[aria-expanded="true"]' . $slot . '{' . $states['open'] . '}';
+            }
+            if ( '' !== ( $states['heading'] ?? '' ) ) {
+                $parts[] = '.wp-block-accordion-heading.' . $className . '{' . $states['heading'] . '}';
+            }
             foreach ( array('before', 'after') as $pseudo ) {
                 // A painted source indicator's generated boxes, per state.
                 if ( '' !== ( $states[ $pseudo . '_closed' ] ?? '' ) ) {
-                    $parts[] = $toggle . '>.wp-block-accordion-heading__toggle-icon::' . $pseudo . '{' . $states[ $pseudo . '_closed' ] . '}';
+                    $parts[] = $toggle . $slot . '::' . $pseudo . '{' . $states[ $pseudo . '_closed' ] . '}';
                 }
                 if ( '' !== ( $states[ $pseudo . '_open' ] ?? '' ) ) {
-                    $parts[] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon::' . $pseudo . '{' . $states[ $pseudo . '_open' ] . '}';
+                    $parts[] = $toggle . '[aria-expanded="true"]' . $slot . '::' . $pseudo . '{' . $states[ $pseudo . '_open' ] . '}';
+                }
+                if ( isset($states[ $pseudo . '_heading' ]) ) {
+                    // An author rule by tag can still draw it on core's heading.
+                    $parts[] = '.wp-block-accordion-heading.' . $className . '::' . $pseudo . '{' . $states[ $pseudo . '_heading' ] . '}';
                 }
             }
             if ( isset($states['vector_closed'], $states['vector_open']) ) {

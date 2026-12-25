@@ -129,4 +129,56 @@ foreach (array('faded line' => array('opacity:.2'), 'short line' => array('width
     if (str_contains($lined(...$css), 'border-bottom')) throw new RuntimeException($case . ' is not the row border');
 }
 
+// #4870: the control, or the heading around it, draws the indicator with its own
+// `::before`/`::after`. Core's toggle must generate the same box, closed and
+// open, without core's `+`. A box that paints nothing, or decorates the row,
+// leaves core's icon as it was.
+$chevron = 'content:"";position:absolute;right:4px;top:50%;width:8px;height:8px;border-right:2px solid;border-bottom:2px solid;transform:translateY(-70%) rotate(45deg)';
+$cases = array(
+    // name => array(CSS, wrapper tag, closed ::after, open ::after, toggle declarations, toggle's `::before`); null keeps core's icon.
+    'border chevron' => array('.q{position:relative;padding-right:36px}.q::after{' . $chevron . '}', '', $chevron, '', array('position:relative', 'padding-right:36px')),
+    'text glyph' => array('.q{display:flex;width:100%;justify-content:space-between}.q::after{content:"\25BC";font-size:.8em}', '', 'content:"\25BC";font-size:.8em', '', array('display:flex', 'justify-content:space-between')),
+    'open state by attribute' => array('.q::after{content:"+";float:right}.q[aria-expanded=true]::after{content:"\2212"}', '', 'content:"+";float:right', 'content:"\2212"', array('display:block')),
+    'open state by row class' => array('.q{position:relative}.q::after{' . $chevron . '}.item.open .q::after{transform:rotate(225deg)}', '', $chevron, 'transform:rotate(225deg)', array('position:relative')),
+    'crossed bars' => array('.q::before,.q::after{content:"";width:12px;height:2px;background:#123}.q::after{transform:rotate(90deg)}.q[aria-expanded=true]::after{transform:none}', '', 'content:"";width:12px;height:2px;background:#123;transform:rotate(90deg)', 'transform:none', array(), 'content:"";width:12px;height:2px;background:#123'),
+    'heading around the control' => array('h3{position:relative}h3::after{' . $chevron . '}', 'h3', $chevron, '', array('overflow:visible')),
+    'empty content' => array('.q::after{content:""}', '', null),
+    'no content' => array('.q::after{' . substr($chevron, strlen('content:"";')) . '}', '', null),
+    'hidden box' => array('.q::after{' . $chevron . ';display:none}', '', null),
+    'clearfix' => array('.q::after{content:"";display:table;clear:both}', '', null),
+    'full-width underline' => array('.q{position:relative}.q::after{content:"";position:absolute;left:0;bottom:0;width:100%;height:2px;background:#123}.q[aria-expanded=true]::after{background:#456}', '', null),
+    'bullet' => array('.q::after{content:"";width:8px;height:8px;border-radius:50%;background:#123}.q[aria-expanded=true]::after{background:#456}', '', null),
+);
+foreach ($cases as $case => $row) {
+    [$style, $wrapper, $closed] = $row;
+    $item = static fn (string $name): string => '<div class="item">' . ('' === $wrapper ? '' : "<$wrapper>") . '<button class="q" type="button" aria-expanded="false" aria-controls="' . $name . '">' . $name . '</button>' . ('' === $wrapper ? '' : "</$wrapper>") . '<div id="' . $name . '" class="panel" hidden><p>Body</p></div></div>';
+    $html = '<style>' . $style . '</style><main><div class="accordion">' . $item('One') . $item('Two') . '</div></main>';
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+    $markup = (string) $result['serialized_blocks'];
+    $css = implode("\n", array_column($result['assets'], 'content'));
+    $rule = static fn (string $target): string => 1 === preg_match('/\.blocks-engine-accordion-toggle-[a-f0-9]+' . preg_quote($target, '/') . '\{([^}]*)\}/', $css, $found) ? $found[1] : '';
+    $toggle = '>.wp-block-accordion-heading__toggle';
+    $check = static function (bool $condition, string $message) use ($case, $css): void {
+        if (!$condition) throw new RuntimeException($case . ': ' . $message . "\n" . $css);
+    };
+    $check(2 === substr_count($markup, '<!-- wp:accordion-heading '), 'both rows are accordion headings');
+    if (null === $closed) {
+        $check(2 === substr_count($markup, 'toggle-icon" aria-hidden="true">+</span>') && !str_contains($markup, '"showIcon":false'), 'core keeps its icon');
+        $check('' === $rule($toggle . '::after') && '' === $rule($toggle . '[aria-expanded="true"]::after'), 'the toggle restates no generated box');
+        continue;
+    }
+    $check(!str_contains($markup, 'toggle-icon') && str_contains($markup, '<!-- wp:accordion {"className":"accordion","showIcon":false}'), 'core saves no `+`');
+    foreach (explode(';', $closed) as $declaration) {
+        $check(str_contains(';' . $rule($toggle . '::after') . ';', ';' . $declaration . ';'), 'closed indicator restates ' . $declaration);
+    }
+    $check($row[3] === $rule($toggle . '[aria-expanded="true"]::after'), 'open indicator restates only what changes');
+    foreach ($row[4] as $declaration) {
+        $check(str_contains(';' . $rule($toggle) . ';', ';' . $declaration . ';'), 'toggle states ' . $declaration);
+    }
+    $check(($row[5] ?? '') === $rule($toggle . '::before'), 'only an indicator box is restated before the label');
+    if ('' !== $wrapper) {
+        $check('position:relative' === $rule('') && 'content:none' === $rule('::after'), 'the heading places the indicator and does not draw it twice');
+    }
+}
+
 echo "accordion painted indicator ok\n";
