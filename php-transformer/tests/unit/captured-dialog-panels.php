@@ -597,7 +597,8 @@ $panelCases = array(
         $assert($unverifiedPanel instanceof DOMElement && $unverifiedPanel->hasAttribute('hidden'), 'a panel without a verified interaction owner stays closed even when resting.hidden is false');
         $unverifiedMarkup = (string) ($result['serialized_blocks'] ?? '');
         $assert(!preg_match('/<[^>]+(?:class="[^"]*mmODQd|data-dropdown-shown="true"|style="[^"]*visibility:\\s*visible)/', $unverifiedMarkup), 'the unowned panel never emits the opened envelope as static markup', $unverifiedMarkup);
-        $assert(1 === preg_match('/<div[^>]*\\shidden(?:="[^"]*")?[^>]*id="data-blocks-engine-capture-dialog-0"/', $unverifiedMarkup), 'the compiled unowned panel remains hidden at rest', $unverifiedMarkup);
+        // The panel is a core group whose control box publishes the source attributes.
+        $assert(str_contains($unverifiedMarkup, '"hidden":"","id":"data-blocks-engine-capture-dialog-0"'), 'the compiled unowned panel remains hidden at rest', $unverifiedMarkup);
         $assert(!str_contains($unverifiedMarkup, 'data-blocks-engine-triggers=') && !str_contains($unverifiedMarkup, 'navigation-submenu'), 'unverified evidence does not invent an interaction owner', $unverifiedMarkup);
     }),
     array('unowned open snapshot without shown marker', $indexFiles($withoutShown), array('compile' => false), static function (array $result, array $files) use ($assert, $projector): void {

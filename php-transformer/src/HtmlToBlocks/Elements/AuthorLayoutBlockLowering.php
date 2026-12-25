@@ -58,7 +58,7 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
         }
         $children = $this->tree->children($element, $fallbacks, true);
         // A wrapper holding script-observed state keeps its own box: a layout
-        // shell, or a published core/group for a captured listbox surface.
+        // shell, or a published core/group for a captured listbox or dialog surface.
         if ( $scriptState ) {
             return $this->layoutShells->scriptStateBlock($element, $children);
         }
