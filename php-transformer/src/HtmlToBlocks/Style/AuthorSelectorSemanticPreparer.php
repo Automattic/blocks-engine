@@ -219,6 +219,10 @@ final class AuthorSelectorSemanticPreparer
                 // becoming a RichText mark; no new carrier is needed for them.
                 if (null !== $host && !$element->hasChildNodes()) continue;
                 $inlineTag = strtolower($element->tagName);
+                if ( $this->context->lowersCanvasToGroup($element) ) {
+                    $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
+                    continue;
+                }
                 // Only inline content gets a semantic path; skip the rest first.
                 if ( ! $this->sourceElementClassifier->isInlineContentElement($inlineTag) ) {
                     continue;

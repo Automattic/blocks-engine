@@ -28,7 +28,8 @@ final class AuthorSelectorSemanticContext
         private readonly HtmlTransformerSession $session,
         private readonly TableClassificationPolicy $tableClassificationPolicy,
         private readonly ParagraphImageUnwrapping $paragraphImages,
-        private readonly RuntimeIslandAnalyzer $runtimeIslands
+        private readonly RuntimeIslandAnalyzer $runtimeIslands,
+        private readonly EmptyElementFootprint $footprint
     ) {}
 
     public function isStructuralListItem(DOMElement $element): bool
@@ -112,6 +113,19 @@ final class AuthorSelectorSemanticContext
      */
     public function convertsToOtherElementType(DOMElement $element): bool
     {
-        return 'p' === strtolower($element->tagName) && $this->paragraphImages->paragraphImageChild($element) instanceof DOMElement;
+        return $this->lowersCanvas($element)
+            || ('p' === strtolower($element->tagName) && $this->paragraphImages->paragraphImageChild($element) instanceof DOMElement);
+    }
+
+    /** Whether the element is a canvas saved as a group or not at all; one within a line of text stays in that text's markup. */
+    private function lowersCanvas(DOMElement $element): bool
+    {
+        return $this->runtimeIslands->isInertCanvas($element) && ! $this->authorLayoutOwnership->isRichTextInlineContext($element);
+    }
+
+    /** Whether the element is a canvas whose empty box is saved as a group that author rules must still reach. */
+    public function lowersCanvasToGroup(DOMElement $element): bool
+    {
+        return $this->lowersCanvas($element) && $this->footprint->unpaintedReplacedBoxIsVisible($element);
     }
 }

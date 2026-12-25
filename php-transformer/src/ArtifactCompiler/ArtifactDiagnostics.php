@@ -20,7 +20,7 @@ final class ArtifactDiagnostics
                 return 'failed';
             }
 
-            if ( in_array(($diagnostic['code'] ?? ''), array('preserved_runtime_island', 'runtime_dom_contract_preserved', 'runtime_dom_contract_fallback'), true) ) {
+            if ( in_array(($diagnostic['code'] ?? ''), array('preserved_runtime_island', 'runtime_dom_contract_preserved', 'runtime_dom_contract_fallback', 'runtime_canvas'), true) ) {
                 continue;
             }
 

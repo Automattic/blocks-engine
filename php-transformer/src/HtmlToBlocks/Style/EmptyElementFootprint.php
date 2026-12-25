@@ -300,6 +300,69 @@ final class EmptyElementFootprint
         return false;
     }
 
+    /**
+     * Whether a replaced element with nothing to show still moves or paints
+     * anything: at some viewport it has a box that is in flow, or the author
+     * gives that box paint of its own at rest or in a state.
+     */
+    public function unpaintedReplacedBoxIsVisible(DOMElement $element): bool
+    {
+        $conditional = $this->styleResolver->conditionalStyle();
+        $everywhere = static fn (string $property, string $value): bool => $conditional->hasPropertyValueAtEveryViewport($element, $property, $value);
+        $displays = $conditional->authorDeclaredValuesAtAnyViewport($element, array( 'display' ));
+        // `contents` on a replaced element computes to `none`.
+        if ( $everywhere('display', 'none') || $everywhere('display', 'contents') || ( $element->hasAttribute('hidden') && array() === $displays ) ) {
+            return false;
+        }
+        if ( ! $everywhere('position', 'absolute') && ! $everywhere('position', 'fixed') ) {
+            return true;
+        }
+        $declared = $conditional->authorDeclaredValuesAtAnyViewport($element, null);
+        foreach ( $conditional->stateAndPseudoElementDeclarations($element) as $declarations ) {
+            foreach ( $declarations as $property => $value ) {
+                $declared[$property][] = $value;
+            }
+        }
+        foreach ( $declared as $property => $values ) {
+            foreach ( $values as $value ) {
+                if ( $this->hasVisibleEmptyVisualPaint(array( $property => $value ), $element) ) {
+                    return true;
+                }
+            }
+        }
+
+        return $this->declaresVisibleLine($declared, 'border', $element) || $this->declaresVisibleLine($declared, 'outline', $element);
+    }
+
+    /**
+     * Whether style and width longhands together can draw a line. A style
+     * without any declared width draws the initial `medium` one.
+     *
+     * @param array<string, list<string>> $declared
+     */
+    private function declaresVisibleLine(array $declared, string $family, DOMElement $element): bool
+    {
+        $styled = $zero = $wide = false;
+        foreach ( $declared as $property => $values ) {
+            if ( 1 !== preg_match('/^' . $family . '(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-(?:style|width))?$/', $property) ) {
+                continue;
+            }
+            foreach ( $values as $value ) {
+                foreach ( SourceDom::tokens(CssValueInspector::comparable($this->styleResolver->customProperties->resolve($value, $element))) as $token ) {
+                    if ( in_array($token, array( 'solid', 'dashed', 'dotted', 'double', 'groove', 'ridge', 'inset', 'outset', 'auto' ), true) ) {
+                        $styled = true;
+                    } elseif ( in_array($token, array( 'thin', 'medium', 'thick' ), true) || $this->sourceElementClassifier->isPositiveCssLength($token) ) {
+                        $wide = true;
+                    } elseif ( 1 === preg_match('/^0(?:\.0+)?[a-z]*$/', $token) ) {
+                        $zero = true;
+                    }
+                }
+            }
+        }
+
+        return $styled && ( $wide || ! $zero );
+    }
+
     private function hasRenderableEmptyBlockBox(DOMElement $element): bool
     {
         $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
