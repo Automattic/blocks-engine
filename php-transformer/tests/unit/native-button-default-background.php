@@ -83,15 +83,24 @@ $assert(array('background_color', 'border_color', 'border_radius', 'border_style
 // UA rule, so a reverted border is none in the editor (4px shorter than the
 // front end) and a reverted color inherits: the graph states the UA paint.
 $assert(array('background_color' => 'buttonface', 'border_color' => 'buttonborder', 'border_radius' => '0px', 'border_style' => 'outset', 'border_width' => '2px', 'color' => 'buttontext') === $styles(2), 'plain form submit states the UA button paint as element-independent values');
+
+// A button with an authored fill and no text colour keeps the browser's: the
+// theme's button colour is made for the theme's own fill.
+$filled = (new HtmlTransformer())->transform(
+	'<form><input name="q"><button class="pale">Add</button><button class="pale ink">Send</button><button class="pale reset">Reset</button></form>',
+	array('static_css' => '.pale{background:#eee}.ink{color:#123}.reset{all:unset}')
+)->toArray();
+$colors = array_map(static fn (array $row): ?string => $row['control']['styles']['color'] ?? null, array_column($filled['fallbacks'][0]['presentation_graph']['controls'], null, 'index'));
+$assert(array('buttontext', '#123', null) === array_slice(array_values($colors), -3), 'only a filled button that states no text colour names the browser default: ' . json_encode($colors));
 foreach ($rows as $index => $row) {
 	foreach ($row['styles'] ?? array() as $property => $value) {
 		$assert(! in_array(strtolower(trim((string) $value)), array('revert', 'revert-layer'), true), "control {$index} {$property} does not revert to the saved element's user-agent rule");
 	}
 }
 $assert(! isset($styles(0)['background_color']), 'data-entry input does not get button chrome');
-$assert(array('background' => 'transparent') === $styles(3), 'authored transparent shorthand suppresses UA chrome');
-$assert(array() === $styles(4), 'responsive author fill suppresses base UA chrome');
-$assert(array('appearance' => 'none') === $styles(5), 'appearance reset suppresses UA chrome');
+$assert(array('background' => 'transparent', 'color' => 'buttontext') === $styles(3), 'authored transparent shorthand suppresses UA chrome other than the text colour');
+$assert(array('color' => 'buttontext') === $styles(4), 'responsive author fill suppresses base UA chrome other than the text colour');
+$assert(array('appearance' => 'none', 'color' => 'buttontext') === $styles(5), 'appearance reset suppresses UA chrome other than the text colour');
 $assert(array() === $styles(6), 'authored hover fill stays with the interaction stylesheet');
 $assert(isset($rows[7]) && ! isset($styles(7)['background_color']), 'mixed-case prefixed appearance reset at a breakpoint suppresses base UA chrome');
 $assert(isset($rows[8]) && ! isset($styles(8)['background_color']), 'authored all shorthand suppresses UA chrome');
