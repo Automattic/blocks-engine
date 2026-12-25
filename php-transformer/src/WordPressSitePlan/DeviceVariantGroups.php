@@ -232,13 +232,23 @@ final class DeviceVariantGroups
         $end = $tokens[array_key_last($tokens)];
         $closing = '</' . $wrapper['tagName'] . '>';
         $openingEnd = $tokens[1]['closing'] ? $tokens[1]['offset'] - strlen($closing) : $tokens[1]['offset'];
-        $opening = '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . substr($markup, strlen($tokens[0]['token']), $openingEnd - strlen($tokens[0]['token']));
+        $element = substr($markup, strlen($tokens[0]['token']), $openingEnd - strlen($tokens[0]['token']));
+        $className = (string) ($attrs['className'] ?? '');
+        // Converting the wrapper drops the marker classes its author rules were
+        // rewritten to select by.
+        $dropped = array_diff(self::classes($wrapper['attributes']['class'] ?? ''), self::classes($className));
+        if (array() !== $dropped) {
+            $attrs['className'] = trim($className . ' ' . implode(' ', $dropped));
+            $added = htmlspecialchars(implode(' ', $dropped), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $element = (string) preg_replace_callback('/ class="[^"]*(?=")/', static fn(array $match): string => $match[0] . ' ' . $added, $element, 1);
+        }
+        $opening = '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . $element;
         $bound = ($this->bindPresets)($opening . $closing . $end['token'], $source);
         if (!str_ends_with($bound, $closing . $end['token'])) return null;
         return array(
             'opening' => substr($bound, 0, -strlen($closing . $end['token'])),
             'closing' => $closing . $end['token'],
-            'css' => $this->supportRules($assets, (string) ($attrs['className'] ?? '')),
+            'css' => $this->supportRules($assets, $className),
         );
     }
 
