@@ -100,4 +100,29 @@ foreach (array('about' => '#a10000', 'a' => '#a20000', 'b' => '#a30000') as $slu
     preg_match('/:root:(is|not)\(([^)]*)\)/', $rule[1], $gate) || $fail($slug . ' button hover colour is gated to its route, got ' . $rule[1]);
     if (('is' === $gate[1]) !== str_contains($gate[2], $route($slug))) $fail($slug . ' button hover colour is gated to its route, got ' . $rule[1]);
 }
+
+// Two pages of one layout, captured differently: on one the tablet capture
+// also saw the shared footer line fade in. A third page looks like them, but
+// its button carries the marker of another page's rules. The first two share
+// the page template and all of them share the footer; the third stays apart
+// without keeping the first two from sharing.
+$fading = static function (string $title, string $token, string $color, string $button, array $devices, string $extra = '') use ($docked): string {
+    $evidence = htmlspecialchars((string) json_encode(array(
+        'attributes' => array('data-reveal' => array('before' => null, 'after' => 'done')), 'threshold' => array(0.15), 'repeat' => false, 'devices' => $devices,
+        'cssAnimations' => array(array('name' => 'fade', 'timing' => array('duration' => 900), 'frames' => array())),
+    )), ENT_QUOTES);
+    $inline = htmlspecialchars((string) json_encode(array_fill_keys($devices, '')), ENT_QUOTES);
+    $line = '<div id="line" class="line" style="animation-name: none !important;" data-reveal="done" data-blocks-engine-capture-device-inline="' . $inline . '" data-blocks-engine-capture-viewport-entrance="' . $evidence . '"><p>Open daily</p></div>';
+    return str_replace(array('<p>© Co</p>', '<div class="dock"'), array('<p>© Co</p>' . $line, $extra . '<div class="dock"'), $docked($title, $token, $color, $button));
+};
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $fading('Home', 'hm0aa', '#010101', '#a10000', array('mobile'), '<div class="badge"><p>Welcome</p></div>'),
+    'about.html' => $fading('About', 'ab1bb', '#020202', '#a20000', array('mobile')),
+    'a.html' => $fading('Alpha', 'al2cc', '#030303', '#a20000', array('mobile', 'tablet')),
+    'b.html' => $fading('Beta', 'be3dd', '#040404', '#a10000', array('mobile')),
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$footers = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'footer' === ($part['area'] ?? null)));
+if (1 !== count($footers) || 4 !== count($footers[0]['placement']['source_paths'] ?? array())) $fail('a footer whose entrance one capture saw on another device is one footer, got ' . json_encode(array_map(static fn(array $part): array => $part['placement']['source_paths'] ?? array(), $footers)));
+$assigned = array_column(array_map(static fn(array $page): array => array('slug' => $page['slug'], 'template' => $page['metadata']['post_meta']['_wp_page_template'] ?? 'page'), $plan['pages']), 'template', 'slug');
+if ('page' !== $assigned['about'] || 'page' !== $assigned['a'] || 'page-b' !== $assigned['b']) $fail('two pages of one layout share a template beside a look-alike page, got ' . json_encode($assigned));
 echo "ok\n";
