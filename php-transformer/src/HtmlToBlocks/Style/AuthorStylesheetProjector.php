@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -28,6 +29,9 @@ final class AuthorStylesheetProjector
 {
     /** Leaves out links of a block with its own link colour, at no specificity. */
     public const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
+
+    /** Leaves out text of a block with its own text colour, at no specificity. */
+    public const BLOCK_TEXT_COLOR_SPARE = ':where(:not([class~=has-text-color] *))';
 
     public const INLINE_LAYOUT_CARRIER_CLASS = 'blocks-engine-inline-layout-carrier';
 
@@ -177,7 +181,8 @@ final class AuthorStylesheetProjector
         $projected = BlockOwnedImportantGuard::stylesheet(
             $projected,
             $emittedDocument,
-            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context)
+            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context),
+            $context->onlyMatchedRules
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
@@ -796,8 +801,8 @@ final class AuthorStylesheetProjector
      * shows whatever the author selector's specificity. The spare adds none
      * itself. Only a selector that would outrank core's link control needs it,
      * and only one whose every subject is a text link: a button, menu or social
-     * link takes its colour from another control. A text link the block renders
-     * afresh, such as a breadcrumb, gets the spare on its own arm
+     * link takes its colour from another control. Text and text links the block
+     * renders afresh, such as breadcrumbs, get their spare on their own arm
      * ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}), so its
      * colour only has to stand in a rule of its own. Null when nothing splits.
      *
@@ -812,7 +817,7 @@ final class AuthorStylesheetProjector
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
         $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
         list( $kept, $colors ) = self::withoutColor($body);
-        if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerTextLink($selectors, $context) ) ) {
+        if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerColorSubject($selectors, $context) ) ) {
             return null;
         }
         $rules = '' === $kept ? array() : array( array( $prelude, $kept ) );
@@ -850,11 +855,11 @@ final class AuthorStylesheetProjector
     }
 
     /** @param array<int, string> $selectors */
-    private function paintsInnerTextLink(array $selectors, AuthorStylesheetProjectionContext $context): bool
+    private function paintsInnerColorSubject(array $selectors, AuthorStylesheetProjectionContext $context): bool
     {
         foreach ( $selectors as $selector ) {
             foreach ( $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context) as $element ) {
-                if ( $context->selectorProjections->isInnerTextLink($element->getNodePath() ?? '') ) {
+                if ( $context->selectorProjections->isInnerColorSubject($element->getNodePath() ?? '') ) {
                     return true;
                 }
             }
@@ -2461,19 +2466,27 @@ final class AuthorStylesheetProjector
     }
 
     /**
-     * Whether an emitted button link's inline value for `$property` is what
-     * every important author rule gives its source control, at any width and
-     * in any interaction state. The link then renders that value whichever of
-     * those rules applies, so none of them has to override it.
+     * Whether an emitted button link's inline value, or a group's inline padding, for `$property`
+     * is what every important author rule gives its source element, at any width
+     * and in any interaction state. The block then renders that value whichever
+     * of those rules applies, so none of them has to override it.
      */
-    private function restatesImportantSource(DOMElement $link, string $property, AuthorStylesheetProjectionContext $context): bool
+    private function restatesImportantSource(DOMElement $block, string $property, AuthorStylesheetProjectionContext $context): bool
     {
-        $carrier = $link->parentNode;
-        $value = SourceDeclarations::inline($link)[$property] ?? '';
-        if ( '' === $value || ! $carrier instanceof DOMElement || ! SourceDom::hasClass($link, 'wp-block-button__link') ) {
+        $value = SourceDeclarations::inline($block)[$property] ?? '';
+        // A group's colour keeps the preset its important rules read, so only
+        // its padding is answered here.
+        if ( '' === $value || ( SourceDom::hasClass($block, 'wp-block-group') && ! str_starts_with($property, 'padding-') ) ) {
             return false;
         }
-        $sources = $context->selectorProjections->controlSourceElements(SourceDom::tokens(SourceDom::attr($carrier, 'class')));
+        $sources = $this->importantSourceElements($block, $context);
+        // The shorthands that state the property without naming its value.
+        $shorthands = array_flip(array_merge(array( 'all' ), match ( $property ) {
+            'color' => array(),
+            'background-color' => array( 'background' ),
+            'font-size' => array( 'font' ),
+            default => array( 'padding', 'padding-block', 'padding-inline' ),
+        }));
         foreach ( $sources as $source ) {
             $comparable = fn (string $declared): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($declared), $source));
             $rules = $context->sourceStyles->matchingRules($source, 'static-conditional');
@@ -2491,7 +2504,7 @@ final class AuthorStylesheetProjector
                         $given = array_combine(array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ), $values);
                     }
                     // A shorthand that does not split (`padding:var(--p)`) gives no comparable side.
-                    if ( array() !== array_intersect_key($given, array_flip(array( 'all', 'padding', 'padding-block', 'padding-inline' )))
+                    if ( array() !== array_intersect_key($given, $shorthands)
                         || ( isset($given[$property]) && $comparable($given[$property]) !== $comparable($value) ) ) {
                         return false;
                     }
@@ -2499,6 +2512,34 @@ final class AuthorStylesheetProjector
             }
         }
         return array() !== $sources;
+    }
+
+    /**
+     * The source elements an emitted button link or group can stand for. A
+     * group names no single source element, so it answers with every one that
+     * carries all the authored classes the group carries; none when it has no
+     * such class or gathered them from several elements.
+     *
+     * @return list<DOMElement>
+     */
+    private function importantSourceElements(DOMElement $block, AuthorStylesheetProjectionContext $context): array
+    {
+        $carrier = $block->parentNode;
+        if ( $carrier instanceof DOMElement && SourceDom::hasClass($block, 'wp-block-button__link') ) {
+            return $context->selectorProjections->controlSourceElements(SourceDom::tokens(SourceDom::attr($carrier, 'class')));
+        }
+        if ( ! SourceDom::hasClass($block, 'wp-block-group') ) {
+            return array();
+        }
+        $sources = null;
+        foreach ( SourceDom::tokens(SourceDom::attr($block, 'class')) as $class ) {
+            $carriers = ($this->sourceElementMatcher($context))('.' . CssIdent::escape($class));
+            if ( array() === $carriers ) {
+                continue;
+            }
+            $sources = null === $sources ? $carriers : array_values(array_filter($sources, static fn (DOMElement $source): bool => SourceDom::hasClass($source, $class)));
+        }
+        return $sources ?? array();
     }
 
     /**
@@ -2522,7 +2563,10 @@ final class AuthorStylesheetProjector
             return ':not([style*="font"]):not([style*="line-height"]):not([style*="letter-spacing"]):not([style*="text-transform"])';
         }
         if ( 'color' === $property ) {
-            return ':not(.has-text-color):not([style*="color:"])';
+            // The declaration must be `color` itself: `border-top-color:` and
+            // `background-color:` contain the same text but state no text
+            // colour. One list keeps the weight of a single attribute.
+            return ':not(.has-text-color):not([style^="color:"],[style*=";color:"],[style*="; color:"])';
         }
         return ':not([style*="text-decoration"])';
     }

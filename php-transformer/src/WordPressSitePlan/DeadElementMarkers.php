@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
 /**
@@ -70,8 +71,16 @@ final class DeadElementMarkers
         };
         if (!$dead($selector)) return $selector;
         $offset = 0;
-        while (false !== ($start = stripos($selector, ':where(', $offset))) {
-            $open = $start + strlen(':where(');
+        while (1 === preg_match('/:(?:where|is)\(/i', $selector, $function, PREG_OFFSET_CAPTURE, $offset)) {
+            [$name, $start] = $function[0];
+            $open = $start + strlen($name);
+            $weighs = 0 === strcasecmp($name, ':is(');
+            // Inside a negation `:is()` counts towards the specificity, so it
+            // is left as authored, like a dead marker spelled there directly.
+            if ($weighs && !str_ends_with(CssSelectorCompoundInspector::positiveSelector(substr($selector, 0, $open)), $name)) {
+                $offset = $open;
+                continue;
+            }
             $depth = 1;
             for ($end = $open; $end < strlen($selector) && $depth > 0; ++$end) {
                 if ('(' === $selector[$end]) ++$depth;
@@ -90,7 +99,9 @@ final class DeadElementMarkers
                 if (null !== $argument) $alive[] = $argument;
             }
             if (array() !== $alive) {
-                $replacement = ':where(' . implode(',', $alive) . ')';
+                // `:is()` weighs as much as its heaviest argument, dead or not.
+                if ($weighs && self::heaviest($alive) !== self::heaviest($arguments)) return $selector;
+                $replacement = $name . implode(',', $alive) . ')';
                 $selector = substr($selector, 0, $start) . $replacement . substr($selector, $end);
                 $offset = $start + strlen($replacement);
                 continue;
@@ -116,5 +127,21 @@ final class DeadElementMarkers
         if ($dead($positive)) return null;
         $selector = trim($selector);
         return '' === $selector ? null : $selector;
+    }
+
+    /**
+     * The specificity `:is()` takes from these arguments; null when unknown.
+     *
+     * @param list<string> $arguments
+     */
+    private static function heaviest(array $arguments): ?int
+    {
+        $heaviest = 0;
+        foreach ($arguments as $argument) {
+            $parsed = CssSelectorMatcher::parse(trim($argument));
+            if (!$parsed['supported']) return null;
+            $heaviest = max($heaviest, CssSelectorMatcher::specificity($parsed));
+        }
+        return $heaviest;
     }
 }

@@ -1209,9 +1209,12 @@ final class AuthorSelectorProjector
             // The part's own selector outranks core's link control even when
             // the source rule does not (`a{color}`), and drops a spare the
             // source selector carries.
-            $spare = '' === $suffix && $context->selectorProjections->sparesInnerLinkColor($element->getNodePath() ?? '')
-                ? AuthorStylesheetProjector::BLOCK_LINK_COLOR_SPARE
-                : '';
+            $spare = match ( true ) {
+                '' !== $suffix || '' !== $inner['pseudo_element'] => '',
+                $context->selectorProjections->sparesInnerLinkColor($element->getNodePath() ?? '') => AuthorStylesheetProjector::BLOCK_LINK_COLOR_SPARE,
+                $context->selectorProjections->sparesInnerTextColor($element->getNodePath() ?? '') && ! $context->colorsTrailAtImport() => AuthorStylesheetProjector::BLOCK_TEXT_COLOR_SPARE,
+                default => '',
+            };
             $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $spare . $suffix . $inner['pseudo_element'];
         }
         return array($innerArms, $remainingSubjects);

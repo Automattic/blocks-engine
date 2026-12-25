@@ -1411,6 +1411,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // content rather than the source's wrapping convention.
         $this->documentAuthorCss = $this->stylesheetAnalysisComposer->combinedAuthorStylesheet($html, $staticCss);
         $this->retainedCustomWrapperHooks = $this->wrapperConventions->unwrapConventionWrappers($body, $this->documentAuthorCss);
+        // The popup that orders a product listing becomes a select a shop can wire.
+        $commerce = $this->createCommercePattern();
+        (new Elements\ListingSortPopupLowering($commerce, $authorDeclares))->lower($body, static fn (): bool => (bool) ($options['source_has_purchase_affordance'] ?? $commerce->hasPurchaseAffordance($body)));
         $timer->start('transform.author_selector_preparation');
         $this->authorSelectorSemanticPreparer->prepare($html, $staticCss, $body, $options, $this->session);
         $this->session->fallbackEmitter()->configure($this->session->transformationProvenanceState()->fallback(), $this->session->runtimeBehaviorState()->runtimeScriptMetadata(), $this->session->runtimeSelectorState(), $this->session->authorSelectorProjectionState()->tagMarkers());
@@ -1902,7 +1905,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->styleResolver,
             $this,
             function (array $elements, array $innerBlocks, DOMElement $sourceElement): array {
-                return $this->layoutShells->blockForElements($elements, $innerBlocks, $sourceElement);
+                return $this->layoutShells->blockForElements($elements, $innerBlocks, $sourceElement, false, true);
             },
             // A field box keeps the frames the author styles: attributes, or a tag the author's selectors address.
             function (array $elements): ?array {

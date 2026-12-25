@@ -125,6 +125,7 @@ final class ArtifactNormalizer
         $mediaBytes = 0;
         $mediaFiles = 0;
         $reportBytes = 0;
+        $sidecarBytes = 0;
         $truncationImpact = null;
         $seenPaths = array();
         $limits = $this->limits($artifact);
@@ -160,6 +161,7 @@ final class ArtifactNormalizer
             );
         }
         $rawFiles = array_values(self::reportsBeforeSidecars($rawFiles));
+        $documentPaths = self::documentPaths($rawFiles);
         $safeEntrypoints = array();
         foreach ( array_unique($entrypoints) as $entrypoint ) {
             $path = ArtifactPath::safeRelativePath($entrypoint);
@@ -219,6 +221,21 @@ final class ArtifactNormalizer
             // is bounded on the report budget rather than the parse budget.
             $capturedReport = ! $referenceMedia && (isset($declaredReports[$path]) || \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::isSidecarPath($path));
 
+            // The report total bounds evidence every stage holds at once. A
+            // sidecar that belongs to one document is read with that document
+            // and released, so only its own size is bounded.
+            $sidecarDocument = null;
+            if ( $capturedReport && BoxTree::isSidecarPath($path) ) {
+                if ( ! is_array($payload['payload_reference'] ?? null) ) {
+                    $sidecarDocument = BoxTreeIndex::boundDocument($path, $payload['content'], $documentPaths);
+                } elseif ( is_string($file[BoxTree::SIDECAR_SOURCE_FIELD] ?? null) && $file[BoxTree::SIDECAR_SOURCE_FIELD] === BoxTree::pairedDocument($path, $documentPaths) ) {
+                    // Staged preparation read it once to learn its document.
+                    $sidecarDocument = $file[BoxTree::SIDECAR_SOURCE_FIELD];
+                    $payload['binary'] = false;
+                    $payload['encoding'] = 'text';
+                }
+            }
+
             if ( $referenceMedia && $payload['bytes'] > $limits['max_media_file_bytes'] ) {
                 ++$rejected;
                 $this->recordRejection($rejectionCounts, $rejectionSamples, 'artifact_media_file_too_large', $file, $path, $payload['bytes']);
@@ -233,7 +250,7 @@ final class ArtifactNormalizer
                 continue;
             }
 
-            if ( $capturedReport && $reportBytes + $payload['bytes'] > $limits['max_report_total_bytes'] ) {
+            if ( $capturedReport && null === $sidecarDocument && $reportBytes + $payload['bytes'] > $limits['max_report_total_bytes'] ) {
                 ++$rejected;
                 $this->recordRejection($rejectionCounts, $rejectionSamples, 'artifact_report_total_too_large', $file, $path, $payload['bytes']);
                 $diagnostics[] = ArtifactDiagnostics::make('artifact_report_total_too_large', 'warning', 'Capture evidence was ignored because the bundle report byte limit was reached.', array('path' => $path, 'bytes' => $payload['bytes'], 'max_report_total_bytes' => $limits['max_report_total_bytes']));
@@ -254,7 +271,7 @@ final class ArtifactNormalizer
                 continue;
             }
 
-            if ( ! $referenceMedia && ! $capturedReport && ( $bytes - $mediaBytes - $reportBytes ) + $payload['bytes'] > $limits['max_total_bytes'] ) {
+            if ( ! $referenceMedia && ! $capturedReport && ( $bytes - $mediaBytes - $reportBytes - $sidecarBytes ) + $payload['bytes'] > $limits['max_total_bytes'] ) {
                 ++$rejected;
                 $this->recordRejection($rejectionCounts, $rejectionSamples, 'artifact_total_too_large', $file, $path, $payload['bytes']);
                 $diagnostics[] = ArtifactDiagnostics::make('artifact_total_too_large', 'warning', 'An artifact file was ignored because the bundle byte limit was reached.', array('path' => $path, 'bytes' => $payload['bytes'], 'max_total_bytes' => $limits['max_total_bytes']));
@@ -314,6 +331,10 @@ final class ArtifactNormalizer
             }
             if ( is_array($payload['payload_reference'] ?? null) ) {
                 $normalized['payload_reference'] = $payload['payload_reference'];
+            }
+            if ( null !== $sidecarDocument ) {
+                $normalized[BoxTree::SIDECAR_SOURCE_FIELD] = $sidecarDocument;
+                if ( isset($normalized['payload_reference']) ) $normalized['provenance']['hash'] = $rawSha256;
             }
             if ( '' !== $intent ) {
                 $normalized['intent'] = $intent;
@@ -403,6 +424,8 @@ final class ArtifactNormalizer
             if ( $referenceMedia ) {
                 $mediaBytes += $normalized['bytes'];
                 ++$mediaFiles;
+            } elseif ( null !== $sidecarDocument ) {
+                $sidecarBytes += $normalized['bytes'];
             } elseif ( $capturedReport ) {
                 $reportBytes += $normalized['bytes'];
             }
@@ -526,6 +549,22 @@ final class ArtifactNormalizer
             return $sizes[$left] <=> $sizes[$right];
         });
         return $files;
+    }
+
+    /**
+     * Safe paths of the artifact's HTML documents, as keys.
+     *
+     * @param array<array-key,array<string,mixed>> $files
+     * @return array<string,true>
+     */
+    public static function documentPaths(array $files): array
+    {
+        $paths = array();
+        foreach ($files as $file) {
+            $path = ArtifactPath::safeRelativePath((string) ($file['path'] ?? ''));
+            if (1 === preg_match('/\.html?$/i', $path)) $paths[$path] = true;
+        }
+        return $paths;
     }
 
     /** @param array<string,int> $counts @param array<int,array<string,mixed>> $samples @param array<string,mixed> $file */
@@ -1320,7 +1359,9 @@ final class ArtifactNormalizer
         usort($files, static fn(array $left, array $right): int => strcmp((string) $left['path'], (string) $right['path']));
         $context = hash_init('sha256');
         foreach ( $files as $file ) {
-            $content = isset($file['content_base64']) ? (string) $file['content_base64'] : (isset($file['payload_reference']) ? (string) $file['payload_reference']['sha256'] : (string) ($file['content'] ?? ''));
+            // A page sidecar can still be behind its reference: name it by its digest either way.
+            if ( isset($file[BoxTree::SIDECAR_SOURCE_FIELD]) ) $content = (string) ($file['payload_reference']['sha256'] ?? hash('sha256', (string) ($file['content'] ?? '')));
+            else $content = isset($file['content_base64']) ? (string) $file['content_base64'] : (isset($file['payload_reference']) ? (string) $file['payload_reference']['sha256'] : (string) ($file['content'] ?? ''));
             hash_update($context, $file['path'] . "\0" . $file['kind'] . "\0" . ($file['mime_type'] ?? '') . "\0");
             hash_update($context, $content);
             hash_update($context, "\0");

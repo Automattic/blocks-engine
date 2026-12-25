@@ -404,7 +404,7 @@ final class BreadcrumbTrailRecognizer
     private function installTrailSubjects(DOMElement $list, DOMElement $element, array $items, string $separator, NavigationPatternContext $navigationContext): string
     {
         $projections = $navigationContext->session()->authorSelectorProjectionState();
-        $projections->installInnerSubject($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
+        $projections->installInnerText($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
         // Core's separator attribute already draws a separator character.
         $ownsSeparator = '' === $separator && $this->itemsHoldOnlyLabels($items);
         $last = count($items) - 1;
@@ -414,12 +414,12 @@ final class BreadcrumbTrailRecognizer
                 $last => ':last-child',
                 default => ':not(:first-child):not(:last-child)',
             };
-            $projections->installInnerSubject($item->getNodePath() ?? '', $target);
+            $projections->installInnerText($item->getNodePath() ?? '', $target);
             $label = $item->getElementsByTagName('a')->item(0) ?? ( $index === $last ? $item->firstElementChild : null );
             if ( $label instanceof DOMElement ) {
                 // Core never links the current item.
                 if ( $index === $last ) {
-                    $projections->installInnerSubject($label->getNodePath() ?? '', $target . '>span');
+                    $projections->installInnerText($label->getNodePath() ?? '', $target . '>span');
                 } else {
                     $projections->installInnerTextLink($label->getNodePath() ?? '', $target . '>a');
                 }

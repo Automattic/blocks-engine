@@ -21,7 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * Captured text may still measure from the source's base (an `em` line, a
  * strut). A stylesheet only captured documents load gives it back to them,
  * and one only the other routes load gives it to the captured chrome they
- * render.
+ * render. Each value yields once the owner changes it in Global Styles.
  *
  * @internal
  */
@@ -35,8 +35,25 @@ final class PrevailingTextStyles
 
     private const FIELDS = array('font_family' => 'fontFamily', 'font_size' => 'fontSize', 'line_height' => 'lineHeight');
 
+    private const ASSET_PREFIX = 'engine-support-source-text-';
+
+    /** Where Global Styles holds the value that replaces each declaration. */
+    private const GLOBAL_STYLES = array(
+        'font-family' => array('typography', 'fontFamily'),
+        'font-size' => array('typography', 'fontSize'),
+        'line-height' => array('typography', 'lineHeight'),
+        'color' => array('elements', 'link', 'color', 'text'),
+    );
+
     /** Template parts of captured chrome; the generated title is a part too. */
     private const CHROME = '.wp-block-template-part:not(:has(>.wp-block-post-title))';
+
+    /**
+     * The outermost captured chrome of a shell frame: what stands beside the
+     * template's main content. The frontend renders those parts without
+     * their wrapper.
+     */
+    private const FRAME_CHROME = ':where(.wp-site-blocks :has(main))>:where(:not(main,:has(main),.wp-block-template-part))';
 
     /**
      * @param array<string,mixed> $theme theme.json with the prevailing values stated.
@@ -162,13 +179,62 @@ final class PrevailingTextStyles
             if ('' !== $css) $sources[$css][] = $document;
         }
         $other = self::CHROME . '{' . self::declarations($this->source) . "}\n";
-        if ($this->link) $other .= ':where(' . self::CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+        // A layer yields to every size and family the chrome states itself.
+        $other .= '@layer blocks-engine-source-text{' . self::FRAME_CHROME . '{' . self::declarations($this->source) . "}}\n";
+        if ($this->link) $other .= ':where(' . self::CHROME . ',' . self::FRAME_CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
         // The group that stands for a captured body restates its base, and
         // the generated templates wrap their content in it too.
         $other .= '[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . ']:where(:not(.wp-block-template-part *)){' . self::declarations(array_fill_keys(array_keys($this->source), 'inherit')) . "}\n";
         $sheets = array(array('asset' => self::asset($other), 'sources' => null));
         foreach ($sources as $css => $loaders) $sheets[] = array('asset' => self::asset($css), 'sources' => $loaders);
         return $sheets;
+    }
+
+    /**
+     * Whether an asset is one of these sheets. They read the theme's presets
+     * and differ from its defaults by design, so binding must leave them be:
+     * it would take the reads for the source's own and drop the restated font.
+     *
+     * @param array<string,mixed> $asset
+     */
+    public static function owns(array $asset): bool
+    {
+        return 'engine-support' === ($asset['source'] ?? null) && str_contains((string) ($asset['target_path'] ?? ''), '/' . self::ASSET_PREFIX);
+    }
+
+    /**
+     * Theme code that drops a source value from these stylesheets once the
+     * owner's Global Styles state another one than the theme, so the text that
+     * inherits it follows the owner. The sheet then prints inline, in its own
+     * place, with the values the owner left alone; `inherit` already follows.
+     *
+     * Runs on the front end and for the editor canvas, after both enqueue.
+     *
+     * @param array<int,array<string,mixed>> $enqueues
+     */
+    public static function restyleRuntime(array $enqueues): string
+    {
+        $paths = array();
+        foreach ($enqueues as $enqueue) {
+            $path = (string) $enqueue['asset']['target_path'];
+            if (!str_contains($path, '/' . self::ASSET_PREFIX)) continue;
+            foreach (array('', 'blocks-engine-editor-') as $prefix) $paths[$prefix . $enqueue['handle']] = $path;
+        }
+        if (array() === $paths) return '';
+        return strtr(<<<'PHP'
+add_action( 'enqueue_block_assets', static function (): void {
+    $theme = wp_get_global_styles( array(), array( 'origin' => 'base' ) ); $current = wp_get_global_styles(); $restyled = array();
+    foreach ( __VALUES__ as $property => $path ) if ( _wp_array_get( $theme, $path ) !== _wp_array_get( $current, $path ) ) $restyled[] = $property;
+    if ( array() === $restyled ) return;
+    foreach ( __PATHS__ as $handle => $path ) {
+        // The editor's two passes share their registered styles.
+        if ( ! wp_style_is( $handle ) || false === wp_styles()->registered[ $handle ]->src ) continue;
+        $css = file_get_contents( get_theme_file_path( $path ) ); if ( false === $css ) continue;
+        wp_styles()->registered[ $handle ]->src = false;
+        wp_add_inline_style( $handle, preg_replace( '/(?<=[{;])\s*(?:' . implode( '|', $restyled ) . ')\s*:(?!\s*inherit\b)[^;}]*;?/', '', $css ) );
+    }
+}, 20 );
+PHP, array('__VALUES__' => BootstrapData::literal(self::GLOBAL_STYLES), '__PATHS__' => BootstrapData::literal($paths)));
     }
 
     /** @param array<string,string> $values */
@@ -183,7 +249,7 @@ final class PrevailingTextStyles
     private static function asset(string $css): array
     {
         $hash = hash('sha256', $css);
-        $path = 'assets/css/engine-support-source-text-' . substr($hash, 0, 16) . '.css';
+        $path = 'assets/css/' . self::ASSET_PREFIX . substr($hash, 0, 16) . '.css';
         return array('source' => 'engine-support', 'path' => $path, 'target_path' => $path, 'kind' => 'css', 'role' => 'stylesheet', 'stylesheet_placement' => 'after-author', 'stylesheet_target' => 'both', 'mime_type' => 'text/css', 'media_type' => 'text/css', 'bytes' => strlen($css), 'encoding' => 'utf-8', 'binary' => false, 'content' => $css, 'hash' => $hash, 'source_hash' => $hash);
     }
 

@@ -46,6 +46,8 @@ final class AuthorStyleAnalysis
     private ?CssSelectorMatchCache $selectorMatchCache;
     /** @var list<array<string, mixed>> */
     private array $styleRules = array();
+    /** @var list<array<string, mixed>>|null */
+    private ?array $stateStyleRules = null;
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
     /** @var array<string, list<array{rule: array<string, mixed>, families: list<string>}>> */
@@ -87,11 +89,11 @@ final class AuthorStyleAnalysis
     /** @var array<string, mixed>|false|null Subject index over journal selectors; false when one cannot be narrowed. */
     private array|false|null $journalSelectorIndex = null;
     private ?\DOMXPath $sourceXPath = null;
-    /** @var array{classes: array<string, true>, ids: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}|null */
+    /** @var array{classes: array<string, true>, ids: array<string, true>, attributes: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}|null */
     private ?array $markerContextPolicy = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
     private ?\SplObjectStorage $contextHashes = null;
-    /** @var \SplObjectStorage<DOMElement, string>|null */
+    /** @var \SplObjectStorage<DOMElement, array<int, string>>|null */
     private ?\SplObjectStorage $observableIdentities = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
     private ?\SplObjectStorage $siblingIdentities = null;
@@ -218,10 +220,14 @@ final class AuthorStyleAnalysis
         }
         return $this->sourceClassMarkers[$class] ??= SourceClassIdentity::marker($class);
     }
-    /** @param list<array<string, mixed>> $rules */
-    public function installStyleRules(array $rules): void
+    /**
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>>|null $stateRules Rules including those awaiting a script-added class; null when there are none.
+     */
+    public function installStyleRules(array $rules, ?array $stateRules = null): void
     {
         $this->styleRules = $rules;
+        $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
         $this->propertyFamilyRules = array();
@@ -242,6 +248,36 @@ final class AuthorStyleAnalysis
     public function styleRules(): array
     {
         return $this->styleRules;
+    }
+
+    /**
+     * {@see self::styleRules()} together with the rules that apply only once
+     * script adds a class no element has in the document, in cascade order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function stateStyleRules(): array
+    {
+        return $this->stateStyleRules ?? $this->styleRules;
+    }
+
+    /**
+     * Whether the selector could match if its subject gained one class the
+     * document does not use (`.panel.active`).
+     *
+     * @param array<string, mixed> $parsed
+     */
+    public function selectorAwaitsClass(array $parsed): bool
+    {
+        $last = count($parsed['compounds'] ?? array()) - 1;
+        $classes = $parsed['compounds'][$last]['classes'] ?? array();
+        $absent = array_filter($classes, fn (string $class): bool => ! isset($this->sourceClasses[$class]));
+        if ( 1 !== count($absent) || 2 > count($classes) ) {
+            return false;
+        }
+        $parsed['compounds'][$last]['classes'] = array_values(array_diff($classes, $absent));
+
+        return $this->selectorCanMatch($parsed);
     }
 
     /** @return list<string> Captured devices that some author sheet is limited to. */
@@ -500,8 +536,8 @@ final class AuthorStyleAnalysis
      * any document that loads the rule. With document-seeded markers, a
      * stylesheet shared by N pages therefore projected to N different texts.
      * Here the seed hashes the author CSS identity, the document type, the
-     * element's subtree (observable attributes and text presence for semantic
-     * and RichText targets; full text for other marker contracts), and
+     * element's subtree (observable attributes and text presence for semantic,
+     * RichText and table targets; full text for other marker contracts), and
      * every ancestor, with its siblings and position wherever a positional
      * selector observes them (positionalParents()). Two
      * documents give one element the same marker only when all of that
@@ -510,7 +546,8 @@ final class AuthorStyleAnalysis
      *
      * Around the element, a class or id attribute is reduced to what author
      * CSS can observe of it: the class and id tokens it names, and the outcome
-     * of each `[class…=…]` / `[id…=…]` predicate. CMS pages stamp per-page
+     * of each `[class…=…]` / `[id…=…]` predicate. An ancestor's `data-*`
+     * attribute that no selector names keeps its name only. CMS pages stamp per-page
      * tokens on the body and the content wrappers (`page-id-12`, `post-12`);
      * keeping them would give shared chrome a different marker on every page.
      * (`:has()` could observe any part of the document, but the source
@@ -527,7 +564,8 @@ final class AuthorStyleAnalysis
             }
             return $this->allocateStableMarker(
                 $kind,
-                "context\0" . $kind . "\0\0" . $this->contextIdentity($element) . "\0" . $this->subtreeHash($element, in_array($kind, array('semantic', 'richtext'), true))
+                "context\0" . $kind . "\0\0" . $this->contextIdentity($element) . "\0" . $this->subtreeHash($element, in_array($kind, array('semantic', 'richtext', 'table'), true))
+                    . ('table' === $kind ? "\0" . self::captionPresence($element) : '')
             );
         });
     }
@@ -705,10 +743,11 @@ final class AuthorStyleAnalysis
     }
 
     /**
-     * What author CSS can observe of a class or id attribute: the `.name` and
-     * `#name` tokens it names, and every `[class…=…]` / `[id…=…]` predicate.
+     * What author CSS can observe of an attribute: the `.name` and `#name`
+     * tokens it names, every `[class…=…]` / `[id…=…]` predicate, and the
+     * names of the attributes any selector reads.
      *
-     * @return array{classes: array<string, true>, ids: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}
+     * @return array{classes: array<string, true>, ids: array<string, true>, attributes: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}
      */
     private function markerContextPolicy(): array
     {
@@ -716,7 +755,7 @@ final class AuthorStyleAnalysis
             return $this->markerContextPolicy;
         }
         $css = $this->combinedCss;
-        $policy = array( 'classes' => array(), 'ids' => array(), 'predicates' => array(), 'raw' => false );
+        $policy = array( 'classes' => array(), 'ids' => array(), 'attributes' => array(), 'predicates' => array(), 'raw' => false );
         // Any `.name` / `#name` token, escapes resolved. Over-collecting (a
         // hex colour, a file extension) only keeps a token that is harmless.
         if ( preg_match_all('/([.#])((?:[A-Za-z0-9_\x80-\xff-]|\\\\.)+)/s', $css, $tokens, PREG_SET_ORDER) ) {
@@ -727,6 +766,15 @@ final class AuthorStyleAnalysis
                     continue;
                 }
                 $policy['.' === $token[1] ? 'classes' : 'ids'][strtolower(stripslashes($token[2]))] = true;
+            }
+        }
+        if ( preg_match_all('/\[\s*(?:[^\s\]|=]*\|)?((?:[^\s\]=~|^$*\\\\]|\\\\.)+)/s', $css, $names) ) {
+            foreach ( $names[1] as $name ) {
+                if ( 1 === preg_match('/\\\\[0-9a-fA-F]/', $name) ) {
+                    $policy['raw'] = true;
+                    continue;
+                }
+                $policy['attributes'][strtolower(stripslashes($name))] = true;
             }
         }
         if ( preg_match_all('/\[\s*(class|id)\s*([~|^$*]?)=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s\]]*))\s*([is]?)\s*\]/i', $css, $attributes, PREG_SET_ORDER) ) {
@@ -763,14 +811,16 @@ final class AuthorStyleAnalysis
     }
 
     /**
-     * The element's start tag. In context (`$observable`) its class and id
-     * keep only what author CSS can observe of them, plus whether it is empty.
+     * The element's start tag. With `$observable` its class and id keep only
+     * what author CSS can observe of them, plus whether it is empty. In the
+     * `$context` of another element its unread `data-*` values go too.
      */
-    private function startTagIdentity(DOMElement $element, bool $observable = false): string
+    private function startTagIdentity(DOMElement $element, bool $observable = false, bool $context = false): string
     {
         if ( $observable ) {
             $this->observableIdentities ??= new \SplObjectStorage();
-            if ( isset($this->observableIdentities[$element]) ) return $this->observableIdentities[$element];
+            $known = $this->observableIdentities[$element] ?? array();
+            if ( isset($known[(int) $context]) ) return $known[(int) $context];
         }
         $tag = strtolower($element->tagName);
         $attributes = array();
@@ -812,11 +862,24 @@ final class AuthorStyleAnalysis
                 if ( isset($attributes['id']) && ! isset($policy['ids'][strtolower($attributes['id'])]) ) {
                     $attributes['id'] = '';
                 }
+                // A record's own data (`data-record="42"`) differs on every
+                // page. Conversion can read an element's own values, so only
+                // the elements around it give theirs up.
+                if ( $context ) {
+                    foreach ( $attributes as $name => $value ) {
+                        if ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') && ! isset($policy['attributes'][$name]) ) {
+                            $attributes[$name] = '';
+                        }
+                    }
+                }
             }
         }
         ksort($attributes);
         $identity = $tag . "\0" . json_encode($attributes, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        if ( $observable ) $this->observableIdentities[$element] = $identity;
+        if ( $observable ) {
+            $known[(int) $context] = $identity;
+            $this->observableIdentities[$element] = $known;
+        }
         return $identity;
     }
 
@@ -1152,7 +1215,7 @@ final class AuthorStyleAnalysis
                 foreach ( $parent->childNodes as $child ) {
                     if ( $child instanceof DOMElement ) {
                         $this->siblingPositions[$child] = count($siblings);
-                        $siblings[] = $this->startTagIdentity($child, true);
+                        $siblings[] = $this->startTagIdentity($child, true, true);
                     }
                 }
                 $identityList = implode("\0", $siblings);
@@ -1169,10 +1232,17 @@ final class AuthorStyleAnalysis
             hash_update($context, $this->siblingIdentities[$parent]);
             $hash = hash_final($context);
         } else {
-            $hash = hash('sha256', $prefix . $this->startTagIdentity($element, true));
+            $hash = hash('sha256', $prefix . $this->startTagIdentity($element, true, true));
         }
         $this->contextHashes[$element] = $hash;
         return $hash;
+    }
+
+    /** A blank caption places nothing, so the table's own rules can differ by it. */
+    private static function captionPresence(DOMElement $table): string
+    {
+        $caption = SourceDom::firstChildElement($table, 'caption');
+        return null !== $caption && '' !== trim($caption->textContent) ? 'caption' : '';
     }
 
     /** Semantic targets need CSS-observable text presence, not prose identity. */

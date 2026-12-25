@@ -579,6 +579,9 @@ PHP;
             $lines[] = "add_filter( 'css_do_concat', static function ( \$do_concat, \$handle ) use ( \$blocks_engine_stylesheet_attributes ) { return isset( \$blocks_engine_stylesheet_attributes[ \$handle ] ) ? false : \$do_concat; }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'stylesheet_attributes');
+        $sourceText = PrevailingTextStyles::restyleRuntime($stylesheetEnqueues);
+        if ('' !== $sourceText) $lines[] = $sourceText;
+        self::serve($lines, $served, $units, 'source_text_restyle');
         if ($hasDefaultDeviceMedia) $lines[] = self::deviceStylesheetFallbackGuard();
         self::serve($lines, $served, $units, 'device_stylesheet_fallback');
         $templateAssetTokens = self::templateAssetTokens($tokens, $documents, $fallbacks);

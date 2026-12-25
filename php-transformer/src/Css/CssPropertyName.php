@@ -26,15 +26,16 @@ final class CssPropertyName
     }
 
     /**
-     * True for a declaration only Internet Explorer and the old Edge read: a
+     * True for a declaration only browsers no longer in use read: a
      * name marked with a leading character no property name starts with
-     * (`_height`, `*zoom`), or one with their prefix (`-ms-flex`). No current
+     * (`_height`, `*zoom`), or one with their prefix (`-ms-flex`) or that of
+     * Konqueror (`-khtml-user-select`). No current
      * browser has a property by such a name, not even as an alias, so each
      * drops the declaration and it says nothing about what renders.
      */
     public static function isIgnoredHack(string $name): bool
     {
-        return 1 === preg_match('/^(?:[_*]|-ms-)/i', $name);
+        return 1 === preg_match('/^(?:[_*]|-(?:ms|khtml)-)/i', $name);
     }
 
     /**

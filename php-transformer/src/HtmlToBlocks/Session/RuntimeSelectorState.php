@@ -13,11 +13,13 @@ final class RuntimeSelectorState
      * @param array<string, bool> $dom
      * @param array<string, bool> $behavioral
      * @param array<string, bool> $canvas
+     * @param list<string>|null $motionNames Names with a motion word the page's scripts spell out; null when unknown.
      */
     public function __construct(
         private readonly array $dom,
         private readonly array $behavioral,
-        private readonly array $canvas
+        private readonly array $canvas,
+        private readonly ?array $motionNames = null
     ) {
     }
 
@@ -52,6 +54,17 @@ final class RuntimeSelectorState
     public function hasCanvas(string $selector): bool
     {
         return isset($this->canvas[$selector]);
+    }
+
+    /**
+     * Whether a script may address one of the names. True when what the
+     * scripts name is unknown.
+     *
+     * @param list<string> $names
+     */
+    public function mayNameMotion(array $names): bool
+    {
+        return null === $this->motionNames || array() !== array_intersect($names, $this->motionNames);
     }
 
     public function hasRuntimeTargets(): bool

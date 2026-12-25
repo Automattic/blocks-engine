@@ -49,7 +49,7 @@ final class CapturedPlayerControlsProjector
      * @param array<int, array<string, mixed>> $files
      * @return array{files: array<int, array<string, mixed>>, diagnostics: array<int, array<string, mixed>>}
      */
-    public function project(array $files): array
+    public function project(array $files, ?PayloadReader $sidecarReader = null): array
     {
         $diagnostics = array();
         $index = null;
@@ -59,7 +59,7 @@ final class CapturedPlayerControlsProjector
             if (! is_string($content) || 1 !== preg_match('/\.html?$/i', $path) || false === stripos($content, '<video') || 1 !== preg_match('/aria-label\s*=\s*["\'][^"\']*\bcontrols\b/i', $content)) {
                 continue;
             }
-            $index ??= new BoxTreeIndex($files);
+            $index ??= new BoxTreeIndex($files, $sidecarReader);
             $tree = $index->forSource($files, $path);
             if (array() === $tree || ! is_array($tree['nodes'] ?? null) || ! is_array($tree['viewports'] ?? null)) {
                 continue;

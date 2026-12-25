@@ -399,6 +399,10 @@ final class StylesheetAnalysisComposer
                 if ( array() !== $conditions ) {
                     $rule['conditions'] = $conditions;
                 }
+                // The parsed declarations name physical sides as left-to-right text places them.
+                if ( str_contains(strtolower($body), 'padding-inline') ) {
+                    $rule['flow_relative_padding'] = true;
+                }
                 $rules[] = $rule;
             }
 
