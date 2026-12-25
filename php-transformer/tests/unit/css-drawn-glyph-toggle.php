@@ -5,10 +5,10 @@ declare(strict_types=1);
  * An icon-only toggle whose glyph is drawn purely with CSS — empty child
  * elements styled as bars, no text, no SVG — must not lower to an empty
  * core/button: WordPress renders nothing for an empty core/button, so the
- * control disappears from the site. A span-painted glyph already takes the
- * authored-button route; an empty <div> host or wrapper (a hamburger drawn
- * as stacked empty <div> bars) is the same situation and now takes the same
- * route, keeping the bars at the source geometry and the accessible name.
+ * control disappears from the site. Each empty element, a <span>, or a <div>
+ * host or wrapper (a hamburger drawn as stacked empty <div> bars), is a core
+ * box that publishes as the source element inside the native button, keeping
+ * the bars at the source geometry and the accessible name.
  * So is an empty list whose items or `::before` boxes are painted (three dots
  * of a "more" icon); a list no style paints keeps the text-less core/button.
  * A toggle that controls a menu keeps becoming the native navigation open
@@ -16,6 +16,7 @@ declare(strict_types=1);
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/fixtures/published-control-boxes.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
@@ -53,7 +54,7 @@ $transform = static fn (string $body): array => ( new HtmlTransformer() )->trans
 
 $dom = static function (string $markup): DOMXPath {
     $document = new DOMDocument();
-    @$document->loadHTML('<?xml encoding="utf-8" ?><body>' . $markup . '</body>');
+    @$document->loadHTML('<?xml encoding="utf-8" ?><body>' . published_control_boxes($markup) . '</body>');
 
     return new DOMXPath($document);
 };
@@ -98,9 +99,9 @@ foreach ( $retainedCases as $label => list( $header, $accessibleName, $glyphClas
     $markup = (string) ( $result['serialized_blocks'] ?? '' );
     $xpath = $dom($markup);
 
-    $assert(str_contains($markup, 'authored-button'), $label . ': the control takes the authored-button route', $markup);
+    $assert(! str_contains($markup, 'authored-button'), $label . ': the control is core boxes, not an authored-button', $markup);
     $assert(! str_contains($markup, '<!-- wp:button '), $label . ': the control does not become an empty core/button', $markup);
-    $assert(1 === $xpath->query('//button[@aria-label="' . $accessibleName . '"]')->length, $label . ': the saved control keeps the accessible name "' . $accessibleName . '"', $markup);
+    $assert(1 === $xpath->query('//button[@aria-label="' . $accessibleName . '"]')->length, $label . ': the published control keeps the accessible name "' . $accessibleName . '"', $markup);
     $assert(1 === $xpath->query('//button[@aria-label="' . $accessibleName . '"]//*[contains(concat(" ", normalize-space(@class), " "), " ' . $glyphClass . ' ")]')->length, $label . ': the CSS-painted glyph stays inside the button', $markup);
     $assert('pass' === ($result['source_reports']['wp_block_validity']['status'] ?? ''), $label . ': the saved blocks remain valid', $markup);
 
@@ -108,7 +109,7 @@ foreach ( $retainedCases as $label => list( $header, $accessibleName, $glyphClas
     $assert(str_contains($cssOut, '.' . $glyphClass), $label . ': the glyph paint selector still addresses its source class', $cssOut);
 }
 
-// The issue fixture keeps every bar at its source geometry: the saved button
+// The issue fixture keeps every bar at its source geometry: the published button
 // carries the three empty bar divs with their paint classes.
 $issueResult = $transform(
     '<header class="bar"><a class="logo" href="/">Acme</a>'
@@ -117,7 +118,7 @@ $issueResult = $transform(
 $issueMarkup = (string) ( $issueResult['serialized_blocks'] ?? '' );
 $issuePath = $dom($issueMarkup);
 foreach ( array('l1', 'l2', 'l3') as $bar ) {
-    $assert(1 === $issuePath->query('//button[@aria-label="Toggle header"]//div[contains(concat(" ", normalize-space(@class), " "), " ' . $bar . ' ")]')->length, 'issue fixture: the "' . $bar . '" bar stays inside the saved toggle', $issueMarkup);
+    $assert(1 === $issuePath->query('//button[@aria-label="Toggle header"]//div[contains(concat(" ", normalize-space(@class), " "), " ' . $bar . ' ")]')->length, 'issue fixture: the "' . $bar . '" bar stays inside the published toggle', $issueMarkup);
 }
 
 // --- Menu control: the toggle becomes the native navigation affordance. ---
