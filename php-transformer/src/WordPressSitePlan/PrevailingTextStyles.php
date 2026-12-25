@@ -23,6 +23,10 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * and one only the other routes load gives it to the captured chrome they
  * render.
  *
+ * That base stands in for a theme default, not for the owner's choice: a root
+ * value edited in Global Styles replaces it. Each declaration reads its edited
+ * value first, which `bootstrap()` publishes for the values that were edited.
+ *
  * @internal
  */
 final class PrevailingTextStyles
@@ -34,6 +38,14 @@ final class PrevailingTextStyles
     private const READABLE_CONTRAST = 4.5;
 
     private const FIELDS = array('font_family' => 'fontFamily', 'font_size' => 'fontSize', 'line_height' => 'lineHeight');
+
+    /** Prefix of the custom properties that carry edited Global Styles values. */
+    private const EDITED = '--be--edited--';
+
+    private const LINK = 'color:var(' . self::EDITED . 'link-color,revert)';
+
+    /** The Global Styles path each edited value is read from. */
+    private const EDITED_PATHS = array('font-family' => array('typography', 'fontFamily'), 'font-size' => array('typography', 'fontSize'), 'line-height' => array('typography', 'lineHeight'), 'link-color' => array('elements', 'link', 'color', 'text'));
 
     /** Template parts of captured chrome; the generated title is a part too. */
     private const CHROME = '.wp-block-template-part:not(:has(>.wp-block-post-title))';
@@ -158,24 +170,63 @@ final class PrevailingTextStyles
         foreach ($documents as $document) {
             $values = array_filter($this->source, static fn(string $field): bool => !in_array($document, $raised[$field] ?? array(), true), ARRAY_FILTER_USE_KEY);
             $css = array() === $values ? '' : 'body:not(.be-c-0){' . self::declarations($values) . "}\n";
-            if ($this->link) $css .= "a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+            if ($this->link) $css .= 'a:where(:not(.wp-element-button)):not(be-t-0){' . self::LINK . "}\n";
             if ('' !== $css) $sources[$css][] = $document;
         }
         $other = self::CHROME . '{' . self::declarations($this->source) . "}\n";
-        if ($this->link) $other .= ':where(' . self::CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+        if ($this->link) $other .= ':where(' . self::CHROME . ') a:where(:not(.wp-element-button)):not(be-t-0){' . self::LINK . "}\n";
         // The group that stands for a captured body restates its base, and
         // the generated templates wrap their content in it too.
-        $other .= '[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . ']:where(:not(.wp-block-template-part *)){' . self::declarations(array_fill_keys(array_keys($this->source), 'inherit')) . "}\n";
+        $other .= '[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . ']:where(:not(.wp-block-template-part *)){' . implode(';', array_map(static fn(string $field): string => str_replace('_', '-', $field) . ':inherit', array_keys($this->source))) . "}\n";
         $sheets = array(array('asset' => self::asset($other), 'sources' => null));
         foreach ($sources as $css => $loaders) $sheets[] = array('asset' => self::asset($css), 'sources' => $loaders);
         return $sheets;
+    }
+
+    /**
+     * Whether an asset is one of these stylesheets. Their presets are the
+     * theme's own, not names a source stylesheet defines.
+     *
+     * @param array<string,mixed> $asset
+     */
+    public static function owns(array $asset): bool
+    {
+        return 'engine-support' === ($asset['source'] ?? null) && is_string($asset['content'] ?? null) && str_contains($asset['content'], 'var(' . self::EDITED);
+    }
+
+    /**
+     * The theme code that hands these stylesheets the root values edited in
+     * Global Styles, on the front end and in the editor canvas; '' when the
+     * theme has none of them.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     */
+    public static function bootstrap(array $assets): string
+    {
+        $css = implode("\n", array_column(array_filter($assets, self::owns(...)), 'content'));
+        $paths = array_filter(self::EDITED_PATHS, static fn(string $name): bool => str_contains($css, 'var(' . self::EDITED . $name . ','), ARRAY_FILTER_USE_KEY);
+        if (array() === $paths) return '';
+        return "add_action( 'enqueue_block_assets', static function (): void {\n"
+            . "    \$css = '';\n"
+            . '    foreach ( ' . BootstrapData::literal($paths) . " as \$name => \$path ) {\n"
+            . "        \$value = wp_get_global_styles( \$path );\n"
+            . "        if ( ! is_string( \$value ) || '' === \$value || preg_match( '/[{}<;]/', \$value ) || \$value === wp_get_global_styles( \$path, array( 'origin' => 'base' ) ) ) continue;\n"
+            . "        // Global Styles spells a preset var:preset|font-size|large, as core's own rules read it.\n"
+            . "        if ( str_starts_with( \$value, 'var:' ) ) \$value = 'var(--wp--' . str_replace( '|', '--', substr( \$value, 4 ) ) . ')';\n"
+            . "        \$css .= '" . self::EDITED . "' . \$name . ':' . ( 'font-size' === \$name ? wp_get_typography_font_size_value( array( 'size' => \$value ) ) : \$value ) . ';';\n"
+            . "    }\n"
+            . "    if ( '' === \$css ) return;\n"
+            . "    wp_register_style( 'blocks-engine-edited-root-text', false, array(), null );\n"
+            . "    wp_enqueue_style( 'blocks-engine-edited-root-text' );\n"
+            . "    wp_add_inline_style( 'blocks-engine-edited-root-text', ':root{' . \$css . '}' );\n"
+            . '} );';
     }
 
     /** @param array<string,string> $values */
     private static function declarations(array $values): string
     {
         $declarations = array();
-        foreach ($values as $field => $value) $declarations[] = str_replace('_', '-', $field) . ':' . preg_replace('/^var:preset\|([\w-]+)\|([\w-]+)$/', 'var(--wp--preset--$1--$2)', $value);
+        foreach ($values as $field => $value) $declarations[] = ($property = str_replace('_', '-', $field)) . ':var(' . self::EDITED . $property . ',' . preg_replace('/^var:preset\|([\w-]+)\|([\w-]+)$/', 'var(--wp--preset--$1--$2)', $value) . ')';
         return implode(';', $declarations);
     }
 

@@ -726,6 +726,8 @@ PHP;
         // Synthetic landmarks likewise must not replace source flex/grid items.
         // Authored landmark boxes remain intact.
         self::serve($lines, $served, $units, 'editor_stylesheets');
+        if ('' !== $editedRootText = PrevailingTextStyles::bootstrap($assets)) $lines[] = $editedRootText;
+        self::serve($lines, $served, $units, 'edited_root_text');
         if (array() !== $parts) {
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS . (self::markupContains($pages, WholePageWrappers::MARKER) ? WholePageWrappers::FRONTEND_CSS : ''), true) . " ); } );";
         }
