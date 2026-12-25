@@ -940,6 +940,11 @@ final class EngineSupportCss
                 $parts[] = ':root :where(.wp-block-cover.' . $marker . '){padding:0}';
             }
         }
+        if ( str_contains($serializedBlocks, BreadcrumbTrailRecognizer::AFTER_SEPARATOR_CLASS) ) {
+            // Core's own weight, printed after it: every author rule for the
+            // separator is projected at this weight or more, and comes later.
+            $parts[] = '.wp-block-breadcrumbs:where(.' . BreadcrumbTrailRecognizer::AFTER_SEPARATOR_CLASS . ') li:not(:last-child)::after{margin:0;opacity:1}';
+        }
         // A layout shell's inner-blocks carrier keeps the source wrapper's own
         // position in the canvas; authored editor position copies still win.
         if ( 1 === preg_match('~<!-- wp:[a-z0-9-]+/layout-shell[\s/]~', $serializedBlocks) ) {

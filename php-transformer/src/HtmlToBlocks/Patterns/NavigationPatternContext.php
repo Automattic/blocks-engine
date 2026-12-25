@@ -546,6 +546,22 @@ final class NavigationPatternContext
         return self::decodeCssString(trim($this->styleResolver->customProperties->resolve($content, $element)));
     }
 
+    /**
+     * The margins and opacity of a pseudo-element, where a source rule states them.
+     *
+     * @return array<string, string>
+     */
+    public function pseudoSpacingAndOpacity(DOMElement $element, string $pseudo): array
+    {
+        $declared = $this->styleResolver->pseudoElementDeclarations($element, $pseudo);
+        if ( isset($declared['margin']) && CssValueInspector::hasPositionalSides($declared['margin']) ) {
+            list(, $right, , $left) = CssValueInspector::expandBoxShorthand($declared['margin']);
+            $declared += array( 'margin-left' => $left, 'margin-right' => $right );
+        }
+
+        return array_intersect_key($declared, array( 'margin-left' => true, 'margin-right' => true, 'opacity' => true ));
+    }
+
     /** The text of a CSS string; anything else, such as `url()`, is not text. */
     private static function decodeCssString(string $value): string
     {
