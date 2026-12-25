@@ -1047,7 +1047,9 @@ final class NavigationResponsiveProjection
                 $shared[ $property ] = $context->restingLinkText($top[0][1], $property);
             }
         }
-        if ( isset($attrs['textColor']) || isset($attrs['customTextColor']) ) {
+        // A link at the browser's own colour on some widths states its author
+        // colours per condition; the menu cannot own one for every width.
+        if ( isset($attrs['textColor']) || isset($attrs['customTextColor']) || $context->defaultLinkPresentation()->showsDefaultColor($top[0][1]) ) {
             unset($shared['color']);
         }
         $shared = $context->retainInheritedItemText($navigation, array_column($top, 0), $attrs, $shared);

@@ -65,7 +65,8 @@ namespace {
     echo 'Stylesheet SHA-256: ' . hash('sha256', $stylesheet) . "; markup passes: {$passes}\n";
     $assert(str_contains($stylesheet, '.wp-block-navigation.menu .wp-block-navigation__container.menu{width:auto;padding-left:0}'), 'The wrapper sizing reset is still emitted.');
     // Recorded from the unoptimized projection of this reduced page.
-    $assert('a2301e3d564cf4a3e829de51f9db964007c64f7c834284875eb42351022b7d10' === hash('sha256', $stylesheet), 'The complete emitted stylesheet is byte-identical to the baseline.');
+    // Its unstyled links keep the browser's underline and link colour (#9810).
+    $assert('a84c69bc44532e96e4729644850c144072d80faa105e25c8194cf274f68e01e5' === hash('sha256', $stylesheet), 'The complete emitted stylesheet is byte-identical to the baseline.');
     $assert(1 === $passes, 'One projection derives navigation roots once, not once per class rule (got ' . $passes . ').');
 
     [$withoutNavigation, $passes] = $compile('<p class="menu">Text</p>');
