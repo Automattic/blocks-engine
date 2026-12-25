@@ -86,8 +86,8 @@ PHP);
      * written for search), stopping inside a paragraph with or without an
      * ellipsis. A cut may join paragraphs with or without a space, so
      * whitespace is not compared. A whole declared description is a summary
-     * too; whole paragraphs are the article itself, and a short line is not
-     * evidence of a cut.
+     * too; whole paragraphs are the article itself. A short line is evidence
+     * of a cut only when it ends in an ellipsis and starts the body itself.
      *
      * @param array<string,mixed> $post
      * @param list<string> $paragraphs Visible texts of the post's leaf blocks, in order.
@@ -96,13 +96,14 @@ PHP);
     {
         $compact = static fn(string $value): string => preg_replace('/\s+/u', '', $value) ?? $value;
         $summary = $compact(preg_replace('/(?:…|\.\.\.)$/u', '', $text) ?? $text);
+        $short = mb_strlen($summary) < 80;
         if ('' === $summary) return false;
         foreach ($post['document_metadata']['meta'] ?? array() as $meta) {
             if (!in_array(strtolower((string) ($meta['name'] ?? $meta['property'] ?? '')), array('description', 'og:description', 'twitter:description'), true) || !is_string($meta['content'] ?? null)) continue;
             $description = $compact(html_entity_decode($meta['content'], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-            if ($description === $compact($text) || (mb_strlen($summary) >= 80 && str_starts_with($description, $summary))) return true;
+            if ($description === $compact($text) || (!$short && str_starts_with($description, $summary))) return true;
         }
-        if (mb_strlen($summary) < 80) return false;
+        if ($short && !self::endsInEllipsis($text)) return false;
         $paragraphs = array_values(array_filter(array_map($compact, $paragraphs), static fn(string $paragraph): bool => '' !== $paragraph));
         foreach (array_keys($paragraphs) as $start) {
             $body = '';
@@ -112,8 +113,16 @@ PHP);
                 if (strlen($body) > strlen($summary) && str_starts_with($body, $summary)) return true;
                 break;
             }
+            // Only lines shorter than the summary (a byline, a label) can
+            // stand before the body it starts.
+            if ($short && strlen($paragraphs[$start]) >= strlen($summary)) return false;
         }
         return false;
+    }
+
+    public static function endsInEllipsis(string $text): bool
+    {
+        return 1 === preg_match('/(?:…|\.\.\.)$/u', $text);
     }
 
     /** @param array<int,array<string,mixed>> $cards */

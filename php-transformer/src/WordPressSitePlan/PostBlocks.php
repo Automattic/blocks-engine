@@ -78,9 +78,12 @@ final class PostBlocks
 
     /**
      * A byline's `rel="author"` link renders the post's author. Any label,
-     * icon or punctuation around it stays authored copy beside the block.
+     * icon or punctuation around it stays authored copy beside the block, and
+     * a date of the given post beside it becomes that post's date block.
+     *
+     * @param array<string,mixed> $post
      */
-    public static function author(string $slice): string
+    public static function author(string $slice, array $post = array(), bool $listingCard = false, ?string $format = null): string
     {
         $document = self::document($slice);
         $links = array();
@@ -88,7 +91,7 @@ final class PostBlocks
         $block = static fn(\DOMElement $link): string => '<!-- wp:post-author-name ' . BlockAttributes::encode(array_filter(array('isLink' => true, 'className' => trim($link->getAttribute('class')) ?: null), static fn($value): bool => null !== $value)) . ' /-->';
         if (1 !== count($links)) return $slice;
         if (ListingExcerptProjection::text($slice) === trim($links[0]->textContent)) return $block($links[0]);
-        return self::splitAround($slice, $document, array(array($links[0], $block($links[0]))));
+        return self::splitAround($slice, $document, array_values(array_filter(array(array($links[0], $block($links[0])), self::ownDateTarget($slice, $document, $post, $listingCard, $format)))));
     }
 
     /**
@@ -98,19 +101,13 @@ final class PostBlocks
      *
      * @param array<string,mixed> $post
      */
-    public static function unlinkedAuthor(string $slice, string $name, array $post): ?string
+    public static function unlinkedAuthor(string $slice, string $name, array $post, bool $listingCard = false, ?string $format = null): ?string
     {
         $words = '/(?<![\p{L}\p{M}\p{N}])' . implode('\s+', array_map(static fn(string $word): string => preg_quote($word, '/'), preg_split('/\s+/u', $name) ?: array())) . '(?![\p{L}\p{M}\p{N}])/u';
         if ('' === $name || 'paragraph' !== self::sourceBlockName($slice) || 1 !== preg_match_all($words, ListingExcerptProjection::text($slice))) return null;
         $document = self::document($slice);
         $xpath = new \DOMXPath($document);
-        $date = null;
-        foreach ($xpath->query('//time|//span|//mark') ?: array() as $element) {
-            if (!$element instanceof \DOMElement || ('time' !== $element->tagName && !PublicationDate::isVisibleElement($element->tagName, array('class' => $element->getAttribute('class'), 'id' => $element->getAttribute('id'))))) continue;
-            if (null === ($format = PublicationDate::ownFormat($element->textContent, $post))) continue;
-            $date = self::dateTarget($slice, $document, $element, false, $format);
-            break;
-        }
+        $date = self::ownDateTarget($slice, $document, $post, $listingCard, $format);
         $copy = array('', '');
         $author = null;
         foreach ($xpath->query('//text()') ?: array() as $text) {
@@ -135,6 +132,22 @@ final class PostBlocks
         $target = $document->createElement('span');
         $author->parentNode->replaceChild($target, $author);
         return self::splitAround($slice, $document, array_values(array_filter(array(array($target, $block), $date))));
+    }
+
+    /**
+     * The first inline element that prints the post's own date.
+     *
+     * @param array<string,mixed> $post
+     * @return array{0:\DOMElement,1:string}|null
+     */
+    private static function ownDateTarget(string $slice, \DOMDocument $document, array $post, bool $listingCard, ?string $format): ?array
+    {
+        foreach ((new \DOMXPath($document))->query('//time|//span|//mark') ?: array() as $element) {
+            if (!$element instanceof \DOMElement || ('time' !== $element->tagName && !PublicationDate::isVisibleElement($element->tagName, array('class' => $element->getAttribute('class'), 'id' => $element->getAttribute('id'))))) continue;
+            if (null === ($own = PublicationDate::ownFormat($element->textContent, $post))) continue;
+            return self::dateTarget($slice, $document, $element, $listingCard, $format ?? $own);
+        }
+        return null;
     }
 
     /**
