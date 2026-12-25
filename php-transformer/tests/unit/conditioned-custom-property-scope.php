@@ -18,7 +18,7 @@ foreach ( array(
 ) as $case => [$css, $readerCondition] ) {
     $result = (new HtmlTransformer())->transform('<style>' . $css . '</style>' . $html)->toArray();
     $rules = stripslashes(json_encode($result, JSON_UNESCAPED_SLASHES));
-    if ( ! preg_match('/@media ' . preg_quote($readerCondition, '/') . '\{\.be-inline-geometry-[0-9a-f]+[^{]*\{([^}]*)\}/', $rules, $carrier) ) {
+    if ( ! preg_match('/@media ' . preg_quote($readerCondition, '/') . '\{(?:\.wp-block-image)?\.be-inline-geometry-[0-9a-f]+[^{]*\{([^}]*)\}/', $rules, $carrier) ) {
         fwrite(STDERR, "FAIL: {$case}: no carried reader rule under {$readerCondition}\n");
         exit(1);
     }

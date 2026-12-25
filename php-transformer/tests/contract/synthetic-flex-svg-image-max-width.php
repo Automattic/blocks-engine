@@ -18,6 +18,10 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 // `img{max-width:100%}` type rule never matches the source <svg>, so it is no
 // source max-width; `svg{display:block}` routes the SVG through block-display
 // geometry, which must restate the same resting `none`.
+//
+// The mark is a block-level SVG sized by its wrapper, at rest and on phones. No
+// source class reaches its image, so the phone width restated on the image must
+// win over the resting one.
 $variants = array(
     'plain' => '',
     'reset' => "img{max-width:100%;height:auto;display:block}\nsvg{flex-shrink:0;display:block}\n",
@@ -30,6 +34,8 @@ $source = '<style>
 .trace{flex:0 15rem;width:15rem;min-width:0;height:auto}
 .g>img{width:100%;height:auto;display:block}
 @media (max-width:767px){.trace{width:0;max-width:12rem}}
+.wrap svg{display:block;width:240px;height:auto}
+@media (max-width:767px){.wrap svg{width:120px}}
 </style>
 <section class="g">
   <div>
@@ -37,7 +43,8 @@ $source = '<style>
     <h1>Where to advertise</h1>
   </div>
   <img src="hero.jpg" alt="Street" width="600" height="450">
-</section>';
+</section>
+<div class="wrap"><svg class="mark" viewBox="0 0 240 29" fill="none" stroke="#000" aria-hidden="true"><path d="M0 20h240"/></svg></div>';
 $result = (new HtmlTransformer())->transform($source)->toArray();
 $markup = (string) $result['serialized_blocks'];
 if (1 !== preg_match('/<figure class="[^"]*\btrace\b[^"]*blocks-engine-synthetic-flex-image-figure/', $markup)) {
@@ -51,7 +58,7 @@ try {
     // Core's block-library image reset loads after theme styles.
     file_put_contents($dir . '/test.html', '<!doctype html><style>' . $css . '</style>'
         . '<style>.wp-block-image img{max-width:100%;height:auto}</style>' . $markup
-        . '<script>document.body.dataset.maxWidth=getComputedStyle(document.querySelector("figure.trace>img")).maxWidth</script>');
+        . '<script>document.body.dataset.maxWidth=getComputedStyle(document.querySelector("figure.trace>img")).maxWidth;document.body.dataset.markWidth=getComputedStyle(document.querySelector("figure.mark>img")).width</script>');
     foreach (array(1440 => 'none', 768 => 'none', 500 => '192px') as $width => $expected) {
         $output = shell_exec(HeadlessChrome::command($chrome)
             . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
@@ -59,6 +66,10 @@ try {
             . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
         if (1 !== preg_match('/data-max-width="([^"]*)"/', (string) $output, $match) || $expected !== $match[1]) {
             throw new RuntimeException('[' . $variant . '] Trace image max-width at ' . $width . 'px must be ' . $expected . ', got ' . ($match[1] ?? 'nothing') . '.');
+        }
+        $markWidth = 500 === $width ? '120px' : '240px';
+        if (1 !== preg_match('/data-mark-width="([^"]*)"/', (string) $output, $match) || $markWidth !== $match[1]) {
+            throw new RuntimeException('[' . $variant . '] Block mark image width at ' . $width . 'px must be ' . $markWidth . ', got ' . ($match[1] ?? 'nothing') . '.');
         }
     }
 } finally {

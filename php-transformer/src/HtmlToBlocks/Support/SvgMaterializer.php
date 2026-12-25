@@ -658,6 +658,11 @@ final class SvgMaterializer implements SvgElementMaterializer
                 . ($richTextImage
                     ? '.' . $geometryClass . $rule
                     : '.wp-block-image.' . $geometryClass . '>img,.wp-block-image.' . $geometryClass . '>a' . $rule);
+            // Conditioned sizes override the image rule above, so they state its
+            // selector: a weaker one would leave the resting size in place.
+            if ( ! $richTextImage ) {
+                $conditionedBox = str_replace('.{carrier}>img{', '.wp-block-image.{carrier}>img,.wp-block-image.{carrier}>a>img{', $conditionedBox);
+            }
             foreach ( array_merge($conditionedItemDisplay, $conditionedBox, $maxWidthImageRules) as $conditionedRule ) {
                 $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $conditionedRule);
             }
