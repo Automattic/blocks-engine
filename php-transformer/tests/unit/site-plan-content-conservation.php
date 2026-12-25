@@ -35,15 +35,17 @@ $document = static fn(string $title, string $head, string $main): string => '<ht
 $titles = array('first' => 'First story', 'second' => 'Second story', 'third' => 'Third story');
 $files = array('index.html' => $document('Home', '', '<h1>Home</h1>'), 'journal/index.html' => '');
 $cards = '';
+$printed = array('first' => 'يناير 16, 2026', 'second' => 'فبراير 16, 2026', 'third' => 'مارس 16, 2026');
 foreach (array_keys($titles) as $position => $slug) {
-    $cards .= '<a class="post" href="/journal/' . $slug . '/"><h3>' . $titles[$slug] . '</h3><p>Summary of ' . $slug . '.</p></a>';
-    $files['journal/' . $slug . '/index.html'] = $document($titles[$slug], '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"' . $titles[$slug] . '","datePublished":"2026-0' . ($position + 1) . '-01"}</script>', '<article><h1>' . $titles[$slug] . '</h1><p>Summary of ' . $slug . '.</p><p>Body of ' . $slug . '.</p></article>');
+    $cards .= '<a class="post" href="/journal/' . $slug . '/"><h3>' . $titles[$slug] . '</h3><span class="date">' . $printed[$slug] . '</span><p>Summary of ' . $slug . '.</p></a>';
+    $files['journal/' . $slug . '/index.html'] = $document($titles[$slug], '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"' . $titles[$slug] . '","datePublished":"2026-0' . ($position + 1) . '-16"}</script>', '<article><h1>' . $titles[$slug] . '</h1><span class="date">' . $printed[$slug] . '</span><p>Summary of ' . $slug . '.</p><p>Body of ' . $slug . '.</p></article>');
 }
 $files['journal/index.html'] = $document('Journal', '', '<h1>Journal</h1><div class="posts">' . $cards . '</div>');
 $listing = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
 $journal = array_column($listing['pages'], 'canonical_block_markup', 'source_path')['journal/index.html'] ?? '';
 $assert(str_contains($journal, '<!-- wp:query '), 'The listing becomes a query loop');
 $assert(array() === array_filter($losses($listing), static fn(array $finding): bool => 'journal/index.html' === $finding['source_path']), 'Query-loop card text rendered from the queried posts is not content loss');
+$assert(array() === $losses($listing), 'Localized dates printed by the post template and the query-loop cards are not content loss');
 // Hydration markers inside raw option labels must not create phantom spaces.
 foreach (array('Cape Cod<!---->, <!---->Osterville', 'Cape Cod, Osterville', 'Cape Cod, <!---->Osterville', "Cape Cod<!-- x\ny -->Osterville") as $label) {
     $html = '<!DOCTYPE html><html><head><title>Inquiry</title></head><body><main><h1>Inquiry</h1><form><label for="p">Property</label><select id="p" name="property"><option value="">Select a property</option><option value="cape">' . $label . '</option></select><label for="d">Departure</label><input id="d" type="date" name="departure"><button>Send</button></form></main></body></html>';
@@ -61,4 +63,51 @@ $checkMarkup = static function (string $source, string $markup) use ($plan): arr
 $assert(0 === $checkMarkup('<p>Searchable label</p>', '<!-- wp:navigation-link {"label":"Searchable label"} /-->')['quality']['metrics']['content_loss_count'], 'Block delimiter attribute text stays searchable');
 $hidden = $checkMarkup('<p>Missing label</p>', '<!-- Missing label -->');
 $assert(1 === $hidden['quality']['metrics']['content_loss_count'], 'Ordinary comment bodies cannot mask genuinely missing text');
+// WordPress prints a post-date block's month and weekday in the site language.
+// The scaffold's index template queries every post for all pages; point it at
+// another type so each surface proves its own dates.
+foreach ($listing['templates'] as &$template) $template['canonical_block_markup'] = str_replace('"postType":"post"', '"postType":"page"', $template['canonical_block_markup']);
+unset($template);
+$datedLoss = static function (string $source, string $format, string $text) use ($listing, $assert): int {
+    $blocks = 0;
+    foreach (array('pages', 'templates') as $surfaces) {
+        foreach ($listing[$surfaces] as &$surface) {
+            $surface['canonical_block_markup'] = str_replace('"format":"F j, Y"', '"format":"' . $format . '"', $surface['canonical_block_markup'], $count);
+            $surface['content_hash'] = WordPressSitePlan::contentHash($surface['canonical_block_markup']);
+            $blocks += $count;
+        }
+        unset($surface);
+    }
+    $templates = array_column($listing['templates'], 'canonical_block_markup', 'target_path');
+    foreach ($listing['writes'] as &$write) {
+        if (!isset($templates[$write['target_path']])) continue;
+        $write['payload']['data'] = $templates[$write['target_path']];
+        $write['payload_hash'] = WordPressSitePlan::contentHash($write['payload']['data']);
+    }
+    unset($write);
+    $assert(2 <= $blocks, 'The listing and the post template both hold a post-date block');
+    return ContentConservation::check($listing, array(array('source_path' => $source, 'block_markup' => '<p>' . $text . '</p>')))['quality']['metrics']['content_loss_count'];
+};
+foreach (array(
+    array('F j, Y', 'مارس 16, 2026', 0),
+    array('F j, Y', 'مارس 17, 2026', 1),
+    array('F j, Y', 'أبريل 16, 2026', 1),
+    array('j F Y', '16 mars 2026', 0),
+    array('j F Y', '6 mars 2026', 1), // Not the tail of the 16th.
+    array('j M Y', '16 mars 2026', 0), // French does not abbreviate March.
+    array('j. F Y', '16. März 2026', 0),
+    array('l, j F Y', 'lundi, 16 mars 2026', 0),
+    array('l, j F Y', 'mardi, 17 mars 2026', 1),
+    array('F j, Y', 'Posted, 16 mars 2026', 1),
+    array('F j, Y', 'March 16, 2026', 0),
+    array('F j, Y', 'March 17, 2026', 1),
+    array('M j, Y', 'March 16, 2026', 1),
+    array('l, F j, Y', 'Monday, March 16, 2026', 0),
+    array('l, F j, Y', 'Tuesday, March 16, 2026', 1),
+) as [$format, $text, $expected]) {
+    foreach (array('post template' => 'journal/third/index.html', 'query loop' => 'journal/index.html') as $surface => $source) {
+        $assert($expected === $datedLoss($source, $format, $text), "A {$surface} post-date in '{$format}' must report {$expected} losses for '{$text}'");
+    }
+}
+$assert(1 === $datedLoss('index.html', 'F j, Y', 'مارس 16, 2026'), 'A localized date on a page without a post-date block is lost');
 fwrite(STDOUT, "Site plan content conservation tests passed\n");
