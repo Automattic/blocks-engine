@@ -651,6 +651,8 @@ final class SitePlanRun
         // Copies no route needs for its CSS weight, and that cost the theme
         // more than they save, give way to the one shared sheet.
         $assets = RouteStylesheetDeliveries::withoutUnneededCopies($assets, $pages, $rootDocuments, RuntimeEntityStyleWeight::byDocument($runtimeDeclarations, $runtimeEntityRecords, array_map('strval', array_keys($documentsBySource))));
+        // What is left of a copied sheet dresses views no document owns.
+        $assets = RouteStylesheetDeliveries::withoutDeliveredArms($assets, $pages, $rootDocuments);
         // Delivery has finished reading individual route gates. Adjacent copies
         // of the same shared control can now use one selector per rule.
         foreach ($assets as $index => $asset) {

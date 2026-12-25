@@ -1248,6 +1248,26 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
     }
 
     /**
+     * Documents whose request can load the frame fallback while their root
+     * classes are on the page: those without a stylesheet sequence, and posts
+     * whose sequence is chosen by their template, which its owner can change.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $rootDocuments
+     * @return array<string,true> By source path.
+     */
+    public static function documentsWithoutOwnSequence(array $assets, array $pages, array $rootDocuments = array()): array
+    {
+        $documents = array_fill_keys(array_keys(StylesheetScopes::documentsBySource($pages, $rootDocuments)), true);
+        foreach (self::stylesheetEnqueues($assets, $pages, $rootDocuments) as $enqueue) {
+            if (!isset($enqueue['route'])) continue;
+            foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $scope) if ('post_template' !== $scope['kind']) unset($documents[$enqueue['route']]);
+        }
+        return $documents;
+    }
+
+    /**
      * Resource identity owns bytes; a document occurrence owns an enqueue handle.
      * Keep generated support on its existing side of the authored sequence and
      * join projected slices at their source occurrence, including repeated links.

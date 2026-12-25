@@ -33,7 +33,6 @@ $byTarget = array_column($plan['assets'], null, 'target_path');
 $shared = array_values(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind'] && !empty($asset['stylesheet_instances']) && str_contains((string) ($asset['content'] ?? ''), '--sample-')));
 $assert(1 === count($shared), 'Fixture keeps one shared author sheet');
 $shared = $shared[0];
-$assert(1 === preg_match('/:root:not\(\.be-r/', $shared['content']), 'Fixture exercises root-excluded route arms');
 
 $armsMatching = static function (string $stylesheet, DOMElement $element): array {
     $matched = array();
@@ -61,17 +60,16 @@ foreach ($plan['pages'] as $document) {
     foreach ($exclusions[1] as $list) foreach (explode(',', $list) as $class) $excluded[ltrim(trim($class), '.')] = true;
     $own = array_values(array_intersect(array_keys($excluded), $roots));
     $assert(array() === $own, $document['source_path'] . ': the route loads no arm its root excludes: ' . implode(' ', $own));
-    $excludedInShared = 1 === preg_match('/:root(?:\.be-r)?:not\([^()]*\.(?:' . implode('|', array_map(static fn(string $class): string => preg_quote($class, '/'), $roots)) . ')[,)]/', $shared['content']);
-    if (!$excludedInShared) continue;
+    if ('about/index.html' !== $document['source_path']) continue;
     ++$checked;
-    $assert(strlen($loaded) < strlen($shared['content']), $document['source_path'] . ': the route loads fewer bytes than the shared sheet');
+    $assert(isset($shared['stylesheet_deliveries'][$document['source_path']]), 'Fixture delivers the excluded route its own copy');
 
     // Same cascade on this route for its author element.
     $dom = new DOMDocument();
     $dom->loadHTML('<html><body><main><p class="' . trim($classes) . '">Text</p></main></body></html>');
     foreach ($document['document_metadata']['root_attributes'] as $name => $value) $dom->documentElement->setAttribute($name, $value);
     $item = $dom->getElementsByTagName('p')->item(0);
-    $assert($armsMatching($shared['content'], $item) === $armsMatching($loaded, $item), $document['source_path'] . ': the route matches what the shared sheet matches');
+    $assert($armsMatching($css, $item) === $armsMatching($loaded, $item), $document['source_path'] . ': the route matches what the source sheet matches');
 }
-$assert($checked > 0, 'Fixture has a route whose root a shared arm excludes');
+$assert(1 === $checked, 'Fixture has the route whose root a shared arm excludes');
 echo "Route-excluded stylesheet delivery passed\n";
