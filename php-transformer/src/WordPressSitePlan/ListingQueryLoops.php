@@ -38,12 +38,16 @@ final class ListingQueryLoops
     /** Date forms proven by the cards of the template being built. */
     private ?PostBylineDates $cardDates = null;
 
+    /** @var \WeakMap<\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex, array<string,true>> Every block of a post is compared with its leaves. */
+    private \WeakMap $leafTextsByIndex;
+
     /**
      * @param string $sourceOrigin The source site's origin, so absolute links to it count as routes.
      * @param \Closure(string):string $chromeIdentity The site plan's shared chrome identity of a block.
      */
     public function __construct(private readonly string $sourceOrigin, private readonly \Closure $chromeIdentity, private readonly ?\Closure $recordFinding = null)
     {
+        $this->leafTextsByIndex = new \WeakMap();
     }
 
     /** @var array<string,string> Asset token of the picture each class paints. */
@@ -1031,7 +1035,7 @@ final class ListingQueryLoops
                     continue 2;
                 }
                 $metadataLine = str_contains($match[2], '<');
-                if ($metadataLine && !ListingFieldProjection::isPostMetadataLine($leaf, self::leafTexts($postIndex))) {
+                if ($metadataLine && !ListingFieldProjection::isPostMetadataLine($leaf, $this->leafTexts($postIndex))) {
                     if ($optional) return null;
                     continue 2;
                 }
@@ -1627,14 +1631,15 @@ final class ListingQueryLoops
      *
      * @return array<string,true>
      */
-    private static function leafTexts(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): array
+    private function leafTexts(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): array
     {
+        if (isset($this->leafTextsByIndex[$postIndex])) return $this->leafTextsByIndex[$postIndex];
         $texts = array();
         foreach ($postIndex->ranges() as $range) {
             if (array() === $postIndex->children($range)) $texts[ListingExcerptProjection::text(substr($postIndex->markup, $range['offset'], $range['length']))] = true;
         }
         unset($texts['']);
-        return $texts;
+        return $this->leafTextsByIndex[$postIndex] = $texts;
     }
 
     /**
@@ -1821,11 +1826,7 @@ final class ListingQueryLoops
             return array() !== $anchors && !array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $route)) ? 'permalink' : 'chrome';
         }
         // Recognize actual article leaves before considering unbound card text.
-        $postMarkup = $postIndex->markup;
-        foreach ($postIndex->ranges() as $range) {
-            if (array() !== $postIndex->children($range)) continue;
-            if (ListingExcerptProjection::text(substr($postMarkup, $range['offset'], $range['length'])) === ListingExcerptProjection::text($slice)) return 'body';
-        }
+        if (isset($this->leafTexts($postIndex)[ListingExcerptProjection::text($slice)])) return 'body';
         // Keep the legacy content-listing contract for paragraphs without an
         // authored summary. Summary cards must never infer body ownership from
         // an otherwise unrecognized text leaf.

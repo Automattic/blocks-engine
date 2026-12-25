@@ -518,7 +518,7 @@ final class NavigationStyleProjector
         // identities. Only restate selectors with an id it does not cover.
         // Keep the projected pass for those remaining ids: its ancestor hooks
         // may have been rewritten to classes that survive in the editor.
-        $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis()));
+        $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis(), $this->session->authorSelectorProjectionState()->releasedIds()));
         $stylesheets = array($this->session->authorStyleAnalysis()->combinedCss());
         $hasProjectedCss = '' !== trim($projectedAuthorCss);
         if ( $hasProjectedCss ) {

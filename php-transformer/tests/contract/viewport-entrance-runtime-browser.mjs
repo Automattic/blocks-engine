@@ -54,6 +54,12 @@ try {
         assert.equal(await page.locator('#card0').getAttribute('class'), expected, `${selected} document at desktop width`);
         await page.close();
     }
+    // An inline transition longhand survives the replay's startup.
+    const staggered = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await staggered.setContent(`<style>.reveal{opacity:0;transition:opacity .8s}.reveal.in{opacity:1}</style><p id="late" class="reveal in" style="transition-delay:320ms" data-blocks-engine-capture-viewport-entrance='${JSON.stringify({ attributes: { class: { before: 'reveal', after: 'reveal in' } }, threshold: [0], rootMargin: '0px', repeat: false })}'>Card</p>`);
+    await staggered.addScriptTag({ content: runtime });
+    assert.equal(await staggered.locator('#late').evaluate(node => getComputedStyle(node).transitionDelay), '0.32s', 'replay keeps an inline transition delay');
+    await staggered.close();
     // A below-only repeating entrance replays only when it leaves below the viewport.
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const belowOnly = JSON.stringify({ attributes: { class: { before: 'reveal', after: 'reveal in' } }, threshold: [0], rootMargin: '0px', repeat: true, repeatSides: ['below'] });

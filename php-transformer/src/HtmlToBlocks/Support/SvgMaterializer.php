@@ -571,6 +571,12 @@ final class SvgMaterializer implements SvgElementMaterializer
         if ( $fillsContainingBlockWidth ) {
             $dimensions = array();
         }
+        // An inline SVG clips by default, so as a flex or grid item it has no
+        // automatic minimum size and shrinks beside long text. An image keeps
+        // its specified size. Without specificity, any author minimum wins.
+        $itemMinimum = $isFlexOrGridItem && ! $richTextImage && ! $fillsContainingBlockWidth && ! $this->declaresVisibleOverflow($element)
+            ? ':where(.{carrier})>img,:where(.{carrier})>a>img{min-width:0;min-height:0}'
+            : '';
         $geometryClass = '';
         if ( $richTextImage || $preserveInlineGeometry || $preserveBlockDisplay || $fillsContainingBlockWidth ) {
             $imageDisplay = $preserveBlockDisplay ? 'block' : ('' === $sourceDisplay ? 'inline' : $sourceDisplay);
@@ -647,6 +653,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 : array();
             $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . $figureWidthRule . implode("\n", $conditionedBox) . implode("\n", $conditionedItemDisplay)
                 . (array() === $maxWidthImageRules ? '' : "\nmax-width:" . implode("\n", $maxWidthImageRules))
+                . ('' === $itemMinimum ? '' : "\n" . $itemMinimum)
                 . (array() === $conditionedFills ? '' : "\nfill:" . implode("\n", array_map(static fn (array $conditions): string => implode('{', $conditions), $conditionedFills))));
             // The image rule must outrank the generic author image bridge
             // (`:where(figure):not(<type>).wp-block-image > img{display:block}`),
@@ -666,6 +673,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             foreach ( array_merge($conditionedItemDisplay, $conditionedBox, $maxWidthImageRules) as $conditionedRule ) {
                 $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $conditionedRule);
             }
+            $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $itemMinimum);
             foreach ( $conditionedFills as $conditions ) {
                 $geometryCss .= $this->wrapInConditions($this->parentFillCss($geometryClass, $fillFigureRule, $fillImgRule), $conditions);
             }
@@ -681,6 +689,9 @@ final class SvgMaterializer implements SvgElementMaterializer
             // needs its source line box removed when it becomes a figure.
             $rule = '{line-height:0}';
             $imageRules = $isFlexOrGridItem ? $this->conditionedMaxWidthImageRules($element, $presentation) : array();
+            if ( '' !== $itemMinimum ) {
+                $imageRules[] = $itemMinimum;
+            }
             $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . implode("\n", $imageRules));
             $this->session->layoutGeometryState()->registerRule(
                 $geometryClass,
@@ -1444,6 +1455,17 @@ final class SvgMaterializer implements SvgElementMaterializer
     private function plainDeclarationValue(string $value): string
     {
         return strtolower(trim(preg_replace('/\s*!\s*important\s*$/i', '', trim($value)) ?? $value));
+    }
+
+    private function declaresVisibleOverflow(DOMElement $element): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'overflow', 'overflow-x', 'overflow-y' ));
+        foreach ( array_merge(...array_values($declared)) as $value ) {
+            if ( str_contains(strtolower((string) $value), 'visible') ) {
+                return true;
+            }
+        }
+        return 'visible' === strtolower(trim(SourceDom::attr($element, 'overflow')));
     }
 
     /**

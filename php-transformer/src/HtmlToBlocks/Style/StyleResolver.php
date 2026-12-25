@@ -3034,6 +3034,12 @@ final class StyleResolver implements ElementPresentationResolver
         return false;
     }
 
+    /** Whether an author stylesheet reads `[open]`, so a `<details>` may paint differently per state. */
+    public function readsOpenAttribute(): bool
+    {
+        return SourceDisclosureState::readsOpen($this->session->sourceStyleResolutionState()->formLayoutCss());
+    }
+
     public function resolvedDeclaration(DOMElement $element, string $property): string
     {
         $declarations = $this->resolvedPresentationDeclarations($element);

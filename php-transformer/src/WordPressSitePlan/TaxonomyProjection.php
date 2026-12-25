@@ -584,6 +584,39 @@ final class TaxonomyProjection
         return $projection;
     }
 
+    /**
+     * Keeps the terms a plan can carry: archive-backed terms first, then the
+     * terms with the most posts, with ties in taxonomy and slug order. A
+     * hierarchical category is kept only together with its ancestors. Kept
+     * entities stay in projection order; a warning counts the omitted terms.
+     *
+     * @param array<string,mixed> $projection
+     * @return array<string,mixed>
+     */
+    public static function withinTermBound(array $projection): array
+    {
+        $terms = array_filter($projection['entities'], static fn(array $entity): bool => 'taxonomy_term' === $entity['kind']);
+        if (count($terms) <= ArchiveEntities::MAX_TERMS) return $projection;
+        $indexByTerm = array();
+        foreach ($terms as $index => $term) $indexByTerm[$term['taxonomy'] . ':' . $term['slug']] = $index;
+        $ranked = $terms;
+        uasort($ranked, static fn(array $a, array $b): int => isset($b['archive']) <=> isset($a['archive'])
+            ?: count($b['membership_source_paths']) <=> count($a['membership_source_paths'])
+            ?: strcmp($a['taxonomy'] . ':' . $a['slug'], $b['taxonomy'] . ':' . $b['slug']));
+        $kept = array();
+        foreach (array_keys($ranked) as $index) {
+            $lineage = array();
+            while (null !== $index && !isset($kept[$index]) && !isset($lineage[$index])) {
+                $lineage[$index] = true;
+                $index = isset($terms[$index]['parent']) ? $indexByTerm[$terms[$index]['taxonomy'] . ':' . $terms[$index]['parent']] ?? null : null;
+            }
+            if (count($kept) + count($lineage) <= ArchiveEntities::MAX_TERMS) $kept += $lineage;
+        }
+        $projection['entities'] = array_values(array_diff_key($projection['entities'], array_diff_key($terms, $kept)));
+        $projection['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_terms_exceed_bound', 'severity' => 'warning', 'message' => (count($terms) - count($kept)) . ' of ' . count($terms) . ' taxonomy terms exceed the plan\'s ' . ArchiveEntities::MAX_TERMS . '-term bound and are not imported. Terms with a captured archive are kept first, then the terms with the most posts.');
+        return $projection;
+    }
+
     private static function archiveDiagnosticKind(array $entity): string
     {
         return 'taxonomy_term' === $entity['kind'] ? 'taxonomy' : $entity['kind'];

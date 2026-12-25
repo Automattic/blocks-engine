@@ -12,8 +12,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
  */
 final class CaptureReceiptRoutes
 {
-    /** @param array<string, string> $paths Normalized source URL => HTML path. @param array<string, int> $indexes HTML path => file index. */
-    private function __construct(private readonly array $paths, private readonly array $indexes) {}
+    /** @param array<string, string> $paths Normalized source URL => HTML path. @param array<string, int> $indexes HTML path => file index. @param array<string, string> $urls HTML path => source URL as captured. */
+    private function __construct(private readonly array $paths, private readonly array $indexes, private readonly array $urls = array()) {}
 
     public static function forFiles(array $files, array $receipt): self
     {
@@ -26,6 +26,7 @@ final class CaptureReceiptRoutes
             }
         }
         $paths = array();
+        $urls = array();
         // Only a relative directory prefix is safe to remove.
         if (!is_string($root) || '' === trim($root) || preg_match('~^(?:[/\\\\]|[a-zA-Z]:)|(?:^|[/\\\\])\.{1,2}(?:[/\\\\]|$)~', $root)) {
             return new self($paths, $indexes);
@@ -36,15 +37,23 @@ final class CaptureReceiptRoutes
             if (!isset($indexes[$path]) && str_starts_with($path, $root . '/')) {
                 $path = substr($path, strlen($root) + 1);
             }
-            if (isset($indexes[$path])) $paths[self::normalizedUrl($route['url'])] = $path;
+            if (!isset($indexes[$path])) continue;
+            $paths[self::normalizedUrl($route['url'])] = $path;
+            $urls[$path] ??= trim($route['url']);
         }
-        return new self($paths, $indexes);
+        return new self($paths, $indexes, $urls);
     }
 
     /** The artifact HTML path a captured page's source URL routes to, or ''. */
     public function path(string $sourceUrl): string
     {
         return $this->paths[self::normalizedUrl($sourceUrl)] ?? '';
+    }
+
+    /** The first source URL routed to an artifact HTML path, with its trailing slash, or ''. */
+    public function sourceUrl(string $path): string
+    {
+        return $this->urls[$path] ?? '';
     }
 
     /** @return array<int, string> Each routed artifact HTML path once, in receipt order. */

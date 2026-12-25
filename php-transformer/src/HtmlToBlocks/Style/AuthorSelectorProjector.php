@@ -71,6 +71,8 @@ final class AuthorSelectorProjector
      */
     private WeakMap $projectedArms;
 
+    private readonly AccordionOpenStateSelector $accordionOpenState;
+
     private int $selectorArmProjections = 0;
 
     private int $selectorArmProjectionHits = 0;
@@ -80,6 +82,7 @@ final class AuthorSelectorProjector
         private readonly AuthorSelectorSemanticPreparer $semanticPreparer
     ) {
         $this->projectedArms = new WeakMap();
+        $this->accordionOpenState = new AccordionOpenStateSelector($semanticPreparer);
     }
 
     /**
@@ -606,6 +609,8 @@ final class AuthorSelectorProjector
      */
     private function projectSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
+        $openState = $this->projectAccordionOpenState($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
+        if ( null !== $openState ) return $openState;
         $labelState = $this->projectNavigationLabelAncestorState($selector, $context);
         if (null !== $labelState) return $labelState;
         if ( $context->selectorProjections->retainsRuntimeOwnedSelector($selector)
@@ -1030,6 +1035,33 @@ final class AuthorSelectorProjector
         return null;
     }
 
+    /**
+     * Arms for a rule on the open state of source rows core/accordion renders
+     * ({@see AccordionOpenStateSelector}). The rows' captured state is not
+     * their live one, so subjects reached through a marker are projected for
+     * every row, each arm behind the live state.
+     *
+     * @return list<string>|null
+     */
+    private function projectAccordionOpenState(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): ?array
+    {
+        $plan = $this->accordionOpenState->plan($selector, $context);
+        if ( null === $plan ) {
+            return null;
+        }
+        $parsed = $context->sourceStyles->parsedSelector($selector);
+        $arms = array_map(fn (array $replacements): string => $this->rewriteSourceTagTypes($selector, $parsed, $context, '', $replacements), $plan['arms']);
+        if ( '' === $plan['neutral'] ) {
+            return $arms;
+        }
+        $plain = $this->rewriteSourceTagTypes($plan['neutral'], $context->sourceStyles->parsedSelector($plan['neutral']), $context);
+        foreach ( $this->rememberedSelectorArms($plan['neutral'], $context, $controlWrapper, $subjectArms, $semanticSubjectArms) as $arm ) {
+            if ( $arm !== $plain ) $arms[] = $arm . $plan['gate'];
+        }
+
+        return $arms;
+    }
+
     /** @return list<string>|null */
     private function projectNavigationLabelAncestorState(string $selector, AuthorStylesheetProjectionContext $context): ?array
     {
@@ -1110,7 +1142,8 @@ final class AuthorSelectorProjector
             // One shared carrier baseline defeats Core defaults while the
             // original specificity and order arbitrate author declarations.
             $stateSelector = substr($selector, 0, null === $parsed['pseudo_state_suffix_span'] ? null : $parsed['pseudo_state_suffix_span']['start']);
-            if ($context->selectorProjections->selectsCurrentNavigationState($stateSelector)) $target = AuthorSelectorProjectionState::currentNavigationSubject($target);
+            $current = $context->selectorProjections->selectsCurrentNavigationState($stateSelector);
+            if ($current) $target = AuthorSelectorProjectionState::currentNavigationSubject($target);
             elseif ($context->selectorProjections->selectsRestingNavigationState($stateSelector)) $target = AuthorSelectorProjectionState::restingNavigationSubject($target);
             // Many source items share one recorded marker target. Emit
             // that subject once per source rule, not once per matching item.
@@ -1127,7 +1160,9 @@ final class AuthorSelectorProjector
                 // shims below already carry the complete source weight.
                 $span = $parsed['rightmost_compound_span'];
                 $end = $parsed['pseudo_state_suffix_span']['start'] ?? $span['end'];
-                $itemCondition = ':where(' . substr($selector, $span['start'], $end - $span['start']) . ')';
+                $condition = substr($selector, $span['start'], $end - $span['start']);
+                if ($current) $condition = $context->selectorProjections->withoutCurrentNavigationState($condition);
+                $itemCondition = '' === $condition ? '' : ':where(' . $condition . ')';
             }
             $navigationProjection = ':root ' . $target . $itemCondition . $this->selectorSpecificityShims($parsed, $context) . $suffix;
             $navigationSubjects[$navigationProjection] = true;
@@ -2339,7 +2374,7 @@ final class AuthorSelectorProjector
         if ( null === $this->idSubjectMarkers || $this->idSubjectMarkup !== $context->emittedMarkup ) {
             $this->idSubjectMarkup = $context->emittedMarkup;
             $this->idSubjectMarkers = new IdSubjectMarkers($context->emittedMarkup);
-            $this->scopedAnchorIds = ScopedAnchorSelectorProjection::identities($context->authorStyles);
+            $this->scopedAnchorIds = ScopedAnchorSelectorProjection::identities($context->authorStyles, $projections->releasedIds());
         }
         $shared = '';
         $hooks = array();
@@ -3246,6 +3281,7 @@ final class AuthorSelectorProjector
                 );
                 $replacements[(int) $parsed['rightmost_rewrite_end']]['value'] = '.wp-block-image > ' . $link . $this->typeSpecificityShim($context) . ' > img' . $imageGuard;
             }
+            $replacements += $this->accordionOpenState->plan($selector, $context)['arms'][0] ?? array();
             $arm = $this->replaceSelectorSpans($selector, $replacements);
             if ( ! (new CoreSelectorScoping())->selectorIsScoped($arm) ) {
                 // The factory class is only a scope key, never a semantic
