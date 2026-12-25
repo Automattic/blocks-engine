@@ -97,7 +97,8 @@ foreach (array('', '<br>next line') as $after) {
     }
 }
 // A longer run hangs there too, once its line is full. As no-break spaces it
-// would wrap onto a line of its own. `pre` spaces never hang.
+// would wrap onto a line of its own. `pre` spaces never hang. A run at the end
+// of the value is kept: it shifts a centred line that has room for it.
 foreach (array(
     'end of paragraph' => array('<a href="/shows">Shows</a>     ', false),
     'before a break' => array('Shows     <br>next line', false),
@@ -107,6 +108,10 @@ foreach (array(
     $markup = (string) (new HtmlTransformer())->transform('<!doctype html><html><body><main><p style="white-space:pre-wrap">' . $content . '</p></main></body></html>')->toArray()['serialized_blocks'];
     if ($kept !== str_contains(html_entity_decode($markup, ENT_QUOTES | ENT_HTML5, 'UTF-8'), "\u{00A0}")) {
         fwrite(STDERR, "FAIL: {$label}: a run that ends its line " . ($kept ? 'must stay painted' : 'must not gain no-break spaces') . "\n{$markup}\n");
+        exit(1);
+    }
+    if ('end of paragraph' === $label && !str_contains($markup, '</a>     </p>')) {
+        fwrite(STDERR, "FAIL: {$label}: the painted spaces must be kept\n{$markup}\n");
         exit(1);
     }
 }
