@@ -153,6 +153,8 @@ final class ElementConversionPrelude implements ElementConverter
             // nonces, and form values must never become block attributes.
             $title = WordPressCommentForm::replyTitle($element);
             $form = $this->createBlock->createBlock('core/post-comments-form', null === $title ? array() : array('metadata' => array(RenderMetadataVocabulary::COMMENT_REPLY_TITLE => $title)));
+            $fonts = WordPressCommentForm::browserFontRules($element, $this->styleResolver);
+            if ('' !== $fonts) $this->session->generatedSupportStylesheetState()->registerNativeButton('wp-block-post-comments-form', $fonts);
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 if (WordPressComments::hasClass($ancestor, 'wp-block-comments')) return ConversionOutcome::handled($form);
             }

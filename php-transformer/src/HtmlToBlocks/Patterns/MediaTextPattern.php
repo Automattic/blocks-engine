@@ -23,6 +23,8 @@ use DOMElement;
  * |
  * +-- one side laid over the other? ----- yes -> null
  * |
+ * +-- text padding tied to the row? ----- yes -> null
+ * |
  * +-- strict media/layout gates pass? ---- no --> null
  * |
  * +-- flex text pane alone grows? ------- yes -> null
@@ -37,6 +39,9 @@ use DOMElement;
  */
 final class MediaTextPattern implements PatternRecognizerInterface
 {
+    /** Marks a block whose text column's padding is the source's, not core's default. */
+    public const SOURCE_PADDING_CLASS = 'blocks-engine-media-text-source-padding';
+
     /**
      * The narrowest media column of a full-width, evenly split core/media-text:
      * half of the 600px below which the block stacks its panes.
@@ -69,6 +74,17 @@ final class MediaTextPattern implements PatternRecognizerInterface
         $panes = $this->strictElementChildren($element);
         if ( null !== $panes && 2 === count($panes) && null !== $element->getElementsByTagName('img')->item(0) && $media->overlaysSiblings($element, $panes[0], $panes[1]) ) {
             return null;
+        }
+
+        // The content element comes between the row and its text column, so a
+        // padding rule such as `.row > .text` would no longer reach the column.
+        // Core's own markup already has that element.
+        if ( null !== $panes && 2 === count($panes) && ! SourceDom::hasClass($element, 'wp-block-media-text') ) {
+            foreach ( $panes as $pane ) {
+                if ( null === $this->pureMediaResolution($pane) && $media->paddingDependsOnParent($pane) ) {
+                    return null;
+                }
+            }
         }
 
         $fallbacks = array();
@@ -458,6 +474,11 @@ final class MediaTextPattern implements PatternRecognizerInterface
             (string) ($attrs['className'] ?? ''),
             $mediaTextImageMarker
         );
+        // A row the author laid out never had core's stylesheet padding its
+        // text column. Core's own markup without author layout did.
+        if ( null !== $displayType || $hasGridTemplateColumns ) {
+            $attrs['className'] = SourceDom::mergeClassNames($attrs['className'], self::SOURCE_PADDING_CLASS);
+        }
         if ( '' === $attrs['className'] ) {
             unset($attrs['className']);
         }

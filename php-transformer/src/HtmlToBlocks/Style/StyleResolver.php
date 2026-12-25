@@ -38,6 +38,12 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public const MOBILE_REFERENCE_WIDTH = 390.0;
 
+    /** @var array<string, array<string, string>> {@see authorStructuralDeclarations()} without the inline style, by element key. */
+    private array $authorStructuralRules = array();
+    /** The match cache, and its revision, that {@see $authorStructuralRules} was read from. */
+    private ?\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache $authorStructuralMatches = null;
+    private int $authorStructuralRevision = 0;
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
         private readonly StyleResolutionContext $context,
@@ -2040,15 +2046,24 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
-        $declarations = array();
-        foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
-            if ( ! $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
-                continue;
+        // Kept exactly as long as the matches it merges.
+        if ( $selectorCache !== $this->authorStructuralMatches || $selectorCache->revision() !== $this->authorStructuralRevision ) {
+            $this->authorStructuralMatches = $selectorCache;
+            $this->authorStructuralRevision = $selectorCache->revision();
+            $this->authorStructuralRules = array();
+        }
+        $key = $selectorCache->elementKey($element);
+        if ( ! isset($this->authorStructuralRules[$key]) ) {
+            $declarations = array();
+            foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
+                if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
+                    $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
+                }
             }
-            $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
+            $this->authorStructuralRules[$key] = $declarations;
         }
 
-        return SourceDeclarations::merge($declarations, SourceDeclarations::inline($element));
+        return SourceDeclarations::merge($this->authorStructuralRules[$key], SourceDeclarations::inline($element));
     }
 
     /**
@@ -2420,10 +2435,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function classRecipeOrigins(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        $inline = SourceDom::attr($element, 'style');
-        $resting = $this->cascadeWinners($state->matchingRules($element, 'static'), self::DESKTOP_REFERENCE_WIDTH, null, $inline, true);
-        return $resting + $this->cascadeWinners($state->matchingRules($element, 'static-conditional'), self::DESKTOP_REFERENCE_WIDTH, null, $inline, true);
+        return $this->recipeOrigins($element, 'static') + $this->recipeOrigins($element, 'static-conditional');
     }
 
     /**
@@ -2435,8 +2447,23 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function staticRecipeOrigins(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        return $this->cascadeWinners($state->matchingRules($element, 'static'), self::DESKTOP_REFERENCE_WIDTH, null, SourceDom::attr($element, 'style'), true);
+        return $this->recipeOrigins($element, 'static');
+    }
+
+    /**
+     * Remembered with the matched rules, which with the inline style decide it.
+     *
+     * @return array<string, string>
+     */
+    private function recipeOrigins(DOMElement $element, string $collection): array
+    {
+        $inline = SourceDom::attr($element, 'style');
+        return $this->session->sourceStyleResolutionState()->derivedFromMatchingRules(
+            $element,
+            $collection,
+            'recipe-origins' . "\0" . $inline,
+            fn (array $rules): array => $this->cascadeWinners($rules, self::DESKTOP_REFERENCE_WIDTH, null, $inline, true)
+        );
     }
 
     /** Whether an unconditional rule gated to one captured device's document sets the property on the element. */

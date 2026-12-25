@@ -1811,6 +1811,7 @@ final class AuthorSelectorProjector
         static $cachedRoot = null;
         static $cache = null;
         static $index = null;
+        static $answers = array();
         $markup = $context->emittedMarkup;
         $root = $context->authorStyles->sourceBody();
         if ( $cachedMarkup !== $markup || $cachedRoot !== $root || null === $cache || null === $index ) {
@@ -1830,8 +1831,9 @@ final class AuthorSelectorProjector
             }
             $cache = new CssSelectorMatchCache();
             $index = $cache->subjectElementIndex($elements);
+            $answers = array();
         }
-        return $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
+        return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
     }
 
     /**
@@ -2838,7 +2840,7 @@ final class AuthorSelectorProjector
      * the title of a source comment form. Core renders them afresh, with its own classes
      * and none of our markers. A universal subject already reaches them.
      *
-     * @return list<string>
+     * @return array{title: list<string>, labels: list<string>, submit: list<string>}
      */
     public function projectRuntimeCommentControls(string $selector, AuthorStylesheetProjectionContext $context): array
     {
@@ -2846,29 +2848,30 @@ final class AuthorSelectorProjector
         $source = $host['selector'] ?? $selector;
         $parsed = $host['parsed'] ?? $context->sourceStyles->parsedSelector($source);
         if ( ! ($parsed['supported'] ?? false) || self::hasBareUniversalSubject($parsed) ) {
-            return array();
+            return array( 'title' => array(), 'labels' => array(), 'submit' => array() );
         }
         $elements = $this->matchingSourceElements($source, $parsed, $context);
         $controls = WordPressCommentForm::renderedControls($elements);
-        $arms = array();
+        $suffix = $host['suffix'] ?? '';
+        $arms = array( 'title' => array(), 'labels' => array(), 'submit' => array() );
         if ( array() !== array_filter($elements, WordPressCommentForm::isReplyTitle(...)) ) {
             // The doubled class outranks Core's two-class margin reset. The id
             // is an attribute test because a source that renames Core's title
             // names neither the id nor the class, and pruning reads the source.
-            $arms[] = $this->projectSemanticTarget('.wp-block-post-comments-form.wp-block-post-comments-form :where([id="reply-title"])', $source, $parsed, $context);
+            $arms['title'][] = $this->projectSemanticTarget('.wp-block-post-comments-form.wp-block-post-comments-form :where([id="reply-title"])', $source, $parsed, $context) . $suffix;
         }
         foreach ( $controls['labels'] as $label ) {
-            $arms[] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context);
+            $arms['labels'][] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context) . $suffix;
         }
         if ( null !== $controls['submit'] ) {
             // Core paints its button defaults at one class of specificity, some
             // of them after the author stylesheet. The block class stays
             // outside :where() to add one class to every submit rule: enough to
             // win, and the rules keep their source order of precedence.
-            $arms[] = $this->projectSemanticTarget('.wp-block-post-comments-form :where(.comment-form ' . $controls['submit'] . ')', $source, $parsed, $context);
+            $arms['submit'][] = $this->projectSemanticTarget('.wp-block-post-comments-form :where(.comment-form ' . $controls['submit'] . ')', $source, $parsed, $context) . $suffix;
         }
 
-        return array_map(static fn (string $arm): string => $arm . ($host['suffix'] ?? ''), $arms);
+        return $arms;
     }
 
     /** @param array<string, mixed> $parsed */

@@ -18,12 +18,14 @@ final class RuntimeSelectorState
      * @param array<string, bool> $behavioral
      * @param array<string, bool> $canvas
      * @param list<string>|null $motionNames Names with a motion word the page's scripts spell out; null when unknown.
+     * @param list<string>|null $customProperties Custom properties the page's scripts spell out; null when unknown.
      */
     public function __construct(
         private readonly array $dom,
         private readonly array $behavioral,
         private readonly array $canvas,
-        private readonly ?array $motionNames = null
+        private readonly ?array $motionNames = null,
+        private readonly ?array $customProperties = null
     ) {
     }
 
@@ -92,6 +94,12 @@ final class RuntimeSelectorState
     public function mayNameMotion(array $names): bool
     {
         return null === $this->motionNames || array() !== array_intersect($names, $this->motionNames);
+    }
+
+    /** Whether a script may set the custom property. True when what the scripts name is unknown. */
+    public function maySetCustomProperty(string $name): bool
+    {
+        return null === $this->customProperties || in_array($name, $this->customProperties, true);
     }
 
     public function hasRuntimeTargets(): bool

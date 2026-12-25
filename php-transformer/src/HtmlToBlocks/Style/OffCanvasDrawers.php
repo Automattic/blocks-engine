@@ -67,7 +67,7 @@ final class OffCanvasDrawers
         $reference = array( StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH );
         $fixed = false;
         foreach ( $reference as $width ) {
-            $fixed = $fixed || 'fixed' === $this->value($this->viewports->atViewport($element, self::PLACEMENT, $width), 'position');
+            $fixed = $fixed || 'fixed' === $this->value($this->viewports->atViewport($element, array( 'position' ), $width), 'position');
         }
         if ( ! $fixed ) {
             return false;
