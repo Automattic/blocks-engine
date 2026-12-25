@@ -777,11 +777,31 @@ final class NavigationPatternContext
         $box = array_merge(array('width' => 'auto', 'height' => 'auto', 'margin' => '0', 'padding' => '0', 'border' => '0 solid transparent', 'box-sizing' => 'content-box', 'flex-shrink' => '0', 'display' => 'flex', 'align-items' => 'center', 'justify-content' => 'center'), $box);
         $glyph = array_merge(array('margin' => '0', 'padding' => '0', 'flex-shrink' => '0'), $glyph);
         $placement = $inAnchor ? array() : $this->outOfFlowSubmenuIconPlacement($item, $container);
-        $box = array_merge($box, $placement);
+        $box = array_merge($box, $placement, $inAnchor ? array() : $this->submenuIconColor($item, $container));
         $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $serialize($box) . $serialize($glyph)), 0, 16);
         $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $serialize($box), $serialize($glyph));
         if ( array() === $placement ) $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
         return $marker;
+    }
+
+    /**
+     * The colour a box between the item and its glyph paints the glyph with.
+     * Core's toggle is a child of the item, beside that box, so it inherits
+     * only the item's own colour. A colour that changes with the viewport stays
+     * with the author rule, and a current item keeps its resting colour, so
+     * every route serializes the same marker.
+     *
+     * @return array<string, string>
+     */
+    private function submenuIconColor(DOMElement $item, DOMElement $container): array
+    {
+        for ( $box = $container; $box instanceof DOMElement && ! $box->isSameNode($item); $box = $box->parentNode ) {
+            $color = $this->restingDeclaration($box, 'color');
+            if ( array() !== $this->conditionalTextColor($box, true)['conditional'] || 1 === preg_match('~[{}<>;]|/\*|url\s*\(~i', $color) ) return array();
+            if ( '' !== $color ) return $color === $this->restingDeclaration($item, 'color') ? array() : array('color' => $color);
+        }
+
+        return array();
     }
 
     /**
