@@ -793,11 +793,36 @@ final class NavigationPatternContext
         $box = array_merge(array('width' => 'auto', 'height' => 'auto', 'margin' => '0', 'padding' => '0', 'border' => '0 solid transparent', 'box-sizing' => 'content-box', 'flex-shrink' => '0', 'display' => 'flex', 'align-items' => 'center', 'justify-content' => 'center'), $box);
         $glyph = array_merge(array('margin' => '0', 'padding' => '0', 'flex-shrink' => '0'), $glyph);
         $placement = $inAnchor ? array() : $this->outOfFlowSubmenuIconPlacement($item, $container);
-        $box = array_merge($box, $placement);
-        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $serialize($box) . $serialize($glyph)), 0, 16);
-        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $serialize($box), $serialize($glyph));
+        $box = array_merge($box, $placement, $inAnchor ? array() : $this->submenuIconColor($item, $container));
+        $row = $inAnchor || array() !== $placement ? array() : $this->submenuIconRow($item, $anchor, $container, $box);
+        if ( array() !== $row ) {
+            unset($box['margin-top'], $box['margin-right'], $box['margin-bottom'], $box['margin-left']);
+            $box['margin'] = $row['margin'];
+        }
+        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', ( $row['item'] ?? '' ) . $serialize($box) . $serialize($glyph)), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $serialize($box), $serialize($glyph), $row['item'] ?? '', $row['content'] ?? '');
         if ( array() === $placement ) $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
         return $marker;
+    }
+
+    /**
+     * The colour a box between the item and its glyph paints the glyph with.
+     * Core's toggle is a child of the item, beside that box, so it inherits
+     * only the item's own colour. A colour that changes with the viewport stays
+     * with the author rule, and a current item keeps its resting colour, so
+     * every route serializes the same marker.
+     *
+     * @return array<string, string>
+     */
+    private function submenuIconColor(DOMElement $item, DOMElement $container): array
+    {
+        for ( $box = $container; $box instanceof DOMElement && ! $box->isSameNode($item); $box = $box->parentNode ) {
+            $color = $this->restingDeclaration($box, 'color');
+            if ( array() !== $this->conditionalTextColor($box, true)['conditional'] || 1 === preg_match('~[{}<>;]|/\*|url\s*\(~i', $color) ) return array();
+            if ( '' !== $color ) return $color === $this->restingDeclaration($item, 'color') ? array() : array('color' => $color);
+        }
+
+        return array();
     }
 
     /**
@@ -828,31 +853,17 @@ final class NavigationPatternContext
         if ( ! $node instanceof DOMElement ) return array();
         $chain = null === $containingBlock ? array() : array_slice($chain, (int) array_search($containingBlock, $chain, true));
 
-        // Side lengths in px (top, right, bottom, left); null when one is not a px length.
-        $sides = static function (array $declarations, string $property): ?array {
-            $values = isset($declarations[$property]) ? CssValueInspector::expandBoxShorthand((string) $declarations[$property]) : array('0', '0', '0', '0');
-            foreach ( array('top', 'right', 'bottom', 'left') as $index => $side ) {
-                $longhand = 'border-width' === $property ? 'border-' . $side . '-width' : $property . '-' . $side;
-                if ( isset($declarations[$longhand]) ) $values[$index] = (string) $declarations[$longhand];
-            }
-            $lengths = array();
-            foreach ( $values as $value ) {
-                if ( 1 !== preg_match('/^(-?[0-9]*\\.?[0-9]+)px$|^0$/D', trim($value), $match) ) return null;
-                $lengths[] = (float) ($match[1] ?? 0);
-            }
-            return $lengths;
-        };
         $edgeProperties = array('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-width', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width');
         // The item's padding edge is the reference; the containing block's
         // own padding edge is the target.
-        $itemPadding = $sides($read($item, $edgeProperties), 'padding');
+        $itemPadding = $this->pxSides($read($item, $edgeProperties), 'padding');
         if ( null === $itemPadding ) return array();
         $offset = array_combine(array('top', 'right', 'bottom', 'left'), $itemPadding);
         foreach ( $chain as $box ) {
             $declarations = $read($box, $edgeProperties);
-            $margin = $sides($declarations, 'margin');
-            $padding = $sides($declarations, 'padding');
-            $border = $sides($declarations, 'border-width');
+            $margin = $this->pxSides($declarations, 'margin');
+            $padding = $this->pxSides($declarations, 'padding');
+            $border = $this->pxSides($declarations, 'border-width');
             if ( null === $margin || null === $padding || null === $border ) return array();
             foreach ( array('top', 'right', 'bottom', 'left') as $index => $side ) {
                 $offset[$side] += $margin[$index] + $border[$index] + ( $box->isSameNode($containingBlock) ? 0 : $padding[$index] );
@@ -877,6 +888,70 @@ final class NavigationPatternContext
         $transform = trim((string) ($own['transform'] ?? ''));
         if ( 1 === preg_match('/^(?:translate[XY]?\(\s*-?[0-9.]+(?:px|%)?(?:\s*,\s*-?[0-9.]+(?:px|%)?)?\s*\)\s*)+$/D', $transform) ) $placement['transform'] = $transform;
         return $placement;
+    }
+
+    /**
+     * Side lengths in px (top, right, bottom, left); null when one is not a px length.
+     *
+     * @param array<string, string> $declarations
+     * @return ?array{float, float, float, float}
+     */
+    private function pxSides(array $declarations, string $property): ?array
+    {
+        $values = isset($declarations[$property]) ? CssValueInspector::expandBoxShorthand((string) $declarations[$property]) : array('0', '0', '0', '0');
+        foreach ( array('top', 'right', 'bottom', 'left') as $index => $side ) {
+            $longhand = 'border-width' === $property ? 'border-' . $side . '-width' : $property . '-' . $side;
+            if ( isset($declarations[$longhand]) ) $values[$index] = (string) $declarations[$longhand];
+        }
+        $lengths = array();
+        foreach ( $values as $value ) {
+            if ( 1 !== preg_match('/^(-?[0-9]*\\.?[0-9]+)px$|^0$/D', trim($value), $match) ) return null;
+            $lengths[] = (float) ($match[1] ?? 0);
+        }
+        return $lengths;
+    }
+
+    /**
+     * The row a source list item that stacks its children lays its label and
+     * glyph out in, when that row is a flex box inside the item
+     * (`<li><div class="row"><a>…</a><span><svg/></span></div>`). Core's
+     * toggle stands beside the box, not in it, so the item takes over the row and the toggle steps over the
+     * row's end padding to the place the glyph had.
+     *
+     * @param array<string, string> $toggle The toggle's own box.
+     * @return array{item: string, content: string, margin: string}|array{}
+     */
+    private function submenuIconRow(DOMElement $item, DOMElement $anchor, DOMElement $container, array $toggle): array
+    {
+        $row = $container->parentNode;
+        if ( ! $row instanceof DOMElement || $row->isSameNode($item) || true !== $row->parentNode?->isSameNode($item) || ! str_starts_with((string) $anchor->getNodePath(), $row->getNodePath() . '/') ) return array();
+        $conditional = $this->styleResolver->conditionalStyle();
+        $properties = array('display', 'flex-direction', 'justify-content', 'align-items', 'gap', 'column-gap', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left');
+        foreach ( $properties as $property ) {
+            if ( $conditional->declaredPresentation($row, $property)->isConditional() ) return array();
+        }
+        $itemDisplay = $conditional->declaredPresentation($item, 'display');
+        $own = $this->styleResolver->authorViewport->reference($row, $properties);
+        $read = static fn (string $property, string $default): string => CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($own[$property] ?? $default)));
+        $padding = $this->pxSides($own, 'padding');
+        $margin = $this->pxSides($toggle, 'margin');
+        $gap = $this->pxSides(array('padding' => $read('column-gap', $read('gap', '0'))), 'padding');
+        if ( $itemDisplay->isConditional() || ! in_array(CssValueInspector::comparable($itemDisplay->resolvedValue()), array('', 'block', 'list-item', 'flow-root'), true) || null === $padding || null === $margin || null === $gap
+            || 'flex' !== $read('display', '') || 'row' !== $read('flex-direction', 'row')
+            || 1 !== preg_match('/^(?:normal|flex-start|flex-end|start|end|center|space-between)$/D', $justify = $read('justify-content', 'normal'))
+            || 1 !== preg_match('/^(?:normal|stretch|flex-start|flex-end|start|end|center)$/D', $align = $read('align-items', 'normal')) ) {
+            return array();
+        }
+
+        return array(
+            'item' => 'display:flex;justify-content:' . $justify . ';align-items:' . $align . ';',
+            // A row that spreads its items gives the label the room between them.
+            'content' => 'space-between' === $justify ? 'flex:1 1 0;min-width:0;' : '',
+            'margin' => implode(' ', array_map(
+                static fn (float $length): string => 0.0 === $length ? '0' : rtrim(rtrim(number_format($length, 4, '.', ''), '0'), '.') . 'px',
+                array($margin[0] + $padding[0], $margin[1] + $padding[1], $margin[2] + $padding[2], $margin[3] + end($gap) - $padding[1])
+            )),
+        );
     }
 
     /**
