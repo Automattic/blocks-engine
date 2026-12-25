@@ -42,4 +42,13 @@ final class PresentationResolutionCache
         return $this->elementKeys[$element]
             ??= ++$this->nextElementKey . ':' . $element->getNodePath();
     }
+
+    /** Forget every result, after source styles they were read from changed. */
+    public function clear(): void
+    {
+        $this->attributes = array();
+        $this->declarations = array();
+        $this->mergedStyles = array();
+        $this->mediaTextStyles = array();
+    }
 }

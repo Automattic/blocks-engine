@@ -395,13 +395,15 @@ final class InlineStyleResolver
      * would project a value the source never showed.
      *
      * Applies to every styled descendant of $root, collected up front so the
-     * style rewrites never disturb the iteration.
+     * style rewrites never disturb the iteration. Preparation already read some
+     * elements' presentation, so those results are forgotten.
      */
     public function dropAuthorOverriddenInlineDeclarations(DOMElement $root): void
     {
         foreach ( iterator_to_array((new \DOMXPath($root->ownerDocument))->query('.//*[@style]', $root)) as $element ) {
             $this->dropAuthorOverriddenInlineDeclarationsOn($element);
         }
+        $this->session->presentationResolutionCache()->clear();
     }
 
     private function dropAuthorOverriddenInlineDeclarationsOn(DOMElement $element): void
