@@ -95,7 +95,7 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
                 }
             }
             $control_tag = $block['attrs']['metadata']['blocksEngineControlTagName'] ?? null;
-            if ( in_array( $control_tag, array( 'button', 'span', 'i', 'b', 'em', 'strong', 'small' ), true ) ) {
+            if ( in_array( $control_tag, array( 'button', 'a', 'span', 'i', 'b', 'em', 'strong', 'small' ), true ) ) {
                 // Core's editor keeps a selectable group; the published control
                 // must remain a native button, and an icon inside it the inline
                 // element it was, without an extra containing box.

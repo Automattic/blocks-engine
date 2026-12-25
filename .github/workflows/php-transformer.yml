@@ -346,6 +346,8 @@ jobs:
           php tests/unit/captured-dialog-panels.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-dropdown-panel-browser.mjs
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-resting-content-browser.mjs
+          php tests/unit/captured-dialog-drawn-controls.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-drawn-controls-browser.mjs
           php tests/unit/captured-modal-source-fragment.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-modal-source-fragment-browser.mjs
           php tests/unit/scriptless-device-overlay-resting.php
