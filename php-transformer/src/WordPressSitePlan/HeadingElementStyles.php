@@ -404,7 +404,7 @@ final class HeadingElementStyles
             preg_match_all('/@font-face\s*\{([^{}]*)\}/i', $asset['content'], $faces);
             foreach ($faces[1] as $face) {
                 $family = PresetValues::declared(PresetValues::declarationPairs($face), 'font-family');
-                foreach (CssFontFamily::names((string) $family) as $name) $loaded[strtolower($name)] = true;
+                if (null !== $family) $loaded[strtolower(CssFontFamily::name($family))] = true;
             }
         }
         return $loaded;

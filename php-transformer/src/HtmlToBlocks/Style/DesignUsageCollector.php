@@ -462,7 +462,7 @@ final class DesignUsageCollector
     private static function unconditionalFamilyKey(array $context): string
     {
         if (!is_string($context['family']) || in_array('font-family', $context['conditional'], true)) return '';
-        return strtolower(str_replace(array(' ', '"', "'"), '', $context['family']));
+        return CssFontFamily::stackKey($context['family']);
     }
 
     /** The only rendered element child of `$element` beside blank text, or null. */

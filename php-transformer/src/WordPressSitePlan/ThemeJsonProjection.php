@@ -539,7 +539,8 @@ final class ThemeJsonProjection
                 foreach (CssRuleAnalyzer::declarationList($body) as ['name' => $name, 'value' => $value]) {
                     if (!CssPropertyName::startsLikeNumber($name)) $properties[strtolower($name)] = $value;
                 }
-                $family = isset($properties['font-family']) ? trim($properties['font-family'], " \t\n\r\0\x0B\"'") : '';
+                // Browsers ignore a face whose family is not valid CSS.
+                $family = CssFontFamily::isValid($properties['font-family'] ?? '') ? CssFontFamily::name($properties['font-family']) : '';
                 if ('' === $family || !isset($properties['src'])) continue;
                 $src = null;
                 $urls = preg_match_all('/url\(\s*([\'"]?)([^\'")]+)\1\s*\)/i', $properties['src'], $found) ? $found[2] : array();
@@ -1132,7 +1133,11 @@ final class ThemeJsonProjection
                 // those faces merely to expose the stack as an editable token.
                 $blockOnly = false;
                 foreach ($system?->fontFamilies ?? array() as $preset) if ($preset['slug'] === $family['slug'] && 0 === $preset['weight']) $blockOnly = true;
-                if (!$blockOnly && array() !== $familyFaces) $families[$index]['fontFace'] = $familyFaces;
+                $faceStack = $blockOnly || array() === $familyFaces ? null : FontFacePresetFamily::stack($stack);
+                if (null !== $faceStack) {
+                    $families[$index]['fontFamily'] = $faceStack;
+                    $families[$index]['fontFace'] = $familyFaces;
+                }
             }
             $settings['typography']['fontFamilies'] = $families;
         }
@@ -1218,8 +1223,8 @@ final class ThemeJsonProjection
     /** @param array<string,string> $presets */
     private function presetValue(array $presets, string $value, string $type): string { return isset($presets[$value]) ? 'var:preset|' . $type . '|' . $presets[$value] : $value; }
     /**
-     * Whether a font-family stack leads with a typeface, quote- and
-     * case-insensitively. WordPress registers every fontFace of a preset under
+     * Whether a font-family stack leads with a typeface, quote-, escape-
+     * and case-insensitively. WordPress registers every fontFace of a preset under
      * its stack's first family, so only that family's faces may attach.
      */
     private static function stackLeadsWithFamily(string $stack, string $family): bool

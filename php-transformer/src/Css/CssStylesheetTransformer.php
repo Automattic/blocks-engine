@@ -2060,7 +2060,7 @@ final class CssStylesheetTransformer
                 if (null === $close) return true;
                 $i = $close;
             } elseif (('.' === $char || '#' === $char) && preg_match('/\G(?:[\w-]|\\\\[0-9a-fA-F]{1,6} ?|\\\\[^\n\r\f0-9a-fA-F])+/', $compound, $name, 0, $i + 1)) {
-                if (!self::rootMayCarry(self::unescapeIdentifier($name[0]), '.' === $char, $rootTokens)) return false;
+                if (!self::rootMayCarry(CssIdent::unescape($name[0]), '.' === $char, $rootTokens)) return false;
                 $i += strlen($name[0]);
             } elseif (':' === $char && preg_match('/\G:(?:is|where|matches|-webkit-any|-moz-any)\(/i', $compound, $open, 0, $i)) {
                 $start = $i + strlen($open[0]);
@@ -2100,16 +2100,6 @@ final class CssStylesheetTransformer
             if (!isset($rootTokens[$run])) return false;
         }
         return true;
-    }
-
-    /** Decode CSS escapes in an identifier (`hover\:bg-primary\/90` names `hover:bg-primary/90`). */
-    private static function unescapeIdentifier(string $identifier): string
-    {
-        return preg_replace_callback('/\\\\(?:([0-9a-fA-F]{1,6}) ?|(.))/s', static function (array $match): string {
-            if (isset($match[2]) && '' !== $match[2]) return $match[2];
-            $code = hexdec($match[1]);
-            return 0 === $code || $code > 0x10FFFF || ($code >= 0xD800 && $code <= 0xDFFF) ? "\u{FFFD}" : (string) mb_chr((int) $code, 'UTF-8');
-        }, $identifier) ?? $identifier;
     }
 
     /** Offset of the bracket or parenthesis closing the one at $open, outside strings. */
