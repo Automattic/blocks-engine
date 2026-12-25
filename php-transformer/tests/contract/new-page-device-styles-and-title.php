@@ -13,7 +13,8 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 // title and heading differ in case.
 // Two devices that load the same bytes from two files share one link, unless a
 // sheet between them also styles the earlier device: moving past it would
-// change that device's cascade.
+// change that device's cascade, or the bytes point at another file. Bytes
+// embedded in the sheet point nowhere, so they keep no twins apart.
 $assert = static function (bool $condition, string $message): void { if (!$condition) throw new RuntimeException($message); };
 
 $files = array('column.css' => '*{box-sizing:border-box}.container{max-width:1280px;margin:0 auto;padding:0 20px}');
@@ -28,6 +29,10 @@ $sheets = array(
     'twin-second-mobile' => array('mobile', 'p{margin:9px}'),
     'twin-desktop' => array('desktop tablet', 'p{margin:7px}'),
     'twin-second-desktop' => array('desktop tablet', 'p{margin:9px}'),
+    'embedded-mobile' => array('mobile', $embedded = 'p{margin:11px;background-image:url("data:image/gif;base64,R0lGODlhAQABAAAAACw=")}'),
+    'embedded-desktop' => array('desktop tablet', $embedded),
+    'reference-mobile' => array('mobile', $reference = 'p{margin:13px;background-image:url(https://example.com/mark.png)}'),
+    'reference-desktop' => array('desktop tablet', $reference),
 );
 foreach ($sheets as $name => [$devices, $css]) {
     $links .= '<link rel="stylesheet" href="/' . $name . '.css" media="not all" data-blocks-engine-capture-device-style="' . $devices . '" data-blocks-engine-capture-source-media="all">';
@@ -78,12 +83,12 @@ ksort($media);
 $assert(array('desktop' => 'all', 'mobile' => 'not all', 'shared' => 'all') === $media, "A new page loads the default device's sheets at their source media: " . json_encode($media));
 $linked = array();
 foreach ($styles as $uri => $value) {
-    foreach (array('a1b2c3', 'margin:7px', 'margin:9px') as $needle) {
+    foreach (array('a1b2c3', 'margin:7px', 'margin:9px', 'margin:11px', 'margin:13px') as $needle) {
         if (str_contains((string) ($contents[$uri] ?? ''), $needle)) $linked[$needle][] = array($value, $blocks_engine_stylesheet_attribute_bodies[$blocks_engine_stylesheet_attributes[$handles[$uri]]]['data-blocks-engine-capture-device-style']);
     }
 }
 $shared = array(array('all', 'desktop mobile tablet'));
-$assert(array('a1b2c3' => array(array('not all', 'mobile'), array('all', 'desktop')), 'margin:7px' => $shared, 'margin:9px' => $shared) === $linked, 'Devices share one link to identical bytes unless their cascade would change: ' . json_encode($linked));
+$assert(array('a1b2c3' => array(array('not all', 'mobile'), array('all', 'desktop')), 'margin:7px' => $shared, 'margin:9px' => $shared, 'margin:11px' => $shared, 'margin:13px' => array(array('not all', 'mobile'), array('all', 'desktop tablet'))) === $linked, 'Devices share one link to identical bytes unless their cascade would change: ' . json_encode($linked));
 $assert(1 === count($scripts) && isset($scriptSources[$scripts[0]]), 'A new page loads the device-selection script once: ' . json_encode($scripts));
 
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');

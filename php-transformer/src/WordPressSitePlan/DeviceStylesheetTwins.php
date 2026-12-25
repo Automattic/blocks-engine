@@ -68,9 +68,10 @@ final class DeviceStylesheetTwins
         $later = $enqueues[$twin];
         $devices = self::devices($earlier);
         if (array() !== array_intersect_key($devices, self::devices($later))) return null;
-        // A reference resolves against the file that wrote it, and a sheet's
-        // first mention of a layer orders it in views that select no device.
-        if (preg_match('/url\(|image-set\(|@import|@layer/i', (string) $earlier['asset']['content'])) return null;
+        // A reference resolves against the file that wrote it (embedded bytes
+        // need no file), and a sheet's first mention of a layer orders it in
+        // views that select no device.
+        if (preg_match('/url\((?!\s*["\']?data:)|image-set\(|@import|@layer/i', (string) $earlier['asset']['content'])) return null;
         // A sheet starts inert unless it is the default device's.
         foreach (array($earlier, $later) as $link) if (empty($link['default_device_media']) && 'not all' !== $link['media']) return null;
         for ($between = $index + 1; $between < $twin; ++$between) {
