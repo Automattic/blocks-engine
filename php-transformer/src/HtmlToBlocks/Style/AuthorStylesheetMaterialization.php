@@ -109,7 +109,7 @@ final class AuthorStylesheetMaterialization
                 'native_selectors' => $nativeSelectors,
             );
         }
-        $this->contentBoxCss = $contentBoxRestatements->css();
+        $this->contentBoxCss = $contentBoxRestatements->css($this->session->authorStyleAnalysis()->classSpecificityShim());
         return $this->projections = $projections;
     }
 
@@ -140,7 +140,7 @@ final class AuthorStylesheetMaterialization
                 $contentBoxRestatements
             );
             if ( array() === $this->session->authorStyleAnalysis()->stylesheetAssets() ) {
-                $contentBoxSupportCss = $contentBoxRestatements->css();
+                $contentBoxSupportCss = $contentBoxRestatements->css($this->session->authorStyleAnalysis()->classSpecificityShim());
             }
             $split = ( new CssStylesheetTransformer() )->splitLeadingAtRulePreamble($authorCss);
             if ( array() === $this->session->authorStyleAnalysis()->stylesheetAssets() ) {

@@ -87,6 +87,12 @@ $cases = array(
         'author' => array( '/@media \(max-width: 600px\) ?\{ ?\.site-header \.site-header__inner ?\{ ?box-sizing:border-box ?\} ?\}/' ),
         'not_author' => array( '/box-sizing:content-box/' ),
     ),
+    // Core sizes a group border-box by class, which outweighs an element name.
+    'an element-name rule outweighs the group reset and keeps its authored rank' => array(
+        'sheets' => static fn (): array => $transform('<main class="page"><p>Copy</p></main>', 'main{max-width:800px;margin:0 auto;padding:16px}@media (max-width: 600px){.page{box-sizing:border-box}}'),
+        'after' => array( '/(?:^|\}) ?main:not\(\.[\w-]+\) ?\{ ?box-sizing:content-box ?\}.*@media \(max-width: 600px\) ?\{ ?\.[\w-]+:not\(\.[\w-]+\) ?\{ ?box-sizing:border-box ?\} ?\}/' ),
+        'not_author' => array( '/box-sizing:content-box/' ),
+    ),
     'a narrower border-box rule of lower specificity that lost everywhere is not restated' => array(
         'sheets' => static fn (): array => $transform($header, '.site-header .site-header__inner{max-width:1240px;padding:1.1rem 2rem}@media (max-width: 600px){.site-header__inner{box-sizing:border-box}}'),
         'after' => array( '/(?:^|\}) ?\.site-header \.site-header__inner ?\{ ?box-sizing:content-box ?\}/' ),

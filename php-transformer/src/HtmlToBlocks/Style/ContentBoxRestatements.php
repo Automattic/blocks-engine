@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 
@@ -65,13 +66,38 @@ final class ContentBoxRestatements
         }
     }
 
-    /** The after-author support CSS, in authored cascade order. */
-    public function css(): string
+    /**
+     * The after-author support CSS, in authored cascade order.
+     *
+     * Core's `.wp-block-group{box-sizing:border-box}` outweighs a selector made
+     * of element names alone (`main`). When one is present, every rule here is
+     * raised by the same class, so they still resolve among themselves as
+     * authored.
+     */
+    public function css(string $classShim): string
     {
         $rules = array_values($this->rules);
         usort($rules, static fn (array $left, array $right): int => array( $left['order'], $left['sequence'] ) <=> array( $right['order'], $right['sequence'] ));
 
-        return implode('', array_column($rules, 'css'));
+        $css = implode('', array_column($rules, 'css'));
+        $transformer = new CssStylesheetTransformer();
+        $outweighed = false;
+        $transformer->visitStyleRules($css, static function (string $prelude) use (&$outweighed): void {
+            foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm ) {
+                $parsed = CssSelectorMatcher::parse($arm);
+                $weight = CssSelectorMatcher::specificityCounts($parsed);
+                $outweighed = $outweighed || ( ($parsed['supported'] ?? false) && 0 === $weight['ids'] + $weight['classes'] );
+            }
+        });
+        if ( ! $outweighed ) {
+            return $css;
+        }
+
+        return $transformer->transform($css, static fn (string $prelude): string => implode(',', array_map(
+            // A pseudo-element must stay last in its arm.
+            static fn (string $arm): string => (string) preg_replace('/((?:::[\w-]+(?:\([^)]*\))?|:(?:before|after|first-letter|first-line))?)$/D', ':not(.' . $classShim . ')$1', trim($arm), 1),
+            CssStylesheetTransformer::splitSelectorList($prelude) ?? array( $prelude )
+        )));
     }
 
     private function record(string $rule, int $order): void
