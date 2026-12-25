@@ -135,7 +135,7 @@ final class ListItemLowering
             }
 
             $content = $this->listItemContentWithoutNestedLists($child);
-            if ( ! $this->runtime->hasVisibleText($content) && array() === $nested ) {
+            if ( ! $this->runtime->hasVisibleText($content) && array() === $nested && ! SourceDom::containsNamedIconLink($child) ) {
                 continue;
             }
 
