@@ -10,6 +10,7 @@ final class ListingReadMoreProjection
 {
     public const CARRIER = 'blocksEngineReadMoreCarrier';
     public const DATE_CARRIER = 'blocksEngineDateCarrier';
+    public const LOWERCASE_DATE = 'blocksEngineLowercaseDate';
     private const INHERITED_TEXT_STYLE = 'font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit';
 
     /**
@@ -102,9 +103,9 @@ final class ListingReadMoreProjection
         return array_map(static fn(string $value): string => html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'), array_intersect_key($attrs, array('class' => true, 'style' => true)));
     }
 
-    public static function bootstrap(bool $hasReadMore, bool $hasDate): string
+    public static function bootstrap(bool $hasReadMore, bool $hasDate, bool $hasLowercaseDate = false): string
     {
-        $source = <<<'PHP'
+        $source = !$hasReadMore && !$hasDate ? '' : <<<'PHP'
 $blocks_engine_listing_link_paint = static function ( WP_HTML_Tag_Processor $tag, array $paint ): void {
     if ( is_string( $paint['class'] ?? null ) ) {
         foreach ( preg_split( '/\s+/', trim( $paint['class'] ), -1, PREG_SPLIT_NO_EMPTY ) ?: array() as $class ) $tag->add_class( $class );
@@ -174,6 +175,12 @@ add_filter( 'render_block_core/post-date', static function ( string $html, array
     return preg_replace_callback( '~^(\s*)<div\b(.*?)>(\s*<(a|time)\b.*</\4>\s*)</div>(\s*)$~s',
         static fn ( array $match ): string => $match[1] . '<p' . $match[2] . '>' . $opening . $match[3] . $closing . '</p>' . $match[5],
         $tag->get_updated_html() ) ?? $html;
+}, 10, 2 );
+PHP;
+        if ($hasLowercaseDate) $source .= "\n" . <<<'PHP'
+add_filter( 'render_block_core/post-date', static function ( string $html, array $block ): string {
+    if ( empty( $block['attrs']['metadata']['blocksEngineLowercaseDate'] ) ) return $html;
+    return preg_replace_callback( '~(<time\b[^>]*>)([^<]*)~', static fn ( array $match ): string => $match[1] . mb_strtolower( $match[2], 'UTF-8' ), $html ) ?? $html;
 }, 10, 2 );
 PHP;
         return $source;
