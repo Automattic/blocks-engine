@@ -177,12 +177,23 @@ rwf_assert(1 === preg_match('/\.inner:where\(:not\([^{}]*\{position:static/', $s
 $scope = 'data-blocks-engine-capture-device-document="desktop"';
 $scoped = $compile(str_replace('<main>', "<main {$scope}>", $slotPage), str_replace('[data-slot$=content]>', ":where([{$scope}]) [data-slot$=content]>", $slotCss), $slotNodes);
 rwf_assert($folded($scoped['markup']), 'a device-scoped rule should not keep the wrapper: ' . $scoped['markup']);
+// A position read from a custom property nothing sets is its fallback: it
+// places no box against the child.
+$pinCss = $slotCss . '.inner p{position:var(--pinned,static)}';
+$pinned = $compile($slotPage, $css . $pinCss, $slotNodes);
+rwf_assert($folded($pinned['markup']), 'an unset custom property should not keep the wrapper: ' . $pinned['markup']);
 foreach (array(
     'the child would start to pass the negation' => array($page(' data-slot="row-content"', ''), '.col:not([data-slot="row-content"]){color:red}', $neutral),
     'the negation relates elements' => array($page(' data-slot="row-content"', ''), '.inner:not([data-slot="row-content"]>.other){color:red}', $neutral),
     'the attribute is read inside :has()' => array($page(' data-slot="row-content"', ''), 'main:has([data-slot="row-content"]){color:red}', $neutral),
     'an offset would start to move the child' => array($slotPage, $slotCss . '.inner{top:4px}', $slotNodes),
     'a condition would place a box against the child' => array($slotPage, $slotCss . '@media (max-width:600px){.inner p{position:absolute}}', $slotNodes),
+    'the unset property falls back to an absolute box' => array($slotPage, $slotCss . '.inner p{position:var(--pinned,absolute)}', $slotNodes),
+    'a rule sets the property' => array($slotPage, $pinCss . '@media (max-width:600px){main{--pinned:absolute}}', $slotNodes),
+    'a device sets the property inline' => array(str_replace('<main>', "<main data-blocks-engine-capture-device-inline='{\"mobile\":{\"--pinned\":\"fixed\"}}'>", $slotPage), $pinCss, $slotNodes),
+    'a script cannot be read' => array(str_replace('</main>', '</main><script src="missing.js"></script>', $slotPage), $pinCss, $slotNodes),
+    'a script builds the property name' => array(str_replace('</main>', '</main><script>document.body.style.setProperty("--"+"pinned","fixed")</script>', $slotPage), $pinCss, $slotNodes),
+    'a script sets the property' => array(str_replace('</main>', '</main><script>document.body.style.setProperty("--pinned","fixed")</script>', $slotPage), $pinCss, $slotNodes),
     'the child is positioned under a condition' => array($slotPage, $slotCss . '@media (max-width:600px){.inner{position:absolute}}', $slotNodes),
 ) as $case => [$html13, $rule, $nodes]) {
     rwf_assert($wrapperKept($compile($html13, $css . $rule, $nodes)['markup']), "the wrapper should be kept when {$case}");
@@ -668,5 +679,42 @@ foreach (array('' => false, '.inner + .note' => true, '.inner:only-child' => tru
     $markup = $compile($chainHtml, $chainCss . ('' === $selector ? '' : $selector . '{outline:3px solid red}'), $chainNodes)['markup'];
     rwf_assert($kept === $outerKept($markup), "the outer wrapper should " . ($kept ? 'stay' : 'fold') . " under '{$selector}': {$markup}");
 }
+
+// 20. A rule that refused one fold is read first for the next. Peers kept by
+//     the same rule (`.col > .item`, which would come to match once the child
+//     is the `.col`) do not each read every other rule that reaches inside.
+$refusedReads = static function (int $peers, bool $withEvidence): int {
+    $body = '';
+    $nodes = array();
+    for ($i = 0; $i < $peers; $i++) {
+        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"><div class="inner" data-blocks-engine-node-id="c' . $i . '">' . str_repeat('<p class="item">Item</p>', 6) . '</div></div>';
+        $nodes['w' . $i] = $nodes['c' . $i] = array('box' => array(8, 120 + 200 * $i, 1424, 200));
+    }
+    $css = '.col{margin:0}' . str_repeat('.col .inner .item{color:red}', 50) . '.col > .item{outline:3px solid red}';
+    $html = '<html><body><main class="page"><p>Intro</p>' . $body . '</main></body></html>';
+    $options = array('source' => 'refused-reads', 'static_css' => $css);
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    $refusals = substr_count(json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), '"detail":"gained:.col > .item"');
+    rwf_assert(! $withEvidence || $refusals >= $peers, "each of {$peers} wrappers should be refused by the same rule, got {$refusals}");
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$oneRefused = $refusedReads(1, true) - $refusedReads(1, false);
+$tenRefused = $refusedReads(10, true) - $refusedReads(10, false);
+rwf_assert($tenRefused <= 5 * max(1, $oneRefused), "ten wrappers refused by one rule should not cost ten full proofs ({$oneRefused} reads for one, {$tenRefused} for ten)");
+
+// 21. What the wrapper declares is judged on the wrapper and its child alone:
+//     a wrapper it keeps costs no reads of the rules for what is inside.
+$contestedReads = static function (int $items, bool $withEvidence): int {
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c">' . str_repeat('<p class="item">Item</p>', $items) . '</div></div></main></body></html>';
+    $options = array('source' => 'contested-reads', 'static_css' => '.col{overflow:hidden}.inner{overflow:visible}' . str_repeat('.col .inner .item{color:red}', 50));
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || str_contains(json_encode($result, JSON_THROW_ON_ERROR), '"' . RestatedWrapperFold::WRAPPER_DECLARATION_CONTESTED . '"'), 'the wrapper declaration should be contested');
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$fewInside = $contestedReads(2, true) - $contestedReads(2, false);
+$manyInside = $contestedReads(20, true) - $contestedReads(20, false);
+rwf_assert($manyInside <= $fewInside + 50, "a contested wrapper should not read the rules for what is inside it ({$fewInside} reads with 2 items, {$manyInside} with 20)");
 
 echo "restated-wrapper-fold: ok\n";

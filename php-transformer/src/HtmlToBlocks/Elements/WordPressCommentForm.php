@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use DOMElement;
 use DOMText;
 use DOMComment;
@@ -13,6 +15,11 @@ final class WordPressCommentForm
 {
     /** Field ids the labels of Core's rendered comment form name. */
     private const LABELLED_FIELDS = array('comment', 'author', 'email', 'url', 'wp-comment-cookies-consent');
+
+    /** Names of the text fields Core's rendered comment form prints. */
+    private const TEXT_FIELDS = array('comment', 'author', 'email', 'url');
+
+    private const SUBMIT = 'input[type="submit"]';
 
     public static function matches(DOMElement $element): bool
     {
@@ -57,14 +64,11 @@ final class WordPressCommentForm
         foreach ($elements as $element) {
             $tag = strtolower($element->tagName);
             $isLabel = 'label' === $tag;
-            // A button without a type submits its form; an input does not.
-            $type = strtolower(trim($element->getAttribute('type')));
-            $isSubmit = 'submit' === $type ? in_array($tag, array('input', 'button'), true) : 'button' === $tag && '' === $type;
-            if (!$isLabel && !$isSubmit) continue;
+            if (!$isLabel && !self::isSubmit($element)) continue;
             $form = SourceDom::ancestorElement($element, 'form');
             if (null === $form || !self::matches($form)) continue;
             if (!$isLabel) {
-                $submit = 'input[type="submit"]';
+                $submit = self::SUBMIT;
                 continue;
             }
             $forms[$form] = (isset($forms[$form]) ? $forms[$form] : 0) + 1;
@@ -77,5 +81,38 @@ final class WordPressCommentForm
             if ($count === $forms[$form] && ($count > 1 || array() === $labels)) return array('labels' => array('label'), 'submit' => $submit);
         }
         return array('labels' => array_values(array_unique($labels)), 'submit' => $submit);
+    }
+
+    /**
+     * Rules that give the rendered controls back the browser's font wherever
+     * the source form's own controls leave it unstated. Core's block styles and
+     * the global button style make them inherit the page's instead.
+     */
+    public static function browserFontRules(DOMElement $form, StyleResolver $resolver): string
+    {
+        $rules = array();
+        foreach ($form->getElementsByTagName('*') as $control) {
+            $name = $control->getAttribute('name');
+            if (self::isSubmit($control)) {
+                // Two classes: above the global button style, which can print later.
+                $selector = '.wp-block-post-comments-form.wp-block-post-comments-form :where(.comment-form ' . self::SUBMIT . ')';
+            } elseif (in_array(strtolower($control->tagName), array('input', 'textarea'), true) && in_array($name, self::TEXT_FIELDS, true)) {
+                // One type: above Core's :where() defaults, below the source's state rules.
+                $selector = ':where(.wp-block-post-comments-form .comment-form) ' . strtolower($control->tagName) . ':where([name="' . $name . '"])';
+            } else {
+                continue;
+            }
+            $properties = NativeButtonChrome::userAgentFontProperties($control, $resolver);
+            if (array() !== $properties) $rules[$selector] = $selector . '{' . implode(';', array_map(static fn (string $property): string => $property . ':revert', $properties)) . '}';
+        }
+        return implode('', $rules);
+    }
+
+    /** A button without a type submits its form; an input does not. */
+    private static function isSubmit(DOMElement $element): bool
+    {
+        $tag = strtolower($element->tagName);
+        $type = strtolower(trim($element->getAttribute('type')));
+        return 'submit' === $type ? in_array($tag, array('input', 'button'), true) : 'button' === $tag && '' === $type;
     }
 }

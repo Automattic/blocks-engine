@@ -8,7 +8,8 @@ declare(strict_types=1);
  * condition is its own scope. Computing every ancestor's custom properties
  * again for each scope made a theme that declares many variables on a wrapper
  * cost conditions x variables per value. An ancestor no condition changes
- * shares the result already computed for it. The declaration count is
+ * shares the result already computed for it, and so do siblings that the same
+ * rules reach from the same inherited values. The declaration count is
  * deterministic, unlike a timing, so it holds on a loaded machine.
  */
 
@@ -72,5 +73,27 @@ foreach ( array( array( 16, 32 ), array( 32, 64 ) ) as [ $small, $large ] ) {
     $ratio = $results[$large]['computed'] / max(1, $results[$small]['computed']);
     $assert($ratio < 2.5, 'Doubling the breakpoints at most about doubles the computed declarations (' . $small . ' -> ' . $large . ').', json_encode(array_column($results, 'computed')) . ' ratio ' . round($ratio, 2));
 }
+
+// Fields alike in inherited values, rules and inline style share one
+// computation; one that differs in any of them still resolves its own.
+$siblings = static function (int $count): array {
+    $document = new DOMDocument();
+    $document->loadHTML('<html><body><form class="form">' . str_repeat('<label class="field">Name</label>', $count)
+        . '<label class="field wide">Name</label><label class="field" style="--pad:9px">Name</label></form>'
+        . '<form class="form dense"><label class="field">Name</label></form></body></html>');
+    $rules = (new CssRuleAnalyzer())->analyze(array(), '.form{--unit:4px}.dense{--unit:2px}.field{--pad:var(--unit);--tone:#111}.wide{--pad:7px}', array('--*'), 1 << 20, 4096, 4096, 8)['rules'];
+    $resolver = new FormCustomPropertyResolver(new CssSelectorMatchCache());
+    $before = FormCustomPropertyResolver::computedDeclarations();
+    $values = array();
+    foreach ( $document->getElementsByTagName('label') as $label ) {
+        $values[] = $resolver->resolve('var(--pad)', $label, null, $rules);
+    }
+
+    return array( 'values' => $values, 'computed' => FormCustomPropertyResolver::computedDeclarations() - $before );
+};
+$few = $siblings(2);
+$many = $siblings(40);
+$assert(array_merge(array_fill(0, 40, '4px'), array( '7px', '9px', '2px' )) === $many['values'], 'Each field resolves its own padding.', json_encode($many));
+$assert($few['computed'] === $many['computed'], 'Fields that compute alike are computed once, however many there are.', $few['computed'] . ' -> ' . $many['computed']);
 
 echo "form-custom-property-condition-scaling: ok\n";

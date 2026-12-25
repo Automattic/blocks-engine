@@ -207,7 +207,7 @@ final class DisclosureControlPresentation
         return '';
     }
 
-    private static function nodeContains(DOMElement $ancestor, \DOMNode $node): bool
+    private static function nodeContains(\DOMNode $ancestor, \DOMNode $node): bool
     {
         for ( $current = $node->parentNode; null !== $current; $current = $current->parentNode ) {
             if ( $current->isSameNode($ancestor) ) {
@@ -246,7 +246,48 @@ final class DisclosureControlPresentation
             $box[$property] = $this->styles->customProperties->resolve($value, $item);
         }
 
-        return $box;
+        return $box + $this->dividerBorders($item, $box);
+    }
+
+    /**
+     * Hairlines the source draws as an empty painted element at an item's edge,
+     * as the item's borders: the item block saves only a heading and a panel.
+     * An item with a border or padding of its own on that edge is left alone,
+     * because its border would not lie where the line does.
+     *
+     * @param array<string, string> $box The item's own box.
+     * @return array<string, string>
+     */
+    private function dividerBorders(DOMElement $item, array $box): array
+    {
+        if ( preg_grep('/^border/', array_keys($box)) ) {
+            return array();
+        }
+        $borders = array();
+        foreach ( array('top' => $item->firstElementChild, 'bottom' => $item->lastElementChild) as $side => $line ) {
+            if ( null === $line || CssValueInspector::isNonZero($box[ 'padding-' . $side ] ?? $box['padding'] ?? '')
+                || '' !== trim($line->textContent) || null !== $line->firstElementChild || ! in_array(strtolower($line->tagName), array('div', 'span', 'hr'), true)
+                || $this->styles->generatesPseudoElementBox($line) ) {
+                continue;
+            }
+            $drawn = array_map(
+                fn (string $value): string => CssValueInspector::carriableDeclarationValue($this->styles->customProperties->resolve($value, $line)),
+                $this->styles->authorViewport->atViewport($line, array('display', 'visibility', 'position', 'width', 'height', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding', 'border', 'border-width', 'opacity', 'background', 'background-color', 'background-image'), StyleResolver::DESKTOP_REFERENCE_WIDTH)
+            );
+            $color = $drawn['background-color'] ?? $drawn['background'] ?? '';
+            if ( CssValueInspector::hidesBox($drawn) || ( 'div' !== strtolower($line->tagName) && 'block' !== ( $drawn['display'] ?? '' ) )
+                || ! in_array($drawn['position'] ?? 'static', array('static', 'relative'), true)
+                || ! in_array($drawn['width'] ?? 'auto', array('auto', '100%'), true)
+                || 1 !== preg_match('/^[1-4](?:\.\d+)?px$/', $drawn['height'] ?? '')
+                || 1.0 !== (float) ( $drawn['opacity'] ?? '1' )
+                || preg_match('/url\(|gradient\(|\s(?![^(]*\))/', $color) || ! CssValueInspector::backgroundPaints($color) || isset($drawn['background-image'])
+                || array_filter(array_intersect_key($drawn, array_flip(array('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding', 'border', 'border-width'))), CssValueInspector::isNonZero(...)) ) {
+                continue;
+            }
+            $borders += array('border-' . $side . '-width' => $drawn['height'], 'border-' . $side . '-style' => 'solid', 'border-' . $side . '-color' => $color);
+        }
+
+        return $borders;
     }
 
     /**
@@ -388,7 +429,10 @@ final class DisclosureControlPresentation
         $titleCss = str_starts_with($prefix, 'blocks-engine-accordion-toggle-')
             ? $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
         $controlDisplay = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
-        if ( ( '' !== $titleCss || ( null !== $summaryDeclarations && null !== $iconSource ) ) && in_array($controlDisplay, array('flex', 'inline-flex'), true) ) {
+        // A label the source wraps in one element beside its icon is a flex item too.
+        $labelElements = array_filter(iterator_to_array($control->childNodes), static fn (\DOMNode $node): bool => ( $node instanceof DOMElement || '' !== trim($node->textContent ?? '') ) && ! in_array($node, $iconElements, true) && ! array_filter($iconElements, static fn (DOMElement $painted): bool => self::nodeContains($node, $painted)));
+        $wrapsLabel = $isAccordionToggle && isset($icon['closed']) && 1 === count($labelElements) && reset($labelElements) instanceof DOMElement;
+        if ( ( '' !== $titleCss || $wrapsLabel || ( null !== $summaryDeclarations && null !== $iconSource ) ) && in_array($controlDisplay, array('flex', 'inline-flex'), true) ) {
             // The retained source label was a flex item. Core's extra title
             // span must not turn it into inline text and change its wrapping,
             // nor grow and push the icon away from the label.

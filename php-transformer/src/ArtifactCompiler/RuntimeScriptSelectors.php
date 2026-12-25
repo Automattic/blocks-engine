@@ -109,12 +109,7 @@ final class RuntimeScriptSelectors
      */
     public function runtimeMotionNames(string $html, string $sourcePath, array $files): ?array
     {
-        foreach ( HtmlTagScanner::scan($html, 'script') as $script ) {
-            $src = HtmlTagScanner::attribute($script['tag'], 'src');
-            if ( '' === $src || CaptureReplayScripts::isReplayScript($script['tag']) ) continue;
-            $asset = $this->fileIndex->findAssetByHtmlReference($src, $sourcePath, $files);
-            if ( ! is_array($asset) || ! is_string($asset['content'] ?? null) ) return null;
-        }
+        if ( ! $this->documentScriptsAreReadable($html, $sourcePath, $files) ) return null;
 
         $names = array();
         foreach ( $this->documentScriptContents($html, $sourcePath, $files) as $script ) {
@@ -123,6 +118,42 @@ final class RuntimeScriptSelectors
         }
 
         return array_map(strval(...), array_keys($names));
+    }
+
+    /**
+     * Custom properties the site's scripts spell out, a capture's device
+     * markup included. Null when a script the document loads cannot be read or
+     * builds such a name from parts, so what it sets is unknown.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return list<string>|null
+     */
+    public function runtimeCustomProperties(string $html, string $sourcePath, array $files): ?array
+    {
+        if ( ! $this->documentScriptsAreReadable($html, $sourcePath, $files) ) return null;
+
+        $names = array();
+        $scripts = array_merge($this->fileIndex->allScriptContents($files), array_column(HtmlTagScanner::scan($html, 'script'), 'content'));
+        foreach ( $scripts as $script ) {
+            if ( 1 === preg_match('/["\'`]--[\w-]*(?:["\']\s*(?:\+|\.concat)|\$\{)/', $script) ) return null;
+            preg_match_all('/--[\w-]+/', $script, $matches);
+            foreach ( $matches[0] as $name ) $names[$name] = true;
+        }
+
+        return array_map(strval(...), array_keys($names));
+    }
+
+    /** @param array<int, array<string, mixed>> $files */
+    private function documentScriptsAreReadable(string $html, string $sourcePath, array $files): bool
+    {
+        foreach ( HtmlTagScanner::scan($html, 'script') as $script ) {
+            $src = HtmlTagScanner::attribute($script['tag'], 'src');
+            if ( '' === $src || CaptureReplayScripts::isReplayScript($script['tag']) ) continue;
+            $asset = $this->fileIndex->findAssetByHtmlReference($src, $sourcePath, $files);
+            if ( ! is_array($asset) || ! is_string($asset['content'] ?? null) ) return false;
+        }
+
+        return true;
     }
 
     /**

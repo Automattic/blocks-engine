@@ -63,6 +63,21 @@ final class NativeButtonChrome
         return implode(' ', $classes);
     }
 
+    /**
+     * The `font` longhands a native control of any kind leaves to the
+     * user-agent stylesheet, at every viewport.
+     *
+     * @return list<string>
+     */
+    public static function userAgentFontProperties(DOMElement $element, StyleResolver $resolver): array
+    {
+        $declared = $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'all', 'font', ...StyleResolver::FONT_SHORTHAND_LONGHANDS ));
+
+        return isset($declared['all']) || isset($declared['font'])
+            ? array()
+            : array_values(array_diff(StyleResolver::FONT_SHORTHAND_LONGHANDS, array_keys($declared)));
+    }
+
     /** Whether an explicit square radius would interfere with the UA-painted face. */
     public static function userAgentFaceAndRadius(DOMElement $element, StyleResolver $resolver): bool
     {
@@ -117,13 +132,20 @@ final class NativeButtonChrome
      * saved element's own UA rule, and a provider can save the control as a
      * `<button>` on the front end but as a RichText `<div>` in the editor,
      * where a reverted border would be none and a reverted color inherited.
+     * An authored fill leaves only the text colour to the user agent; without
+     * it the label would take the theme's button colour, made for its own fill.
      *
      * @return array<string, string>
      */
     public static function formControlStyles(DOMElement $element, StyleResolver $resolver): array
     {
         $families = self::userAgentFamilies($element, $resolver);
-        if ( ! in_array('background', $families, true) || array() !== $resolver->sourceBackgroundInteractionStates($element) ) {
+        if ( ! in_array('background', $families, true) ) {
+            return FormControlClassifier::isNativeButton($element) && array() === $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'all', 'color' ))
+                ? array( 'color' => self::USER_AGENT_PAINT['color'] )
+                : array();
+        }
+        if ( array() !== $resolver->sourceBackgroundInteractionStates($element) ) {
             return array();
         }
         $styles = array( 'background_color' => 'buttonface' );

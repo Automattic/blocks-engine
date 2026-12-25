@@ -1264,7 +1264,8 @@ final class PostChrome
      * route-specific chrome stays in the route template. A background image
      * ahead of the body that some peer lacks is this post's own: it becomes the
      * featured image. The authored copy also drops the leaves that name this
-     * post (anchors, self-links).
+     * post (anchors, self-links). An article the document prints once per
+     * device is cut in every copy.
      *
      * @param array<string,true> $common Values every peer's document carries, from commonChromeValues().
      * @return array{template:string,authored:string,body:string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>,omissions:list<array{offset:int,length:int,markup:string}>,featured:?array{asset_token:string,alt:string}}|string The cut, or the reason it was declined.
@@ -1273,16 +1274,21 @@ final class PostChrome
     {
         $route = (string) ($post['route']['path'] ?? '');
         $local = new BlockMarkupIndex($copy);
-        $body = $this->articleBodyRange($local, $post, $route, $shared);
-        if (null === $body) return 'unproven_article_body';
-        $children = $local->children($body);
-        $start = $children[0]['offset'];
-        $last = $children[count($children) - 1];
-        $length = $last['offset'] + $last['length'] - $start;
-        $edits = array(array('offset' => $start, 'length' => $length, 'markup' => $slot, 'body' => true));
-        $omissions = array();
-        $title = false;
-        $date = false;
+        $bodies = $this->articleBodies($local, $post, $route, $shared);
+        if (array() === $bodies) return 'unproven_article_body';
+        $default = $bodies[count($bodies) - 1];
+        $stored = substr($copy, $default['start'], $default['end'] - $default['start']);
+        $edits = $omissions = array();
+        foreach ($bodies as $body) {
+            $markup = substr($copy, $body['start'], $body['end'] - $body['start']);
+            $edit = array('offset' => $body['start'], 'length' => strlen($markup), 'markup' => '' === $body['device'] ? $slot : self::deviceVariantSlot($slot, $body['device']));
+            // A post stores one body. A device copy that says something else
+            // stays in this post's template, but not in a new post's.
+            if ($body === $default || PostDeviceDocuments::bodyIdentity($markup, $body['device']) === $stored) $edits[] = $edit + array('body' => true);
+            else $omissions[] = $edit;
+        }
+        $titles = array();
+        $dates = array();
         $itemEnd = 0;
         $featured = null;
         $ownImage = PostBlocks::imageIdentity($post['metadata']['featured_image'] ?? null);
@@ -1290,7 +1296,15 @@ final class PostChrome
         $authors = $this->authorBylines($local, $post);
         foreach ($local->ranges() as $range) {
             $offset = $range['offset'];
-            if ($offset < $itemEnd || ($offset >= $start && $offset < $start + $length)) continue;
+            if ($offset < $itemEnd) continue;
+            // Each device copy of the article has its own title and date.
+            $owner = null;
+            foreach ($bodies as $key => $body) {
+                if ($offset >= $body['start'] && $offset < $body['end']) continue 2;
+                if ($offset >= $body['offset'] && $offset < $body['offset'] + $body['length']) $owner = $key;
+            }
+            $beforeBody = $offset < $bodies[$owner ?? 0]['start'];
+            $owner ??= -1;
             $slice = substr($copy, $offset, $range['length']);
             // A restored item names the current post on purpose. Neither its
             // link nor its literal date is a slot for this post's metadata.
@@ -1301,7 +1315,7 @@ final class PostChrome
                 $itemEnd = $offset + $range['length'];
                 continue;
             }
-            $image = $offset < $start ? FeaturedBackground::assetToken($slice) : null;
+            $image = $beforeBody ? FeaturedBackground::assetToken($slice) : null;
             if (null !== $image && !isset($common[$image])) {
                 $ownImage ??= $image;
                 $own = $ownImage === $image;
@@ -1312,15 +1326,15 @@ final class PostChrome
                 continue;
             }
             if (array() !== $local->children($range)) continue;
-            if ($offset < $start && !$title && self::headingMatchesPostTitle($slice, $post)) {
+            if ($beforeBody && $owner >= 0 && !isset($titles[$owner]) && self::headingMatchesPostTitle($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::title($slice));
-                $title = true;
+                $titles[$owner] = true;
             } elseif (isset($authors[$offset])) {
                 $edits[] = $range + array('markup' => $authors[$offset]);
-                $date = $date || str_contains($authors[$offset], '<!-- wp:post-date ');
-            } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
+                if (str_contains($authors[$offset], '<!-- wp:post-date ')) $dates[$owner] = true;
+            } elseif (!isset($dates[$owner]) && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
                 $edits[] = $range + array('markup' => $this->bylineDate($slice, $post, str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
-                $date = true;
+                $dates[$owner] = true;
             } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && !isset($common[self::anchoredLeafKey($slice)])
                 && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
                 && !ListingQueryLoops::isShareTrigger($slice, $local, $range)) {
@@ -1329,7 +1343,7 @@ final class PostChrome
                 $omissions[] = $range + array('markup' => '');
             }
         }
-        if (!$title) return 'missing_title_before_body';
+        if (count($titles) < count($bodies)) return 'missing_title_before_body';
         $apply = static function (array $replacements) use ($copy): string {
             usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
             $result = $copy;
@@ -1337,7 +1351,7 @@ final class PostChrome
             return $result;
         };
         usort($edits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
-        return array('template' => $apply($edits), 'authored' => $apply(array_merge($edits, $omissions)), 'body' => substr($copy, $start, $length), 'edits' => $edits, 'omissions' => $omissions, 'featured' => $featured);
+        return array('template' => $apply($edits), 'authored' => $apply(array_merge($edits, $omissions)), 'body' => $stored, 'edits' => $edits, 'omissions' => $omissions, 'featured' => $featured);
     }
 
     /**
@@ -1458,6 +1472,33 @@ final class PostChrome
             }
         }
         return array($templateSource, $offset + $shift);
+    }
+
+    /**
+     * The article's body: one per device copy when the document prints the
+     * whole article once per device, the copy that stores the body last.
+     * Without separating the copies, the title would come from one device's
+     * copy and the body would be another device's whole article.
+     *
+     * @return list<array{offset:int,length:int,device:string,start:int,end:int}> The copy, and where its body starts and ends.
+     */
+    private function articleBodies(BlockMarkupIndex $index, array $post, string $route, array $shared): array
+    {
+        $whole = array(array('offset' => 0, 'length' => strlen($index->markup), 'device' => ''));
+        $titled = static fn(string $slice): bool => self::headingMatchesPostTitle($slice, $post);
+        foreach (array(PostDeviceDocuments::articleCopies($index, $titled), $whole) as $copies) {
+            $bodies = array();
+            foreach ($copies as $copy) {
+                $part = $copies === $whole ? $index : new BlockMarkupIndex(substr($index->markup, $copy['offset'], $copy['length']));
+                $body = $this->articleBodyRange($part, $post, $route, $shared);
+                if (null === $body) continue 2;
+                $children = $part->children($body);
+                $last = $children[count($children) - 1];
+                $bodies[] = $copy + array('start' => $copy['offset'] + $children[0]['offset'], 'end' => $copy['offset'] + $last['offset'] + $last['length']);
+            }
+            if (array() !== $bodies) return $bodies;
+        }
+        return array();
     }
 
     /** @return array{offset:int,length:int}|null */
@@ -1663,6 +1704,8 @@ final class PostChrome
             if ((!$transformed['title'] && !$this->hasDeclaredEmptyTitle($post)) || ('post' === $this->articleType && !$transformed['date'] && !$transformed['shared']) || '' === trim($transformed['body']) || 1 !== substr_count($transformed['template'], '<!-- wp:post-content')) {
                 return array('pages' => $pages, 'single' => null);
             }
+            // Factoring must not change the order the article reads in.
+            if (!empty($transformed['reordered'])) return array('pages' => $pages, 'single' => null);
             // A runtime entity binding anchors one exact block of the document
             // its declaration still owns. Factoring keeps only post-content
             // there, so when an anchored region would move into the single
@@ -1859,6 +1902,45 @@ final class PostChrome
     }
 
     /**
+     * Whether every varying leaf of a candidate body with text belongs to a
+     * card for another post: its title, a short label or date beside it, and
+     * no link but to that post.
+     *
+     * @param array{offset:int,length:int} $body
+     * @param list<array{offset:int,length:int}> $varying
+     * @param array<string,mixed> $post
+     */
+    private function holdsOnlyPeerCards(BlockMarkupIndex $index, array $body, array $varying, array $post): bool
+    {
+        $isCard = array();
+        foreach ($varying as $leaf) {
+            if ($leaf['offset'] < $body['offset'] || $leaf['offset'] + $leaf['length'] > $body['offset'] + $body['length']) continue;
+            if ('' === ListingExcerptProjection::text(substr($index->markup, $leaf['offset'], $leaf['length']))) continue;
+            for ($range = $leaf; null !== $range && $range['length'] <= $body['length']; $range = $index->parent($range)) {
+                if ($isCard[$range['offset']] ??= $this->isPeerCard(substr($index->markup, $range['offset'], $range['length']), $post)) continue 2;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** @param array<string,mixed> $post */
+    private function isPeerCard(string $slice, array $post): bool
+    {
+        if (1 !== preg_match('/<a\b/i', $slice)) return false;
+        // A site can print one title as "7pm" in one place and "7 PM" in another.
+        $plain = static fn(string $text): string => mb_strtolower(preg_replace('/\s+/u', '', $text) ?? $text);
+        $text = $plain(ListingExcerptProjection::text($slice));
+        foreach ($this->allPosts as $peer) {
+            $title = $plain((string) ($peer['title'] ?? ''));
+            $route = (string) ($peer['route']['path'] ?? '');
+            if ('' === $title || '' === $route || ($peer['source_path'] ?? null) === ($post['source_path'] ?? null)) continue;
+            if (str_contains($text, $title) && strlen($text) <= strlen($title) + 60 && $this->listings->linksOnlyToRoute($slice, $route)) return true;
+        }
+        return false;
+    }
+
+    /**
      * Select the smallest post-title-following container owning the most varying
      * text. Only move the slot when every outside variation has a native home;
      * otherwise the original factoring retains all of the authored content.
@@ -1911,7 +1993,9 @@ final class PostChrome
                 $bestCount = $count;
             }
         }
-        if (null === $best) return $fallback;
+        // Posts printing the same article vary only in the links to their
+        // neighbours, which are chrome: the article then has no proven boundary.
+        if (null === $best || $this->holdsOnlyPeerCards($index, $best, $varying, $post)) return $fallback;
         // Ties select the smallest wrapper. Keep authored empty siblings and
         // their enclosing body anchor with the body, not in shared chrome.
         while (true) {
@@ -2280,6 +2364,7 @@ final class PostChrome
         $date = false;
         $sharedChrome = false;
         $content = false;
+        $reordered = false;
         $retained = array();
         $cursor = 0;
         $previousContent = false;
@@ -2304,13 +2389,14 @@ final class PostChrome
             $date = $date || $transformed['date'];
             $sharedChrome = $sharedChrome || $transformed['shared'];
             $content = $content || $transformed['content'];
+            $reordered = $reordered || !empty($transformed['reordered']);
             $retained = array_merge($retained, $transformed['retained']);
             $cursor = $range['offset'] + $range['length'];
         }
         if ($cursor < strlen($markup)) {
             $template .= substr($markup, $cursor);
         }
-        return array('template' => $template, 'body' => $body, 'title' => $title, 'date' => $date, 'shared' => $sharedChrome, 'content' => $content, 'retained' => $retained, 'fields' => $fields, 'featured' => $featured);
+        return array('template' => $template, 'body' => $body, 'title' => $title, 'date' => $date, 'shared' => $sharedChrome, 'content' => $content, 'retained' => $retained, 'fields' => $fields, 'featured' => $featured, 'reordered' => $reordered);
     }
 
     /**
@@ -2396,6 +2482,8 @@ final class PostChrome
         $foundShared = false;
         $emittedContent = false;
         $titleAfterContent = false;
+        $slotChild = 0;
+        $reordered = false;
         $body = '';
         $retained = array();
         $replacements = array();
@@ -2414,6 +2502,11 @@ final class PostChrome
             // would render inside the links' wrappers. It places a slot of
             // its own, which the single template rejects.
             if ($transformed['content'] && $emittedContent && !$titleAfterContent && !self::isLinksOnly($body)) {
+                // Text the template prints between the slot and this content
+                // would render after it all.
+                foreach (array_slice($replacements, $slotChild + 1) as $between) {
+                    $reordered = $reordered || '' !== ListingExcerptProjection::text($between['markup']);
+                }
                 // The subtree leaves the template, and with it any title or
                 // date it placed: neither is found. Shared blocks inside it
                 // leave too, so the body keeps the complete subtree.
@@ -2428,7 +2521,9 @@ final class PostChrome
             $titleAfterContent = $titleAfterContent || ($emittedContent && $transformed['title']);
             $foundTitle = $foundTitle || $transformed['title'];
             $foundDate = $foundDate || $transformed['date'];
+            $reordered = $reordered || !empty($transformed['reordered']);
             if ($transformed['content']) {
+                if (!$emittedContent) $slotChild = count($replacements);
                 $emittedContent = true;
             }
             $replacements[] = array('offset' => $child['offset'], 'length' => $child['length'], 'markup' => $transformed['template']);
@@ -2438,7 +2533,7 @@ final class PostChrome
             $relative = $replacement['offset'] - $range['offset'];
             $slice = substr($slice, 0, $relative) . $replacement['markup'] . substr($slice, $relative + $replacement['length']);
         }
-        return array('template' => $slice, 'body' => $body, 'title' => $foundTitle, 'date' => $foundDate, 'shared' => $foundShared, 'content' => $emittedContent, 'retained' => $retained);
+        return array('template' => $slice, 'body' => $body, 'title' => $foundTitle, 'date' => $foundDate, 'shared' => $foundShared, 'content' => $emittedContent, 'retained' => $retained, 'reordered' => $reordered);
     }
 
     /** Whether the markup has words, and every one is link text. */

@@ -119,6 +119,35 @@ final class CustomPropertyResolver
     }
 
     /**
+     * The value on the element when every custom property it reads is set
+     * nowhere, so each `var()` computes to its fallback at any width and in
+     * any state. Null when one may be set: by the stylesheet (unsupported
+     * queries and `@property` included), by the element or an ancestor (a
+     * device's own inline style and an event handler included), or by a
+     * script that names it or cannot be read.
+     */
+    public function undeclaredFallback(string $value, DOMElement $element): ?string
+    {
+        if ( ! str_contains($value, 'var(') ) return $value;
+        $css = $this->session->authorStyleAnalysis()->combinedCss();
+        $scripts = $this->session->runtimeSelectorState();
+        $set = false;
+        $expanded = CssVariableExpander::expand($value, static function (string $name) use ($css, $element, $scripts, &$set): ?string {
+            $quoted = preg_quote($name, '/');
+            $set = $set || $scripts->maySetCustomProperty($name)
+                || 1 === preg_match('/' . $quoted . '\s*(?:\/\*.*?\*\/\s*)*:|@property\s+' . $quoted . '(?![\w-])/s', $css);
+            for ( $node = $element; ! $set && $node instanceof DOMElement; $node = $node->parentNode ) {
+                foreach ( $node->attributes as $attribute ) {
+                    if ( str_starts_with(strtolower($attribute->name), 'on') || 1 === preg_match('/' . $quoted . '["\'\s]*:/', $attribute->value) ) $set = true;
+                }
+            }
+            return null;
+        });
+
+        return $set ? null : $expanded;
+    }
+
+    /**
      * Empty-box evidence asks whether paint is possible at any viewport, not
      * what its computed value is at the reference viewport. A conditional
      * definition on this element or an ancestor must not become a missing

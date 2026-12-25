@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificity;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 
@@ -21,7 +22,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
  * restatement in the authored cascade are restated too, so the after-author
  * position does not override them. Every rule here keeps its authored cascade
  * position relative to the others, and its projected specificity, so among
- * themselves they resolve as the authored rules did.
+ * themselves they resolve as the authored rules did. When one of them is too
+ * weak for core's single-class group reset (`section{...}`), all of them gain
+ * the same class of weight, which keeps that order.
  */
 final class ContentBoxRestatements
 {
@@ -71,7 +74,44 @@ final class ContentBoxRestatements
         $rules = array_values($this->rules);
         usort($rules, static fn (array $left, array $right): int => array( $left['order'], $left['sequence'] ) <=> array( $right['order'], $right['sequence'] ));
 
-        return implode('', array_column($rules, 'css'));
+        $css = implode('', array_column($rules, 'css'));
+
+        return $this->hasRuleBelowClassWeight($css) ? $this->withClassWeight($css) : $css;
+    }
+
+    /** Whether core's `.wp-block-group{box-sizing:border-box}` outranks a rule. */
+    private function hasRuleBelowClassWeight(string $css): bool
+    {
+        $below = false;
+        (new CssStylesheetTransformer())->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body) use (&$below): string {
+                foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm ) {
+                    $weight = CssSpecificity::of(trim($arm));
+                    $below = $below || ( null !== $weight && 0 === $weight[0] && 0 === $weight[1] );
+                }
+
+                return $prelude . '{' . $body . '}';
+            }
+        );
+
+        return $below;
+    }
+
+    /** Every rule of `$css` with one more class of weight on its subject. */
+    private function withClassWeight(string $css): string
+    {
+        return (new CssStylesheetTransformer())->transformStyleRules(
+            $css,
+            static function (string $prelude, string $body): string {
+                $arms = CssStylesheetTransformer::splitSelectorList($prelude);
+                if ( null === $arms ) {
+                    return $prelude . '{' . $body . '}';
+                }
+
+                return implode(',', array_map(static fn (string $arm): string => rtrim($arm) . ':not(.be-c-0)', $arms)) . '{' . $body . '}';
+            }
+        );
     }
 
     private function record(string $rule, int $order): void

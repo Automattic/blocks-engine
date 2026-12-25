@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use DOMElement;
 
 /**
@@ -25,11 +26,14 @@ final class FormCustomPropertyResolver
     /** @var array<string, array<string, array{node: DOMElement, properties: array<string, string>, state: string}>> Scope key, then node path. */
     private array $computedAt = array();
 
-    /** @var array<string, array<string, array{node: DOMElement, properties: array<string, string>}>> Rule set key, then cascade state. */
+    /** @var array<string, array<string, array<string, string>>> Computed properties by rule set key, then cascade state. */
     private array $computedStates = array();
 
     /** @var array<string, array<string, array{node: DOMElement, rules: list<int|string>}>> Rule set key, then node path. */
     private array $matchingRules = array();
+
+    /** @var array<string, array<string, mixed>> {@see CssSubjectIndex} by rule set key. */
+    private array $ruleSubjects = array();
 
     /** @var array<string, array<string, array{node: DOMElement, conditions: array<string, array<string, mixed>>}>> Rule set key, then node path. */
     private array $matchingConditions = array();
@@ -174,9 +178,10 @@ final class FormCustomPropertyResolver
      * declarations, computed where declared and inherited downward.
      *
      * Every condition is its own scope, but most conditions change nothing on
-     * most ancestors. An ancestor whose applying rules and inherited state
-     * equal those of a scope already computed shares that result instead of
-     * expanding every declared property again.
+     * most ancestors, and a rule such as `*` reaches elements that inherit
+     * alike. An element whose applying rules, inline style and inherited
+     * state equal those of one already computed, in any scope, shares that
+     * result instead of expanding every declared property again.
      *
      * @param list<array<string, mixed>> $rules
      * @return array<string, string>
@@ -207,11 +212,18 @@ final class FormCustomPropertyResolver
                 }
                 $applying[] = $index;
             }
-            // The inherited state and the applying rules decide the result.
-            $state = hash('xxh128', $state . "\0" . $path . "\0" . implode(',', $applying));
+            $inline = $ancestor->getAttribute('style');
+            if ( array() === $applying && ! str_contains($inline, '--') ) {
+                // Nothing is declared here: the inherited values stand.
+                $this->computedAt[$scope][$path] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
+                continue;
+            }
+            // The inherited state, the applying rules and the inline
+            // declarations decide the result, on whichever element.
+            $state = hash('xxh128', $state . "\0" . implode(',', $applying) . "\0" . $inline);
             $known = $this->computedStates[$ruleSet][$state] ?? null;
-            if ( null !== $known && $known['node']->isSameNode($ancestor) ) {
-                $properties = $known['properties'];
+            if ( null !== $known ) {
+                $properties = $known;
                 $this->computedAt[$scope][$path] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
                 continue;
             }
@@ -227,8 +239,7 @@ final class FormCustomPropertyResolver
                     CssCascade::apply($declared, $declaration['name'], array( 'value' => $declarationValue, 'order' => $rule['order'], 'specificity' => $rule['specificity'], 'important' => 1 === preg_match('/\s*!important\s*$/i', $declaration['value']) ));
                 }
             }
-            if ( $ancestor->hasAttribute('style') ) {
-                $inline = $ancestor->getAttribute('style');
+            if ( '' !== $inline ) {
                 foreach ( CssRuleAnalyzer::declarations($inline, array('--*')) as $declaration ) {
                     $declarationValue = preg_replace('/\s*!important\s*$/i', '', $declaration['value']) ?? $declaration['value'];
                     CssCascade::apply($declared, $declaration['name'], array( 'value' => $declarationValue, 'order' => PHP_INT_MAX, 'specificity' => PHP_INT_MAX, 'important' => 1 === preg_match('/\s*!important\s*$/i', $declaration['value']) ));
@@ -244,7 +255,7 @@ final class FormCustomPropertyResolver
                 }
                 $properties[$name] = $computedValue;
             }
-            $this->computedStates[$ruleSet][$state] = array( 'node' => $ancestor, 'properties' => $properties );
+            $this->computedStates[$ruleSet][$state] = $properties;
             $this->computedAt[$scope][$path] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
         }
         return $properties;
@@ -265,9 +276,16 @@ final class FormCustomPropertyResolver
         if ( null !== $known && $known['node']->isSameNode($element) ) {
             return $known['rules'];
         }
+        // Only a rule whose subject compound names something the element
+        // carries can match it; the others are never asked.
+        $candidates = array_keys($rules);
+        if ( null !== $this->cache && array_is_list($rules) ) {
+            $this->ruleSubjects[$ruleSet] ??= CssSubjectIndex::build($rules);
+            $candidates = array_column(CssSubjectIndex::entries($element, $this->ruleSubjects[$ruleSet], $this->cache), 'order');
+        }
         $matching = array();
-        foreach ( $rules as $index => $rule ) {
-            if ( $this->matches($element, $rule) ) {
+        foreach ( $candidates as $index ) {
+            if ( $this->matches($element, $rules[$index]) ) {
                 $matching[] = $index;
             }
         }

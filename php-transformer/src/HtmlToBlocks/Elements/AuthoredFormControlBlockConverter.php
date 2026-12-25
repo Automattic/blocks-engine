@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredLabel
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredSelectBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredTextareaBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ButtonLabelColorGuard;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CommentTextRunBoundaries;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -923,6 +924,7 @@ final class AuthoredFormControlBlockConverter
             $className = SourceDom::mergeClassNames($className, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS);
             $this->session->runtimeBehaviorState()->markEmptyVisualGroupGenerated();
         }
+        if ($isControl && '' !== trim($element->textContent)) $className = SourceDom::mergeClassNames($className, ButtonLabelColorGuard::LOWERED_CONTROL_CLASS);
         $metadata = array('blocksEngineControlBox' => $attributes);
         if ('div' !== $tagName) $metadata['blocksEngineControlTagName'] = $tagName;
 

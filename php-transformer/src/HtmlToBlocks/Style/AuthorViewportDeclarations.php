@@ -201,6 +201,22 @@ final class AuthorViewportDeclarations
         if ( array() === $devices ) {
             return array();
         }
+        $requested = array_flip($properties);
+        // Only a rule limited to a device or a condition can make devices
+        // differ. Most elements have none that sets a requested property, so
+        // look before matching every rule that does.
+        $varies = false;
+        $declaring = array();
+        foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
+            $declarations = array_intersect_key($rule['declarations'], $requested);
+            if ( array() !== $declarations ) {
+                $declaring[] = array( $rule, $declarations );
+                $varies = $varies || array() !== ($rule['capture_devices'] ?? array()) || array() !== ($rule['conditions'] ?? array());
+            }
+        }
+        if ( ! $varies ) {
+            return array();
+        }
         // A device the element is not shown on gives it no value at all.
         $captured = $devices;
         $devices = DeviceDocumentCopies::devicesShowing($element, $devices);
@@ -208,18 +224,13 @@ final class AuthorViewportDeclarations
         if ( array() !== $devices && ! in_array($reference, $devices, true) ) {
             $reference = $devices[0];
         }
-        $requested = array_flip($properties);
         $selectorCache = $authorStyles->selectorMatchCache();
         $rules = array();
         // Only a matching rule limited to a device or a condition can make devices differ.
         $candidates = array();
         // A device sheet's rule that names no device document reaches every copy.
         $ungated = array();
-        foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
-            $declarations = array_intersect_key($rule['declarations'], $requested);
-            if ( array() === $declarations ) {
-                continue;
-            }
+        foreach ( $declaring as [ $rule, $declarations ] ) {
             $selectors = array();
             foreach ( $rule['selectors'] as $record ) {
                 if ( ! StyleResolver::selectorCarriesPseudoState($record['selector'])

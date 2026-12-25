@@ -643,11 +643,11 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
     {
         $attributes = array();
         $sourceAttributes = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::staticAttributes(SourceDom::htmlAttributes($element));
-        if (array() === array_filter(array_keys($sourceAttributes), static fn (string $name): bool => str_starts_with($name, 'data-'))) return array();
+        $dataNames = array_values(array_filter(array_keys($sourceAttributes), static fn (string $name): bool => str_starts_with($name, 'data-')));
+        if (array() === $dataNames) return array();
         $author = $this->session->authorStyleAnalysis();
-        foreach ($author->dataAttributeSelectorCompounds() as $selector) {
+        foreach ($author->dataAttributeSelectorCompoundsReading($dataNames) as $selector) {
             $carried = array_intersect_key($sourceAttributes, array_flip($selector['names']));
-            if (array() === $carried) continue;
             $parsed = $selector['parsed'];
             if (!($parsed['supported'] ?? false) || !\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::matches($element, $parsed)['matches']) continue;
             $marker = $this->session->authorSelectorProjectionState()->attributeMarker($element->getNodePath() ?? '', $selector['selector']);

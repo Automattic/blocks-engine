@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\MediaTextPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationResponsiveProjection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
@@ -945,6 +946,12 @@ final class EngineSupportCss
             if ( str_contains($serializedBlocks, $marker) ) {
                 $parts[] = ':root :where(.wp-block-cover.' . $marker . '){padding:0}';
             }
+        }
+        if ( str_contains($serializedBlocks, MediaTextPattern::SOURCE_PADDING_CLASS) ) {
+            // The content element is core's: the source column's own box inside
+            // it carries any padding. Core's weight, printed after it, so an
+            // author rule of that weight that reaches the element still wins.
+            $parts[] = '.wp-block-media-text:where(.' . MediaTextPattern::SOURCE_PADDING_CLASS . ')>.wp-block-media-text__content{padding:0}';
         }
         if ( str_contains($serializedBlocks, BreadcrumbTrailRecognizer::AFTER_SEPARATOR_CLASS) ) {
             // Core's own weight, printed after it: every author rule for the
