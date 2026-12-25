@@ -737,8 +737,11 @@ final class SitePlanRun
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
-        // Templates and written bytes are final: the editor keeps the Post
-        // Content element a framed slot omits, so it loads guarded copies.
+        // Templates and written bytes are final: core's class on the Post
+        // Content element must not pick up rules the page's source never used.
+        ['assets' => $assets, 'writes' => $assetWrites, 'pages' => $pages] = PostContentClass::withoutUnsourcedMatches($assets, $assetWrites, $pages, $templates, $rootDocuments, array_column($this->initialDocuments, 'html', 'source_path'));
+        // The editor keeps the element a framed slot omits, so it loads
+        // guarded copies.
         ['assets' => $assets, 'writes' => $assetWrites, 'copies' => $editorCopies] = EditorCanvasStylesheets::withContentCopies($assets, $assetWrites, $templates);
         $tokens = array_merge($tokens, $this->tokens($editorCopies));
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));

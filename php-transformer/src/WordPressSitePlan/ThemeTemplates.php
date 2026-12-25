@@ -39,6 +39,13 @@ final class ThemeTemplates
         return false;
     }
 
+    /** Whether WordPress renders a Post Content element of its own in this markup. */
+    public static function keepsContentElement(string $markup): bool
+    {
+        preg_match_all('/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/', $markup, $slots);
+        return array() !== array_filter($slots[0], static fn(string $slot): bool => !str_contains($slot, WordPressSitePlan::FRAME_CONTENT_CLASS));
+    }
+
     /**
      * Whether the new-page template renders a post as single.html would: it
      * shows the post title over the post content, and no single template is
