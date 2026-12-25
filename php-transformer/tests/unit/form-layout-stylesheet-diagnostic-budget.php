@@ -27,7 +27,7 @@ $hash = hash('sha256', json_encode($strip($result), JSON_THROW_ON_ERROR));
 // native submit's UA chrome in the presentation graph (stated as paint values,
 // not reverts), the input script's size attribute, and what each wrapper
 // holds besides controls.
-if ('9730fa13cc9756048fb1e8b9d085e20070660f89366a7affb6716af25b0d151e' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
+if ('fce611e29772776a7d15c3959c28ebd0212d7be6dfb65f186e07dd2d89e1dc9a' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
 $invalid = $graph;
 $invalid['diagnostics'][] = 'unsupported_selector::host(.extra)';
 try {

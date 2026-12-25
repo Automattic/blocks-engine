@@ -55,7 +55,7 @@
         var panel = createElement.apply( null, [ PanelBody, { title: 'Button settings' } ].concat( settings ) );
         var controlProps = buttonProps( attrs );
         if ( checkable( attrs ) ) controlProps.onClick = function() { props.setAttributes( { ariaChecked: attrs.ariaChecked === 'true' ? 'false' : 'true' } ); };
-        return createElement( element.Fragment, null, createElement( InspectorControls, null, panel ), createElement( rootTag( attrs ), controlProps, labelElement( attrs ) ) );
+        return createElement( element.Fragment, null, createElement( InspectorControls, null, panel ), createElement( rootTag( attrs ), blockEditor.useBlockProps( controlProps ), labelElement( attrs ) ) );
     }
     function save( props ) { return createElement( element.RawHTML, null, markup( props.attributes ) ); }
     blocks.registerBlockType( '__BLOCK_NAME__', { attributes: attributes, supports: { html: false }, edit: edit, save: save } );

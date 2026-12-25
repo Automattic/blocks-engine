@@ -38,6 +38,9 @@ __CONTROL_HELPERS__
     function edit(props){
         var attrs=props.attributes;
         function valueEdit(value){props.setAttributes({value:value,initialValue:value,valueDeclared:true});}
+        // The block editor counts these types as no text field, so with the field
+        // as the block itself, Backspace would delete the block, not a character.
+        function keepTypingInField(event){if(['email','number','time'].includes(attrs.type)&&['Backspace','Delete'].includes(event.key))event.stopImmediatePropagation();}
         function checkedEdit(checked){props.setAttributes({checked:checked,initialChecked:checked,indeterminate:false});if(checked&&attrs.type==='radio')clearRadioPeers();}
         function radioOwner(clientId,blockAttrs){
             if(blockAttrs.form)return 'id:'+blockAttrs.form;
@@ -64,15 +67,16 @@ __CONTROL_HELPERS__
         if(tag)return createElement(element.Fragment,null,
             createElement(InspectorControls,null,createElement(components.PanelBody,{title:'Indicator settings'},
                 ...['value','min','max','low','high','optimum','fallbackText'].map(function(key){return createElement(components.TextControl,{label:key,value:attrs[key]||'',onChange:function(value){var update={};update[key]=value;props.setAttributes(update);}});}))),
-            createElement(tag,Object.assign(indicatorAttributes(attrs),{id:attrs.id||undefined,className:attrs.className||undefined,style:styleObject(attrs.style),value:attrs.value===''?undefined:attrs.value,min:attrs.min||undefined,max:attrs.max||undefined,low:attrs.low||undefined,high:attrs.high||undefined,optimum:attrs.optimum||undefined,'aria-label':attrs.ariaLabel||undefined}),attrs.fallbackText));
-        var input=createElement('input',Object.assign({type:attrs.type||'text',id:attrs.id||undefined,name:attrs.name||undefined,form:attrs.form||undefined,
+            createElement(tag,blockEditor.useBlockProps(Object.assign(indicatorAttributes(attrs),{id:attrs.id||undefined,className:attrs.className||undefined,style:styleObject(attrs.style),value:attrs.value===''?undefined:attrs.value,min:attrs.min||undefined,max:attrs.max||undefined,low:attrs.low||undefined,high:attrs.high||undefined,optimum:attrs.optimum||undefined,'aria-label':attrs.ariaLabel||undefined})),attrs.fallbackText));
+        var inputProps=Object.assign({type:attrs.type||'text',id:attrs.id||undefined,name:attrs.name||undefined,form:attrs.form||undefined,
             value:attrs.type==='file'?undefined:initialValue(attrs),checked:initialChecked(attrs),placeholder:attrs.placeholder||undefined,'aria-label':attrs.ariaLabel||undefined,
             className:attrs.className||undefined,style:styleObject(attrs.style),min:attrs.min||undefined,max:attrs.max||undefined,step:attrs.step||undefined,size:attrs.size||undefined,
             required:attrs.required,disabled:attrs.disabled,readOnly:attrs.readOnly,
-            ref:function(node){if(node){if(attrs.type!=='file'){if(!attrs.valueDeclared&&!attrs.value)node.removeAttribute('value');else node.defaultValue=attrs.value||'';if(node.value!==initialValue(attrs))node.value=initialValue(attrs);}node.defaultChecked=!!attrs.checked;node.checked=initialChecked(attrs);node.indeterminate=!!attrs.indeterminate;}},
-            onChange:function(event){if(['checkbox','radio'].includes(attrs.type))checkedEdit(event.target.checked);else if(attrs.type!=='file')valueEdit(event.target.value);}},safeData(attrs)));
+            ref:function(node){if(node){node.onkeydown=keepTypingInField;if(attrs.type!=='file'){if(!attrs.valueDeclared&&!attrs.value)node.removeAttribute('value');else node.defaultValue=attrs.value||'';if(node.value!==initialValue(attrs))node.value=initialValue(attrs);}node.defaultChecked=!!attrs.checked;node.checked=initialChecked(attrs);node.indeterminate=!!attrs.indeterminate;}},
+            onChange:function(event){if(['checkbox','radio'].includes(attrs.type))checkedEdit(event.target.checked);else if(attrs.type!=='file')valueEdit(event.target.value);}},safeData(attrs));
+        var blockProps=blockEditor.useBlockProps(attrs.label?{className:attrs.labelClassName||undefined,style:styleObject(attrs.labelStyle)}:inputProps);
         var labelContent=attrs.labelMarkup?createElement(RichText,{tagName:'span',value:attrs.labelMarkup,allowedFormats:['core/bold','core/italic','core/strikethrough','core/underline'],onChange:function(labelMarkup){props.setAttributes( { labelMarkup: labelMarkup } );}}):attrs.label;
-        var field=attrs.label?createElement('label',{className:attrs.labelClassName||undefined,style:styleObject(attrs.labelStyle)},labelContent,input):input;
+        var field=attrs.label?createElement('label',blockProps,labelContent,createElement('input',inputProps)):createElement('input',blockProps);
         var settings=[createElement(components.TextControl,{label:'Label',value:attrs.label||'',onChange:function(label){props.setAttributes( { label: label } );}}),
             createElement(components.TextControl,{label:'Field name',value:attrs.name||'',onChange:function(name){props.setAttributes({name:name});}}),
             createElement(components.TextControl,{label:'Placeholder',value:attrs.placeholder||'',onChange:function(placeholder){props.setAttributes({placeholder:placeholder});}}),
