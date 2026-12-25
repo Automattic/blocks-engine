@@ -65,11 +65,11 @@ if (isset($static['authored-page'])) apctc_fail('without captured boxes no colum
 $templates = $compile(true);
 $authored = $templates['authored-page'] ?? apctc_fail('new pages need their own template', $templates);
 if (str_contains($templates['page'] ?? '', 'wp:post-title')) apctc_fail('captured pages keep their content-owned page.html', $templates);
-// 45px from the left and 630px wide at 1440px; the right margin is what is
-// left of the containing block past 675px, never negative.
-foreach (array('margin-left:45px', 'margin-right:max(0px,calc(100% - 675px))') as $needle) {
+// 45px from the left and 630px wide at 1440px; in a narrower box the right
+// margin yields first, then the left one, down to a plain gutter.
+foreach (array('margin-left:clamp(20px,calc(100% - 630px),45px)', 'margin-right:max(20px,calc(100% - 675px))') as $needle) {
     if (!str_contains($authored, $needle)) apctc_fail("new-page template lacks {$needle}", $templates);
 }
-if (!preg_match('/<div[^>]*margin-left:45px[^>]*><!-- wp:post-title \{"level":1\} \/--><!-- wp:post-content /', $authored)) apctc_fail('the native title and body belong inside the captured column', $templates);
+if (!preg_match('/<div[^>]*margin-left:clamp\(20px[^>]*><!-- wp:post-title \{"level":1\} \/--><!-- wp:post-content /', $authored)) apctc_fail('the native title and body belong inside the captured column', $templates);
 
 echo "authored-page-captured-text-column: ok\n";

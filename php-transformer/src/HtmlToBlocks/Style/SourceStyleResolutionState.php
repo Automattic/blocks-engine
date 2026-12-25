@@ -49,6 +49,9 @@ final class SourceStyleResolutionState
     /** @var array<int, array<string, mixed>> */
     private array $pseudoElementRules = array();
 
+    /** @var list<array{string, list<string>}>|null */
+    private ?array $generatedContentAttributeRules = null;
+
     /** @var array<int, array<string, mixed>> */
     private array $cascadedValueRules = array();
 
@@ -154,6 +157,7 @@ final class SourceStyleResolutionState
         $this->revealStateRules = $analysis['reveal_state'];
         $this->imageShapeRules = $analysis['image_shape'];
         $this->pseudoElementRules = $analysis['pseudo'];
+        $this->generatedContentAttributeRules = null;
         $this->cascadedValueRules = $analysis['cascaded_values'] ?? array();
         $this->stateCustomPropertyReaderRules = $analysis['state_custom_property_readers'] ?? array();
         $this->cascadedDeclarations = array();
@@ -176,6 +180,7 @@ final class SourceStyleResolutionState
         $this->conditionalRules = array_filter($this->conditionalRules, $isMatchable);
         $this->functionalConditionalRules = null;
         $this->pseudoElementRules = array_filter($this->pseudoElementRules, $isMatchable);
+        $this->generatedContentAttributeRules = null;
         $this->ruleCandidateIndexes = array();
         $this->matchedRules = array();
         $this->cascadedCustomProperties = array();
@@ -594,6 +599,36 @@ final class SourceStyleResolutionState
     public function pseudoElementRules(): array
     {
         return $this->pseudoElementRules;
+    }
+
+    /**
+     * The `data-*` attributes this element's `::before`/`::after` generated
+     * content reads through `attr()`, in any viewport.
+     *
+     * @return list<string> Lowercase attribute names the element carries.
+     */
+    public function generatedContentDataAttributes(DOMElement $element): array
+    {
+        $names = array();
+        foreach ($this->generatedContentAttributeRules() as [$selector, $read]) {
+            $carried = array_filter($read, static fn (string $name): bool => $element->hasAttribute($name));
+            if (array() !== $carried && $this->matches($element, $selector)) $names += array_fill_keys($carried, true);
+        }
+        return array_keys($names);
+    }
+
+    /** @return list<array{string, list<string>}> Each reading rule's selector and the `data-*` names it reads. */
+    private function generatedContentAttributeRules(): array
+    {
+        if (null !== $this->generatedContentAttributeRules) return $this->generatedContentAttributeRules;
+        $rules = array();
+        foreach ($this->pseudoElementRules as $rule) {
+            $content = $rule['declarations']['content'] ?? null;
+            if (!is_string($content) || !in_array((string) ($rule['pseudo'] ?? ''), array('before', 'after'), true)
+                || !preg_match_all('/\battr\(\s*(data-[a-z0-9_.-]+)/i', $content, $matches)) continue;
+            $rules[] = array((string) $rule['selector'], array_values(array_unique(array_map('strtolower', $matches[1]))));
+        }
+        return $this->generatedContentAttributeRules = $rules;
     }
 
     /** @return array<string, string> */

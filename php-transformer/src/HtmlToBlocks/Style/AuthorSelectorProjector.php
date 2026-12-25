@@ -379,7 +379,8 @@ final class AuthorSelectorProjector
     }
 
     /**
-     * {@see projectSelectorArms()}, once per context, selector and flags. The
+     * {@see projectSelectorArms()}, once per context, selector and flags,
+     * with a colour-only rule apart where its arms differ. The
      * projection reads only the context's settled source analysis, so a
      * repeat yields the same arms. One that recorded a conversion diagnostic
      * is not reused: its repeat records the diagnostic again.
@@ -388,7 +389,7 @@ final class AuthorSelectorProjector
      */
     private function rememberedSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
-        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . $selector;
+        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . ($context->selectorProjections->sparesInnerLinkColors() ? '1' : '0') . $selector;
         $remembered = $this->projectedArms[$context] ?? array();
         if ( isset($remembered[$key]) ) {
             ++$this->selectorArmProjectionHits;
@@ -724,7 +725,7 @@ final class AuthorSelectorProjector
             return $arms;
         }
 
-        [$figureArms, $matches] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
+        [$figureArms, $matches, $movedToFigure] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
         array_push($arms, ...$figureArms);
         if ( array() === $matches ) {
             return $arms;
@@ -733,7 +734,9 @@ final class AuthorSelectorProjector
         // figure. The authored arm kept for the other matches (an image left
         // in a responsive-media block) must not also reach the figure's own
         // <img>: a positioned leaf would collapse its figure to no height.
-        $figureLeafExclusion = array() === $figureArms
+        // An arm that kept the declarations on its own leaf moved no box, and
+        // the other images still need the authored arm.
+        $figureLeafExclusion = ! $movedToFigure
             ? ''
             : ':not(:where(' . implode(',', array_map(static fn (string $path): string => '.wp-block-image' . $path, NativeImageLeafPresentation::LEAF_PATHS)) . '))';
 
@@ -1203,7 +1206,13 @@ final class AuthorSelectorProjector
             $baseline = $inner['author_precedence']
                 ? str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 4)
                 : '';
-            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $suffix . $inner['pseudo_element'];
+            // The part's own selector outranks core's link control even when
+            // the source rule does not (`a{color}`), and drops a spare the
+            // source selector carries.
+            $spare = '' === $suffix && $context->selectorProjections->sparesInnerLinkColor($element->getNodePath() ?? '')
+                ? AuthorStylesheetProjector::BLOCK_LINK_COLOR_SPARE
+                : '';
+            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $spare . $suffix . $inner['pseudo_element'];
         }
         return array($innerArms, $remainingSubjects);
     }
@@ -1314,6 +1323,7 @@ final class AuthorSelectorProjector
     private function projectImageFigureSubjects(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context): array
     {
         $figureSubjects = array();
+        $movedToFigure = false;
         $otherMatches = array();
         $namesOnlyPositionedImages = array() === array_filter($matches, fn (DOMElement $element): bool => ! $this->isPositionedImage($element));
         $leafFigureClasses = array();
@@ -1336,9 +1346,11 @@ final class AuthorSelectorProjector
                 $otherMatches[] = $element;
             } else {
                 $figureSubjects[] = $figureSubject;
+                $movedToFigure = $movedToFigure
+                    || '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '');
             }
         }
-        return array(array_values(array_unique($figureSubjects)), $otherMatches);
+        return array(array_values(array_unique($figureSubjects)), $otherMatches, $movedToFigure);
     }
 
     /**
@@ -1530,6 +1542,10 @@ final class AuthorSelectorProjector
                 $semanticLeaves[] = $marker;
             } elseif ( '' !== ($marker = $context->selectorProjections->semanticMarker($path)) ) {
                 $semanticLeaves[] = $marker;
+                // A leaf kept verbatim inside another block's content (an
+                // icon span in a button label) has its authored classes but
+                // no marker, so only the authored arm reaches it.
+                $hasNonProjected = $hasNonProjected || self::isEmittedWithoutMarker($element, $marker, $context->emittedMarkup);
             } else {
                 $hasNonProjected = true;
             }
@@ -1662,6 +1678,35 @@ final class AuthorSelectorProjector
         return ($parsed['supported'] ?? false) && AuthorSelectorSemanticPreparer::isSiblingStructuralSelector($parsed)
             ? ':not(:where(.' . self::SEMANTIC_ROLE_CLASS . '))'
             : '';
+    }
+
+    /**
+     * Whether a semantic leaf came out under its authored classes alone: no
+     * emitted element has its marker, and one outside every semantic carrier
+     * has all of its classes.
+     */
+    private static function isEmittedWithoutMarker(DOMElement $element, string $marker, string $markup): bool
+    {
+        static $cachedMarkup = null;
+        static $markers = array();
+        static $unmarked = array();
+        if ( $cachedMarkup !== $markup ) {
+            $cachedMarkup = $markup;
+            $markers = $unmarked = array();
+            preg_match_all('/<[a-z][^<>]*?\sclass="([^"]*)"/i', $markup, $found);
+            foreach ( array_unique($found[1]) as $value ) {
+                $classes = array_fill_keys(preg_split('/\s+/', html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+                $markers += $classes;
+                if ( isset($classes[self::SEMANTIC_ROLE_CLASS]) ) continue;
+                foreach ( array_keys($classes) as $class ) $unmarked[$class][] = $classes;
+            }
+        }
+        $classes = preg_split('/\s+/', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        if ( array() === $classes || isset($markers[$marker]) ) return false;
+        foreach ( $unmarked[$classes[0]] ?? array() as $emitted ) {
+            if ( array() === array_diff_key(array_flip($classes), $emitted) ) return true;
+        }
+        return false;
     }
 
     /**
@@ -1893,7 +1938,8 @@ final class AuthorSelectorProjector
      */
     private function projectRetainedControlRootSelector(string $selector, AuthorStylesheetProjectionContext $context): array
     {
-        if ( ! $context->selectorProjections->hasRetainedSourcePaths() ) {
+        $materializedSvg = str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') && 1 === preg_match('/\bsvg\b/i', $selector);
+        if ( ! $materializedSvg && ! $context->selectorProjections->hasRetainedSourcePaths() ) {
             return array();
         }
         $selector = trim($selector);
@@ -1927,7 +1973,10 @@ final class AuthorSelectorProjector
 
         $subjects = array_values(array_filter(
             $match($join($last)),
-            static fn (DOMElement $element): bool => $context->selectorProjections->isRetainedSourcePath($element->getNodePath() ?? '')
+            // A label's SVG is saved as a bare image under its own classes,
+            // whether or not the label retains the rest of its source.
+            static fn (DOMElement $element): bool => ($materializedSvg && 'svg' === strtolower($element->tagName))
+                || $context->selectorProjections->isRetainedSourcePath($element->getNodePath() ?? '')
         ));
         if ( array() === $subjects ) {
             return array();
@@ -2157,7 +2206,7 @@ final class AuthorSelectorProjector
             $id = trim($element->getAttribute('id'));
             $parentMarker = $this->ancestryParentMarker($element, $selector, $ancestry, $context);
             if ( '' !== $parentMarker && preg_match('/^[a-z_][a-z0-9_-]*$/i', $id) ) {
-                $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(' . ($sharedTargets[$key] ?? '#' . $id) . ')' . $this->selectorSpecificityShims($parsed, $context);
+                $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(' . ($sharedTargets[$key] ?? '#' . $id . ScopedAnchorSelectorProjection::openedStandInGuard($element, $parsed, $context->authorStyles)) . ')' . $this->selectorSpecificityShims($parsed, $context);
                 continue;
             }
             $hasId = 1 === preg_match('/^[a-z_][a-z0-9_-]*$/i', $id);
@@ -2168,7 +2217,7 @@ final class AuthorSelectorProjector
                 // generated wrappers, so every arm below can reach its box.
                 $target = '.' . $controlMarker;
             } elseif ( $hasId ) {
-                $target = '#' . $id;
+                $target = '#' . $id . ScopedAnchorSelectorProjection::openedStandInGuard($element, $parsed, $context->authorStyles);
             } else {
                 $marker = $context->selectorProjections->attributeMarker($element->getNodePath() ?? '', $selector);
                 if ( '' === $marker ) {

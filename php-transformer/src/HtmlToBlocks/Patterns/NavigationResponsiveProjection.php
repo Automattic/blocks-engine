@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScopin
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedSupportStylesheetState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -58,6 +59,9 @@ final class NavigationResponsiveProjection
 
     /** A row control the absorbed menu dialog repeats; hidden where the hamburger takes over. */
     public const MENU_FOLD_HIDE_CLASS = 'blocks-engine-menu-fold-hide';
+
+    /** The generated list fills the navigation, which draws the source list's box. */
+    private const SOURCE_FLOW_LIST_BOX = 'width:100%!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;border-width:0!important;border-radius:0!important;background:none!important;box-shadow:none!important;opacity:1!important;filter:none!important;float:none!important;position:static!important;transform:none!important;columns:auto!important';
 
     /** A dialog entry carried into the overlay; hidden where the row shows in full. */
     private const MENU_FOLD_OVERLAY_ONLY_CLASS = 'blocks-engine-menu-fold-overlay-only';
@@ -1210,12 +1214,45 @@ final class NavigationResponsiveProjection
             $attrs['openSubmenusOnClick'] = true;
             return $this->withClassName($attrs, NavigationPatternContext::LABEL_TOGGLE_SUBMENUS_CLASS);
         }
-        if ( ( $navigationContext->hasSubmenuToggleIndicatorWithin($source)
-                || $navigationContext->hasUnindicatedSubmenuParentWithin($source) ) ) {
+        $drawsNoIcon = $navigationContext->hasSubmenuToggleIndicatorWithin($source)
+            || $navigationContext->hasUnindicatedSubmenuParentWithin($source);
+        $toggleMarker = $this->overlaySubmenuToggleMarker($attrs, $source, $navigationContext);
+        if ( '' !== $toggleMarker ) {
+            // The overlay needs core's toggle; elsewhere the source's choice
+            // to draw no icon is restated by the stylesheet.
+            $attrs['showSubmenuIcon'] = true;
+            return $this->withClassName($attrs, $toggleMarker . ( $drawsNoIcon ? ' ' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS : '' ));
+        }
+        if ( $drawsNoIcon ) {
             $attrs['showSubmenuIcon'] = false;
             return $this->withClassName($attrs, NavigationPatternContext::NO_SUBMENU_ICON_CLASS);
         }
         return $attrs;
+    }
+
+    /**
+     * The markers for a navigation whose source keeps its submenus closed
+     * behind separate toggles wherever core shows its overlay, or ''. Core's
+     * click mode is no substitute: it would replace the parent links.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    private function overlaySubmenuToggleMarker(array $attrs, DOMElement $source, NavigationPatternContext $navigationContext): string
+    {
+        $overlay = $attrs['overlayMenu'] ?? 'never';
+        if ( ! in_array($overlay, array( 'mobile', 'always' ), true) || true === ( $attrs['openSubmenusOnClick'] ?? false ) ) {
+            return '';
+        }
+        $boundary = $navigationContext->session()->navigationProjectionState()->currentCollapseBreakpoint($source);
+        $widths = array( StyleResolver::MOBILE_REFERENCE_WIDTH );
+        if ( 'always' === $overlay ) {
+            $widths[] = StyleResolver::DESKTOP_REFERENCE_WIDTH;
+        } elseif ( null !== $boundary && $boundary > StyleResolver::MOBILE_REFERENCE_WIDTH ) {
+            $widths[] = $boundary;
+        }
+        $toggle = $navigationContext->closedSubmenuToggleWithin($source, $widths);
+
+        return null === $toggle ? '' : ( $navigationContext->projectedNavigation()?->overlaySubmenuToggleMarker($toggle) ?? '' );
     }
 
     public function projectBlockListDisplay(DOMElement $listSource, NavigationPatternContext $navigationContext, bool $preserveSemanticBlockStack = false): void
@@ -1234,6 +1271,112 @@ final class NavigationResponsiveProjection
             '.wp-block-navigation.blocks-engine-list-navigation>.wp-block-navigation__responsive-container>.wp-block-navigation__responsive-container-content>.wp-block-navigation__container',
             'display:block!important'
         );
+    }
+
+    /**
+     * Lay out the list of a menu kept in its source panel as the source does.
+     *
+     * Without core's overlay the generated list is `display:contents`, so its
+     * items lay out in the navigation's own flex row. That stands in for a flex
+     * or grid source list, but puts the links of a block list side by side.
+     * A list that is a block at some width therefore lays its items out itself:
+     * the root's layout is resolved at one viewport and cannot follow a list
+     * that is a stack on phones and a row on desktop. The navigation root
+     * already draws the source list's box, and WordPress copies the root's
+     * classes onto the list, so the list adds no box of its own. A list hidden
+     * at some width does not say how it opens there and stays transparent.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withSourcePanelListDisplay(array $attrs, DOMElement $element, ?DOMElement $list, NavigationPatternContext $context): array
+    {
+        $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        if ( ! $list instanceof DOMElement || 'never' !== ($attrs['overlayMenu'] ?? '')
+            // A conversion that is itself building the model has no suppressor.
+            || null === $context->toggleSuppressor()
+            || ! ( $context->session()->navigationProjectionState()->model($element)?->keepsSourcePanel ?? false )
+            || ! in_array(self::LIST_NAVIGATION_CLASS, $classes, true)
+            // An inline flow already lays its items out in a block root.
+            || in_array('blocks-engine-navigation-inline-flow', $classes, true) ) {
+            return $attrs;
+        }
+
+        $styles = $context->styleResolver();
+        $declared = $styles->conditionalStyle()->declaredPresentation($list, 'display');
+        $base = $declared->resolvedValueWhere(static fn (array $conditions): bool => array() === preg_grep('/^@layer\b/i', $conditions, PREG_GREP_INVERT));
+        $conditional = $declared->conditional();
+        $inline = SourceDeclarations::inline($list)['display'] ?? '';
+        if ( '' !== $inline && ( CssValueInspector::isImportant($inline) || ! CssValueInspector::isImportant($base) ) ) {
+            $base = $inline;
+            $conditional = CssValueInspector::isImportant($inline) ? array() : array_filter($conditional, CssValueInspector::isImportant(...));
+        }
+        $layout = static fn (string $display): string => match ( CssValueInspector::comparable(CssValueInspector::withoutImportant($styles->customProperties->resolve($display, $list))) ) {
+            'block', 'flow-root', 'list-item' => 'block',
+            'flex', 'inline-flex' => 'flex',
+            'grid', 'inline-grid' => 'grid',
+            default => 'contents',
+        };
+        $displays = array( array( array(), $layout('' === $base ? $styles->defaultTagDisplay($list) : $base) ) );
+        foreach ( $conditional as $queries => $display ) {
+            $displays[] = array( explode('{', $queries), $layout($display) );
+        }
+        $layouts = array_column($displays, 1);
+        if ( ! in_array('block', $layouts, true) ) {
+            return $attrs;
+        }
+
+        $rules = array( array( array(), self::SOURCE_FLOW_LIST_BOX ) );
+        foreach ( $displays as [$conditions, $display] ) {
+            $rules[] = array( $conditions, 'display:' . $display . '!important' );
+        }
+        if ( array() !== array_intersect(array( 'flex', 'grid' ), $layouts) ) {
+            array_push($rules, ...$this->sourceListItemLayout($list, $context));
+        }
+
+        // Named by its rules, so a shared menu carries one marker on every route.
+        $marker = 'blocks-engine-navigation-source-flow-' . substr(hash('sha256', serialize($rules)), 0, 12);
+        // One class more than the engine's `display:contents` rule for these lists.
+        $target = '.wp-block-navigation.' . self::LIST_NAVIGATION_CLASS . '.' . $marker . ':not(.blocks-engine-native-responsive-navigation)>.wp-block-navigation__container';
+        foreach ( $rules as [$conditions, $declarations] ) {
+            $context->sourceTargetProjection()?->record(SourceDom::elementSelector($list), $target, $declarations, $conditions);
+        }
+
+        return $this->withClassName($attrs, $marker);
+    }
+
+    /**
+     * How a source list places its items where it is a flex or grid box. Core
+     * sets these on the generated list from the root's layout; a block ignores
+     * them. The resting gap is the root's block gap, which the list inherits.
+     *
+     * @return list<array{0: list<string>, 1: string}> Conditions and declarations, in cascade order.
+     */
+    private function sourceListItemLayout(DOMElement $list, NavigationPatternContext $context): array
+    {
+        $initial = array(
+            'flex-direction' => 'row', 'flex-wrap' => 'nowrap', 'justify-content' => 'normal', 'align-items' => 'normal',
+            'grid-template-columns' => '', 'gap' => '', 'row-gap' => '', 'column-gap' => '',
+        );
+        $resting = array();
+        $rules = array();
+        foreach ( $initial as $property => $default ) {
+            $declared = $context->styleResolver()->conditionalStyle()->declaredPresentation($list, $property);
+            $values = array( '' => str_ends_with($property, 'gap') ? '' : ( $declared->base() ?: $default ) ) + $declared->conditional();
+            foreach ( $values as $queries => $value ) {
+                $value = trim(CssValueInspector::withoutImportant($value));
+                if ( '' === $value || 1 === preg_match('~[{}<>;]|/\*~', $value) ) {
+                    continue;
+                }
+                if ( '' === $queries ) {
+                    $resting[] = $property . ':' . $value . '!important';
+                } else {
+                    $rules[] = array( explode('{', $queries), $property . ':' . $value . '!important' );
+                }
+            }
+        }
+
+        return array( array( array(), implode(';', $resting) ), ...$rules );
     }
 
     /**

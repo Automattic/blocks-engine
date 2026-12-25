@@ -303,7 +303,7 @@ final class HtmlTransformerSession
         return $this->preserveShellLandmarks;
     }
 
-    /** Whether shared chrome is already paired, so a device variant holding a landmark no longer needs its shell. */
+    /** Whether no shared chrome is left to pair, so a device variant holding a landmark no longer needs its shell. */
     public function sharedChromeIsPaired(): bool
     {
         return $this->sharedChromePaired;
@@ -385,7 +385,10 @@ final class HtmlTransformerSession
         ));
         $this->destinationBlockSupports = TransformOptions::destinationBlockSupports($options);
         $this->configurePolicy(! empty($options['extract_global_shell']), ! empty($options['fallback_reduction_mode']));
-        $this->sharedChromePaired = ! empty($options['shared_chrome_paired']);
+        // Only an artifact compile pairs shared chrome after conversion; a
+        // standalone document or fragment has none left to pair.
+        $this->sharedChromePaired = (bool) ($options['shared_chrome_paired']
+            ?? ! ( array_key_exists('extract_global_shell', $options) || str_starts_with((string) ($options['source_scope'] ?? ''), 'artifact-') ));
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(
             ArrayField::array($options, 'runtime_projection_script_assets')

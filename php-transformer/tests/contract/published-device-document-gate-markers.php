@@ -23,7 +23,8 @@ $body = '<main><nav class="nav" style="display:flex"><div class="crumbs"><a href
 $gate = ':where([data-blocks-engine-capture-device-document="desktop"]) ';
 $document = static fn (string $device): string => '<div class="data-blocks-engine-capture-' . $device . '-document" data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope="">' . $body . '</div>';
 $html = '<!doctype html><html><head><style data-blocks-engine-capture-device-style="desktop">'
-    . $gate . '.nav .crumb,' . $gate . '.nav .sep{color:rgba(var(--c));font:var(--f)}</style></head><body>'
+    . $gate . '.nav .crumb,' . $gate . '.nav .sep{color:rgba(var(--c));font:var(--f)}'
+    . ':where([data-blocks-engine-capture-device-document="desktop"],[data-blocks-engine-capture-device-document="mobile"]) .nav{gap:7px}</style></head><body>'
     . $document('desktop') . $document('mobile') . '</body></html>';
 
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
@@ -38,5 +39,9 @@ $assert(1 === substr_count($rendered, 'data-be-d="desktop"') && 1 === substr_cou
 $assert(2 === preg_match_all('/<p class="sep blocks-engine-synthetic-paragraph"> \/ <\/p>/', $markup), 'Separators carry no gate-only attribute marker. Got: ' . $markup);
 $assert(! str_contains($markup, 'blocks-engine-attribute-'), 'No subject carries a gate-only attribute marker. Got: ' . $markup);
 $assert(1 === preg_match('/:where\(\[data-be-d="desktop"\]\) \.nav [^{]*\.sep[^{]*\{color:rgba\(var\(--c\)\)/', $css), 'The projected rule keeps the live gate and the authored classes. Got: ' . $css);
+// A gate that lists several documents takes the short attribute for each of
+// them: the long name for every device after the first weighed more than the
+// rules it scoped (Automattic/blocks-engine#8416, theme_css_weight).
+$assert(1 === preg_match('/:where\(\[data-be-d="desktop"\],\s*\[data-be-d="mobile"\]\) [^{}]*\{gap:7px/', $css), 'Every listed document is gated by its short attribute. Got: ' . $css);
 
 echo "published device document gate markers: ok\n";

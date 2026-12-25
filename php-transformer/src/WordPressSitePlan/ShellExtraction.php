@@ -71,7 +71,7 @@ final class ShellExtraction
                 $area = $candidate['area'];
                 $variant = ($variants[$area] ?? 0) + 1;
                 $variants[$area] = $variant;
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $candidate['markup']);
                 if (null === $artifact) continue;
                 $key = $artifact['canonical_block_markup'];
                 $markup = $candidate['markup'];
@@ -92,7 +92,7 @@ final class ShellExtraction
                 $sourceRows[$page['source_path']][$area] = $this->discovery->nestedLandmarkCandidates($index, '', $area);
                 foreach ($sourceRows[$page['source_path']][$area] as $position => $row) {
                     $variantIdentities[$area][$position + 1][$row['identity_markup']] = true;
-                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1);
+                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1, $row['markup']);
                     if (null !== $artifact) $adoptable['variant'][$area][$position + 1][$row['identity_markup']][(string) $artifact['source_path']] = $artifact;
                 }
             }
@@ -101,7 +101,7 @@ final class ShellExtraction
                 $variant = ($variants[$candidate['area']] ?? 0) + 1;
                 $variants[$candidate['area']] = $variant;
                 if (null !== ShellCandidateDiscovery::responsiveVariantClass($candidate) || !empty($candidate['device_document_bundle'])) continue;
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']);
                 if (null !== $artifact) $adoptable['primary'][$candidate['area']][$variant][$candidate['identity_markup'] ?? $candidate['markup']][(string) $artifact['source_path']] = $artifact;
             }
         }
@@ -115,7 +115,7 @@ final class ShellExtraction
                     ++$variant;
                     $class = ShellCandidateDiscovery::responsiveVariantClass($row);
                     if (null === $class || !empty($row['capture_scope_edge']) || count($variantIdentities[$area][$variant]) < 2) continue;
-                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
+                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $row['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
                     if (null === $artifact) continue;
                     // Source rows count every landmark, compiled rows only those
                     // that kept content: an empty `<footer></footer>` leaves no
@@ -165,7 +165,7 @@ final class ShellExtraction
                     if ($bindings['blocked']) continue;
                     $bound = array() !== $bindings['refs'];
                 }
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
@@ -247,8 +247,17 @@ final class ShellExtraction
         return array_merge($rows[0], $range);
     }
 
-    /** @return array<int,string> Visible text runs of block markup. */
-    private static function sourceSharedShellArtifact(array $artifacts, array $page, string $area, int $variant): ?array
+    /**
+     * The isolated group that compiled this page's landmark at one position.
+     * The two sides count positions apart: source landmarks include copies the
+     * page's own rows leave out, so one position can name the phone copy on one
+     * side and the desktop copy on the other. Both hold the same menu text, so
+     * the capture's device ids must agree as well.
+     *
+     * @param array<int,array<string,mixed>> $artifacts @param array<string,mixed> $page
+     * @return array<string,mixed>|null
+     */
+    private static function sourceSharedShellArtifact(array $artifacts, array $page, string $area, int $variant, string $markup): ?array
     {
         $matches = array_values(array_filter($artifacts, static fn(array $artifact): bool =>
             ($artifact['area'] ?? null) === $area
@@ -257,7 +266,7 @@ final class ShellExtraction
             && in_array($page['source_path'], $artifact['placement']['source_paths'] ?? array(), true)
         ));
         // Membership and authored position must identify exactly one group.
-        return 1 === count($matches) ? $matches[0] : null;
+        return 1 === count($matches) && ShellCandidateDiscovery::deviceCopies($markup) === ShellCandidateDiscovery::deviceCopies((string) $matches[0]['canonical_block_markup']) ? $matches[0] : null;
     }
 
     /**
@@ -1966,7 +1975,7 @@ final class ShellExtraction
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic'])) continue;
             $candidate = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, true);
-            if (null !== $candidate) $invariant[$index] = $candidate;
+            if (null !== $candidate) $invariant[$index] = self::withContentDialogs($candidate);
         }
         $capturedCount = count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])));
         $invariant = $capturedCount >= 2 && count($invariant) === $capturedCount && 1 === count(array_unique(array_map(RouteShellVariants::frameIdentity(...), $invariant))) ? $invariant : array();
@@ -1988,20 +1997,20 @@ final class ShellExtraction
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic']) || isset($archives[$page['source_path'] ?? ''])) continue;
             $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
-            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader) ?? ($invariant[$index] ?? null);
+            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader);
+            $frame = null === $frame ? ($invariant[$index] ?? null) : self::withContentDialogs($frame);
             if (null === $frame) continue;
-            $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
-            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
+            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $frame['ranges']);
             // A route-owned footer with a runtime binding stays page content;
             // the header frame can still move without it.
             if (($found['blocked'] || array() !== $found['refs']) && !empty($frame['route_footer'])) {
                 $frame = $this->shellFrame((string) $page['canonical_block_markup'], $areas, false, false, $leadingHeader);
                 if (null === $frame) continue;
-                $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
-                $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
+                $frame = self::withContentDialogs($frame);
+                $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $frame['ranges']);
             }
             if ($found['blocked'] || array() !== $found['refs']) continue;
-            unset($frame['route_footer']);
+            unset($frame['route_footer'], $frame['ranges']);
             $split[$index] = self::withSharedDialogId($frame, $parts);
         }
         $split = $this->discovery->closedDialogTails->withRouteDialogsInContent($split);
@@ -2529,6 +2538,43 @@ final class ShellExtraction
             }
         }
         return $lastBound;
+    }
+
+    /**
+     * Move the modal dialogs that the content opens from the frame closing to
+     * the end of the content. A projected dialog mounts at the end of its
+     * document, so it lands after the footer, but it belongs to the route that
+     * holds its trigger: in the frame, its form binding would keep the whole
+     * shell in the page, and its markup would give the route its own template.
+     * It renders in the top layer, so its place does not change what it shows.
+     *
+     * `ranges` are the parts of the page markup that remain the frame.
+     *
+     * @param array{opening:string,closing:string,content:string,route_footer?:true} $frame
+     * @return array{opening:string,closing:string,content:string,route_footer?:true,ranges:list<array{offset:int,length:int}>}
+     */
+    private static function withContentDialogs(array $frame): array
+    {
+        $closing = $frame['closing'];
+        $base = strlen($frame['opening']) + strlen($frame['content']);
+        $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])));
+        $kept = '';
+        $position = 0;
+        // The closing also holds the ends of wrappers the opening starts, which
+        // the index leaves out: only blocks that start in the closing are ranges.
+        foreach ((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($closing))->ranges() as $range) {
+            if ($range['offset'] < $position) continue;
+            $dialog = substr($closing, $range['offset'], $range['length']);
+            $triggers = ShellCandidateDiscovery::isCapturedModalDialogBlock($dialog) ? ShellCandidateDiscovery::dialogTriggerIds($dialog) : array();
+            if (array() === $triggers || str_contains($dialog, 'wp:template-part')) continue;
+            foreach ($triggers as $id) if (!str_contains($frame['content'], '"' . $id . '"')) continue 2;
+            $frame['content'] .= $dialog;
+            $kept .= substr($closing, $position, $range['offset'] - $position);
+            $ranges[] = array('offset' => $base + $position, 'length' => $range['offset'] - $position);
+            $position = $range['offset'] + $range['length'];
+        }
+        $ranges[] = array('offset' => $base + $position, 'length' => strlen($closing) - $position);
+        return array('closing' => $kept . substr($closing, $position), 'ranges' => $ranges) + $frame;
     }
 
     /**

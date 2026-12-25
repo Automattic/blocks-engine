@@ -55,4 +55,13 @@ $css = implode("\n", array_map(static fn (array $asset): string => (string) ($as
 $assert(1 === preg_match('/"className":"help-block ([A-Za-z0-9_-]+)/', $readable, $help), 'The readable help text carries a class for its hidden state.');
 $assert(1 === preg_match('/\.' . preg_quote($help[1], '/') . '\{display:none\}/', $css), 'The published stylesheet hides the readable help text by the class it carries: ' . $help[1]);
 
+// A fieldset's caption travels beside the blocks and takes the same names.
+$plan = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html><head><title>Join</title><style>p{margin:0 0 1em}</style></head><body><main><form action="/join" method="post"><fieldset><legend class="cap">Name</legend><label for="a">First</label><input id="a" name="a"><label for="b">Last</label><input id="b" name="b"></fieldset><button type="submit">Send</button></form></main></body></html>'),
+    'class_namespace' => 'example',
+))->toWordPressSitePlanView()['wordpress_site_plan'];
+$caption = array_filter($plan['quality']['fallbacks'] ?? array(), static fn (array $fallback): bool => str_contains((string) json_encode($fallback['readable_blocks'] ?? null), '"label_attributes":{"className":"cap example-lowered-paragraph"}'));
+$assert(array() !== $caption, 'A fieldset caption names the published class that resets its paragraph margins.');
+
 echo "ok\n";

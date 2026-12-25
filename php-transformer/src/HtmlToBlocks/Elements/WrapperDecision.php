@@ -1328,11 +1328,13 @@ final class WrapperDecision
         // Once it has, the site plan lowers the ones it left in place
         // (DeviceVariantGroups). A variant inside a header or footer that is
         // a variant itself is placed with it, and pairs nothing of its own:
-        // it stays a shell only for what a Group would lose.
+        // it stays a shell only for what a Group would lose, as does one in a
+        // conversion with no shared chrome left to pair.
         $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
-            && !($signals->pairsLandmarkVariants() && self::holdsGlobalShellLandmark($element) && !self::isGroupInsideVariantLandmark($element));
+            && !(self::holdsGlobalShellLandmark($element)
+                && !(self::groupCarriesVariant($element) && (!$signals->pairsLandmarkVariants() || self::isInsideVariantLandmark($element))));
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));
@@ -1382,11 +1384,10 @@ final class WrapperDecision
     }
 
     /**
-     * Whether a header or footer that shared chrome pairs as a device variant
-     * already holds the element, and a Group carries all it states: a dialog's
-     * `role` or `aria-modal` would be lost, a nav's name is the Group's label.
+     * Whether a Group carries all the device variant states: a dialog's `role`
+     * or `aria-modal` would be lost, a nav's name is the Group's label.
      */
-    private static function isGroupInsideVariantLandmark(DOMElement $element): bool
+    private static function groupCarriesVariant(DOMElement $element): bool
     {
         foreach ($element->attributes ?? array() as $attribute) {
             $name = strtolower($attribute->nodeName);
@@ -1395,6 +1396,12 @@ final class WrapperDecision
                 && !('dir' === $name && strtolower(trim((string) $attribute->nodeValue)) === self::inheritedDirection($element))
                 && !('aria-label' === $name && 'nav' === strtolower($element->tagName))) return false;
         }
+        return true;
+    }
+
+    /** Whether a header or footer that shared chrome pairs as a device variant already holds the element. */
+    private static function isInsideVariantLandmark(DOMElement $element): bool
+    {
         for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
             if (in_array(strtolower($ancestor->tagName), array('header', 'footer'), true) && SourceDom::isDeviceVisibilityCarrier($ancestor)) return true;
         }

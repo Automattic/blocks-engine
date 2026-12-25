@@ -152,8 +152,10 @@ final class PublicationDate
                 if (in_array($token, explode(' ', $aliases), true)) {
                     $value = $dayFirst ? $match[1] . ' ' . $month . ' ' . $match[7] : $month . ' ' . $match[3] . ', ' . $match[4];
                     // An abbreviated source month reprints abbreviated; WordPress
-                    // names the month in the site language either way.
-                    $name = '' !== $match[$dayFirst ? 5 : 2] || strlen($token) <= 3 ? 'M' : 'F';
+                    // names the month in the site language either way, without
+                    // the dot a source may close the abbreviation with.
+                    $dotted = '' !== $match[$dayFirst ? 5 : 2];
+                    $name = $dotted ? 'M.' : (strlen($token) <= 3 ? 'M' : 'F');
                     $day = '0' === $match[$dayFirst ? 1 : 3][0] ? 'd' : 'j';
                     $format = $dayFirst
                         ? $day . $match[2] . ('' !== $match[3] ? '\\d\\e ' : '') . $name . ' ' . ('' !== $match[6] ? '\\d\\e ' : '') . 'Y'

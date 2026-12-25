@@ -128,9 +128,11 @@ $fontFiles = array(
 );
 foreach (array(
     'universally loaded element font' => array(array(), true),
-    'partially loaded element font' => array(array('listing.html' => '<!doctype html><html><head></head><body><main><h1>Listing</h1><p>Listing copy</p></main></body></html>'), false),
+    'partially loaded element font' => array(array('listing.html' => '<!doctype html><html><head><style>main{margin:0}</style></head><body><main><h1>Listing</h1><p>Listing copy</p></main></body></html>'), false),
+    // A page that authors no styles has no say; it gets the browser's font back.
+    'element font beside a page that authors no styles' => array(array('listing.html' => '<!doctype html><html><head></head><body><main><h1>Listing</h1><p>Listing copy</p></main></body></html>'), true),
 ) as $name => [$extraFiles, $globalStylesOwnFont]) {
-    $styleCase($name, $fontFiles + $extraFiles, static function (array $plan, array $theme, Closure $assert) use ($globalStylesOwnFont): void {
+    $styleCase($name, $fontFiles + $extraFiles, static function (array $plan, array $theme, Closure $assert) use ($globalStylesOwnFont, $extraFiles): void {
         $css = '';
         foreach ($plan['assets'] as $asset) {
             if ('css' === ($asset['kind'] ?? null)) $css .= $asset['content'] ?? '';
@@ -141,6 +143,8 @@ foreach (array(
         $assert($globalStylesOwnFont === (null !== $family), 'Unexpected ownership of heading font in Global Styles.');
         if ($globalStylesOwnFont) {
             $assert(!str_contains($rule, 'font-family:'), 'The element font yields its stylesheet declaration to Global Styles.');
+            $restoring = array_filter($plan['assets'], static fn(array $asset): bool => 1 === preg_match('/h1[^{},]*\{[^}]*font-family:revert/', (string) ($asset['content'] ?? '')));
+            $assert(array_keys($extraFiles) === array_merge(...array_map(static fn(array $asset): array => array_column($asset['scopes'], 'source_path'), array_values($restoring))), 'Only a page that authors no styles gets the browser font back.');
         } else {
             $assert(1 === preg_match('/font-family:[^;]*Libre Caslon Display/', $rule), 'The scoped h1 rule retains its winning source font family.');
         }

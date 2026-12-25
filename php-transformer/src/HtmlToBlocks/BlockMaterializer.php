@@ -126,14 +126,7 @@ final class BlockMaterializer
             $dropped = self::deviceDroppedInline($element);
             if ('' !== $dropped) $attrs['metadata'][RenderMetadataVocabulary::DEVICE_DROPPED_INLINE] = $dropped;
             if (str_starts_with($name, 'core/') && 'core/html' !== $name) {
-                $viewports = EngineMarker::deviceViewportVisibility($sourceFacts->sourceElement, $this->selectedDocumentVisibility);
-                if (array() !== $viewports) {
-                    $attrs['metadata']['blockVisibility']['viewport'] = $viewports;
-                }
-                $deviceClasses = EngineMarker::deviceVisibilityClasses($sourceFacts->sourceElement, $this->selectedDocumentVisibility);
-                if (array() !== $deviceClasses) {
-                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), implode(' ', $deviceClasses));
-                }
+                $attrs = $this->withDeviceVisibility($attrs, $sourceFacts->sourceElement);
             }
             $provenanceId = $provenance->registerSource($sourceFacts->sourceEntry, $sourceFacts->startsHidden, $sourceFacts->wrapperHiddenAtCollapsedViewport);
             $provenance->recordSourceElement($provenanceId, $sourceFacts->sourceElement);
@@ -155,6 +148,26 @@ final class BlockMaterializer
         }
 
         return $block;
+    }
+
+    /**
+     * Native block attributes with the element's captured device visibility:
+     * core block visibility, or a class where the document selects the device.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withDeviceVisibility(array $attrs, \DOMElement $element): array
+    {
+        $viewports = EngineMarker::deviceViewportVisibility($element, $this->selectedDocumentVisibility);
+        if (array() !== $viewports) {
+            $attrs['metadata']['blockVisibility']['viewport'] = $viewports;
+        }
+        $deviceClasses = EngineMarker::deviceVisibilityClasses($element, $this->selectedDocumentVisibility);
+        if (array() !== $deviceClasses) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), implode(' ', $deviceClasses));
+        }
+        return $attrs;
     }
 
     /**

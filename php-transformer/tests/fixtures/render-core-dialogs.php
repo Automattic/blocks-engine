@@ -44,7 +44,7 @@ function render_core_dialogs(string $markup): string
                 $opening = '<' . $shell['tagName'];
                 foreach ($shell['attributes'] as $name => $value) $opening .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
                 $opening .= '>';
-                if (!empty($shell['addCloseButton'])) $opening .= '<button type="button" data-blocks-engine-dialog-close="true" aria-label="Close">Close</button>';
+                if (!empty($shell['addCloseButton'])) $opening .= '<button type="button" data-blocks-engine-dialog-close="added" aria-label="Close">Close</button>';
                 $content = preg_replace('/^<div\b[^>]*>(.*)<\/div>$/s', $opening . '$1</' . $shell['tagName'] . '>', $content);
             }
             $box = $block['attrs']['metadata']['blocksEngineControlBox'] ?? null;

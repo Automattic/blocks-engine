@@ -55,10 +55,10 @@ final class EntityMarkup
     {
         foreach ($blocks as $index => $block) {
             if (!is_array($block) || !is_string($block['blockName'] ?? null)) continue;
-            if (is_array($block['attrs'] ?? null) && array() !== $block['attrs']) {
-                $comment = $map('<!-- wp:' . $block['blockName'] . ' ' . BlockAttributes::encode($block['attrs'], JSON_INVALID_UTF8_SUBSTITUTE) . ' /-->');
-                if (preg_match('~^<!-- wp:\S+ (\{.*\}) /-->$~s', $comment, $match) && is_array($attrs = json_decode($match[1], true))) $block['attrs'] = $attrs;
-            }
+            if (is_array($block['attrs'] ?? null)) $block['attrs'] = self::mapAttributes($block['blockName'], $block['attrs'], $map);
+            // A field's label and a fieldset's caption travel beside the blocks.
+            if (is_string($block['form_field']['label'] ?? null)) $block['form_field']['label'] = $map($block['form_field']['label']);
+            if (is_array($block['form_field']['label_attributes'] ?? null)) $block['form_field']['label_attributes'] = self::mapAttributes('core/paragraph', $block['form_field']['label_attributes'], $map);
             if (is_string($block['innerHTML'] ?? null)) $block['innerHTML'] = $map($block['innerHTML']);
             foreach (ArrayField::array($block, 'innerContent') as $contentIndex => $content) {
                 if (is_string($content)) $block['innerContent'][$contentIndex] = $map($content);
@@ -67,5 +67,16 @@ final class EntityMarkup
             $blocks[$index] = $block;
         }
         return $blocks;
+    }
+
+    /**
+     * @param array<string,mixed> $attributes
+     * @return array<string,mixed>
+     */
+    private static function mapAttributes(string $blockName, array $attributes, callable $map): array
+    {
+        if (array() === $attributes) return $attributes;
+        $comment = $map('<!-- wp:' . $blockName . ' ' . BlockAttributes::encode($attributes, JSON_INVALID_UTF8_SUBSTITUTE) . ' /-->');
+        return preg_match('~^<!-- wp:\S+ (\{.*\}) /-->$~s', $comment, $match) && is_array($mapped = json_decode($match[1], true)) ? $mapped : $attributes;
     }
 }

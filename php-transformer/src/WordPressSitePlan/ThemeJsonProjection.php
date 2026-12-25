@@ -62,9 +62,10 @@ final class ThemeJsonProjection
      * @param list<string> $documentPaths All documents to which site-wide styles apply.
      * @param list<string> $evidenceDocumentPaths Documents that retire author stylesheets.
      * @param list<string> $syntheticDocumentPaths Generated route parents among $documentPaths: they have no source rendering to preserve, so they never veto a shared default.
+     * @param list<string> $unstyledDocumentPaths Documents that author no styles: their routes restore the browser's root, link and heading typography and colour (UnstyledDocuments), so they do not veto those.
      * @return array{assets:array<int,array<string,mixed>>,theme:array<string,mixed>,provenance:array<int,array<string,mixed>>,presets:array<string,array<string,string>>,responsive_breakpoints:array<string,mixed>|null}
      */
-    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array()): array
+    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array(), array $unstyledDocumentPaths = array()): array
     {
         $this->authorDefinitionsRetired = array() !== $evidenceDocumentPaths;
         $deliveryAssets = $assets;
@@ -72,7 +73,7 @@ final class ThemeJsonProjection
         // Projecting the initially preferred set into permanent Global Styles
         // would keep its values active after the source selects another set.
         $assets = array_filter($assets, static fn(array $asset): bool => StylesheetActivation::active($asset) && '' === ($asset['stylesheet_activation']['title'] ?? ''));
-        $variables = $this->customProperties($assets, $documentPaths);
+        $variables = $this->customProperties($assets, array_values(array_diff($documentPaths, $unstyledDocumentPaths)));
         // Registration order, including order-only statements, precedes rule order.
         $layerRanks = array();
         foreach ($assets as $asset) {
@@ -192,7 +193,7 @@ final class ThemeJsonProjection
             if (isset($elementFamilies[$key])) unset($selected[$elementFamilies[$key]]);
             $elementFamilies[$key] = $index;
         }
-        $selected = $this->sharedDefaults(array_values($selected), $assets, array_values(array_diff($documentPaths, $syntheticDocumentPaths)), array('element:a' . "\n" . 'color' => is_array($system?->root['raised']['link_color'] ?? null) ? $system->root['raised']['link_color'] : array()));
+        $selected = $this->sharedDefaults(array_values($selected), $assets, array_values(array_diff($documentPaths, $syntheticDocumentPaths)), array('element:a' . "\n" . 'color' => is_array($system?->root['raised']['link_color'] ?? null) ? $system->root['raised']['link_color'] : array()), $unstyledDocumentPaths);
         $responsiveBreakpoints = ResponsiveBreakpoints::fromAssets($assets);
         $theme = $this->theme($selected, $presets, $this->fontFaces($assets, $documentPaths), $responsiveBreakpoints['viewport'], $system);
         if (null !== $system) $theme = $this->withSystem($theme, $system, $presets, array_replace($this->authoredElementProperties($deliveryAssets, $variables), $contestedProperties));
@@ -275,10 +276,12 @@ final class ThemeJsonProjection
      * @param array<int,array<string,mixed>> $assets
      * @param list<string> $documentPaths
      * @param array<string,list<string>> $raised Per target and property, the documents raising their own value.
+     * @param list<string> $unstyledDocumentPaths Documents that restore the browser's own value of a restorable property.
      * @return array<int,array<string,mixed>>
      */
-    private function sharedDefaults(array $candidates, array $assets, array $documentPaths, array $raised = array()): array
+    private function sharedDefaults(array $candidates, array $assets, array $documentPaths, array $raised = array(), array $unstyledDocumentPaths = array()): array
     {
+        $unstyled = array_fill_keys($unstyledDocumentPaths, true);
         $raised = array_map(static fn(array $sources): array => array_fill_keys($sources, true), array_filter($raised));
         $candidates = array_values(array_filter($candidates, static function (array $candidate) use ($raised, $assets): bool {
             $own = $raised[$candidate['target'] . "\n" . $candidate['property']] ?? null;
@@ -298,12 +301,13 @@ final class ThemeJsonProjection
                 elseif (is_string($scope['source_path'] ?? null)) $evidence[$key]['documents'][$scope['source_path']] = true;
             }
         }
-        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths, $raised): bool {
+        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths, $raised, $unstyled): bool {
             $entry = $evidence[$candidate['target'] . "\n" . $candidate['property']];
             if (1 !== count($entry['values'])) return false;
             if (!empty($entry['global'])) return true;
             if (array() === $documentPaths) return false;
-            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path]) && !isset($raised[$candidate['target'] . "\n" . $candidate['property']][$path])) return false;
+            $restorable = in_array($candidate['property'], UnstyledDocuments::PROPERTIES, true) && !in_array($candidate['target'], array('layout', 'element:button'), true);
+            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path]) && !($restorable && isset($unstyled[$path])) && !isset($raised[$candidate['target'] . "\n" . $candidate['property']][$path])) return false;
             return true;
         }));
     }

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\OverlayContainingBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -16,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
@@ -675,6 +677,48 @@ final class ProjectedNavigationConverter implements ElementConverter
     }
 
     /**
+     * Record the controls that scroll a menu sideways, so the theme can render
+     * them inside the native menu. Only a complete pair is carried.
+     *
+     * @param array<string,mixed> $attrs
+     * @return array<string,mixed>
+     */
+    public function withScrollControls(array $attrs, DOMElement $navigation): array
+    {
+        $presentation = new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup);
+        $host = '.wp-block-navigation>.blocks-engine-navigation-scroll-control';
+        $artwork = array();
+        $rules = array();
+        foreach ($navigation->getElementsByTagName('*') as $control) {
+            $name = array('-1' => 'back', '1' => 'forward')[SourceDom::attr($control, CaptureEvidence::SCROLL_DIRECTION)] ?? null;
+            if (null === $name || isset($artwork[$name])) continue;
+            $source = $presentation->source($control);
+            if (null === $source || '' === $source['artwork']) return $attrs;
+            $artwork[$name] = $source['artwork'];
+            $rules[] = array('.is-' . $name . '>button', $source['button'], $control);
+            $rules[] = array('.is-' . $name . '>button>svg', $source['icon'], $control);
+        }
+        if (2 !== count($artwork)) return $attrs;
+        ksort($artwork);
+        $css = static function (string $scope) use ($rules, $presentation, $host): string {
+            // A zero-width sticky holder stays at the visible edge of the row
+            // it scrolls with, and lets the control hang over the links.
+            $css = $scope . $host . '{position:sticky;z-index:2;display:flex;flex:none;align-self:stretch;width:0;direction:ltr}'
+                . $scope . $host . '[hidden]{display:none}'
+                . $scope . $host . '.is-back{left:0}'
+                . $scope . $host . '.is-forward{right:0;justify-content:flex-end}'
+                . $scope . $host . '>button{flex:none;display:flex;align-items:center;margin:0;border:0;border-radius:0;cursor:pointer}';
+            foreach ($rules as [$selector, $declarations, $control]) $css .= $presentation->css($scope . $host . $selector, $declarations, $control);
+            return $css;
+        };
+        $marker = 'blocks-engine-navigation-scroll-controls-' . substr(hash('sha256', $css('')), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $css('.' . $marker));
+        $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . $marker);
+        $attrs['metadata']['blocksEngineNavigationScrollControls'] = $artwork;
+        return $attrs;
+    }
+
+    /**
      * Core supports for the source's mobile panel. Only portable paint and
      * horizontal packing belong here; Core owns the overlay's vertical stack.
      *
@@ -789,7 +833,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $listPadding[] = $property . ':' . $value . '!important';
             }
         }
-        $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
+        $alignmentMarker = trim($this->responsiveNavigationAlignmentMarker($navigation) . ' ' . $this->responsiveNavigationRowMarkers($navigation) . ' ' . $this->responsiveNavigationHeaderOffsetMarker($navigation));
         if ( '' === $background && '' === $color && array() === $listPadding ) {
             return $alignmentMarker;
         }
@@ -821,6 +865,92 @@ final class ProjectedNavigationConverter implements ElementConverter
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return trim($marker . ' ' . $alignmentMarker);
+    }
+
+    /**
+     * Show core's submenu toggle inside the open overlay, painted like the
+     * source's own, and keep a submenu closed until its toggle opens it.
+     *
+     * Everything hangs off `aria-expanded`, which core's script owns: where
+     * core still reports every overlay submenu as expanded, all links show.
+     */
+    public function overlaySubmenuToggleMarker(DOMElement $toggle): string
+    {
+        $toggles = NavigationPatternContext::OVERLAY_SUBMENU_TOGGLES_CLASS;
+        $host = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $toggles;
+        $open = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
+        $button = '.wp-block-navigation__submenu-icon.wp-block-navigation-submenu__toggle';
+        $submenu = '.wp-block-navigation__submenu-container';
+        // Only core's rendered toggle: the editor draws an inert span instead.
+        $item = $open . ' .wp-block-navigation-item.has-child:has(>' . $button . ')';
+        $resting = $host . '.' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS . ' .wp-block-navigation-item:not(.is-menu-open *)';
+        // Rows span the panel, so toggles line up at its inline end.
+        $rule = $open . ' .wp-block-navigation__container:has(' . $button . '){align-self:stretch!important;align-items:stretch!important;box-sizing:border-box!important;width:100%!important}'
+            . $item . '{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;box-sizing:border-box!important;width:100%!important}'
+            . $item . '>:not(' . $button . ',' . $submenu . '){grid-column:1!important;align-self:center!important}'
+            . $item . '>' . $submenu . '{grid-column:1/-1!important;align-self:stretch!important}'
+            . $item . '>' . $button . '{display:inline-flex!important;position:static!important;grid-column:2!important;grid-row:1!important;align-self:center!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;min-width:0!important;margin:0!important;padding:0!important;cursor:pointer;transform:none!important}'
+            . $item . '>' . $button . '>svg{width:12px!important;height:12px!important;margin:0!important}'
+            . $item . '>' . $button . '[aria-expanded="false"]~' . $submenu . '{display:none!important}'
+            . $resting . '>.wp-block-navigation__submenu-icon{display:none!important}'
+            // With its icon on, core leaves keyboard opening to the toggle.
+            // Where the source shows none, focus opens the submenu again.
+            . '.wp-block-navigation:where(.' . $toggles . '.' . NavigationPatternContext::OVERLAY_ONLY_SUBMENU_ICON_CLASS . ') .wp-block-navigation-item:where(:not(.is-menu-open *)):focus-within>' . $submenu . '{visibility:visible;overflow:visible;opacity:1;width:auto;height:auto;min-width:200px}';
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($toggles, $rule);
+
+        $paint = implode(';', $this->overlaySubmenuTogglePaint($toggle));
+        $marker = NavigationPatternContext::OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX . substr(hash('sha256', $paint), 0, 12);
+        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, str_replace($host, $host . '.' . $marker, $item) . '>' . $button . '{' . $paint . '}');
+
+        return $toggles . ' ' . $marker;
+    }
+
+    /** @return list<string> The source toggle's box and paint at the collapsed viewport, plain where the source states none. */
+    private function overlaySubmenuTogglePaint(DOMElement $toggle): array
+    {
+        $values = $this->portableCollapsedPlacement($toggle, array( 'width', 'height', 'min-width', 'min-height', 'border-radius', 'background', 'background-color' ));
+        $paint = array();
+        foreach ( array( 'width', 'height' ) as $dimension ) {
+            $size = '';
+            foreach ( array( $dimension, 'min-' . $dimension ) as $property ) {
+                if ( '' === $size && 1 === preg_match('/^(?:[0-9]*\.)?[0-9]+(?:px|r?em)$/D', $values[$property] ?? '') && ! CssValueInspector::isZeroLength($values[$property]) ) $size = $values[$property];
+            }
+            $paint[] = $dimension . ':' . ( '' === $size ? '44px' : $size ) . '!important';
+        }
+        // Whichever background property the cascade let win comes last.
+        $background = '';
+        foreach ( $values as $property => $value ) {
+            if ( str_starts_with($property, 'background') ) $background = $this->backgroundColorLayer($toggle, $value);
+        }
+        $background = $this->portableCollapsedPaint($toggle, $background);
+        $paint[] = 'background:' . ( '' === $background ? 'transparent' : $background ) . '!important';
+        $paint[] = 'border-radius:' . ( $values['border-radius'] ?? '0' ) . '!important';
+        $color = $this->overlaySubmenuToggleColor($toggle);
+        $paint[] = 'color:' . ( '' === $color ? 'inherit' : $color ) . '!important';
+
+        return $paint;
+    }
+
+    /** The colour that draws the source toggle's glyph: its SVG, a caret made of borders, or its text. */
+    private function overlaySubmenuToggleColor(DOMElement $toggle): string
+    {
+        $color = $this->sourceGlyphColor($toggle);
+        if ( '' !== $color ) return $color;
+        foreach ( array_merge(array( $toggle ), iterator_to_array($toggle->getElementsByTagName('*'), false)) as $node ) {
+            foreach ( $node->isSameNode($toggle) ? array( 'before', 'after' ) : array( '', 'before', 'after' ) as $pseudo ) {
+                $borders = $this->styleResolver->authorViewport->atViewport($node, array( 'border', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left' ), StyleResolver::MOBILE_REFERENCE_WIDTH, pseudoElement: $pseudo);
+                foreach ( $borders as $value ) {
+                    $resolved = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($value), $node);
+                    foreach ( CssValueSplitter::splitTopLevelWhitespace(trim($resolved)) as $token ) {
+                        if ( null !== CssColor::parse($token) && ! CssValueInspector::isTransparentColor($token) ) return $token;
+                    }
+                }
+            }
+        }
+        $inherited = $this->collapsedInheritedValue($toggle, 'color');
+
+        // A button does not take its menu's colour unless the author says so.
+        return null !== CssColor::parse($inherited) && isset($this->portableCollapsedPlacement($toggle, array( 'color' ))['color']) ? $inherited : '';
     }
 
     /** Script-owned panel padding follows the live header, never its capture-time pixels. */
@@ -921,6 +1051,34 @@ final class ProjectedNavigationConverter implements ElementConverter
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return $marker;
+    }
+
+    /**
+     * Markers for a menu whose rows fill the list in the source, and whose
+     * list fills the panel. Core aligns both to one side of the open overlay,
+     * which shrinks them to their text. The text keeps its side: core still
+     * aligns the link inside the row.
+     */
+    private function responsiveNavigationRowMarkers(DOMElement $navigation): string
+    {
+        $layout = new NavigationRowLayout($this->session, $this->styleResolver);
+        $list = $layout->list($navigation);
+        if ( null === $list || ! $layout->hasFullRows($list) ) {
+            return '';
+        }
+        $targets = array( 'blocks-engine-navigation-full-rows' => '.wp-block-navigation-item:not(.' . NavigationStyleProjector::CONTENT_ROW_CLASS . ')' );
+        if ( $layout->listFillsPanel($list, $navigation) ) {
+            $targets['blocks-engine-navigation-full-list'] = '.wp-block-navigation__container';
+        }
+        foreach ( $targets as $marker => $target ) {
+            $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay(
+                $marker,
+                '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $marker
+                    . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay) ' . $target . '{align-self:stretch!important}'
+            );
+        }
+
+        return implode(' ', array_keys($targets));
     }
 
     /**

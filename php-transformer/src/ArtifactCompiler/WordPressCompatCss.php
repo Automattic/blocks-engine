@@ -623,8 +623,8 @@ final class WordPressCompatCss
         $mapped = $this->withoutNavigationLabelSpan((string) $mapped);
 
         $itemWrapper = $this->mapNavigationPositionalWrapper($mapped, $prefix);
-        if (null !== $itemWrapper) {
-            return array($itemWrapper);
+        if (array() !== $itemWrapper) {
+            return $itemWrapper;
         }
 
         $selectors = array();
@@ -894,23 +894,31 @@ final class WordPressCompatCss
 
     /**
      * A positioned wrapper directly under nav becomes an item, not part of
-     * the navigation container. Keep its sibling constraint on that item.
+     * the navigation container. Keep its sibling constraint on that item,
+     * with any exclusion beside it: core's own overlay box is also the last
+     * `div` under the `nav`, so an unmapped rule would style every item.
+     * The source `nav` is either the block root itself or a box around it.
+     *
+     * @return array<int, string>
      */
-    private function mapNavigationPositionalWrapper(string $selector, string $prefix): ?string
+    private function mapNavigationPositionalWrapper(string $selector, string $prefix): array
     {
         $parent = rtrim((string) preg_replace('/[\s>+~]+$/', '', $prefix));
         $tokens = CssSelectorTokenizer::tokenize($parent);
         $last = count($tokens['compounds']) - 1;
         if (!$tokens['supported'] || $last < 1 || '>' !== $tokens['combinators'][$last - 1]
             || !preg_match('/^nav(?=$|[.#:\[])/i', $tokens['compounds'][$last - 1])
-            || !preg_match('/^(?:div|li)(?<position>(?::(?:first-child|last-child|nth-child\([^()]*\)))+)$/i', $tokens['compounds'][$last], $match)) {
-            return null;
+            || !preg_match('/^(?:div|li)(?<position>(?=.*:(?:first-child|last-child|nth-child\())(?::(?:first-child|last-child|nth-child\([^()]*\)|not\([^()]*\)))+)$/i', $tokens['compounds'][$last], $match)) {
+            return array();
         }
 
         $container = rtrim(substr($parent, 0, $tokens['compound_spans'][$last]['start']), " \t\n\r\f>");
         $tail = ltrim((string) preg_replace('/^[\s>]+/', '', substr($selector, strlen($prefix))));
-        return $container . ' .wp-block-navigation .wp-block-navigation__container > .wp-block-navigation-item'
-            . $match['position'] . ' > ' . $tail;
+        $item = ' .wp-block-navigation__container > .wp-block-navigation-item' . $match['position'] . ' > ' . $tail;
+        $nav = $tokens['compounds'][$last - 1];
+        $fused = substr($container, 0, -strlen($nav)) . 'nav.wp-block-navigation' . substr($nav, strlen('nav'));
+
+        return array($fused . $item, $container . ' .wp-block-navigation' . $item);
     }
 
     private function insertNavigationDescendantWrapper(string $selector, string $prefix): ?string

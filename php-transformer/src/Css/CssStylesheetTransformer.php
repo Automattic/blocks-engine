@@ -328,7 +328,7 @@ final class CssStylesheetTransformer
         if ( str_contains($rule, '/*') ) {
             return null;
         }
-        $brace = (int) strpos($rule, '{');
+        $brace = (int) self::blockStart($rule);
         $arms = self::splitSelectorList(trim(substr($rule, 0, $brace)));
         if ( null === $arms || array() === $arms ) {
             return null;
@@ -403,7 +403,7 @@ final class CssStylesheetTransformer
                 if ( ! $blocked ) {
                     $target = $units[ $anchor ]['text'];
                     $close = strrpos($target, '}');
-                    $brace = strpos($rule, '{');
+                    $brace = self::blockStart($rule);
                     $units[ $anchor ]['text'] = rtrim(substr($target, 0, (int) $close), " \t\n\r\f;") . ';' . substr($rule, (int) $brace + 1);
                     unset($units[ $index ], $families[ $anchor ]);
                     $merged = true;
@@ -479,7 +479,7 @@ final class CssStylesheetTransformer
                     // eligibility checks. Recover its spelling without
                     // re-splitting the increasingly long selector list.
                     [$anchorLead, $anchorRule] = self::splitLeadingComments($units[ $anchor ]['text']);
-                    $brace = (int) strpos($anchorRule, '{');
+                    $brace = (int) self::blockStart($anchorRule);
                     $units[ $anchor ]['text'] = $anchorLead . trim(substr($anchorRule, 0, $brace)) . ',' . $prelude . rtrim(substr($anchorRule, $brace));
                     unset($units[ $index ], $families[ $anchor ]);
                     $merged = true;
@@ -489,6 +489,79 @@ final class CssStylesheetTransformer
             $anchors[ $key ] = $index;
         }
         return $merged ? $this->serializeRuleUnits(array_values($units)) : $css;
+    }
+
+    /**
+     * The stylesheet with neighbouring rules that repeat one guard and one
+     * declaration block for different subjects folded into one rule
+     * ({@see CssGuardedSubjectFolder}). Only an unbroken run of rules with
+     * the same block and conditional group folds, so no rule crosses one
+     * that could decide a value differently. Malformed input is returned
+     * unchanged.
+     */
+    public function foldGuardedSubjects(string $css): string
+    {
+        if ( ! str_contains($css, ':') || ! str_contains($css, '{') ) {
+            return $css;
+        }
+        $tree = $this->tree($css);
+        if ( ! $tree->wellFormed ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectTreeUnits($tree, -1, array(), $units);
+        unset($tree);
+        $run = null;
+        $groups = array();
+        $folded = false;
+        $flush = static function () use (&$groups, &$units, &$folded): void {
+            foreach ( $groups as $group ) {
+                $first = array_key_first($group);
+                if ( count($group) > 1 ) {
+                    $rule = CssGuardedSubjectFolder::joined($group) . '{' . $group[ $first ]['body'] . '}';
+                    $members = array_intersect_key($units, $group);
+                    if ( strlen($rule) < array_sum(array_map('strlen', array_column($members, 'text'))) ) {
+                        $units = array_diff_key($units, $group);
+                        $units[ $first ] = array( 'text' => $rule ) + $members[ $first ];
+                        $folded = true;
+                    }
+                }
+            }
+            $groups = array();
+        };
+        $count = count($units);
+        for ( $index = 0; $index < $count; ++$index ) {
+            $parts = $this->repeatableDeclarationRuleParts($units[ $index ], true);
+            // A comment (a license, say) stays with its own rule.
+            if ( null === $parts || str_contains($parts[0], '/*') ) {
+                $flush();
+                $run = null;
+                continue;
+            }
+            [, $prelude, $body] = $parts;
+            $key = array( $units[ $index ]['context'], trim($body) );
+            if ( $key !== $run ) {
+                $flush();
+                $run = $key;
+            }
+            $arms = self::splitSelectorList($prelude) ?? array();
+            if ( count($arms) > 1 ) {
+                $list = CssGuardedSubjectFolder::selectorList($prelude);
+                if ( $list !== $prelude ) {
+                    $units[ $index ]['text'] = $list . '{' . $body . '}';
+                    $folded = true;
+                }
+                continue;
+            }
+            $guarded = CssGuardedSubjectFolder::parts($prelude);
+            if ( null !== $guarded ) {
+                $groups[ $guarded['key'] ][ $index ] = $guarded + array( 'body' => $body );
+            }
+        }
+        $flush();
+        ksort($units);
+
+        return $folded ? $this->serializeRuleUnits(array_values($units)) : $css;
     }
 
     /**
@@ -697,7 +770,7 @@ final class CssStylesheetTransformer
             return null;
         }
         $rule = rtrim(self::splitLeadingComments($unit['text'])[1]);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace || $this->isAtRule($rule) || ! str_ends_with($rule, '}') || str_contains(substr($rule, $brace + 1, -1), '{') ) {
             return null;
         }
@@ -865,7 +938,7 @@ final class CssStylesheetTransformer
         }
         [$lead, $rule] = self::splitLeadingComments($unit['text']);
         $rule = rtrim($rule);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace || $this->isAtRule($rule) || ! str_ends_with($rule, '}') ) {
             return null;
         }
@@ -966,7 +1039,7 @@ final class CssStylesheetTransformer
         if ( '' !== trim($lead) || str_contains($rule, '/*') ) {
             return null;
         }
-        $brace = (int) strpos($rule, '{');
+        $brace = (int) self::blockStart($rule);
         $arms = self::splitSelectorList(trim(substr($rule, 0, $brace)));
         if ( null === $arms || array() === $arms ) {
             return null;
@@ -1000,7 +1073,7 @@ final class CssStylesheetTransformer
             return null;
         }
         [, $rule] = self::splitLeadingComments($unit['text']);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace || $this->isAtRule($rule) || ! str_ends_with(rtrim($rule), '}') ) {
             return null;
         }
@@ -1282,7 +1355,7 @@ final class CssStylesheetTransformer
     private static function cascadeSelectorArms(string $rule): ?array
     {
         [, $rule] = self::splitLeadingComments($rule);
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false === $brace ) {
             return null;
         }
@@ -2137,7 +2210,7 @@ final class CssStylesheetTransformer
     /** @return array<string, true> */
     private static function parseCascadePropertyFamilies(string $rule): array
     {
-        $brace = strpos($rule, '{');
+        $brace = self::blockStart($rule);
         if ( false !== $brace && '' === trim(substr(trim($rule), $brace + 1, -1)) ) {
             return array();
         }
@@ -2180,6 +2253,19 @@ final class CssStylesheetTransformer
     private static function parseRuleUnitKey(array $unit): string
     {
         return md5(implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($unit['text']), true);
+    }
+
+    /**
+     * Where a rule's block opens. A quoted attribute value may hold a brace
+     * of its own (`[data-state*='"pose":{']`), which opens nothing.
+     */
+    private static function blockStart(string $rule): int|false
+    {
+        $brace = strpos($rule, '{');
+        if ( false === $brace || strcspn($rule, "\"'\\", 0, $brace) === $brace ) {
+            return $brace;
+        }
+        return preg_match('~^(?:[^"\'\\\\{/]++|\\\\.|"(?:[^"\\\\]++|\\\\.)*+"|\'(?:[^\'\\\\]++|\\\\.)*+\'|/\*.*?\*/|/)*+\{~s', $rule, $match) ? strlen($match[0]) - 1 : false;
     }
 
     /** The arm without a final `:not(:where(...))` (zero specificity), or the arm itself. */

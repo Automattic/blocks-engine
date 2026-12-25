@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -459,6 +460,21 @@ final class NavigationPatternContext
     public const NO_SUBMENU_ICON_CLASS = 'blocks-engine-no-submenu-icon';
 
     /**
+     * Marks a navigation whose open overlay keeps each submenu closed behind
+     * its own toggle, as the source's phone menu does. The generated theme
+     * reads it to stop core from expanding every submenu there. These markers
+     * share the navigation prefix so that SharedNavigationRouteGates delivers
+     * their rules to every route that adopts the menu.
+     */
+    public const OVERLAY_SUBMENU_TOGGLES_CLASS = 'blocks-engine-navigation-overlay-submenu-toggles';
+
+    /** Starts the class that carries one source toggle's box and paint. */
+    public const OVERLAY_SUBMENU_TOGGLE_PAINT_CLASS_PREFIX = 'blocks-engine-navigation-overlay-submenu-toggle-';
+
+    /** Marks such a navigation whose source shows no toggle beside the menu laid out in the page. */
+    public const OVERLAY_ONLY_SUBMENU_ICON_CLASS = 'blocks-engine-navigation-overlay-only-submenu-icon';
+
+    /**
      * Whether a block-level element inside a navigation link declares its own
      * text presentation. Such an element (a logo heading) is what paints the
      * label, so it must survive the label's inline reduction.
@@ -573,10 +589,9 @@ final class NavigationPatternContext
     public function restingStyle(DOMElement $element): string
     {
         $projections = $this->session->authorSelectorProjectionState();
-        $carriesState = $element->hasAttribute('aria-current') || MenuVocabulary::containsCurrentStateToken($element->getAttribute('class'));
 
         return $this->styleResolver->customProperties->resolve(
-            $this->styleResolver->specificityResolvedPresentationStyle($element, $projections->selectsCurrentNavigationState(...), ! $carriesState),
+            $this->styleResolver->specificityResolvedPresentationStyle($element, $projections->selectsCurrentNavigationState(...), ! $this->carriesCurrentState($element)),
             $element
         );
     }
@@ -593,7 +608,7 @@ final class NavigationPatternContext
     public function conditionalTextColor(DOMElement $element, bool $atRest = false, string $shown = ''): array
     {
         $exclude = $atRest ? $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...) : null;
-        $inline = ! $atRest || ! ( $element->hasAttribute('aria-current') || MenuVocabulary::containsCurrentStateToken($element->getAttribute('class')) );
+        $inline = ! $atRest || ! $this->carriesCurrentState($element);
         $declared = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element, $exclude, $inline))['color'] ?? $shown;
 
         return $this->styleResolver->conditionalStyle()->restatableTextColor($element, $declared, $exclude, $inline);
@@ -671,6 +686,34 @@ final class NavigationPatternContext
         );
 
         return $marker;
+    }
+
+    /**
+     * Marker for the padding of a link that has a submenu and no anchor
+     * subject of its own. Core resets every link's padding in the open overlay
+     * and the author's rule loses to that reset, so the projector restates the
+     * source padding there, and only there.
+     *
+     * The padding is always the resting one, so an item serializes the same
+     * marker on the routes where it is current.
+     */
+    public function navigationParentLinkPaddingMarker(DOMElement $anchor): string
+    {
+        $padding = $this->styleResolver->conditionalStyle()->restatablePadding(
+            $anchor,
+            $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...),
+            ! $this->carriesCurrentState($anchor)
+        );
+        if ( array() === $padding ) return '';
+        $marker = NavigationStyleProjector::PARENT_LINK_PADDING_CLASS_PREFIX . hash('sha256', serialize($padding));
+        $this->session->generatedSupportStylesheetState()->registerNavigationParentLinkPadding($marker, $padding);
+
+        return $marker;
+    }
+
+    private function carriesCurrentState(DOMElement $element): bool
+    {
+        return $element->hasAttribute('aria-current') || MenuVocabulary::containsCurrentStateToken($element->getAttribute('class'));
     }
 
     /**
@@ -844,6 +887,8 @@ final class NavigationPatternContext
     /** @var array<string, bool> Source submenu parent labels, true when the label is the submenu's indicator-free, hover-revealed toggle. */
     private array $submenuParentLabels = array();
 
+    private ?NavigationRowLayout $rowLayout = null;
+
     /**
      * Whether the source submenu takes no space until its item's hover/focus
      * reveals it: a zero height or max-height that clips its content.
@@ -918,6 +963,88 @@ final class NavigationPatternContext
     public function recordSubmenuParent(DOMElement $label): void
     {
         $this->submenuParentLabels[$label->getNodePath() ?? ''] = false;
+    }
+
+    /** @var array<string, array{item: DOMElement, submenu: ?DOMElement, toggle: ?DOMElement, current: bool}> Source submenu parents by path. */
+    private array $submenuDisclosures = array();
+
+    /** Record a submenu parent with the separate control (if any) that opens its submenu beside a link label. */
+    public function recordSubmenuDisclosure(DOMElement $item, ?DOMElement $submenu, ?DOMElement $toggle, bool $current): void
+    {
+        $this->submenuDisclosures[$item->getNodePath() ?? ''] = array( 'item' => $item, 'submenu' => $submenu, 'toggle' => $toggle, 'current' => $current );
+    }
+
+    /**
+     * The control that represents the submenu toggles under this source
+     * element, or null unless the source provably keeps its submenus closed
+     * behind them at every given width: each parent shows its own toggle, and
+     * each submenu is hidden. A submenu its toggle reports as open (a page that
+     * opens its own section) does not count against the others, so pages
+     * sharing the header agree. Where every submenu is open, one that holds
+     * the current page still shows its toggle: the menu's other pages keep it
+     * closed.
+     *
+     * @param list<float> $widths
+     */
+    public function closedSubmenuToggleWithin(DOMElement $source, array $widths): ?DOMElement
+    {
+        $root = $source->getNodePath() ?? '';
+        $closed = array();
+        $ownSection = array();
+        foreach ( $this->submenuDisclosures as $path => $parent ) {
+            if ( '' === $root || ( $path !== $root && ! str_starts_with((string) $path, $root . '/') ) ) continue;
+            [ 'item' => $item, 'submenu' => $submenu, 'toggle' => $toggle ] = $parent;
+            if ( null === $submenu || null === $toggle ) return null;
+            $isClosed = true;
+            foreach ( $widths as $width ) {
+                if ( $this->hiddenWithinItemAtWidth($toggle, $item, $width) ) return null;
+                $isClosed = $isClosed && $this->hiddenWithinItemAtWidth($submenu, $item, $width);
+            }
+            if ( $isClosed ) {
+                $closed[$path] = $parent;
+            } elseif ( 'true' !== strtolower(trim($toggle->getAttribute('aria-expanded'))) ) {
+                return null;
+            } elseif ( $this->holdsCurrentPage($submenu) ) {
+                $ownSection[$path] = $parent;
+            }
+        }
+        if ( array() === $closed ) $closed = $ownSection;
+        // The current item's toggle can be painted differently on each page,
+        // and a nested one differently from the menu's own.
+        uksort($closed, static fn (string $left, string $right): int => array( $closed[$left]['current'], substr_count($left, '/') ) <=> array( $closed[$right]['current'], substr_count($right, '/') ));
+
+        return array() === $closed ? null : $closed[array_key_first($closed)]['toggle'];
+    }
+
+    /** Whether the author marks an element in this submenu as the current page. */
+    private function holdsCurrentPage(DOMElement $submenu): bool
+    {
+        foreach ( $submenu->getElementsByTagName('*') as $node ) {
+            if ( in_array(strtolower(trim($node->getAttribute('aria-current'))), array( 'page', 'true' ), true) ) return true;
+        }
+
+        return false;
+    }
+
+    /** Whether the author hides the element, or a box between it and its menu item, at a viewport width. */
+    private function hiddenWithinItemAtWidth(DOMElement $element, DOMElement $item, float $width): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement && ! $node->isSameNode($item); $node = $node->parentNode ) {
+            if ( $node->hasAttribute('hidden') ) return true;
+            $values = array();
+            foreach ( $this->styleResolver->authorViewport->atViewport($node, array( 'display', 'visibility', 'opacity', 'height', 'max-height', 'width', 'overflow', 'overflow-y', 'position', 'clip', 'clip-path' ), $width) as $property => $value ) {
+                $values[$property] = CssValueInspector::comparable($this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $node, $width));
+            }
+            if ( 'none' === ( $values['display'] ?? '' )
+                || in_array($values['visibility'] ?? '', array( 'hidden', 'collapse' ), true)
+                || 1 === preg_match('/^0(?:\.0+)?%?$/D', $values['opacity'] ?? '')
+                || 1 === preg_match('/^(?:rect\((?:0(?:px)?[\s,]*){4}\)|inset\((?:50|100)%\))$/D', $values['clip-path'] ?? $values['clip'] ?? '')
+                || CssValueInspector::isVisuallyClippedBox($values) ) return true;
+            $flat = CssValueInspector::isZeroLength($values['height'] ?? '') || CssValueInspector::isZeroLength($values['max-height'] ?? '');
+            if ( $flat && 1 === preg_match('/(?:hidden|clip)/', ( $values['overflow'] ?? '' ) . ' ' . ( $values['overflow-y'] ?? '' )) ) return true;
+        }
+
+        return false;
     }
 
     /**
@@ -1974,6 +2101,32 @@ final class NavigationPatternContext
         return $marker;
     }
 
+    /**
+     * Markers for the box an item keeps in the open overlay, where core clears
+     * its background and shrinks it to its text: the background its source
+     * gives it, and whether it is an exception to its menu's full rows. Both
+     * are read at rest, so an item carries the same markers on every route.
+     */
+    public function navigationOverlayRowMarkers(DOMElement $item): string
+    {
+        $markers = array();
+        $colors = $this->styleResolver->conditionalStyle()->restatableBackgroundColor(
+            $item,
+            $this->session->authorSelectorProjectionState()->selectsCurrentNavigationState(...),
+            ! NavigationRowLayout::carriesCurrentState($item)
+        );
+        if ( array() !== $colors ) {
+            $markers[] = $marker = NavigationStyleProjector::ROW_BACKGROUND_CLASS_PREFIX . hash('sha256', serialize($colors));
+            $this->session->generatedSupportStylesheetState()->registerNavigationRowBackground($marker, $colors);
+        }
+        $this->rowLayout ??= new NavigationRowLayout($this->session, $this->styleResolver);
+        if ( $this->rowLayout->isContentRow($item) ) {
+            $markers[] = NavigationStyleProjector::CONTENT_ROW_CLASS;
+        }
+
+        return implode(' ', $markers);
+    }
+
     /** A box declaration only carries when it paints or pads visibly and safely. */
     private function safeNavigationBoxValue(string $property, string $value): bool
     {
@@ -2385,7 +2538,9 @@ final class NavigationPatternContext
         $source = SourceDom::elementSelector($list);
         $marker = 'blocks-engine-navigation-packing-' . substr(hash('sha256', $source), 0, 12);
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
-        $target = '.wp-block-navigation.' . $marker . '>.wp-block-navigation__container';
+        // Core nests the list inside its overlay boxes when the menu has one, so
+        // the list is a descendant, not always a child, of the block root.
+        $target = '.wp-block-navigation.' . $marker . ' .wp-block-navigation__container';
         $property = 'justify-content';
         if ( $inlineFlow ) {
             // The generated list has display:contents; text alignment still
@@ -2680,7 +2835,32 @@ final class NavigationPatternContext
     /** A link's own resting value for a text property, or '' when it only inherits one. */
     public function restingLinkText(DOMElement $anchor, string $property): string
     {
-        $value = trim(CssValueInspector::withoutImportant(SourceDeclarations::parse($this->restingStyle($anchor))[ $property ] ?? ''));
+        $value = $this->restingDeclaration($anchor, $property);
+
+        return '' === $value && 'color' === $property ? $this->restingLabelColor($anchor) : $value;
+    }
+
+    /**
+     * The one resting colour the boxes around a link's text all paint it, for
+     * a link that states none itself (`<a><p class="label">`), or ''.
+     */
+    private function restingLabelColor(DOMElement $anchor): string
+    {
+        $colors = array();
+        foreach ( ( new \DOMXPath($anchor->ownerDocument) )->query('.//text()[normalize-space()]', $anchor) ?: array() as $text ) {
+            $color = '';
+            for ( $box = $text->parentNode; '' === $color && $box instanceof DOMElement && ! $box->isSameNode($anchor); $box = $box->parentNode ) {
+                $color = $this->restingDeclaration($box, 'color');
+            }
+            $colors[ CssValueInspector::comparable($color) ] = $color;
+        }
+
+        return 1 === count($colors) ? (string) reset($colors) : '';
+    }
+
+    private function restingDeclaration(DOMElement $element, string $property): string
+    {
+        $value = trim(CssValueInspector::withoutImportant(SourceDeclarations::parse($this->restingStyle($element))[ $property ] ?? ''));
 
         return in_array(strtolower($value), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer' ), true) ? '' : $value;
     }

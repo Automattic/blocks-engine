@@ -21,6 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttribu
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CommentTextRunBoundaries;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
+use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
@@ -411,7 +412,10 @@ final class AuthoredFormControlBlockConverter
             'labelClassName' => $label instanceof DOMElement ? SourceDom::attr($label, 'class') : '',
             'labelStyle' => $label instanceof DOMElement ? SourceDom::attr($label, 'style') : '',
         ), static fn (mixed $value): bool => is_array($value) ? array() !== $value : (is_bool($value) ? $value : '' !== $value));
-        $attrs = array_replace($attrs, $state ?? array());
+        // A hidden token the server issued for the captured page view is spent.
+        // The field stays; publishing its value would serve every visitor one
+        // capture's token.
+        $attrs = RequestToken::withoutControlValue(array_replace($attrs, $state ?? array()));
         // A captured text-entry field whose default is its current state has an
         // editable core text surface, like captured selects: the theme renders it native.
         if (null !== $state && !$indicator) {

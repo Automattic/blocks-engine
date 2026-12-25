@@ -124,6 +124,12 @@ final class NavigationOpenerPresentation
         foreach ($paint as $property) {
             if (!isset($icon[''][$property]) && $svg->hasAttribute($property)) $icon[''][$property] = $svg->getAttribute($property);
         }
+        // A box around the artwork, up to the control, can paint it instead.
+        for ($wrapper = $svg->parentNode; !isset($icon['']['fill']) && $wrapper instanceof DOMElement; $wrapper = $wrapper->parentNode) {
+            $fill = $this->styles->conditionalStyle()->authoredControlPresentation($wrapper, array('fill'))['']['fill'] ?? null;
+            if (null !== $fill) $icon['']['fill'] = $this->styles->customProperties->resolveAtViewport($fill, $wrapper, StyleResolver::MOBILE_REFERENCE_WIDTH);
+            if ($wrapper->isSameNode($control)) break;
+        }
         $icon['']['fill'] ??= 'black';
         $icon['']['stroke'] ??= 'none';
         return array('artwork' => $markup, 'button' => $button, 'icon' => $icon);

@@ -956,7 +956,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             new ScrollStateConverter(
                 $this,
                 $this->styleResolver,
-                fn (DOMElement $element, string $className): string => $this->sourceBlockAttributeProjector->sourceProjectionClassName($element, $this->sourceBlockAttributeProjectionContext(), $className)
+                fn (DOMElement $element, string $className): string => $this->sourceBlockAttributeProjector->sourceProjectionClassName($element, $this->sourceBlockAttributeProjectionContext(), $className),
+                $this->blockMaterializer->withDeviceVisibility(...)
             ),
             new ThemeToggleConverter(
                 $this->svgMaterializer,
@@ -1422,7 +1423,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // becomes the layer's background before any element is lowered.
         (new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands))->lower($body);
         // Author-written desktop/mobile copies of one content lower to one block.
-        if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
+        if ((new Elements\AuthorDeviceCopyLowering($this->styleResolver, $this->session->layoutGeometryState(), $this->session->authorSelectorProjectionState()))->lower($body, $this->session->authorStyleAnalysis()->combinedCss())) {
             $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         }
         // A menu row's "More" panel becomes the submenu of the item that opens it.
@@ -1510,6 +1511,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         foreach ($fallbacks as $fallback) {
             if ( is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks'] ) {
                 $readableMarkup .= $this->runtime->serializeBlocks(DefaultCommentAttributes::strip($fallback['readable_blocks']));
+                // A fieldset's legend travels as its group's label, outside the markup.
+                if ( str_contains((string) json_encode($fallback['readable_blocks']), self::LOWERED_PARAGRAPH_CLASS) ) {
+                    $readableMarkup .= ' ' . self::LOWERED_PARAGRAPH_CLASS;
+                }
             }
         }
         $this->fallbackBindings->anchorPurchaseControlRuns($blocks, $fallbacks);

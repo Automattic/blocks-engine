@@ -120,7 +120,12 @@ Each page row may add `content_decision` with schema
 `defaulted`; `provenance` identifies an explicit declaration; and bounded
 `evidence` records normalized source signals. `post_type` remains the
 consumer-facing materialization intent. Explicit frontmatter `page` and `post`
-values are declared decisions. Otherwise article semantics, publication dates,
+values are declared decisions. Next, the body classes WordPress prints on a singular
+view decide: `page` with `page-id-<digits>` is a page (`body-class:page-id` evidence)
+and `single-post` with `postid-<digits>` is a post (`body-class:postid`). Both tokens
+of a pair are required, and the entry document stays a page. A page identified this way
+keeps the publication date its metadata states, but is no evidence of a listing or a
+dated permalink structure. Otherwise article semantics, publication dates,
 and dated `/{YYYY}/{MM}/` routes infer `post`; unresolved documents default to
 `page`. Publication timestamps are RFC3339 UTC strings in
 `publication_timestamp` and evidence rows. Evidence accepts only complete

@@ -258,10 +258,12 @@ final class DisclosureControlPresentation
      * Delivered as CSS keyed on a marker the details block carries, not as
      * markup: adding attributes to `<summary>` would diverge from core's save
      * shape and invalidate the block.
+     *
+     * @param DOMElement|null $header The source element the summary replaces, when it wraps the control.
      */
-    public function disclosureSummaryMarker(DOMElement $summary): string
+    public function disclosureSummaryMarker(DOMElement $summary, ?DOMElement $header = null): string
     {
-        return $this->disclosureControlPresentation($summary, 'blocks-engine-disclosure-summary-')['className'];
+        return $this->disclosureControlPresentation($summary, 'blocks-engine-disclosure-summary-', $header)['className'];
     }
 
     /**
@@ -362,13 +364,21 @@ final class DisclosureControlPresentation
             $titleCss = ( '' !== $titleCss ? $titleCss . ';' : '' ) . 'display:contents';
             $css = $this->accordionToggleGridTracksCss($control, $css);
         }
-        $headingBoxCss = $isAccordionToggle && $row instanceof DOMElement ? $this->accordionHeadingBoxCss($control, $row) : array();
-        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon ) {
+        $wrapperBoxCss = array();
+        if ( $row instanceof DOMElement ) {
+            $wrapperBoxCss = $isAccordionToggle ? $this->accordionHeadingBoxCss($control, $row) : $this->summaryWrapperBoxCss($control, $row, $carrierHoldsBox);
+            if ( $carrierHoldsBox && array() !== $wrapperBoxCss && 'button' === strtolower($control->tagName) ) {
+                // The summary now takes the carrier's height. Browsers size a
+                // button by its border box, but the carrier is a span.
+                $carrierCss .= ( '' !== $carrierCss ? ';' : '' ) . 'box-sizing:border-box';
+            }
+        }
+        if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss ) {
             return array('className' => '', 'iconSvg' => '', 'iconElements' => array());
         }
 
         $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $headingBoxCss ? '' : serialize($headingBoxCss) )), 0, 12);
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) )), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
@@ -385,8 +395,8 @@ final class DisclosureControlPresentation
         if ( array() !== $conditionalPresentation ) {
             $this->support->registerDisclosureControlConditionalPresentation($marker, $conditionalPresentation);
         }
-        if ( array() !== $headingBoxCss ) {
-            $this->support->registerAccordionHeadingBox($marker, $headingBoxCss);
+        if ( array() !== $wrapperBoxCss ) {
+            $this->support->registerDisclosureWrapperBox($marker, $wrapperBoxCss);
         }
         if ( '' !== $titleCss ) {
             // Core inserts a title span around the source label. Its own line
@@ -421,6 +431,48 @@ final class DisclosureControlPresentation
         if ( $row->isSameNode($control) || array() === preg_grep('/^padding(?:-|$)/', array_keys($controlBox)) ) {
             return array();
         }
+
+        return $this->wrapperBoxCss($control, $row, $this->accordionHeadingBoxAtWidth(...));
+    }
+
+    /**
+     * The box of the elements between a disclosure's control and its header,
+     * which core/details replaces with a bare summary, per viewport width.
+     *
+     * A carrier span that holds the control's own box leaves the summary to
+     * stand for the wrappers: a padded block sized by its content. Otherwise
+     * the summary is the control, and the wrappers' box goes around it.
+     *
+     * @return array<int, string> Declarations by the width they start at; none when the wrappers add no known box.
+     */
+    private function summaryWrapperBoxCss(DOMElement $control, DOMElement $header, bool $carrierHoldsBox): array
+    {
+        if ( $header->isSameNode($control) ) {
+            return array();
+        }
+        $css = $this->wrapperBoxCss($control, $header, function (DOMElement $control, array $elements, float $width) use ($carrierHoldsBox): string {
+            $boxes = $this->wrapperBoxesAtWidth($elements, $width);
+            if ( null === $boxes ) {
+                return '';
+            }
+            if ( $carrierHoldsBox ) {
+                return 'margin:' . self::boxShorthand($boxes['margin']) . ';padding:' . self::boxShorthand($boxes['padding'])
+                    . '!important;display:block!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important';
+            }
+            $fills = '100%' === CssValueInspector::declared($this->styles->conditionalStyle()->resolvedDeclarationsAtWidth($control, $width), 'width');
+
+            return 'margin:' . self::boxShorthand(array_map(array_merge(...), $boxes['margin'], $boxes['padding'])) . ( $fills ? ';width:auto' : '' );
+        });
+
+        return array() === preg_grep('/^margin:[^;]*[1-9]|;padding:[^;]*[1-9]/', $css) ? array() : $css;
+    }
+
+    /**
+     * @param callable(DOMElement, list<DOMElement>, float): string $atWidth The declarations at one width, or '' when unknown.
+     * @return array<int, string>
+     */
+    private function wrapperBoxCss(DOMElement $control, DOMElement $row, callable $atWidth): array
+    {
         $elements = array();
         for ( $element = $control->parentNode; $element instanceof DOMElement; $element = $element->parentNode ) {
             $elements[] = $element;
@@ -432,7 +484,7 @@ final class DisclosureControlPresentation
         $css = array();
         $previous = null;
         foreach ( $widths as $index => $width ) {
-            $box = $this->accordionHeadingBoxAtWidth($control, $elements, $width);
+            $box = $atWidth($control, $elements, $width);
             if ( '' === $box ) {
                 return array();
             }
@@ -482,29 +534,11 @@ final class DisclosureControlPresentation
     /** @param list<DOMElement> $elements From the control's parent out to the row. */
     private function accordionHeadingBoxAtWidth(DOMElement $control, array $elements, float $width): string
     {
-        $boxes = array('margin' => array(array(), array(), array(), array()), 'padding' => array(array(), array(), array(), array()));
-        $row = count($elements) - 1;
-        foreach ( $elements as $index => $element ) {
-            foreach ( array('margin', 'padding') as $family ) {
-                foreach ( $this->boxSidesAtWidth($element, $family, $width) as $side => $length ) {
-                    $isNegative = str_starts_with($length, '-');
-                    if ( 1 !== preg_match('/^(?:0|-?[\d.]+(?:px|rem))$/', $length) || ( $isNegative && ! ( $index === $row && 'margin' === $family ) ) ) {
-                        return '';
-                    }
-                    if ( (float) $length !== 0.0 ) {
-                        $boxes[$index === $row ? $family : 'padding'][$side][] = $length;
-                    }
-                }
-            }
+        $boxes = $this->wrapperBoxesAtWidth($elements, $width);
+        if ( null === $boxes ) {
+            return '';
         }
-        $css = array();
-        foreach ( $boxes as $family => $sides ) {
-            $css[$family] = implode(' ', array_map(static fn (array $lengths): string => match ( count($lengths) ) {
-                0 => '0',
-                1 => $lengths[0],
-                default => 'calc(' . implode(' + ', $lengths) . ')',
-            }, $sides));
-        }
+        $css = array_map(self::boxShorthand(...), $boxes);
         // An inline control sits on a line of the element around it, which can
         // be taller than the control.
         $line = $this->surroundingLineHeight($control, $width);
@@ -518,6 +552,44 @@ final class DisclosureControlPresentation
         }
 
         return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($css);
+    }
+
+    /**
+     * The lengths each side of the row's own margin holds, and those that pad
+     * the control inside the row; null when a side is no known length.
+     *
+     * @param list<DOMElement> $elements From the control's parent out to the row.
+     * @return array{margin: list<list<string>>, padding: list<list<string>>}|null
+     */
+    private function wrapperBoxesAtWidth(array $elements, float $width): ?array
+    {
+        $boxes = array('margin' => array(array(), array(), array(), array()), 'padding' => array(array(), array(), array(), array()));
+        $row = count($elements) - 1;
+        foreach ( $elements as $index => $element ) {
+            foreach ( array('margin', 'padding') as $family ) {
+                foreach ( $this->boxSidesAtWidth($element, $family, $width) as $side => $length ) {
+                    $isNegative = str_starts_with($length, '-');
+                    if ( 1 !== preg_match('/^(?:0|-?[\d.]+(?:px|rem))$/', $length) || ( $isNegative && ! ( $index === $row && 'margin' === $family ) ) ) {
+                        return null;
+                    }
+                    if ( (float) $length !== 0.0 ) {
+                        $boxes[$index === $row ? $family : 'padding'][$side][] = $length;
+                    }
+                }
+            }
+        }
+
+        return $boxes;
+    }
+
+    /** @param list<list<string>> $sides Lengths to add up on the top, right, bottom and left. */
+    private static function boxShorthand(array $sides): string
+    {
+        return implode(' ', array_map(static fn (array $lengths): string => match ( count($lengths) ) {
+            0 => '0',
+            1 => $lengths[0],
+            default => 'calc(' . implode(' + ', $lengths) . ')',
+        }, $sides));
     }
 
     private function surroundingLineHeight(DOMElement $control, float $width): string

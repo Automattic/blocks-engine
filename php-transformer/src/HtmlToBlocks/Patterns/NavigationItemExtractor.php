@@ -791,6 +791,7 @@ final class NavigationItemExtractor
             }
             // The select has no destination of its own, so core opens the
             // submenu on activation, as the source opened its option list.
+            $navigationContext?->recordSubmenuDisclosure($element, null, null, false);
             $attrs = $this->navigationItemAttributes($element, $jumpMenu['select'], null, array( 'label' => $jumpMenu['label'], 'kind' => 'custom' ), $presentationAttributes, $navigationContext);
             $resets = $navigationContext?->formControlTextResets($jumpMenu['select']) ?? '';
             if ( '' !== $resets && isset($attrs['metadata']['blocksEngineNavigationAnchor']) ) {
@@ -1273,6 +1274,21 @@ final class NavigationItemExtractor
         return false;
     }
 
+    /** The one button beside a link label, outside its submenu, or null when the label is no link or there is not exactly one. */
+    private function separateSubmenuToggle(DOMElement $item, DOMElement $anchor, DOMElement $submenuContainer): ?DOMElement
+    {
+        if ( 'a' !== strtolower($anchor->tagName) || $item->isSameNode($anchor) ) return null;
+        $toggle = null;
+        foreach ( $item->getElementsByTagName('*') as $control ) {
+            if ( ! $control instanceof DOMElement || ( 'button' !== strtolower($control->tagName) && 'button' !== SourceDom::role($control) )
+                || SourceDom::elementContains($anchor, $control) || SourceDom::elementContains($submenuContainer, $control)
+                || SourceDom::elementContains($control, $anchor) || SourceDom::elementContains($control, $submenuContainer) ) continue;
+            if ( null !== $toggle ) return null;
+            $toggle = $control;
+        }
+        return $toggle;
+    }
+
     /**
      * Whether the label is the submenu's only disclosure control (a button,
      * or a link declared one, leading nowhere) and the source either reveals
@@ -1396,6 +1412,7 @@ final class NavigationItemExtractor
             $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $navigationContext->navigationItemSubjectMarker($item));
         }
         if ( $submenuContainer instanceof DOMElement ) {
+            $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
             $itemAttrs = $this->responsive->withClassName($itemAttrs, $iconMarker);
             if ( true === $navigationContext?->clipsSubmenuAtRest($item, $submenuContainer) ) {
@@ -1550,6 +1567,10 @@ final class NavigationItemExtractor
             if ( '' !== $boxMarker ) {
                 $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $boxMarker);
             }
+            $paddingMarker = $submenuContainer instanceof DOMElement ? $navigationContext->navigationParentLinkPaddingMarker($anchor) : '';
+            if ( '' !== $paddingMarker ) {
+                $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $paddingMarker);
+            }
         }
 
         // An explicit list overrides URL matching, including an empty list
@@ -1562,6 +1583,10 @@ final class NavigationItemExtractor
         // its submenu displays.
         if ( $submenuContainer instanceof DOMElement && ! isset($itemAttrs['metadata']['blocksEngineCurrentSources']) && $item->hasAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSection'] = true;
+        }
+
+        if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext->navigationOverlayRowMarkers($item));
         }
 
         if ( $isCurrentNavigationItem ) {

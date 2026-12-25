@@ -1691,7 +1691,7 @@ final class SharedChromeStylesheets
      * @param list<string> $readers Other text that can read a custom property inside a part (theme.json, runtime records).
      * @return array<int,array<string,mixed>>
      */
-    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null, array $readers = array()): array
+    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null, ?SharedNavigationRouteGates $navigationGates = null, array $readers = array()): array
     {
         $routeClasses = array();
         foreach ($pages as $page) {
@@ -1818,11 +1818,17 @@ final class SharedChromeStylesheets
 
         // A route-owned chrome control's rules stay on the routes carrying it
         // and follow the part, gated away from those routes, everywhere else.
+        // So do a shared menu's rules, on the routes rendering it that load
+        // none of the stylesheets its chosen capture had.
         $controlMatcher = self::generatedClassMatcher($routeOwnedControls);
-        $liftsGated = static function (array $asset) use ($routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $routeClasses): ?callable {
-            $gate = array() === $routeOwnedControls ? null : self::routeOwnedRulesGate($asset, $routeClasses);
+        $liftsGated = static function (array $asset) use ($routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $routeClasses, $navigationGates): ?callable {
+            $gate = array() === $routeOwnedControls && null === $navigationGates ? null : self::routeOwnedRulesGate($asset, $routeClasses);
             if (null === $gate) return null;
-            return static function (string $selector) use ($gate, $routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers): ?string {
+            return static function (string $selector) use ($gate, $routeOwnedControls, $controlMatcher, $classMatcher, $reanchor, $liveElementMarkers, $navigationGates): ?string {
+                if (null !== ($others = $navigationGates?->copyExclusion($selector, $gate))) {
+                    if (null !== $liveElementMarkers && null === ($selector = DeadElementMarkers::withoutDead($selector, $liveElementMarkers))) return null;
+                    return self::gatedAwayFromRoutes($reanchor($selector), array($others));
+                }
                 if (!self::selectorTargetsGeneratedClass($selector, $controlMatcher)) return null;
                 preg_match_all(self::GENERATED_CLASS_PATTERN, CssSelectorCompoundInspector::positiveSelector($selector), $named);
                 foreach (array_unique($named[0]) as $class) {

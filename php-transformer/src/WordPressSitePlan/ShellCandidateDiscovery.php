@@ -938,6 +938,15 @@ final class ShellCandidateDiscovery
         return is_array($shell) && 'dropdown' !== ($shell['attributes']['data-blocks-engine-presentation'] ?? null);
     }
 
+    /** @return list<string> The ids of the controls that open a captured dialog block. */
+    public static function dialogTriggerIds(string $markup): array
+    {
+        if (1 !== preg_match('#^<!--\s*wp:[a-z0-9/-]+\s+(\{.*?\})\s*/?-->#s', ltrim($markup), $match)) return array();
+        $attrs = json_decode($match[1], true);
+        $triggers = $attrs['triggerIds'] ?? $attrs['metadata']['blocksEngineDialog']['attributes']['data-blocks-engine-triggers'] ?? '';
+        return array_values(array_filter(is_array($triggers) ? $triggers : (preg_split('/\s+/', (string) $triggers) ?: array()), static fn(mixed $id): bool => is_string($id) && '' !== $id));
+    }
+
     /** A block holding nothing but one in-page fragment link (a skip link). */
     private static function isFragmentLinkOnly(string $markup): bool
     {
@@ -1207,14 +1216,32 @@ final class ShellCandidateDiscovery
      */
     private static function withoutDeviceCopyIdentity(string $identity): string
     {
-        // Block attributes JSON-escape the suffix's hyphens (`\u002d\u002d`).
-        $suffix = '(?:--|\\\\u002d\\\\u002d)' . preg_quote(substr(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, 2), '/');
-        $identity = preg_replace('/' . $suffix . '[a-z0-9]+(?![\w-])/', '', $identity) ?? $identity;
+        $identity = preg_replace(self::deviceIdSuffixPattern(), '', $identity) ?? $identity;
         $identity = preg_replace('/\s' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '="[^"]*"/', '', $identity) ?? $identity;
         $identity = preg_replace('/"' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '":"[^"]*",?/', '', $identity) ?? $identity;
         $identity = str_replace(array(',}', '"blocksEngineRuntimeAttributes":{}'), array('}', ''), $identity);
         $identity = preg_replace('/,?"metadata":\{,?\}/', '', $identity) ?? $identity;
         return str_replace(array('{,', ',}'), array('{', '}'), $identity);
+    }
+
+    /** A capture's device id suffix; block attributes JSON-escape its hyphens (`\u002d\u002d`). */
+    private static function deviceIdSuffixPattern(): string
+    {
+        return '/(?:--|\\\\u002d\\\\u002d)' . preg_quote(substr(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, 2), '/') . '([a-z0-9]+)(?![\w-])/';
+    }
+
+    /**
+     * The devices named by the ids in a landmark copy, in name order. The
+     * desktop copy keeps the source ids and names none.
+     *
+     * @return list<string>
+     */
+    public static function deviceCopies(string $markup): array
+    {
+        preg_match_all(self::deviceIdSuffixPattern(), $markup, $matches);
+        $devices = array_values(array_unique($matches[1]));
+        sort($devices);
+        return $devices;
     }
 
     /**

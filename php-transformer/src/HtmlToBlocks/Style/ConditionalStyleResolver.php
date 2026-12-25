@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
@@ -707,6 +708,104 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return array( 'base' => $base['base'], 'conditional' => $conditional );
     }
 
+    /**
+     * The padding the source gives an element, as declaration lists a generated
+     * rule can restate in order: the last list whose condition holds wins, so
+     * shorthands and longhands reset each other as they do in the source.
+     * Custom properties are substituted like {@see self::restatableTextColor()}.
+     *
+     * Empty when no list pads the element, and when one cannot be restated: a
+     * value that is unsafe or needs the source's parent or layers, or a padding
+     * a captured device's own sheet sets, which no condition can state.
+     *
+     * @param ?callable(string): bool $excludeSelector Selectors that do not count.
+     * @param bool $inline Whether the element's inline style counts.
+     * @return list<array{condition: string, declarations: array<string, string>}>
+     */
+    public function restatablePadding(DOMElement $element, ?callable $excludeSelector = null, bool $inline = true): array
+    {
+        $isPadding = static fn (string $property): bool => 1 === preg_match('/^padding(?:-|$)/', $property);
+        $entries = array();
+        $collect = function (array $declarations, array $fact) use (&$entries, $isPadding): void {
+            foreach ( array_filter($declarations, $isPadding, ARRAY_FILTER_USE_KEY) as $property => $value ) {
+                $entries[] = $fact + array(
+                    'property' => $property,
+                    'value' => CssValueInspector::withoutImportant((string) $value),
+                    'important' => CssValueInspector::isImportant((string) $value),
+                );
+            }
+        };
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
+            $selector = (string) ($rule['selector'] ?? '');
+            if ( null !== $excludeSelector && $excludeSelector($selector) ) {
+                continue;
+            }
+            $queries = array_values(preg_grep('/^@layer\b/i', array_map('trim', $rule['conditions'] ?? array()), PREG_GREP_INVERT));
+            foreach ( $queries as $query ) {
+                if ( preg_match('/^@media\s*(.*)$/is', $query, $media) && ! MediaCondition::targetsScreen($media[1]) ) {
+                    continue 2;
+                }
+            }
+            $collect($rule['declarations'], array(
+                'condition' => implode('{', $queries),
+                'layer' => $rule['layerRank'] ?? null,
+                'specificity' => $this->cascade->specificity($selector),
+                'order' => (int) ($rule['cascadeOrder'] ?? $index),
+            ));
+        }
+        if ( $inline ) {
+            $collect(SourceDeclarations::inline($element), array( 'condition' => '', 'layer' => null, 'specificity' => array( 0, 0, 0 ), 'order' => PHP_INT_MAX, 'inline' => true ));
+        }
+        if ( array() === $entries || array() !== $this->authorViewport->propertiesDifferingByCaptureDevice($element, array_values(array_unique(array_column($entries, 'property')))) ) {
+            return array();
+        }
+        usort($entries, static fn (array $left, array $right): int => CssCascade::wins($left, $right)
+            ? (CssCascade::wins($right, $left) ? 0 : 1) : -1);
+
+        $lists = array();
+        $add = static function (string $condition, string $property, string $value) use (&$lists): void {
+            // An unconditional shorthand replaces everything stated before it.
+            if ( '' === $condition && 'padding' === $property ) {
+                $lists = array();
+            }
+            $last = array_key_last($lists);
+            if ( null === $last || $condition !== $lists[$last]['condition'] ) {
+                $lists[] = array( 'condition' => $condition, 'declarations' => array() );
+                $last = array_key_last($lists);
+            }
+            if ( 'padding' === $property ) {
+                $lists[$last]['declarations'] = array();
+            }
+            unset($lists[$last]['declarations'][$property]);
+            $lists[$last]['declarations'][$property] = $value;
+        };
+        foreach ( $entries as $entry ) {
+            $variants = $this->substitutedVariants($entry['value'], $element);
+            $values = array( $entry['condition'] => '' === $variants['base'] ? $entry['value'] : $variants['base'] );
+            foreach ( $variants['conditional'] as $nested => $value ) {
+                $values['' === $entry['condition'] || $nested === $entry['condition'] ? $nested : $entry['condition'] . '{' . $nested] = $value;
+            }
+            foreach ( $values as $condition => $value ) {
+                $keyword = strtolower(trim($value));
+                if ( in_array($keyword, array( 'inherit', 'revert-layer' ), true)
+                    || 1 === preg_match('~[{}<>;]|/\*|(?:expression|url)\s*\(|javascript\s*:~i', $value)
+                    || 1 === preg_match('~[};]|</|/\*~', (string) $condition)
+                ) {
+                    return array();
+                }
+                // A link has no padding of its own to go back to.
+                $add((string) $condition, $entry['property'], in_array($keyword, array( 'unset', 'initial', 'revert' ), true) ? '0' : trim($value));
+            }
+        }
+        foreach ( $lists as $list ) {
+            if ( array() !== array_filter($list['declarations'], CssValueInspector::isNonZero(...)) ) {
+                return $lists;
+            }
+        }
+
+        return array();
+    }
+
     /** The value that wins under no condition; a cascade layer is not one. */
     private function alwaysDeclaredValue(DeclaredPresentation $declared): string
     {
@@ -747,6 +846,95 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         }
 
         return array( 'base' => $base, 'conditional' => $conditional );
+    }
+
+    /**
+     * The background colour the source gives an element, as values a generated
+     * rule can restate in order: the last one whose condition holds wins. A
+     * `background` shorthand states its colour layer, which is transparent
+     * when it names none. Custom properties are substituted like
+     * {@see self::restatableTextColor()}.
+     *
+     * Empty when no value paints, and when one cannot be restated: it is
+     * unsafe or needs the source's parent, layers or text colour, or a captured
+     * device's own sheet sets it, which no condition can state.
+     *
+     * @param ?callable(string): bool $excludeSelector Selectors that do not count.
+     * @param bool $inline Whether the element's inline style counts.
+     * @return list<array{condition: string, value: string}>
+     */
+    public function restatableBackgroundColor(DOMElement $element, ?callable $excludeSelector = null, bool $inline = true): array
+    {
+        $entries = array();
+        $collect = static function (array $declarations, array $fact) use (&$entries): void {
+            foreach ( $declarations as $property => $value ) {
+                if ( 'background' === $property || 'background-color' === $property ) {
+                    $entries[] = $fact + array(
+                        'property' => $property,
+                        'value' => trim(CssValueInspector::withoutImportant((string) $value)),
+                        'important' => CssValueInspector::isImportant((string) $value),
+                    );
+                }
+            }
+        };
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
+            $selector = (string) ($rule['selector'] ?? '');
+            if ( null !== $excludeSelector && $excludeSelector($selector) ) {
+                continue;
+            }
+            $queries = array_values(preg_grep('/^@layer\b/i', array_map('trim', $rule['conditions'] ?? array()), PREG_GREP_INVERT) ?: array());
+            foreach ( $queries as $query ) {
+                if ( preg_match('/^@media\s*(.*)$/is', $query, $media) && ! MediaCondition::targetsScreen($media[1]) ) {
+                    continue 2;
+                }
+            }
+            $collect($rule['declarations'], array(
+                'condition' => implode('{', $queries),
+                'layer' => $rule['layerRank'] ?? null,
+                'specificity' => $this->cascade->specificity($selector),
+                'order' => (int) ($rule['cascadeOrder'] ?? $index),
+            ));
+        }
+        if ( $inline ) {
+            $collect(SourceDeclarations::inline($element), array( 'condition' => '', 'layer' => null, 'specificity' => array( 0, 0, 0 ), 'order' => PHP_INT_MAX, 'inline' => true ));
+        }
+        if ( array() === $entries || array() !== $this->authorViewport->propertiesDifferingByCaptureDevice($element, array( 'background', 'background-color' )) ) {
+            return array();
+        }
+        usort($entries, static fn (array $left, array $right): int => CssCascade::wins($left, $right)
+            ? (CssCascade::wins($right, $left) ? 0 : 1) : -1);
+
+        $values = array();
+        foreach ( $entries as $entry ) {
+            $variants = $this->substitutedVariants($entry['value'], $element);
+            $stated = array( $entry['condition'] => '' === $variants['base'] ? $entry['value'] : $variants['base'] );
+            foreach ( $variants['conditional'] as $nested => $value ) {
+                $stated['' === $entry['condition'] || $nested === $entry['condition'] ? $nested : $entry['condition'] . '{' . $nested] = $value;
+            }
+            foreach ( $stated as $condition => $value ) {
+                $condition = (string) $condition;
+                $color = 'background' === $entry['property'] ? CssBackgroundShorthand::color($value) : trim($value);
+                $keyword = strtolower($color);
+                if ( in_array($keyword, array( '', 'inherit', 'revert-layer', 'currentcolor' ), true)
+                    || 1 === preg_match('~[{}<>;]|/\*|(?:expression|url)\s*\(|javascript\s*:~i', $color)
+                    || 1 === preg_match('~[};]|</|/\*~', $condition)
+                ) {
+                    return array();
+                }
+                // An unconditional value replaces everything stated before it.
+                if ( '' === $condition ) {
+                    $values = array();
+                }
+                $values[] = array( 'condition' => $condition, 'value' => in_array($keyword, array( 'initial', 'unset', 'revert' ), true) ? 'transparent' : $color );
+            }
+        }
+        foreach ( $values as $value ) {
+            if ( ! CssValueInspector::isTransparentColor($value['value']) ) {
+                return $values;
+            }
+        }
+
+        return array();
     }
 
     /**

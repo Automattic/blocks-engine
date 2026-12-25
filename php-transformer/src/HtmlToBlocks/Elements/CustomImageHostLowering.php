@@ -162,7 +162,8 @@ final class CustomImageHostLowering implements ElementConverter
      * straight around the host) and each presentation box between the link
      * and the host stays a native container in source order. Returns null,
      * keeping the retained link shell, when the host has no native image, its
-     * own box would still need a layout shell, or a box is not a plain div.
+     * own box would still need a layout shell, or a box is neither a div nor a
+     * span whose display is authored.
      *
      * @param list<DOMElement> $boxes Outermost first.
      * @return array<string, mixed>|null
@@ -170,7 +171,9 @@ final class CustomImageHostLowering implements ElementConverter
     public function linkedNativeImageThroughBoxes(array $boxes, DOMElement $host, DOMElement $image, DOMElement $link): ?array
     {
         foreach ($boxes as $box) {
-            if ('div' !== strtolower($box->tagName)) {
+            // An authored display lays a span out exactly as a div.
+            if ('div' !== strtolower($box->tagName)
+                && ('span' !== strtolower($box->tagName) || ! isset($this->styleResolver->structuralPresentationDeclarations($box)['display']))) {
                 return null;
             }
         }
@@ -187,6 +190,9 @@ final class CustomImageHostLowering implements ElementConverter
             return null;
         }
         foreach (array_reverse($boxes) as $box) {
+            if ('span' === strtolower($box->tagName)) {
+                $this->session->authorSelectorProjectionState()->ensureTagMarker('span');
+            }
             $block = $this->blocks->createBlock('core/group', $this->authorLayoutOwnership->cssOwnedGroupAttributes($box), array($block), $box);
             $block['_native_custom_wrapper_hook'] = true;
         }

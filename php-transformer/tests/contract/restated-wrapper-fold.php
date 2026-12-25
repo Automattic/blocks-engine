@@ -267,8 +267,33 @@ rwf_assert($wrapperKept($compile($html, $paddedCss . '.col{padding-top:4px}', $p
 foreach (array(':before', '::after', ':not(.y):after', '::placeholder', ':-moz-placeholder') as $pseudo) {
     rwf_assert($folded($compile($html, '.col{margin:0}.col' . $pseudo . '{content:"";background:red}', $neutral)['markup']), 'generated box should move with host: ' . $pseudo);
 }
-foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active') as $state) {
+foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active', 'active-view-transition') as $state) {
     rwf_assert($folded($compile($html, '.col{margin:0}.col:' . $state . ' .inner{color:blue}', $neutral)['markup']), 'dynamic ancestor selector should be proven: ' . $state);
+}
+
+// A page frame named for view transitions, relative with zero offsets, folds:
+// while one runs is a state like any other, the name lands on the box the
+// child shares, and a zero offset moves nothing in the flow. An offset or a
+// placement some rule gives the child, or a box of another size, keeps it.
+$frame = $neutral;
+$frame['w']['styles'] = array('position' => 'relative', 'left' => '0px', 'right' => '0px');
+$frameCss = '.col{position:relative;left:0}:root:active-view-transition .col{view-transition-name:page-group}';
+rwf_assert($folded($compile($html, $frameCss, $frame)['markup']), 'a relative page frame named for view transitions should fold');
+$narrowed = $frame;
+$narrowed['c']['box'] = array(8, 120, 712, 200);
+$placed = $frame;
+$placed['c']['styles'] = array('position' => 'absolute');
+foreach (array(
+    'the child sets the opposite offset' => array($frameCss . '.inner{right:5px}', $frame),
+    'a rule for both sets it' => array($frameCss . '@media (max-width:300px){.col,.inner{right:5px}}', $frame),
+    'the child is placed at some width' => array($frameCss . '@media (max-width:300px){.inner{position:sticky}}', $frame),
+    'the child is out of flow' => array($frameCss, $placed),
+    'the child has another box' => array($frameCss, $narrowed),
+    'the child has a transition name' => array($frameCss . '.inner{view-transition-name:card}', $frame),
+    'the offset is not zero' => array(str_replace('left:0', 'left:1px', $frameCss), $frame),
+) as $case => [$caseCss, $nodes]) {
+    $markup = $compile($html, $caseCss, $nodes)['markup'];
+    rwf_assert($wrapperKept($markup), "page frame where {$case} should be kept: " . $markup);
 }
 
 // #7967: a child sizing itself against a wrapper with no padding or border

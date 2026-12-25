@@ -17,8 +17,9 @@ use InvalidArgumentException;
  * `blocks-engine/content-decision/v1` record.
  *
  * The decision reads the whole site, not one document: explicit declarations
- * win, then structured and visible publication evidence, then listing pages
- * that date the entries they link to, then the site's dominant permalink shape.
+ * win, then the body classes WordPress prints on a singular view, then
+ * structured and visible publication evidence, then listing pages that date
+ * the entries they link to, then the site's dominant permalink shape.
  * A post's own byline outranks a timestamp several posts share to the second.
  * Native date archive captures bypass publication inference.
  */
@@ -26,6 +27,9 @@ final class ContentDecisions
 {
     /** Evidence that an entry's listing is not its direct parent folder, so that folder is no section of the site. */
     public const LISTING_ANCESTOR = 'listing:ancestor';
+
+    /** Evidence that WordPress printed the document as a page (`page page-id-N`) or as a post (`single-post postid-N`). */
+    private const BODY_CLASS_SOURCES = array('page' => 'body-class:page-id', 'post' => 'body-class:postid');
 
     /**
      * Article markers alone (no publication date) are weak: page builders stamp
@@ -305,6 +309,44 @@ final class ContentDecisions
         return true;
     }
 
+    /**
+     * The post type the document itself declares, and where. A declared
+     * content record (a content index entry) is the source's own statement of
+     * type, slug and dates. A declared term archive is a listing, never
+     * content of its own.
+     *
+     * @param array<string,mixed> $metadata
+     * @param array<string,mixed>|null $declared
+     * @return array{string|null,string|null} post type and provenance
+     */
+    private static function declaredType(array $metadata, ?array $declared): array
+    {
+        $type = is_string($metadata['post_type'] ?? null) && preg_match('/^[a-z0-9_-]{1,20}$/', strtolower($metadata['post_type'])) ? strtolower($metadata['post_type']) : null;
+        if (isset($declared['term_archive'])) return array('page', DeclaredContent::PROVENANCE);
+        if (null !== $declared && null !== $type) return array($type, DeclaredContent::PROVENANCE);
+        $frontmatter = ArrayField::array($metadata, 'frontmatter');
+        foreach (array('post_type', 'type') as $key) {
+            if (is_string($frontmatter[$key] ?? null) && in_array(strtolower($frontmatter[$key]), array('page', 'post'), true)) return array(strtolower($frontmatter[$key]), 'frontmatter:' . $key);
+        }
+        if (null !== $type && 'metadata:post_type' === ($metadata['post_type_declaration'] ?? null)) return array($type, 'metadata:post_type');
+        return array(null, null);
+    }
+
+    /**
+     * The post type WordPress core names in the body classes of a singular
+     * view. Both tokens of a pair are required: themes use a lone `page` class
+     * for their own purposes, and archives carry neither pair.
+     *
+     * @param array<string,mixed> $document
+     */
+    private static function bodyClassType(array $document): ?string
+    {
+        $classes = DocumentRootContext::bodyClasses($document);
+        $page = in_array('page', $classes, true) && array() !== preg_grep('/^page-id-[0-9]+$/D', $classes);
+        $post = in_array('single-post', $classes, true) && array() !== preg_grep('/^postid-[0-9]+$/D', $classes);
+        return $page === $post ? null : ($page ? 'page' : 'post');
+    }
+
     /** @param mixed $documents @return array<int,array<string,mixed>> */
     public static function documents(mixed $documents): array
     {
@@ -317,10 +359,18 @@ final class ContentDecisions
         $pageEvidenceByIndex = array();
         $dateSlotsByIndex = array();
         $declaredByIndex = array();
+        $explicitByIndex = array();
+        $bodyTypes = array();
         foreach ($documents as $index => $document) {
             if (!is_array($document) || !WordPressSitePlan::safePath($document['source_path'] ?? null)) throw new InvalidArgumentException('Compiled site document is invalid.');
             $metadata = ArrayField::array($document, 'metadata');
             $declaredByIndex[$index] = DeclaredContent::sanitize($metadata['declared_content'] ?? null);
+            $explicitByIndex[$index] = self::declaredType($metadata, $declaredByIndex[$index]);
+            // A declaration outranks the body classes. The entry document is
+            // the site's static front page, which must be a page.
+            $bodyType = self::bodyClassType($document);
+            if (!in_array($explicitByIndex[$index][0], array(null, $bodyType), true) || ('post' === $bodyType && !empty($document['entrypoint']))) $bodyType = null;
+            $bodyTypes[$index] = $bodyType;
             $path = is_string($metadata['route_path'] ?? null) && '' !== $metadata['route_path'] ? $metadata['route_path'] : PageRoute::fromSource((string) $document['source_path'], $entryRoot);
             $routes[$index] = '/' === $path ? '/' : '/' . trim($path, '/');
             $structuredTypes[$index] = self::structuredPageTypes($document);
@@ -329,7 +379,8 @@ final class ContentDecisions
             // Repeated article metadata on pagination, and the listed entries'
             // dates on a category or tag archive, are not an independent
             // publication and must not vote in listing or dated-site inference.
-            $evidenceByIndex[$index] = null === PageRoute::paginationParent($routes[$index]) && !TaxonomyProjection::isTermRoute($routes[$index]) && !isset($declaredByIndex[$index]['term_archive']) ? self::publicationEvidence($document, $localTimesByIndex[$index], $dateSlotsByIndex[$index]) : array();
+            $evidenceByIndex[$index] = null === PageRoute::paginationParent($routes[$index]) && ('post' === $bodyType || !TaxonomyProjection::isTermRoute($routes[$index])) && !isset($declaredByIndex[$index]['term_archive']) ? self::publicationEvidence($document, $localTimesByIndex[$index], $dateSlotsByIndex[$index]) : array();
+            $ownEvidence = $evidenceByIndex[$index];
             $pageTypes = array_intersect(array('WebPage', 'AboutPage', 'ContactPage', 'CollectionPage'), $structuredTypes[$index]);
             if (self::hasDistinctJsonLdArticles($document)) {
                 // These dates describe listed entries, not this document.
@@ -344,6 +395,20 @@ final class ContentDecisions
             } elseif (!array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $structuredTypes[$index]) && $pageTypes) {
                 $evidenceByIndex[$index] = array();
                 $pageEvidenceByIndex[$index] = array_values(array_map(static fn(string $type): array => array('source' => 'json-ld:' . $type), $pageTypes));
+            }
+            if ('page' === $bodyType) {
+                // A page casts no publication votes, but keeps the date its
+                // metadata states. Listed entries' dates are not its own.
+                $dated = array_filter($evidenceByIndex[$index], static fn(array $row): bool => isset($row['publication_timestamp']) && 'html:visible-date' !== $row['source']);
+                $pageEvidenceByIndex[$index] = array_slice(array(array('source' => self::BODY_CLASS_SOURCES['page']), ...($pageEvidenceByIndex[$index] ?? $dated)), 0, 16);
+                $evidenceByIndex[$index] = array();
+            } elseif ('post' === $bodyType && isset($pageEvidenceByIndex[$index])) {
+                // A page type in a post's schema does not make it a page.
+                // Several articles or listed items are related entries, whose
+                // structured dates are not the post's.
+                $listsEntries = in_array($pageEvidenceByIndex[$index][0]['source'], array('json-ld:CollectionPage', 'microdata:listed-entries'), true);
+                $evidenceByIndex[$index] = $listsEntries ? array_values(array_filter($ownEvidence, static fn(array $row): bool => 1 !== preg_match('/^(?:json-ld|microdata):/', $row['source']))) : $ownEvidence;
+                unset($pageEvidenceByIndex[$index]);
             }
         }
         // Unmarked builder dates and single-article datetime slots become
@@ -400,40 +465,20 @@ final class ContentDecisions
             $metadata = ArrayField::array($document, 'metadata');
             // CollectionPage is page evidence, not proof that a native archive
             // exists. Taxonomy/author projection below owns archive promotion.
-            $frontmatter = ArrayField::array($metadata, 'frontmatter');
-            $explicit = null;
-            $provenance = null;
-            // A declared content record (a content index entry) is the
-            // source's own statement of type, slug and dates. A declared term
-            // archive is a listing, never content of its own.
+            [$explicit, $provenance] = $explicitByIndex[$index];
             $declared = $declaredByIndex[$index];
-            if (null !== $declared) {
-                $declaredType = isset($declared['term_archive']) ? 'page' : (is_string($metadata['post_type'] ?? null) && preg_match('/^[a-z0-9_-]{1,20}$/', strtolower($metadata['post_type'])) ? strtolower($metadata['post_type']) : null);
-                if (null !== $declaredType) {
-                    $explicit = $declaredType;
-                    $provenance = DeclaredContent::PROVENANCE;
-                }
-                $metadata['declared_content'] = $declared;
-            }
-            foreach (array('post_type', 'type') as $key) {
-                if (null !== $explicit) break;
-                if (is_string($frontmatter[$key] ?? null) && in_array(strtolower($frontmatter[$key]), array('page', 'post'), true)) {
-                    $explicit = strtolower($frontmatter[$key]);
-                    $provenance = 'frontmatter:' . $key;
-                    break;
-                }
-            }
-            if (null === $explicit && 'metadata:post_type' === ($metadata['post_type_declaration'] ?? null) && is_string($metadata['post_type'] ?? null) && preg_match('/^[a-z0-9_-]{1,20}$/', strtolower($metadata['post_type']))) {
-                $explicit = strtolower($metadata['post_type']);
-                $provenance = 'metadata:post_type';
-            }
+            if (null !== $declared) $metadata['declared_content'] = $declared;
+            $bodyPost = 'post' === $bodyTypes[$index];
             $evidence = $evidenceByIndex[$index];
             $route = $routes[$index];
             $parent = $listingParents[$index] ?? PageRoute::parent($route);
-            if (isset($listings[$route])) {
+            if (isset($listings[$route]) && !$bodyPost) {
                 $evidence = array();
             } elseif (!isset($listings[$parent])) {
-                $evidence = array_values(array_filter($evidence, static fn(array $row): bool => 'html:visible-date' !== ($row['source'] ?? null)));
+                $strong = array_values(array_filter($evidence, static fn(array $row): bool => 'html:visible-date' !== ($row['source'] ?? null)));
+                // A visible date is too weak to make a post, but it can date
+                // a known post that states no other date.
+                if (!$bodyPost || array() !== array_column($strong, 'publication_timestamp')) $evidence = $strong;
             } elseif (array() !== $evidence) {
                 // A listing that links to its entries says which routes it
                 // contains. An undated route it leaves out is not one of its
@@ -450,7 +495,7 @@ final class ContentDecisions
                     }
                 }
             }
-            if (!isset($listings[$route]) && isset($listings[$parent]) && array() !== $evidence) {
+            if (($bodyPost || !isset($listings[$route])) && isset($listings[$parent]) && array() !== $evidence) {
                 $hasListing = false;
                 foreach ($evidence as $row) {
                     if ('listing:parent' === ($row['source'] ?? null)) {
@@ -465,6 +510,7 @@ final class ContentDecisions
             // Attach it after that inference so consumers can honour the page decision.
             $pageEvidence = $pageEvidenceByIndex[$index] ?? array();
             if (array() !== $pageEvidence) $evidence = $pageEvidence;
+            if ($bodyPost) $evidence = array_slice(array(array('source' => self::BODY_CLASS_SOURCES['post']), ...$evidence), 0, 16);
             if (isset($declared['term_archive'])) {
                 $evidence = array();
             } elseif (isset($declared['published']) && null !== ($declaredTimestamp = PublicationDate::normalize($declared['published'], $declaredLocalTime))) {
@@ -479,7 +525,7 @@ final class ContentDecisions
                 // Meta-only documents are the ambiguous candidates, not votes
                 // against a dated permalink pattern. Stronger undated posts
                 // do vote against it, even when listing inference drops a date.
-                if (self::hasOnlyPublishTimeMeta($evidenceByIndex[$index])) {
+                if (!$bodyPost && self::hasOnlyPublishTimeMeta($evidenceByIndex[$index])) {
                     $metaOnlyPosts[] = $index;
                 } else {
                     ++$inferredPostCount;

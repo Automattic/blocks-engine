@@ -24,12 +24,23 @@ if (1 !== $xpath->query('//div[contains(concat(" ",normalize-space(@class)," "),
     throw new RuntimeException('The box and the host must stay in source order around the linked native image.');
 }
 
-// A link with its own identity can scope author rules to the box inside it,
-// so it keeps sitting outside that box.
-$owned = (new HtmlTransformer())->transform(str_replace('<a href', '<a class="thumb" href', $html))->toArray()['serialized_blocks'];
-@$document->loadHTML($owned);
-$xpath = new DOMXPath($document);
-if (1 !== $xpath->query('//a[@href="/work/one/" and contains(@class,"thumb")]/div[contains(concat(" ",normalize-space(@class)," ")," frame ")]//img[@src="one.jpg"]')->length) {
-    throw new RuntimeException('A link with identity must keep wrapping the box it scopes.');
+// A class on the link keeps it outside the box only when the source uses that
+// class to lay out the link or to reach what is inside it.
+foreach (array(
+    '.thumb:hover{color:red}' => false,
+    'a{margin:0;border:0;outline:0;background:0 0;vertical-align:baseline;cursor:pointer}.thumb{color:red;text-decoration:none}' => false,
+    '.thumb{opacity:0}' => true,
+    '.thumb{display:block}' => true,
+    '.thumb .frame{height:50px}' => true,
+    '.thumb .frame img{border-radius:4px}' => true,
+) as $css => $outside) {
+    $owned = (new HtmlTransformer())->transform(str_replace(array('<a href', '</style>'), array('<a class="thumb" href', $css . '</style>'), $html))->toArray()['serialized_blocks'];
+    @$document->loadHTML($owned);
+    $xpath = new DOMXPath($document);
+    $frame = 'div[contains(concat(" ",normalize-space(@class)," ")," frame ")]';
+    $link = 'a[@href="/work/one/" and contains(@class,"thumb")]';
+    if (1 !== $xpath->query($outside ? '//' . $link . '/' . $frame . '//img[@src="one.jpg"]' : '//' . $frame . '//figure/' . $link . '/img[@src="one.jpg"]')->length) {
+        throw new RuntimeException('Link position for ' . $css . "\n" . $owned);
+    }
 }
 echo "Linked image box chain native regression passed\n";
