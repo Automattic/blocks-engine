@@ -1131,6 +1131,9 @@ final class CapturedDialogProjector
                 $stamped = $this->stampedMarkup($document, $states, array_values(array_filter($triggers, fn(DOMElement $trigger): bool => ! $this->isAdopted($joined, $trigger))));
                 $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting, $this->modalPanelDialogId($panel, $resting, $placed), $panel);
                 $this->carryStateNodeIds($dialog, $stamped);
+                $anchor = json_decode($panel->getAttribute(CaptureEvidence::DIALOG_ANCHOR), true);
+                $dialog->removeAttribute(CaptureEvidence::DIALOG_ANCHOR);
+                if ($dropdown && is_int($anchor['x'] ?? null) && is_int($anchor['y'] ?? null)) $dialog->setAttribute('data-blocks-engine-dialog-anchor', $anchor['x'] . ' ' . $anchor['y']);
                 // The resting panel now holds the opened snapshot as its open
                 // content, so the trigger's copy of it is spent capture evidence.
                 if (array() !== $resting || null !== $nativeDialogHtml) {
@@ -1468,7 +1471,7 @@ final class CapturedDialogProjector
                 $copy->appendChild($openedContent);
             }
         }
-        foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $copy->removeAttribute($attribute);
+        foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT, CaptureEvidence::DIALOG_ANCHOR) as $attribute) $copy->removeAttribute($attribute);
 
         return (string) $document->saveHTML($copy);
     }

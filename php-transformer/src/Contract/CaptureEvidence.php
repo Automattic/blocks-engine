@@ -144,6 +144,8 @@ final class CaptureEvidence
     public const DIALOG_TRIGGER_STATE = 'data-blocks-engine-capture-dialog-trigger-state';
     /** Reason the ancestor bindings could not be verified (for example `ancestor-limit`); carried onto the native dialog. */
     public const DIALOG_ANCESTOR_UNVERIFIED = 'data-blocks-engine-capture-dialog-ancestor-unverified';
+    /** JSON {x, y} on a dropdown panel: CSS-pixel offset of its top-left corner from its trigger's, when source script placed it there. */
+    public const DIALOG_ANCHOR = 'data-blocks-engine-capture-dialog-anchor';
     /** Presence: the panel was observed in place rather than in a portal. */
     public const OBSERVED_PLACEMENT = 'data-blocks-engine-capture-observed-placement';
     /** Class on an in-place dropdown panel. */

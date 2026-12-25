@@ -105,6 +105,7 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-dialog-trigger-state` | attribute on the trigger | JSON list of `{selector, tag, closed, opened, classTokensOnly: true}` | Relative selectors address the authored trigger's descendants (empty selector addresses the trigger). Replay only changed class tokens on open and close, preserving unrelated classes. |
 | `data-blocks-engine-capture-dialog-ancestor-state` | attribute on the trigger | JSON list of `{selector, tag, depth, closed, opened}` | Ancestor attributes toggled with the panel. |
 | `data-blocks-engine-capture-dialog-ancestor-unverified` | attribute | reason, e.g. `ancestor-limit` | Ancestor bindings could not be verified. Carried onto the native dialog block. |
+| `data-blocks-engine-capture-dialog-anchor` | attribute on a dropdown panel | JSON `{x, y}` integers | Offset in CSS pixels of the open panel's top-left corner from its trigger's, when source script placed it there. The open dropdown is placed at that offset; the captured inline position holds only for the captured layout. |
 | `data-blocks-engine-capture-observed-placement` | attribute (flag) | ignored | The dropdown panel was observed in place; the native dialog stays there. |
 | `data-blocks-engine-capture-dropdown` | class | — | An in-place dropdown panel. |
 | `data-blocks-engine-capture-generated-close` | class | — | The close control the capture adds for a panel that has none; not a difference between headers. |
