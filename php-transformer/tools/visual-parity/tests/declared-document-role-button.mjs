@@ -35,7 +35,7 @@ try {
   const RawHTML = function RawHTML() {};
   vm.runInNewContext(definition.assets['index.js'], { window: { wp: {
     blocks: { registerBlockType: (name, settings) => { save = settings.save; } },
-    blockEditor: { InspectorControls() {} },
+    blockEditor: { useBlockProps: (props) => props, InspectorControls() {} },
     components: { PanelBody() {}, TextControl() {}, SelectControl() {}, ToggleControl() {} },
     element: { RawHTML, Fragment: 'Fragment', createElement: (type, props, ...children) => type === RawHTML ? children[0] : { type, props, children } },
   } } });
