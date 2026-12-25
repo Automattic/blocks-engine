@@ -51,7 +51,8 @@ final class PublicationDate
     {
         $timestamp = $post['publication_timestamp'] ?? null;
         [$parsed, $format] = self::visible($value) ?? array(null, null);
-        if (!is_string($timestamp) || null === $parsed) return false;
+        if (!is_string($timestamp)) return false;
+        if (null === $parsed) return null !== self::yearlessFormat($value, $post);
         $published = is_string($post['publication_local_time'] ?? null) ? $post['publication_local_time'] : $timestamp;
         // Every reprintable format is day-only; a machine timestamp has none.
         return $parsed === $timestamp || (null !== $format && substr($parsed, 0, 10) === substr($published, 0, 10));
@@ -80,12 +81,33 @@ final class PublicationDate
         $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
         [$parsed, $format] = self::visible($value) ?? array(null, null);
         if (null !== $parsed) return substr($parsed, 0, 10) === substr($published, 0, 10) ? $format : null;
+        if (null !== ($yearless = self::yearlessFormat($value, $post))) return $yearless;
         $dayFirst = 1 === preg_match('/^(?<day>\d{1,2}) (?<month>[\p{L}\p{M}]+) (?<year>\d{4})$/u', $value, $match);
         if (!$dayFirst && !preg_match('/^(?<month>[\p{L}\p{M}]+) (?<day>\d{1,2}), (?<year>\d{4})$/u', $value, $match)) return null;
         if ($match['year'] !== substr($published, 0, 4) || (int) $match['day'] !== (int) substr($published, 8, 2)) return null;
         $month = mb_strlen($match['month'], 'UTF-8') <= 3 ? 'M' : 'F';
         $day = '0' === $match['day'][0] ? 'd' : 'j';
         return $dayFirst ? $day . ' ' . $month . ' Y' : $month . ' ' . $day . ', Y';
+    }
+
+    /**
+     * The format that reprints a day and month written without a year, as
+     * builders print a recent post's date. Alone it names no instant, so it
+     * reads as a date only when it is the post's own publication day.
+     *
+     * @param array<string,mixed> $post
+     */
+    private static function yearlessFormat(string $value, array $post): ?string
+    {
+        $published = $post['publication_local_time'] ?? $post['publication_timestamp'] ?? null;
+        $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        if (!is_string($published) || 1 === preg_match('/\d{3}/', $value)) return null;
+        foreach (array(' ' => ' Y', ', ' => ', Y') as $separator => $suffix) {
+            [$parsed, $format] = self::visible($value . $separator . substr($published, 0, 4)) ?? array(null, null);
+            if (null !== $parsed && null !== $format && str_ends_with($format, $suffix)
+                && substr($parsed, 0, 10) === substr($published, 0, 10)) return substr($format, 0, -strlen($suffix));
+        }
+        return null;
     }
 
     /**

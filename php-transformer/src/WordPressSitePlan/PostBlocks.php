@@ -46,6 +46,9 @@ final class PostBlocks
         // only the date (including its link), never discard the surrounding copy.
         $labelled = self::labelledDate($slice, $listingCard, $format, $post);
         if (null !== $labelled) return $labelled;
+        // The post's own date can be written without a year, which only its
+        // publication day settles.
+        $format ??= PublicationDate::ownFormat(ListingExcerptProjection::text($slice), $post);
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
         if ($linkToPost || true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
@@ -193,7 +196,7 @@ final class PostBlocks
         $time = $timed ? $times->item(0) : self::classedDate($document, $post);
         if (!$time instanceof \DOMElement) return null;
         if (ListingExcerptProjection::text($slice) === ListingExcerptProjection::text($document->saveHTML($time) ?: '')) return null;
-        return self::splitAround($slice, $document, array(self::dateTarget($slice, $document, $time, $listingCard, $format)));
+        return self::splitAround($slice, $document, array(self::dateTarget($slice, $document, $time, $listingCard, $format ?? PublicationDate::ownFormat($time->textContent, $post))));
     }
 
     /** @return array{0:\DOMElement,1:string} The date element, or the link around only it, and its block. */

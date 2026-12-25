@@ -327,9 +327,9 @@ PHP;
     }
 
     /** @param array<int,array<string,mixed>> $assets */
-    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = ''): string
+    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = '', array $postDateMonths = array()): string
     {
-        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments, $fallbacks, $collectionCss)['source'];
+        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments, $fallbacks, $collectionCss, $postDateMonths)['source'];
     }
 
     /**
@@ -407,7 +407,7 @@ PHP;
      * @param array<int,array<string,mixed>> $assets
      * @return array{source:string,units:list<array{hook:string,feature:string}>}
      */
-    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = ''): array
+    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = '', array $postDateMonths = array()): array
     {
         $units = array();
         $served = 0;
@@ -823,6 +823,7 @@ PHP, array(
             $lines[] = "} );";
         }
         if (self::markupContains($templates, AuthoredPostColumn::MARKER)) $lines[] = AuthoredPostColumn::bootstrap($pages);
+        if (array() !== $postDateMonths && self::markupContains($documents, '<!-- wp:post-date ')) $lines[] = PostDateMonths::bootstrap($postDateMonths);
         $dateHierarchy = DateArchives::templateHierarchy($templates);
         if ('' !== $dateHierarchy) $lines[] = $dateHierarchy;
         $archivePageSizes = ArchivePageSizes::bootstrap($templates);

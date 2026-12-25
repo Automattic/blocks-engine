@@ -41,6 +41,74 @@ final class PostDeviceDocuments
         return 1 === count($bundles) ? $bundles[0] : array();
     }
 
+    /**
+     * Sibling copies of one article within a single document: one shown only
+     * on some devices, beside the one those devices hide. A copy qualifies by
+     * holding a block the caller recognizes, such as the article's title.
+     * The copy other devices show can again hold a copy for one more device.
+     *
+     * @param callable(string):bool $holds Whether a block's markup is the one every copy must hold.
+     * @return list<array{offset:int,length:int,device:string}> The copy other devices show last, with an empty device.
+     */
+    public static function articleCopies(BlockMarkupIndex $index, callable $holds): array
+    {
+        $landmarks = array();
+        foreach ($index->ranges() as $range) if ($holds(substr($index->markup, $range['offset'], $range['length']))) $landmarks[] = $range['offset'];
+        if (count($landmarks) < 2) return array();
+        $siblings = array();
+        foreach ($index->ranges() as $range) {
+            $end = $range['offset'] + $range['length'];
+            if (array() === array_filter($landmarks, static fn(int $offset): bool => $offset > $range['offset'] && $offset < $end)) continue;
+            ['only' => $only, 'hide' => $hidden] = self::deviceVisibility(PostBlocks::sourceAttributes(substr($index->markup, $range['offset'], $range['length'])));
+            $parent = $index->parent($range)['offset'] ?? -1;
+            if (null !== $only) $siblings[$parent]['only'][] = $range + array('device' => $only);
+            elseif (array() !== $hidden) $siblings[$parent]['hide'][] = array($range, $hidden);
+        }
+        $groups = array();
+        foreach ($siblings as $copies) {
+            if (!isset($copies['only']) || 1 !== count($copies['hide'] ?? array())) continue;
+            [$default, $hidden] = $copies['hide'][0];
+            $devices = array_column($copies['only'], 'device');
+            if (count($devices) !== count(array_unique($devices)) || array() !== array_diff($devices, $hidden)) continue;
+            $groups[] = array_merge($copies['only'], array($default + array('device' => '')));
+        }
+        // A device can also have its copy inside the one other devices hide. Its
+        // siblings then stand in for that copy, which is not an article itself.
+        $copies = array_shift($groups) ?? array();
+        foreach ($groups as $group) {
+            $default = $copies[count($copies) - 1];
+            foreach ($group as $copy) if ($copy['offset'] < $default['offset'] || $copy['offset'] + $copy['length'] > $default['offset'] + $default['length']) return array();
+            $copies = array_merge(array_slice($copies, 0, -1), $group);
+        }
+        return count($copies) === count(array_unique(array_column($copies, 'device'))) ? $copies : array();
+    }
+
+    /**
+     * The device a block is shown on alone, or the devices it is hidden on. A
+     * layout shell carries the capture's own attributes. The group it becomes
+     * ({@see DeviceVariantGroups}) carries core's viewport visibility, or a
+     * class for a device the document selects.
+     *
+     * @param array<string,mixed> $attrs
+     * @return array{only:?string,hide:list<string>}
+     */
+    private static function deviceVisibility(array $attrs): array
+    {
+        $attributes = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+        foreach ($attrs['wrappers'] ?? array() as $wrapper) $attributes += $wrapper['attributes'] ?? array();
+        $only = $attributes[CaptureEvidence::DEVICE_ONLY] ?? null;
+        $hidden = preg_split('/\s+/', (string) ($attributes[CaptureEvidence::DEVICE_HIDE] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        foreach (preg_split('/\s+/', (string) ($attrs['className'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+            if (str_starts_with($class, EngineMarker::DEVICE_ONLY_CLASS_PREFIX)) $only ??= substr($class, strlen(EngineMarker::DEVICE_ONLY_CLASS_PREFIX));
+            elseif (str_starts_with($class, EngineMarker::DEVICE_HIDE_CLASS_PREFIX)) $hidden[] = substr($class, strlen(EngineMarker::DEVICE_HIDE_CLASS_PREFIX));
+        }
+        $viewports = array_keys(array_filter((array) ($attrs['metadata']['blockVisibility']['viewport'] ?? array()), static fn(mixed $visible): bool => false === $visible));
+        // Hidden on desktop and one more viewport, it shows on the third alone.
+        $shown = array_values(array_diff(array('mobile', 'tablet', 'desktop'), $viewports));
+        if (1 === count($shown) && 'desktop' !== $shown[0]) $only ??= $shown[0];
+        return array('only' => is_string($only) ? $only : null, 'hide' => array_values(array_unique(array_merge($hidden, $viewports))));
+    }
+
     /** Compare only the capture's variant IDs, not arbitrary differences in body markup. */
     public static function bodyIdentity(string $body, string $device): string
     {
