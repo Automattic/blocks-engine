@@ -52,6 +52,7 @@ final class HtmlSerialization
      */
     private static function parse(string $html, int $options): DOMDocument
     {
+        $html = self::declareUtf8($html);
         $protected = self::protectHeadingParagraphs($html);
         $document = new DOMDocument('1.0', 'UTF-8');
         $previous = libxml_use_internal_errors(true);
@@ -64,6 +65,20 @@ final class HtmlSerialization
         }
 
         return $document;
+    }
+
+    /**
+     * Markup reaches the parser as UTF-8, but older libxml2 (seen with 2.9.13)
+     * obeys a legacy `<meta charset>` behind the hint and decodes the text a second
+     * time (`caf\u{e9}` becomes `caf\u{c3}\u{a9}`), so the label states what the text is.
+     */
+    private static function declareUtf8(string $html): string
+    {
+        if ( false === stripos($html, 'charset') ) {
+            return $html;
+        }
+
+        return preg_replace('/(<meta\b[^>]*?\bcharset\s*=\s*["\']?\s*)(?!utf-?8\b)[a-z0-9._:-]+/i', '${1}utf-8', $html) ?? $html;
     }
 
     /**
