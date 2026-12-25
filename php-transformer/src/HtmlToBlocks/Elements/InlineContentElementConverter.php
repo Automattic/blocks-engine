@@ -278,7 +278,8 @@ final class InlineContentElementConverter implements ElementConverter
                 $attributes['anchor'] = $fragmentId;
                 return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attributes, array(), $element));
             }
-            if ( $this->context->shouldPreserveEmptyVisualElement($element) ) {
+            // An icon font draws its glyph as generated content on an empty element.
+            if ( $this->context->shouldPreserveEmptyVisualElement($element) || $this->styleResolver->paintsGeneratedContent($element) ) {
                 return ConversionOutcome::handled($this->context->emptyVisualSpacerBlock($element));
             }
             return ConversionOutcome::handled(null);
