@@ -148,6 +148,19 @@ import {
 
 Advanced utilities that aren't part of the headline path live under `@automattic/blocks-engine/internals`. Theme- and WordPress-specific helpers are exposed under `@automattic/blocks-engine/theme` and `@automattic/blocks-engine/wp`.
 
+### In a browser
+
+`@automattic/blocks-engine/core` turns clean HTML and its stylesheet into blocks with no Node, DOM or WordPress, so it can be bundled into an app that runs in a browser. It returns blocks as `wp.blocks.createBlock` takes them; the caller saves them with WordPress's own `serialize`.
+
+```ts
+import { adapterCss, blockSelectors, blocksFromHtml } from '@automattic/blocks-engine/core';
+
+const blocks = blocksFromHtml(html, { css, ink: '#111111', saveIcon });
+const stylesheet = adapterCss() + blockSelectors(css, blocks);
+```
+
+A `nav` of plain links becomes a Navigation block, and a link the stylesheet draws as a button becomes a Button block. `saveIcon` stores an inline SVG and returns its URL. For HTML from any website, use `convert` or the PHP transformer.
+
 ### Build a theme programmatically
 
 ```ts
