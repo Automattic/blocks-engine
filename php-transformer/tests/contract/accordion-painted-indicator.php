@@ -113,5 +113,20 @@ $filled = $bars('width:100%;height:100%;display:flex;align-items:center;justify-
 foreach (array('width:14px', 'height:14px', 'display:flex', 'align-items:center') as $declaration) {
     if (!str_contains($filled, $declaration)) throw new RuntimeException('an indicator that fills its box restates ' . $declaration . ', got ' . $filled);
 }
+// Empty painted elements at the edges of a row are its dividing lines. The item
+// block saves only a heading and a panel, so its borders draw them.
+$lined = static function (string $line, string $item = '') : string {
+    $row = static fn (string $name): string => '<div class="item"><i class="line first"></i><button type="button" class="head" aria-expanded="false" aria-controls="' . $name . '">' . $name . '</button><div id="' . $name . '" class="panel" hidden><p>Body</p></div><div class="line"></div></div>';
+    $html = '<style>.item{' . $item . '}.panel[hidden]{display:none}.line{height:1px;background-color:#123;' . $line . '}.first{display:none}</style><main><div class="list accordion">' . $row('One') . $row('Two') . '</div></main>';
+
+    return (string) (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['serialized_blocks'];
+};
+$markup = $lined('');
+if (2 !== substr_count($markup, 'border-bottom-color:#123;border-bottom-style:solid;border-bottom-width:1px') || str_contains($markup, 'border-top')) {
+    throw new RuntimeException('a row keeps the line at its end and not the hidden one at its start: ' . $markup);
+}
+foreach (array('faded line' => array('opacity:.2'), 'short line' => array('width:40px'), 'padded row' => array('', 'padding:8px')) as $case => $css) {
+    if (str_contains($lined(...$css), 'border-bottom')) throw new RuntimeException($case . ' is not the row border');
+}
 
 echo "accordion painted indicator ok\n";
