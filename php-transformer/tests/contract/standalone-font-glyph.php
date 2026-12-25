@@ -59,6 +59,14 @@ foreach (array(
         if (!$ok) $failures[] = "$case: $contract\n$markup";
     }
 }
+// A glyph with no icon font behind it is still the only thing its empty element shows.
+$glyphCss = '.row{display:flex;gap:10px}.star{display:inline-block;font-size:28px}.star:before{content:"\\2605"}.none:before{content:""}';
+foreach (array('flex row' => '<div class="row">%s<span>Text</span></div>', 'alone' => '<div class="tile">%s</div>', 'beside text' => '<div class="tile">%1$s%1$s<p>Great</p></div>') as $case => $body) {
+    foreach (array('star' => true, 'none' => false) as $class => $kept) {
+        $markup = (new HtmlTransformer())->transform('<style>' . $glyphCss . '</style><main>' . sprintf($body, '<i class="' . $class . '"></i>') . '</main>')->toArray()['serialized_blocks'];
+        if ($kept !== (1 === preg_match('/class="[^"]*\b' . $class . '\b/', $markup))) $failures[] = "$case: .$class " . ($kept ? 'lost' : 'kept') . "\n$markup";
+    }
+}
 if ($failures) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);
