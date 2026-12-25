@@ -125,6 +125,35 @@ final class ImageBoxResolver
         return $className;
     }
 
+    /**
+     * Restate a bare block image's inline auto side margins on its figure.
+     *
+     * The synthetic figure takes the image's width, so the image fills it and
+     * its own auto margins no longer place it on the line.
+     */
+    public function injectedFigureAutoMarginClassName(DOMElement $image): string
+    {
+        $inline = SourceDeclarations::inline($image);
+        $declared = ($this->authorDeclaredPropertyValues)($image, array('display'))['display'] ?? array();
+        $display = $inline['display'] ?? (array() === $declared ? '' : end($declared));
+        if ('block' !== CssValueInspector::comparable($display)) {
+            return '';
+        }
+        $sides = isset($inline['margin']) ? CssValueInspector::expandBoxShorthand(CssValueInspector::withoutImportant($inline['margin'])) : array();
+        $margins = array();
+        foreach (array('right' => 1, 'left' => 3) as $side => $index) {
+            if ('auto' === CssValueInspector::comparable($inline['margin-' . $side] ?? $sides[$index] ?? '')) {
+                $margins[] = 'margin-' . $side . ':auto';
+            }
+        }
+        if (array() === $margins) {
+            return '';
+        }
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($image) . "\ninjected-figure-auto-margin\n" . implode(';', $margins));
+        $this->session->layoutGeometryState()->registerRule($className, ':root .' . $className . '{' . implode(';', $margins) . '}');
+        return $className;
+    }
+
     /** Carry box spacing lost on a display:contents synthetic image figure. */
     public function syntheticFlexImageBoxClassName(DOMElement $image): string
     {

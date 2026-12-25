@@ -1514,6 +1514,9 @@ final class ImageLowering
             // excludes it. Source image margins are carried on the leaf instead.
             unset($attrs['style']['spacing']['margin']);
         }
+        if ( ! $figure instanceof DOMElement && ! $syntheticLinkedFigure && ! $positionedByLink ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->imageBox()->injectedFigureAutoMarginClassName($image));
+        }
         if ( $syntheticLinkedFigure ) {
             // The figure replaces the link in its parent's layout. The image's
             // percentage box and crop still belong to the leaf inside that link.

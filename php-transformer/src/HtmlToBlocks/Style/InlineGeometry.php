@@ -565,9 +565,10 @@ final class InlineGeometry
             if ( ! CssValueInspector::isImportant($inlineTextAlign) ) {
                 $overrideDeclarations['text-align'] = 'justify';
             }
-        } elseif ( array() !== $geometry ) {
+        } elseif ( array() !== $geometry || 'figure' === strtolower($element->tagName) ) {
             // Other alignments only ride an existing container carrier. Minting
             // one just for alignment would promote bare wrappers to core/group.
+            // A figure keeps its own box in every block it lowers to.
             foreach (($this->inlineInheritedTextAlignDeclaration)($element, $declarations, $excludedProperties) as $property => $value) {
                 $geometry[$property] = $value;
                 $overrideDeclarations[$property] = $value;
