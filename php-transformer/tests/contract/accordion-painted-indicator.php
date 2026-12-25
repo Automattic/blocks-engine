@@ -81,8 +81,8 @@ if ('content:"\25B2"' !== $glyph('[aria-expanded="true"]')) {
 
 // Two empty bars laid over each other in an empty wrapper draw the indicator.
 // The slot paints both, so core's `+` and a second icon in the label must not.
-$bars = static function (string $wrapper, string $bar) : array {
-    $row = static fn (string $name): string => '<div class="item"><div id="h' . $name . '"><button type="button" class="head collapsed" aria-expanded="false" aria-controls="' . $name . '"><strong>' . $name . '</strong> <span class="mark"><span class="bar"></span> <span class="bar"></span></span></button></div><div id="' . $name . '" class="panel" hidden><p>Body</p></div></div>';
+$bars = static function (string $wrapper, string $bar, string $outer = '') : array {
+    $row = static fn (string $name): string => '<div class="item"><div id="h' . $name . '"><button type="button" class="head collapsed" aria-expanded="false" aria-controls="' . $name . '"><strong>' . $name . '</strong> ' . ('' === $outer ? '' : '<span style="' . $outer . '">') . '<span class="mark"><span class="bar"></span> <span class="bar"></span></span>' . ('' === $outer ? '' : '</span>') . '</button></div><div id="' . $name . '" class="panel" hidden><p>Body</p></div></div>';
     $html = '<style>.head{display:flex;justify-content:space-between}.panel[hidden]{display:none}.mark{width:10px;height:10px;' . $wrapper . '}.bar{display:block;' . $bar . 'width:10px;height:1px;margin-top:4px;background-color:#123;opacity:1}'
         . '.bar:last-child{opacity:0;transform:rotate(-90deg)}.collapsed .bar:last-child{opacity:1;transform:rotate(90deg)}</style><main><div class="list accordion">' . $row('One') . $row('Two') . '</div></main>';
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
@@ -106,6 +106,27 @@ foreach (array('in-flow bars' => '', 'offset from an outer box' => 'position:abs
 }
 if (!str_contains($bars('position:relative;', 'position:absolute;top:3px;')[1]('::after'), 'top:3px')) {
     throw new RuntimeException('a positioned wrapper places its own bars');
+}
+// A wrapper that fills the icon's box takes that box's size and places its
+// bars; on the slot a percentage would measure the whole toggle.
+$filled = $bars('width:100%;height:100%;display:flex;align-items:center;justify-content:center;', 'position:absolute;', 'position:relative;width:14px;height:14px')[1]('');
+foreach (array('width:14px', 'height:14px', 'display:flex', 'align-items:center') as $declaration) {
+    if (!str_contains($filled, $declaration)) throw new RuntimeException('an indicator that fills its box restates ' . $declaration . ', got ' . $filled);
+}
+// Empty painted elements at the edges of a row are its dividing lines. The item
+// block saves only a heading and a panel, so its borders draw them.
+$lined = static function (string $line, string $item = '') : string {
+    $row = static fn (string $name): string => '<div class="item"><i class="line first"></i><button type="button" class="head" aria-expanded="false" aria-controls="' . $name . '">' . $name . '</button><div id="' . $name . '" class="panel" hidden><p>Body</p></div><div class="line"></div></div>';
+    $html = '<style>.item{' . $item . '}.panel[hidden]{display:none}.line{height:1px;background-color:#123;' . $line . '}.first{display:none}</style><main><div class="list accordion">' . $row('One') . $row('Two') . '</div></main>';
+
+    return (string) (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['serialized_blocks'];
+};
+$markup = $lined('');
+if (2 !== substr_count($markup, 'border-bottom-color:#123;border-bottom-style:solid;border-bottom-width:1px') || str_contains($markup, 'border-top')) {
+    throw new RuntimeException('a row keeps the line at its end and not the hidden one at its start: ' . $markup);
+}
+foreach (array('faded line' => array('opacity:.2'), 'short line' => array('width:40px'), 'padded row' => array('', 'padding:8px')) as $case => $css) {
+    if (str_contains($lined(...$css), 'border-bottom')) throw new RuntimeException($case . ' is not the row border');
 }
 
 echo "accordion painted indicator ok\n";
