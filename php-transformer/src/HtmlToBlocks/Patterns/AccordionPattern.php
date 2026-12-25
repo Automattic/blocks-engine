@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDisclosureState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
@@ -256,7 +257,7 @@ final class AccordionPattern implements PatternRecognizerInterface
                 1 === preg_match('/^h[1-6]$/i', $title->tagName) ? '' : SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS
             ),
             'iconPosition' => $toggle['iconPosition'] ?? '',
-            'showIcon' => $toggle['labelDrawsIcon'] ? false : '',
+            'showIcon' => $toggle['drawsOwnIcon'] ? false : '',
             'metadata' => '' !== $toggle['iconSvg'] ? array('blocksEngineIcon' => $toggle['iconSvg']) : '',
         ), static fn ($value): bool => '' !== $value && array() !== $value);
 
@@ -781,7 +782,7 @@ final class AccordionPattern implements PatternRecognizerInterface
         }
 
         foreach ( array_filter(array( $item, $title, $panel )) as $element ) {
-            if ( $element instanceof DOMElement && preg_match('/(?:^|\s)(?:active|open|is-active|is-open|expanded)(?:\s|$)/i', $this->trimmedAttribute($element, 'class')) ) {
+            if ( $element instanceof DOMElement && array() !== array_intersect(SourceDisclosureState::OPEN_CLASSES, SourceDom::tokens(strtolower($this->trimmedAttribute($element, 'class')))) ) {
                 return true;
             }
         }

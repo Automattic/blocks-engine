@@ -8,27 +8,37 @@ use DOMElement;
 /** Reads a source disclosure in a state other than the captured one. */
 final class SourceDisclosureState
 {
+    /** Classes a script conventionally gives an open row, its header or its control. */
+    public const OPEN_CLASSES = array('active', 'open', 'is-active', 'is-open', 'expanded');
+
     /**
      * What `$read` resolves from the control's counterpart in a connected copy
      * of its disclosure, so author rules addressing its ancestors match. The
      * disclosure is the nearest `<details>`, or a control with `aria-expanded`.
      * Null when the control stands in neither.
      *
+     * Given the `$row` that holds the control, the copy is of the row, and it
+     * and every element down to the control also carry the state as classes.
+     *
      * @template T
      * @param \Closure(DOMElement): T $read
      * @return T|null
      */
-    public static function read(DOMElement $control, bool $open, \Closure $read): mixed
+    public static function read(DOMElement $control, bool $open, \Closure $read, ?DOMElement $row = null): mixed
     {
-        $root = self::details($control) ?? ( $control->hasAttribute('aria-expanded') ? $control : null );
+        $root = $row ?? self::details($control) ?? ( $control->hasAttribute('aria-expanded') ? $control : null );
         $parent = $root?->parentNode;
         if ( null === $root || null === $parent ) return null;
         $clone = $root->cloneNode(true);
         if ( ! $clone instanceof DOMElement ) return null;
         $clonedControl = $control->isSameNode($root) ? $clone : self::counterpart($root, $clone, $control);
         if ( null === $clonedControl ) return null;
-        if ( 'details' === strtolower($clone->tagName) ) {
-            $open ? $clone->setAttribute('open', '') : $clone->removeAttribute('open');
+        $details = self::details($clonedControl);
+        if ( null !== $details ) {
+            $open ? $details->setAttribute('open', '') : $details->removeAttribute('open');
+        }
+        for ( $node = $clonedControl; null !== $row && $node instanceof DOMElement; $node = $node->parentNode ) {
+            self::markRowState($node, $open);
         }
         if ( $clonedControl->hasAttribute('aria-expanded') ) {
             $clonedControl->setAttribute('aria-expanded', $open ? 'true' : 'false');
@@ -44,6 +54,15 @@ final class SourceDisclosureState
         } finally {
             $parent->replaceChild($root, $clone);
         }
+    }
+
+    private static function markRowState(DOMElement $element, bool $open): void
+    {
+        if ( $element->hasAttribute('aria-expanded') ) $element->setAttribute('aria-expanded', $open ? 'true' : 'false');
+        $classes = preg_split('/\s+/', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        // The control of a row captured open lacks the class its closed state has.
+        [$add, $remove] = $open ? array(self::OPEN_CLASSES, array('collapsed')) : array(array('collapsed'), self::OPEN_CLASSES);
+        $element->setAttribute('class', implode(' ', array_unique(array_merge(array_diff($classes, $remove), $add))));
     }
 
     /** Whether CSS text tests the `open` attribute's presence. */
