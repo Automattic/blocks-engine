@@ -75,7 +75,14 @@ final class BreadcrumbTrailRecognizer
         foreach ($host->childNodes as $node) {
             if (!$node instanceof DOMElement && !$node instanceof \DOMText) continue;
             $text = trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
-            if ('' === $text) continue;
+            $icon = null;
+            if ('' === $text) {
+                $link = $list && $node instanceof DOMElement ? SourceDom::onlyChildElement($node, 'a') : null;
+                $icon = $link ? self::iconLabel($link) : null;
+                // A crumb Core cannot label leaves the authored list in place.
+                if (null === $icon && $link?->childElementCount) return null;
+                if (null === $icon) continue;
+            }
             if (!$list && $node instanceof \DOMText && preg_match('~^([>›»/→])\s*(.+)$~uD', $text, $parts)) {
                 if ('' !== $separator && $separator !== $parts[1]) return null;
                 $separator = $parts[1];
@@ -94,13 +101,14 @@ final class BreadcrumbTrailRecognizer
             $route = self::trailRoute($href, $document);
             if ($anchor && null === $route) return null;
             if ($anchor && $context->targetsCurrentDocument($href)) $route = null;
-            $label = $anchor ? trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '') : $text;
+            $label = $icon ? $icon['name'] : ($anchor ? trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '') : $text);
             if ('' === $label) return null;
             $crumb = array('label' => $label, 'route' => $route);
             // A crumb can name a section of its page (`/#shop`); the plan
             // resolves the route and puts the section back on it.
             $fragment = null === $route ? '' : (string) parse_url($href, PHP_URL_FRAGMENT);
             if ('' !== $fragment) $crumb['fragment'] = $fragment;
+            if ($icon) $crumb['icon'] = $icon['classes'];
             $crumbs[] = $crumb;
             if ($node instanceof DOMElement) $items[] = $node;
         }

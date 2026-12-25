@@ -31,7 +31,8 @@ final class ListItemLowering
         private readonly RichTextMaterializer $richTextMaterializer,
         private readonly WrapperCoalescer $wrapperCoalescer,
         private readonly AuthorLayoutOwnership $authorLayoutOwnership,
-        private readonly RenderNeutralElements $renderNeutralElements
+        private readonly RenderNeutralElements $renderNeutralElements,
+        private readonly EmptyVisualRetentionPolicy $emptyVisualRetention
     ) {
     }
 
@@ -135,7 +136,15 @@ final class ListItemLowering
             }
 
             $content = $this->listItemContentWithoutNestedLists($child);
-            if ( ! $this->runtime->hasVisibleText($content) && array() === $nested && ! SourceDom::containsNamedIconLink($child) ) {
+            if ( ! $this->runtime->hasVisibleText($content) && array() === $nested && ! $this->emptyVisualRetention->hasMeaningfulTextlessInline($child) ) {
+                if ( $this->emptyVisualRetention->shouldPreserveEmptyVisualElement($child) ) {
+                    $this->session->transformationEvidenceState()->recordConversionDiagnostic(array(
+                        'code'     => 'html_empty_list_item_dropped',
+                        'severity' => 'warning',
+                        'selector' => SourceDom::elementSelector($child),
+                        'message'  => 'Dropped a list item without content whose own box the source styles draw or size.',
+                    ));
+                }
                 continue;
             }
 

@@ -82,7 +82,7 @@ final class BreadcrumbLabelRuntime
         return $trails;
     }
 
-    /** @return array<string, list<array{label: string, route: string|null}>> */
+    /** @return array<string, list<array{label: string, route: string|null, icon?: string}>> */
     public static function commerceTrails(array $pages): array
     {
         $trails = array();
@@ -137,17 +137,22 @@ final class BreadcrumbLabelRuntime
     {
         $declarations = '$blocks_engine_breadcrumb_labels = ' . var_export($labels, true) . ';' . "\n"
             . '$blocks_engine_breadcrumb_post_trails = ' . var_export($trails, true) . ';' . "\n";
-        $captures = '$blocks_engine_breadcrumb_labels, $blocks_engine_breadcrumb_post_trails';
+        $declarations .= <<<'PHP'
+$blocks_engine_breadcrumb_item = static function ( array $crumb ): array {
+    $item = array( 'label' => $crumb['label'] );
+    if ( isset( $crumb['icon'] ) ) $item = array( 'label' => '<i class="' . esc_attr( $crumb['icon'] ) . '" aria-hidden="true"></i><span class="screen-reader-text">' . esc_html( $crumb['label'] ) . '</span>', 'allow_html' => true );
+    if ( null !== $crumb['route'] ) $item['url'] = home_url( $crumb['route'] );
+    return $item;
+};
+PHP . "\n";
+        $captures = '$blocks_engine_breadcrumb_labels, $blocks_engine_breadcrumb_post_trails, $blocks_engine_breadcrumb_item';
         $body = <<<'PHP'
     if ( is_singular() && array() !== $blocks_engine_breadcrumb_post_trails ) {
         $post_route = (string) get_post_meta( get_queried_object_id(), '_blocks_engine_reconciliation_identity', true );
         if ( isset( $blocks_engine_breadcrumb_post_trails[ $post_route ] ) ) {
-            return array_map( static function ( array $crumb ) use ( $items ): array {
+            return array_map( static function ( array $crumb ) use ( $items, $blocks_engine_breadcrumb_item ): array {
                 if ( null === $crumb['label'] ) return (array) end( $items );
-                $item = array( 'label' => $crumb['label'] );
-                if ( isset( $crumb['icon'] ) ) $item = array( 'label' => '<i class="' . esc_attr( $crumb['icon'] ) . '" aria-hidden="true"></i><span class="screen-reader-text">' . esc_html( $crumb['label'] ) . '</span>', 'allow_html' => true );
-                if ( null !== $crumb['route'] ) $item['url'] = home_url( $crumb['route'] );
-                return $item;
+                return $blocks_engine_breadcrumb_item( $crumb );
             }, $blocks_engine_breadcrumb_post_trails[ $post_route ] );
         }
     }
@@ -161,7 +166,7 @@ PHP;
     $path = trim( (string) ( $wp->request ?? '' ), '/' );
     $trail = $blocks_engine_commerce_breadcrumb_trails[ $identity ] ?? $blocks_engine_commerce_breadcrumb_trails[ '' === $path ? '/' : '/' . $path . '/' ] ?? null;
     if ( null !== $trail ) {
-        return array_map( static fn ( array $crumb ): array => null === $crumb['route'] ? array( 'label' => $crumb['label'] ) : array( 'label' => $crumb['label'], 'url' => home_url( $crumb['route'] ) ), $trail );
+        return array_map( $blocks_engine_breadcrumb_item, $trail );
     }
 PHP . "\n" . $body;
         }

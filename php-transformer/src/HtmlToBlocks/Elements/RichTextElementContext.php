@@ -29,6 +29,7 @@ final class RichTextElementContext
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                   $emptyInlineGeometryBlock
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                   $mediaBlockFromTextlessElement
      * @param Closure(DOMElement): ?DOMElement                                                               $boxedParagraphImageMark
+     * @param (Closure(DOMElement): bool)|null                                                               $hasMeaningfulTextlessInline
      */
     public function __construct(
         private readonly Closure $authoredMarqueeBlock,
@@ -45,8 +46,14 @@ final class RichTextElementContext
         private readonly ?Closure $decorativeSvgBlock = null,
         private readonly ?Closure $mediaBlockFromTextlessElement = null,
         private readonly ?Closure $shouldPreserveEmptySourceText = null,
-        private readonly ?Closure $boxedParagraphImageMark = null
+        private readonly ?Closure $boxedParagraphImageMark = null,
+        private readonly ?Closure $hasMeaningfulTextlessInline = null
     ) {
+    }
+
+    public function hasMeaningfulTextlessInline(DOMElement $element): bool
+    {
+        return null !== $this->hasMeaningfulTextlessInline && ($this->hasMeaningfulTextlessInline)($element);
     }
 
     /** @return array<string, mixed>|null */

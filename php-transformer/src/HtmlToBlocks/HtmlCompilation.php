@@ -544,7 +544,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->generatedComponentCandidates = new Support\GeneratedComponentCandidates($this->session, $this->sourceElementClassifier);
         $this->documentEnvelope = new Support\SourceDocumentEnvelope($this->styleResolver);
         $customVideoHosts = new Elements\CustomVideoHostLowering($this->session, $this->styleResolver, $this->imageUrls, $this->runtimeIslands, $mediaLowering, $this->imageLowering, $this->layoutShells, $this);
-        $listItemLowering = new Elements\ListItemLowering($this, $this, $this->runtime, $this->session, $this->styleResolver, $listStructure, $this->richTextMaterializer, $this->wrapperCoalescer, $this->authorLayoutOwnership, $this->renderNeutral);
+        $listItemLowering = new Elements\ListItemLowering($this, $this, $this->runtime, $this->session, $this->styleResolver, $listStructure, $this->richTextMaterializer, $this->wrapperCoalescer, $this->authorLayoutOwnership, $this->renderNeutral, $this->emptyVisualRetention);
         $structuredInlineItemLowering = new Elements\StructuredInlineItemLowering($this, $this->session, $this->runtime, $this->sourceElementClassifier, $this->styleResolver, $inlineSvgTextGroups, $this->richTextMaterializer);
         $inlineTextWrappers = new Elements\InlineTextWrapperLowering(
             $this,
@@ -1190,7 +1190,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 return $this->textlessMedia->mediaBlockFromTextlessElement($element, $fallbacks);
             },
             $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
-            $this->paragraphImages->boxedImageMark(...)
+            $this->paragraphImages->boxedImageMark(...),
+            $this->emptyVisualRetention->hasMeaningfulTextlessInline(...)
         );
     }
 

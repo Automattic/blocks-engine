@@ -20,9 +20,18 @@ $kept = array(
     'name on the link'           => array( $list('<a href="/page/2/" aria-label="Next"><span class="icon icon-next"></span></a>'), 'li' ),
     'paragraph'                  => array( '<p><a href="/page/2/">' . $icon . '</a></p>', 'p' ),
     'paragraph with other text'  => array( '<p>More <a href="/page/2/">' . $icon . '</a></p>', 'p' ),
+    'title on the link'          => array( $paint . $list('<a href="/page/2/" title="Next"><i class="icon icon-next"></i></a>'), 'li', '' ),
+    'title, in a paragraph'      => array( $paint . '<p><a href="/page/2/" title="Next"><i class="icon icon-next"></i></a></p>', 'p', '' ),
+    'title, icon before text'    => array( $paint . $list('<a href="/page/2/" title="Next"><i class="icon icon-next"></i> Next</a>'), 'li', '' ),
+    'painted, no name'           => array( $paint . $list('<a href="/page/2/"><i class="icon icon-next"></i></a>'), 'li', '' ),
+    'background image, no name'  => array( '<style>.icon-next{display:inline-block;width:18px;height:18px;background-image:url(next.png)}</style>' . $list('<a href="/page/2/"><i class="icon icon-next"></i></a>'), 'li', '' ),
+    'breadcrumb trail'           => array( $paint . '<ol class="breadcrumb"><li><a href="/page/2/" title="Next"><i class="icon icon-next"></i></a></li><li><span class="current">Blog</span></li></ol>', 'li', '' ),
     'on its own'                 => array( '<a href="/page/2/">' . $icon . '</a>', 'p' ),
 );
-foreach ( $kept as $case => list($html, $host) ) {
+foreach ( $kept as $case => $row ) {
+    list($html, $host) = $row;
+    // A painted icon needs no ARIA name; its link keeps the title it has.
+    $named = isset($row[2]) ? 'self::a[' . (str_contains($html, 'title="Next"') ? '@title="Next"' : 'not(@title)') . ']' : 'descendant-or-self::*[@aria-label="Next"]';
     $markup = $transform($html);
     $document = new DOMDocument();
     $document->loadHTML('<?xml encoding="UTF-8"><body>' . $markup . '</body>', LIBXML_NOERROR | LIBXML_NOWARNING);
@@ -30,7 +39,8 @@ foreach ( $kept as $case => list($html, $host) ) {
     $links = $xpath->query('//' . $host . '//a[@href="/page/2/"]');
     if ( 1 !== $links->length
         || 1 !== $xpath->query('.//*[contains(concat(" ", @class, " "), " icon-next ")]', $links->item(0))->length
-        || 1 !== $xpath->query('descendant-or-self::*[@aria-label="Next"]', $links->item(0))->length ) {
+        || 1 !== $xpath->query($named, $links->item(0))->length
+        || ( str_contains($html, 'breadcrumb') && ! str_contains($markup, '>Blog<') ) ) {
         throw new RuntimeException($case . ': the named icon link must keep its destination, icon and name: ' . $markup);
     }
 }
@@ -40,6 +50,8 @@ $numbered = '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>
 $emptyParagraph = '<!-- wp:paragraph {"className":"blocks-engine-empty-source-paragraph"} --><p class="blocks-engine-empty-source-paragraph"></p><!-- /wp:paragraph -->';
 $unchanged = array(
     'empty link in a list item'      => array( $list('<a href="/page/2/"></a>'), $numbered ),
+    'empty list item'                => array( $list(''), $numbered ),
+    'titled link, nothing painted'   => array( $list('<a href="/page/2/" title="Next"></a>'), $numbered ),
     'unnamed icon in a list item'    => array( $list('<a href="/page/2/"><span class="icon"></span></a>'), $numbered ),
     'blank name'                     => array( $list('<a href="/page/2/"><span class="icon" aria-label=" "></span></a>'), $numbered ),
     'name hidden from assistive use' => array( $list('<a href="/page/2/"><span aria-hidden="true">' . $icon . '</span></a>'), $numbered ),
@@ -58,6 +70,13 @@ foreach ( $unchanged as $case => list($html, $expected) ) {
     if ( $expected !== $markup ) {
         throw new RuntimeException($case . ': output must not change: ' . $markup);
     }
+}
+
+// A dropped item is reported when its own box shows, and only then.
+$codes = static fn (string $html): array => array_column((new HtmlTransformer())->transform($html)->toArray()['diagnostics'], 'code');
+if ( ! in_array('html_empty_list_item_dropped', $codes('<style>.rule{height:4px;background:#c00}</style><ul><li>One</li><li class="rule"></li></ul>'), true)
+    || in_array('html_empty_list_item_dropped', $codes($list('')), true) ) {
+    throw new RuntimeException('A list item dropped with a visible box of its own must be reported, an empty one not.');
 }
 
 echo "Named icon link passed\n";
