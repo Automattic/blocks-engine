@@ -147,7 +147,13 @@ final class LayoutShellLowering
         if ($fieldBox && 'label' === strtolower($element->tagName)) {
             unset($attributes['for']);
         }
-        $className = SourceDom::mergeClassNames($this->layoutShellClassName($element), $className);
+        // Every wrapper of the chain is a host, not only the outer one that
+        // block creation gives its selector carriers.
+        $className = SourceDom::mergeClassNames(
+            $this->layoutShellClassName($element),
+            $className,
+            ...$this->session->authorSelectorProjectionState()->attributeStateProjectionMarkers($element->getNodePath() ?? '')
+        );
         if ( 'div' === $tagName && 'p' === strtolower($element->tagName) ) {
             $className = SourceDom::mergeClassNames($className, FormFieldFrame::boxClass($element));
         }

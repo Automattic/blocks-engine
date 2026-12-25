@@ -150,6 +150,18 @@ final class AuthorSelectorProjectionState
     /** @var array<string, true> Holder keys with at least one marked holder. */
     private array $attributeStateProjectionHolders = array();
 
+    /** @var array<string, array<string, true>> Hosts that keep the tested attribute, by holder key and path. */
+    private array $attributeStateProjectionCarriers = array();
+
+    /** @var array<string, true> Holder keys whose attribute some host drops. */
+    private array $droppedAttributeStateProjections = array();
+
+    /** @var array<string, string> Attribute name each state class stands for. */
+    private array $attributeStateProjectionNames = array();
+
+    /** @var array<string, true> State classes a selector's class form uses beside another. */
+    private array $pairedAttributeStateProjectionMarkers = array();
+
     /** @var array<string, bool> */
     private array $scriptWrittenAttributes = array();
 
@@ -1740,12 +1752,57 @@ final class AuthorSelectorProjectionState
         return true;
     }
 
-    public function addAttributeStateProjectionMarker(string $path, string $marker, string $holderKey): void
+    public function addAttributeStateProjectionMarker(string $path, string $marker, string $holderKey, string $name = ''): void
     {
+        if ( '' !== $name ) {
+            $this->attributeStateProjectionNames[$marker] = $name;
+        }
         $this->attributeStateProjectionHolders[$holderKey] = true;
         if ( ! in_array($marker, $this->attributeStateProjectionMarkers[$path] ?? array(), true) ) {
             $this->attributeStateProjectionMarkers[$path][] = $marker;
         }
+    }
+
+    public function addAttributeStateProjectionCarrier(string $path, string $holderKey): void
+    {
+        $this->attributeStateProjectionCarriers[$holderKey][$path] = true;
+    }
+
+    /** @return list<string> */
+    public function attributeStateProjectionCarriers(string $holderKey): array
+    {
+        return array_keys($this->attributeStateProjectionCarriers[$holderKey] ?? array());
+    }
+
+    public function recordAttributeStateProjectionDrop(string $holderKey): void
+    {
+        $this->droppedAttributeStateProjections[$holderKey] = true;
+    }
+
+    public function dropsAttributeStateProjection(string $holderKey): bool
+    {
+        return isset($this->droppedAttributeStateProjections[$holderKey]);
+    }
+
+    public function pairAttributeStateProjectionMarker(string $marker): void
+    {
+        $this->pairedAttributeStateProjectionMarkers[$marker] = true;
+    }
+
+    /**
+     * The state classes a host needs when it keeps some of its source's
+     * attributes: the authored selector already matches on those alone.
+     *
+     * @param \Closure(string): bool $carries
+     * @return list<string>
+     */
+    public function attributeStateProjectionMarkersForHost(string $path, \Closure $carries): array
+    {
+        return array_values(array_filter(
+            $this->attributeStateProjectionMarkers($path),
+            fn (string $marker): bool => isset($this->pairedAttributeStateProjectionMarkers[$marker])
+                || ! $carries($this->attributeStateProjectionNames[$marker] ?? '')
+        ));
     }
 
     public function hasAttributeStateProjectionHolder(string $holderKey): bool
