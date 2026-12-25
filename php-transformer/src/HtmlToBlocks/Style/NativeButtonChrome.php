@@ -132,13 +132,20 @@ final class NativeButtonChrome
      * saved element's own UA rule, and a provider can save the control as a
      * `<button>` on the front end but as a RichText `<div>` in the editor,
      * where a reverted border would be none and a reverted color inherited.
+     * An authored fill leaves only the text colour to the user agent; without
+     * it the label would take the theme's button colour, made for its own fill.
      *
      * @return array<string, string>
      */
     public static function formControlStyles(DOMElement $element, StyleResolver $resolver): array
     {
         $families = self::userAgentFamilies($element, $resolver);
-        if ( ! in_array('background', $families, true) || array() !== $resolver->sourceBackgroundInteractionStates($element) ) {
+        if ( ! in_array('background', $families, true) ) {
+            return FormControlClassifier::isNativeButton($element) && array() === $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'all', 'color' ))
+                ? array( 'color' => self::USER_AGENT_PAINT['color'] )
+                : array();
+        }
+        if ( array() !== $resolver->sourceBackgroundInteractionStates($element) ) {
             return array();
         }
         $styles = array( 'background_color' => 'buttonface' );
