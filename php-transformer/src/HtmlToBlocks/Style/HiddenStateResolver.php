@@ -290,7 +290,7 @@ final class HiddenStateResolver
      * A panel adopted in place as the dialog is opened by the dialog runtime,
      * which owns its closed rest (see CapturedDialogConverter::isAdoptedPanel).
      */
-    private function hasRetainedCaptureDialogTrigger(DOMElement $element): bool
+    public function hasRetainedCaptureDialogTrigger(DOMElement $element): bool
     {
         $key = trim(SourceDom::attr($element, CaptureEvidence::DIALOG_PANEL));
         if ('' === $key || $key !== SourceDom::attr($element, 'id')) {

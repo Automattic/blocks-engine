@@ -2556,10 +2556,17 @@ final class PostChrome
     /** Whether a block renders a dialog that is hidden until opened. */
     private static function isClosedDialogBlock(string $slice): bool
     {
-        if (!preg_match('/^\s*<!--\s*wp:.*?-->\s*(<(?!!)[^>]*>)/s', $slice, $match)) {
+        if (!preg_match('/^\s*(<!--\s*wp:.*?-->)\s*(<(?!!)[^>]*>)/s', $slice, $match)) {
             return false;
         }
-        return self::isClosedDialog(preg_match('/^<dialog\b/i', $match[1]) ? 'dialog' : '', HtmlTagScanner::attributes($match[1]));
+        $attributes = HtmlTagScanner::attributes($match[2]);
+        // A control box publishes its source attributes at render, so the saved
+        // group's own tag does not show that it rests hidden.
+        if (str_contains($match[1], '"blocksEngineControlBox"') && preg_match('/^<!--\s*wp:\S+\s+(\{.*\})\s*-->$/s', $match[1], $comment)) {
+            $box = json_decode($comment[1], true)['metadata']['blocksEngineControlBox'] ?? null;
+            if (is_array($box)) $attributes += array_filter($box, 'is_string');
+        }
+        return self::isClosedDialog(preg_match('/^<dialog\b/i', $match[2]) ? 'dialog' : '', $attributes);
     }
 
     /**
