@@ -1459,6 +1459,10 @@ final class StyleResolver implements ElementPresentationResolver
     private function authorDeclarationSpecificity(DOMElement $element, array $properties, bool $important): array
     {
         $wanted = array_fill_keys(array_map('strtolower', $properties), true);
+        // An inline shorthand also has to beat a rule for one of its longhands.
+        if ( isset($wanted['list-style']) ) {
+            $wanted += array_fill_keys(self::LIST_STYLE_LONGHANDS, true);
+        }
         $highest = array( 0, 0, 0 );
         // Cascade-only properties (`transform`, `visibility`, ...) live beside
         // the classified declarations: on a conditional rule itself, and in
@@ -1469,7 +1473,8 @@ final class StyleResolver implements ElementPresentationResolver
                 $property = strtolower((string) $property);
                 // A shorthand competes with every longhand it sets or resets,
                 // even when the author never spells out that longhand.
-                $longhands = SourceDeclarations::WHITE_SPACE_SHORTHAND_LONGHANDS[$property] ?? self::BOX_SHORTHAND_LONGHANDS[$property] ?? array();
+                $longhands = SourceDeclarations::WHITE_SPACE_SHORTHAND_LONGHANDS[$property] ?? self::BOX_SHORTHAND_LONGHANDS[$property]
+                    ?? ('list-style' === $property ? self::LIST_STYLE_LONGHANDS : array());
                 if ( (! isset($wanted[$property]) && ! array_intersect_key($wanted, array_fill_keys($longhands, true)))
                     || $important !== CssValueInspector::isImportant((string) $value) ) {
                     continue;
@@ -2056,6 +2061,8 @@ final class StyleResolver implements ElementPresentationResolver
 
         return false;
     }
+
+    private const LIST_STYLE_LONGHANDS = array('list-style-type', 'list-style-position', 'list-style-image');
 
     /**
      * Shorthand reset families projected by this resolver. Pending font and
