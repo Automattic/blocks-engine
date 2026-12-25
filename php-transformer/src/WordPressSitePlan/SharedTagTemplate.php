@@ -69,10 +69,11 @@ final class SharedTagTemplate
                 $members = $group;
             }
         }
-        // Captures of one design can differ only in the per-document seeds of
-        // engine markers. Each capture's stylesheets name its own markers, so
-        // one represents the design and the others keep their templates.
-        if (count($members) < 2) [$design, $members] = self::representative($groups);
+        // Captures of one design can differ in the per-document seeds of engine
+        // markers, and in the header and footer around the archive. Each
+        // capture's stylesheets name its own markers, so one represents the
+        // design and the others keep their templates.
+        if (count($members) < 2) [$design, $members] = self::representative($groups, array_column($templates, 'canonical_block_markup'));
         if (array() === $members) return $templates;
         $first = array_key_first($members);
         $shared = $templates[$first];
@@ -92,23 +93,66 @@ final class SharedTagTemplate
     }
 
     /**
-     * One capture of the design most archives share apart from marker seeds,
-     * or none when no two archives share one.
+     * One capture of the design most archives share apart from marker seeds and
+     * the site header and footer, or none when no two archives share one. A new
+     * tag gets the header and footer most of them have, or else the template
+     * parts most of the site's templates render.
      *
      * @param array<string,array<string,array<int,array<string,mixed>>>> $groups
+     * @param list<string> $markups Every template of the site.
      * @return array{string,array<int,array<string,mixed>>} Its design, and the capture by template index.
      */
-    private static function representative(array $groups): array
+    private static function representative(array $groups, array $markups): array
     {
         $families = array();
-        foreach ($groups as $design => $variants) foreach ($variants as $group) {
-            $family = hash('sha256', EngineMarker::withoutDocumentSeeds((string) $design));
-            foreach ($group as $index => $member) $families[$family][$index] = array((string) $design, array($index => $member));
+        foreach ($groups as $design => $variants) {
+            $design = (string) $design;
+            [$body, $chrome, $parts] = self::withoutSiteChrome($design);
+            $family = hash('sha256', EngineMarker::withoutDocumentSeeds($body));
+            $chrome = hash('sha256', EngineMarker::withoutDocumentSeeds($chrome));
+            $siteUses = 0;
+            foreach ($parts as $part) $siteUses += count(array_filter($markups, static fn(string $markup): bool => str_contains($markup, $part)));
+            foreach ($variants as $group) foreach ($group as $index => $member) $families[$family][$index] = array('design' => $design, 'member' => $member, 'chrome' => $chrome, 'site_uses' => $siteUses);
         }
         $largest = array();
         foreach ($families as $family) if (count($family) > max(1, count($largest))) $largest = $family;
-        ksort($largest, SORT_NUMERIC);
-        return reset($largest) ?: array('', array());
+        if (array() === $largest) return array('', array());
+        $uses = array_count_values(array_column($largest, 'chrome'));
+        $order = array_keys($largest);
+        usort($order, static fn(int $a, int $b): int => array($uses[$largest[$b]['chrome']], $largest[$b]['site_uses'], $a) <=> array($uses[$largest[$a]['chrome']], $largest[$a]['site_uses'], $b));
+        return array($largest[$order[0]]['design'], array($order[0] => $largest[$order[0]]['member']));
+    }
+
+    /**
+     * Split the site header and footer from an archive design, which keeps only
+     * the place of each. One inside the main content or another section belongs
+     * to that section, not to the site.
+     *
+     * @return array{string,string,list<string>} The archive, its site chrome, and that chrome's template part blocks.
+     */
+    private static function withoutSiteChrome(string $design): array
+    {
+        $body = $chrome = '';
+        $end = $sections = 0;
+        $parts = array();
+        foreach ((new BlockMarkupIndex($design))->ranges() as $range) {
+            $offset = $range['offset'];
+            if ($offset < max($end, $sections) || !preg_match('~\G<!-- wp:(group|template-part|query) \{[^\n]*? /?-->~', $design, $opening, 0, $offset)) continue;
+            $attrs = PostBlocks::sourceAttributes($opening[0]);
+            $part = 'template-part' === $opening[1];
+            $region = $attrs[$part ? 'area' : 'tagName'] ?? null;
+            if (in_array($region, array('header', 'footer'), true)) {
+                // An archive without this region is another design. Line breaks
+                // around a template part are not.
+                $body .= trim(substr($design, $end, $offset - $end)) . '<' . $region . '>';
+                $chrome .= substr($design, $offset, $range['length']);
+                $end = $offset + $range['length'];
+                if ($part) $parts[] = $opening[0];
+            } elseif ('query' === $opening[1] || in_array($attrs['tagName'] ?? null, array('main', 'article', 'aside', 'nav', 'section'), true)) {
+                $sections = $offset + $range['length'];
+            }
+        }
+        return array($body . trim(substr($design, $end)), $chrome, $parts);
     }
 
     /** Index complete, disjoint claims by their byte offsets in the shared design. */
