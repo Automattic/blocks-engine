@@ -32,8 +32,8 @@ use DOMXPath;
  * The imported page must render as before, so an arm stays unguarded when an
  * emitted element that already sets the property matches it: the source rule
  * overrode that imported value (often at one breakpoint only) and still must.
- * A button's imported padding does not count when every important rule reaching
- * the button gives that same value: whichever of them yields, it renders alike.
+ * The imported value of a button, or padding of a group, does not count when every important
+ * rule reaching it gives that same value: whichever of them yields, it renders alike.
  *
  * Padding is guarded per side, on paragraphs, headings, button links and
  * groups. A group's guard names the group itself, so everything else the rule
@@ -91,8 +91,8 @@ final class BlockOwnedImportantGuard
     /**
      * `$css` with its important block-controlled declarations guarded, checked against the emitted markup's `$document`.
      *
-     * @param Closure(DOMElement, string): bool $restatesSource Whether the padding side an emitted
-     *     button link carries is the value of every important source rule for it.
+     * @param Closure(DOMElement, string): bool $restatesSource Whether the value an emitted
+     *     button link or group carries is that of every important source rule for it.
      */
     public static function stylesheet(string $css, DOMDocument $document, Closure $restatesSource, bool $fragment = false): string
     {
@@ -280,7 +280,7 @@ final class BlockOwnedImportantGuard
                 $nodes = $xpath->query($query);
                 $this->owners[$name] = array();
                 foreach ( false === $nodes ? array() : $nodes as $node ) {
-                    if ( $node instanceof DOMElement && ! ( str_starts_with($name, 'padding-') && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
+                    if ( $node instanceof DOMElement && ! ( isset(self::OWNED_BY[$name]) && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
                 }
             }
         }
