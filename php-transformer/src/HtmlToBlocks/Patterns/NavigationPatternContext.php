@@ -316,7 +316,50 @@ final class NavigationPatternContext
         $projections = $this->session->authorSelectorProjectionState();
         $path = $list->getNodePath() ?? '';
         $display = $columns || $projections->isInlineFlowNavigationList($path) ? 'block' : $this->tableRowDisplay($list) ?? 'flex';
-        return $projections->installNavigationListBoxSubject($path, $display, $this->navigationSubjectMarker($list, 'list-box'));
+        $marker = $projections->installNavigationListBoxSubject($path, $display, $this->navigationSubjectMarker($list, 'list-box'));
+        if ('flex' === $display) $this->recordStackedList($list, $marker);
+
+        return $marker;
+    }
+
+    /**
+     * A list that is a flex row at some widths and a plain block at others
+     * stacks its items at the latter. The native root is a flex row at every
+     * width, so it takes the list's block display where the source has it:
+     * from the author's own `display:block`, or, where no rule sets a display,
+     * from a baseline that every projected display rule overrides.
+     *
+     * Items that float or are inline make a row of a block list, which the
+     * native flex row already stands for.
+     */
+    private function recordStackedList(DOMElement $list, string $marker): void
+    {
+        $items = SourceDom::elementElementChildren($list);
+        if (count($items) < 2) return;
+        $viewport = $this->styleResolver->authorViewport;
+        $value = static fn(array $style, string $property): string => CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($style[$property] ?? '')));
+        $row = $stacked = $undeclared = false;
+        $edges = array_merge(array(0.0), $viewport->widthBreakpoints());
+        foreach ($edges as $edge) {
+            // One width per interval between breakpoints, inside its lower edge.
+            $width = $edge + 0.5;
+            $display = $value($viewport->atViewport($list, array('display'), $width), 'display');
+            if ('flex' === $display) $row = true;
+            if ('' !== $display && !CssValueInspector::isBlockLevelFlow($display)) continue;
+            foreach ($items as $item) {
+                $style = $viewport->atViewport($item, array('display', 'float', 'position'), $width);
+                $itemDisplay = $value($style, 'display');
+                if ('none' === $itemDisplay) continue;
+                if (!in_array($value($style, 'float'), array('', 'none'), true)
+                    || in_array($value($style, 'position'), array('absolute', 'fixed'), true)
+                    || ('' !== $itemDisplay && !in_array($itemDisplay, array('flex', 'grid'), true) && !CssValueInspector::isBlockLevelFlow($itemDisplay))) return;
+            }
+            $stacked = true;
+            if ('' === $display) $undeclared = true;
+        }
+        if (!$row || !$stacked) return;
+        $this->session->authorSelectorProjectionState()->markNavigationListStacks($list->getNodePath() ?? '');
+        if ($undeclared) $this->session->generatedSupportStylesheetState()->registerStackedNavigationList($marker);
     }
 
     /**

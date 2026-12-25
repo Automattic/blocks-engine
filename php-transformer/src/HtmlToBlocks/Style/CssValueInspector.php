@@ -37,6 +37,12 @@ final class CssValueInspector
             || in_array(self::declared($declarations, 'visibility'), array( 'hidden', 'collapse' ), true);
     }
 
+    /** Whether a comparable `display` value is a block box that stacks its block-level children. */
+    public static function isBlockLevelFlow(string $display): bool
+    {
+        return in_array($display, array('block', 'flow-root', 'list-item'), true);
+    }
+
     /**
      * Whether declarations lay children out as a vertical flex column.
      *
