@@ -9,9 +9,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 /**
- * Resolve only normal block flow, stretched single-column flex flow and
- * explicit fractional grids (`<n>fr` or `minmax(0, <n>fr)` tracks, items
- * auto-placed or placed by their start line); unknown layouts fail closed.
+ * Resolve only normal block flow, stretched single-column flex flow, one-line
+ * flex rows that share their whole width and explicit fractional grids (`<n>fr`
+ * or `minmax(0, <n>fr)` tracks, items auto-placed or placed by their start
+ * line); unknown layouts fail closed.
  * Tracks and boxes start at the containing block's inline start edge, the
  * right one in right-to-left text; every `left` is a physical offset.
  */
@@ -24,9 +25,10 @@ final class DeclarativeProseColumns
      * column also names the content box of each named element around it,
      * outermost first (`wrappers`): a template framed by one of them already
      * insets its content by that much. A candidate names them too, with the
-     * body's own content box (`page`).
+     * body's own content box (`page`). `centered` is the width of a column that
+     * normal flow centers through a fixed `width`, which no `max-width` states.
      *
-     * @return array{columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
+     * @return array{centered:float|null,columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
      */
     public static function collect(DOMElement $body, StyleResolver $resolver): array
     {
@@ -38,8 +40,8 @@ final class DeclarativeProseColumns
         $rem = $resolver->typography()->documentRootFontSize($body);
         foreach (array(390, 1440) as $viewport) {
             $best = $page = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false) use (&$visit, &$best, &$page, &$candidates, $body, $resolver, $viewport, $bare, $rem): void {
-                $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area', 'direction');
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false, bool $fixed = false) use (&$visit, &$best, &$page, &$candidates, $body, $resolver, $viewport, $bare, $rem): void {
+                $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'left', 'right', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area', 'direction');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
                 // A length a custom property supplies (a site's max content
                 // width token) computes at this viewport; an unresolvable one
@@ -53,7 +55,8 @@ final class DeclarativeProseColumns
                 // A column flex container stretches each item across its inline
                 // size, as block flow does; any other flex layout is unknown.
                 $flex = 'flex' === ($s['display'] ?? '');
-                if ($flex && !self::stretchedColumn($s)) return;
+                $shares = $flex && !self::stretchedColumn($s) ? self::rowShares($element, $s, $resolver, $viewport) : null;
+                if ($flex && null === $shares && !self::stretchedColumn($s)) return;
                 if ($flexItem && !in_array(strtolower(trim($s['align-self'] ?? '')), array('', 'auto', 'normal', 'stretch'), true)) return;
                 // A grid item starts at its track's start edge unless aligned
                 // elsewhere in it.
@@ -61,18 +64,21 @@ final class DeclarativeProseColumns
                 // A contents box generates no box: its children lay out in
                 // the containing block it was given.
                 if ('contents' === ($s['display'] ?? '')) {
-                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem, $wrappers, $ownRtl);
+                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem, $wrappers, $ownRtl, $fixed);
                     return;
                 }
                 $length = static fn(string $value): ?float => CssFluidLength::evaluate($value, $viewport, 900, $available, null, $rem);
-                $margin = preg_split('/\s+/', trim($s['margin'] ?? '0'));
-                $inline = preg_split('/\s+/', trim($s['margin-inline'] ?? ''), -1, PREG_SPLIT_NO_EMPTY);
+                $margin = CssValueSplitter::splitTopLevelWhitespace(trim($s['margin'] ?? '0')) ?: array('0');
+                $inline = CssValueSplitter::splitTopLevelWhitespace(trim($s['margin-inline'] ?? ''));
                 $ml = $s['margin-left'] ?? $inline[0] ?? ($margin[3] ?? $margin[1] ?? $margin[0]);
                 $mr = $s['margin-right'] ?? $inline[1] ?? $inline[0] ?? ($margin[1] ?? $margin[0]);
                 // An auto-width box fills its containing block less its own
                 // non-auto horizontal margins.
-                $width = isset($s['width']) ? $length($s['width']) : $available - ('auto' === $ml ? 0 : ($length($ml) ?? 0)) - ('auto' === $mr ? 0 : ($length($mr) ?? 0));
+                $authored = 'auto' === strtolower(trim($s['width'] ?? 'auto')) ? null : $s['width'];
+                $width = null !== $authored ? $length($authored) : $available - ('auto' === $ml ? 0 : ($length($ml) ?? 0)) - ('auto' === $mr ? 0 : ($length($mr) ?? 0));
                 if (null === $width) return;
+                // The same width in a wider window is the box's own.
+                $fixed = $fixed || (null !== $authored && $width < $available && $width === CssFluidLength::evaluate($authored, $viewport + 100, 900, $available + 100, null, $rem));
                 // A cap that also styles bare paragraphs will apply to native
                 // paragraphs in the authored page. Infer the containing column
                 // without it. Any other cap must be measurable to use this box
@@ -89,6 +95,12 @@ final class DeclarativeProseColumns
                 // containing block: the left one in right-to-left text.
                 if ($rtl && 'auto' !== $mr) $left += $available - $width - ($length($mr) ?? 0);
                 else $left += 'auto' === $ml ? max(0, ($available - $width) / 2) : ($length($ml) ?? 0);
+                // A relative offset moves the box and what it holds.
+                if ('relative' === ($s['position'] ?? '')) {
+                    $offset = $length($s['left'] ?? 'auto');
+                    $opposite = $length($s['right'] ?? 'auto');
+                    $left += null !== $offset && !($rtl && null !== $opposite) ? $offset : -($opposite ?? 0);
+                }
                 $padding = preg_split('/\s+/', trim($s['padding'] ?? '0'));
                 $pl = $length($s['padding-left'] ?? ($padding[3] ?? $padding[1] ?? $padding[0])) ?? 0;
                 $pr = $length($s['padding-right'] ?? ($padding[1] ?? $padding[0])) ?? 0;
@@ -98,35 +110,36 @@ final class DeclarativeProseColumns
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
                     $listed = self::isListed($element);
                     $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => $listed);
-                    if (!$listed && $width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid) + (array() === $wrappers ? array() : array('wrappers' => $wrappers));
+                    if (!$listed && $width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid, 'fixed' => $fixed) + (array() === $wrappers ? array() : array('wrappers' => $wrappers));
                 }
                 if (null !== ($wrapper = self::wrapper($element, $left, $width))) $wrappers[] = $wrapper;
-                $tracks = null;
+                $tracks = $shares;
                 if ('grid' === ($s['display'] ?? '')) {
                     $tracks = array();
                     foreach (CssValueSplitter::splitTopLevelWhitespace(trim($s['grid-template-columns'] ?? '')) as $track) {
                         if (null === ($fraction = self::fraction($track))) return;
                         $tracks[] = $fraction;
                     }
-                    if (array() === $tracks) return;
+                    if (array() === $tracks || (count($tracks) > 1 && str_contains($s['grid-template-columns'], '100%'))) return;
                 }
+                $flex = $flex && null === $shares;
                 $children = array_values(iterator_to_array($element->childNodes));
                 $children = array_values(array_filter($children, static fn($child): bool => $child instanceof DOMElement));
                 $gap = $length($s['column-gap'] ?? $s['gap'] ?? '0') ?? 0;
                 $total = null === $tracks ? 0 : array_sum($tracks);
                 $auto = 0;
                 foreach ($children as $child) {
-                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex, false, $wrappers, $ownRtl); continue; }
+                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex, false, $wrappers, $ownRtl, $fixed); continue; }
                     // Auto-placed items fill the tracks in order, row by row;
                     // an item may name its start line.
-                    $column = self::startLine($resolver->authorViewport->atViewport($child, array('grid-column-start', 'grid-column', 'grid-area'), $viewport));
+                    $column = null !== $shares ? null : self::startLine($resolver->authorViewport->atViewport($child, array('grid-column-start', 'grid-column', 'grid-area'), $viewport));
                     $column ??= $auto++ % count($tracks);
                     if ($column < count($tracks) && $total > 0) {
                         $space = $width - $gap * (count($tracks) - 1);
                         $offset = array_sum(array_slice($tracks, 0, $column)) / $total * $space + $column * $gap;
                         $track = $space * $tracks[$column] / $total;
                         if ($ownRtl) $offset = $width - $offset - $track;
-                        $visit($child, $left + $offset, $track, true, false, true, $wrappers, $ownRtl);
+                        $visit($child, $left + $offset, $track, true, false, null === $shares, $wrappers, $ownRtl, $fixed);
                     }
                 }
             };
@@ -137,10 +150,14 @@ final class DeclarativeProseColumns
         // A wider centered normal-flow prose column already has native
         // constrained layout support. Do not replace it with a narrower grid
         // panel. Constrained layout centers its column, so an off-center one
-        // keeps its margins, at every viewport the column is resolved at.
-        $positioned = array_filter($columns, static fn(array $column): bool => $column['grid'] || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
-        if (array() === $positioned) return array('columns' => array(), 'candidates' => $candidates);
-        return array('columns' => array_map(static function (array $column): array { unset($column['grid']); return $column; }, $columns), 'candidates' => $candidates);
+        // keeps its margins, at every viewport the column is resolved at. A
+        // fixed width stays centered at every viewport, in a grid too.
+        $positioned = array_filter($columns, static fn(array $column): bool => ($column['grid'] && !$column['fixed']) || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
+        if (array() === $positioned) {
+            $widest = end($columns);
+            return array('columns' => array(), 'candidates' => $candidates, 'centered' => false !== $widest && $widest['fixed'] ? $widest['width'] : null);
+        }
+        return array('columns' => array_map(static fn(array $column): array => array_diff_key($column, array('grid' => true, 'fixed' => true)), $columns), 'candidates' => $candidates, 'centered' => null);
     }
 
     /**
@@ -216,11 +233,13 @@ final class DeclarativeProseColumns
 
     /**
      * A flexible track's fraction: `<n>fr`, or `minmax(<min>, <n>fr)` with a
-     * zero or automatic minimum, which shares free space the same way.
+     * zero or automatic minimum, which shares free space the same way. A track
+     * as wide as the grid (`100%`) is a lone one's whole share.
      */
     private static function fraction(string $track): ?float
     {
         $track = strtolower(trim($track));
+        if ('100%' === $track) return 1.0;
         if (1 === preg_match('/^(\d*\.?\d+)fr$/', $track, $match)) return (float) $match[1];
         if (1 === preg_match('/^minmax\(\s*(?:0|0px|auto)\s*,\s*(\d*\.?\d+)fr\s*\)$/', $track, $match)) return (float) $match[1];
         return null;
@@ -238,6 +257,30 @@ final class DeclarativeProseColumns
         if (null === $start && isset($s['grid-column'])) $start = explode('/', $s['grid-column'])[0];
         if (null === $start && isset($s['grid-area'])) $start = explode('/', $s['grid-area'])[1] ?? null;
         return null !== $start && 1 === preg_match('/^\s*([1-9]\d*)\s*$/', $start, $match) ? (int) $match[1] - 1 : null;
+    }
+
+    /**
+     * The share each item of a one-line flex row takes of its width: its grow
+     * factor, when every item starts from a zero basis. Null for any other row.
+     *
+     * @param array<string,string> $s
+     * @return list<float>|null
+     */
+    private static function rowShares(DOMElement $row, array $s, StyleResolver $resolver, int $viewport): ?array
+    {
+        $flow = strtolower(($s['flex-direction'] ?? '') . ' ' . ($s['flex-flow'] ?? '') . ' ' . ($resolver->authorViewport->atViewport($row, array('flex-wrap'), $viewport)['flex-wrap'] ?? ''));
+        if (1 === preg_match('/column|reverse|(?<!no)wrap/', $flow)) return null;
+        $shares = array();
+        foreach (SourceDom::elementElementChildren($row) as $item) {
+            $styles = $resolver->authorViewport->atViewport($item, array('flex', 'max-width'), $viewport);
+            // A capped item leaves space the others or the row's alignment take.
+            if (!in_array(CssValueInspector::declared($styles, 'max-width'), array('', 'none', 'initial', 'unset'), true)) return null;
+            $flex = $styles['flex'] ?? '';
+            if (str_contains($flex, 'var(')) $flex = $resolver->customProperties->resolveAtViewport($flex, $item, $viewport);
+            if (1 !== preg_match('/^\s*(\d*\.?\d+)(?:\s+\d*\.?\d+)?(?:\s+0(?:px|%)?)?\s*$/', $flex, $match) || 0.0 === (float) $match[1]) return null;
+            $shares[] = (float) $match[1];
+        }
+        return array() === $shares ? null : $shares;
     }
 
     /** @param array<string,string> $s */
