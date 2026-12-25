@@ -678,7 +678,7 @@ final class ArtifactPageCompiler
                     if (!$child instanceof \DOMElement) continue;
                     $tag = strtolower($child->tagName);
                     $content = $insideContent || in_array($tag, array('main', 'article', 'section', 'aside'), true);
-                    $area = ShellLandmarkPolicy::landmarkKind($tag, trim($child->getAttribute('role')));
+                    $area = ShellLandmarkPolicy::elementLandmarkKind($child);
                     if (!$content && isset($rows[$area])) {
                         $markup = $dom->saveHTML($child);
                         if (is_string($markup) && '' !== $markup) $rows[$area][] = array('markup' => $markup, 'identity' => SourceShells::identity($markup), 'context' => SourceShells::ancestorContext($child));

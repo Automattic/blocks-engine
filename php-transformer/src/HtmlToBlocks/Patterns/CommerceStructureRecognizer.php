@@ -1515,7 +1515,7 @@ final class CommerceStructureRecognizer
                     break;
                 }
                 $boundary = 'form' === $tag
-                    || '' !== ShellLandmarkPolicy::landmarkKind($tag, SourceDom::attr($node, 'role'))
+                    || '' !== ShellLandmarkPolicy::elementLandmarkKind($node)
                     || in_array($tag, array( 'aside', 'dialog' ), true)
                     || in_array(strtolower(SourceDom::attr($node, 'role')), array( 'region', 'complementary', 'dialog' ), true)
                     || (null !== $isRuntimeScope && $isRuntimeScope($node));
@@ -1570,7 +1570,7 @@ final class CommerceStructureRecognizer
             }
             $region = $element;
             for ( $node = $element; $node instanceof DOMElement && $node !== $document; $node = $node->parentNode ) {
-                if ( 'main' === strtolower($node->tagName) || '' !== ShellLandmarkPolicy::landmarkKind($node->tagName, SourceDom::attr($node, 'role')) ) {
+                if ( 'main' === strtolower($node->tagName) || '' !== ShellLandmarkPolicy::elementLandmarkKind($node) ) {
                     break;
                 }
                 if ( ! SourceDom::elementContains($node, $titles[$id][0]) ) {
@@ -1730,7 +1730,7 @@ final class CommerceStructureRecognizer
             }
             $tag = strtolower($element->tagName);
             if ( in_array($tag, array( 'html', 'body', 'main', 'header', 'footer', 'nav' ), true)
-                || '' !== ShellLandmarkPolicy::landmarkKind($tag, SourceDom::attr($element, 'role')) ) {
+                || '' !== ShellLandmarkPolicy::elementLandmarkKind($element) ) {
                 continue;
             }
             foreach ( $regions as $region ) {

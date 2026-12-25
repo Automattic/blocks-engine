@@ -823,7 +823,7 @@ final class ListingControlsRecognizer
     private function containsChrome(DOMElement $region): bool
     {
         foreach ( array_merge(array($region), iterator_to_array($region->getElementsByTagName('*'), false)) as $element ) {
-            $kind = ShellLandmarkPolicy::landmarkKind($element->tagName, SourceDom::attr($element, 'role'));
+            $kind = ShellLandmarkPolicy::elementLandmarkKind($element);
             if ( in_array($kind, array('header', 'footer', 'nav'), true) && ! ('nav' === $kind && $this->isPager($element)) ) {
                 return true;
             }

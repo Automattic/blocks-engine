@@ -1999,7 +1999,7 @@ final class CommerceFallbackReporter
         for ( $node = $summary; $node instanceof DOMElement; $node = $node->parentNode ) {
             if ( in_array(strtolower($node->tagName), array( 'html', 'body', 'main', 'header', 'footer', 'nav' ), true)
                 || $node->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE)
-                || '' !== ShellLandmarkPolicy::landmarkKind($node->tagName, SourceDom::attr($node, 'role'))
+                || '' !== ShellLandmarkPolicy::elementLandmarkKind($node)
                 || $this->containsPageLandmark($node) ) {
                 break;
             }
@@ -2018,7 +2018,7 @@ final class CommerceFallbackReporter
     {
         foreach ( SourceDom::descendantElements($element) as $descendant ) {
             if ( in_array(strtolower($descendant->tagName), array('main', 'header', 'footer', 'nav'), true)
-                || '' !== ShellLandmarkPolicy::landmarkKind($descendant->tagName, SourceDom::attr($descendant, 'role')) ) {
+                || '' !== ShellLandmarkPolicy::elementLandmarkKind($descendant) ) {
                 return true;
             }
         }

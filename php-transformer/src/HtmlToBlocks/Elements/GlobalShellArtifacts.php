@@ -54,7 +54,7 @@ final class GlobalShellArtifacts
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            $area = ShellLandmarkPolicy::landmarkKind(strtolower($child->tagName), SourceDom::attr($child, 'role'));
+            $area = ShellLandmarkPolicy::elementLandmarkKind($child);
             if ( ! in_array($area, array( 'header', 'footer' ), true) ) {
                 continue;
             }
