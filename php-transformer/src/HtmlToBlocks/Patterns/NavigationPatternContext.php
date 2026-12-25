@@ -334,7 +334,6 @@ final class NavigationPatternContext
      */
     private function recordStackedList(DOMElement $list, string $marker): void
     {
-        if (!$this->styleResolver->conditionalStyle()->declaredPresentation($list, 'display')->isConditional()) return;
         $items = SourceDom::elementElementChildren($list);
         if (count($items) < 2) return;
         $viewport = $this->styleResolver->authorViewport;
