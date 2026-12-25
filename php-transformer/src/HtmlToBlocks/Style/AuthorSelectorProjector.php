@@ -404,6 +404,7 @@ final class AuthorSelectorProjector
         $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
+        $arms = $this->accordionOpenState->withRowDescendants($selector, $arms, $context, fn (string $target): bool => $this->matchesEmittedMarkup($target, $context));
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered[$key] = $arms;
         }
@@ -1057,7 +1058,8 @@ final class AuthorSelectorProjector
         }
         $plain = $this->rewriteSourceTagTypes($plan['neutral'], $context->sourceStyles->parsedSelector($plan['neutral']), $context);
         foreach ( $this->rememberedSelectorArms($plan['neutral'], $context, $controlWrapper, $subjectArms, $semanticSubjectArms) as $arm ) {
-            if ( $arm !== $plain ) $arms[] = $arm . $plan['gate'];
+            // The plan's own arms already follow the row.
+            if ( $arm !== $plain && 1 !== preg_match('/\.wp-block-accordion-(?:item|panel)/', $arm) ) $arms[] = $arm . $plan['gate'];
         }
 
         return $arms;

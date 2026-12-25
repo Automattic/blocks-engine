@@ -49,6 +49,14 @@ $cases = array(
         'details[open] .con{padding:4px}details:not([open])>*:not(summary){display:none}', $group(),
         array(':is(details,:where(.wp-block-accordion-item)).is-open .con{padding:4px}', ':not(.is-open)>*:not(summary):not(:where(.wp-block-accordion-heading,.wp-block-accordion-heading *)){display:none}'), array('[open]'),
     ),
+    // Rules without a state reach the answer through the row too (#7870).
+    'answer reached through the details type' => array(
+        '.faq details>p{margin:0 38px 0 50px}details h4{color:green}details span{letter-spacing:1px}',
+        '<div class="faq"><details open><summary><span>One</span>?</summary><p>Answer</p><h4>Sub</h4></details><details><summary>Two?</summary><p>Answer</p></details></div>',
+        array(',.faq :is(details,:where(.wp-block-accordion-item))>:where(.wp-block-accordion-panel)>:where(.blocks-engine-source-p-', ':is(details,:where(.wp-block-accordion-item)) h4', ':is(details,:where(.wp-block-accordion-item)) span:not(:where(.wp-block-accordion-heading__toggle,'), array(),
+    ),
+    'answer reached through the row class' => array('.item>.con{padding:4px}', $group(), array('.item>:where(.wp-block-accordion-panel)>.con{padding:4px}'), array()),
+    'only a lone details' => array('details>.con{padding:4px}', $lone, array('details>.con{padding:4px}'), array('.wp-block-accordion')),
     'pseudo-element' => array('.item[open] .con:after{content:"x"}', $group(), array('.item.is-open .con:after{content:"x"}'), array('[open]')),
     'child of the row, now in the panel' => array(
         '.item:not([open])>.con{display:none}', $group(), array('.item:not(.is-open)>:where(.wp-block-accordion-panel)>.con{display:none}'), array('[open]'),
