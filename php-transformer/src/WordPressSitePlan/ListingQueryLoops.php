@@ -32,6 +32,8 @@ final class ListingQueryLoops
     private array $authoredExcerpts = array();
     /** @var array<string,array<string,true>> Card texts each post shows on several listings, by post source path. */
     private array $listedSummaries = array();
+    /** @var array<string,bool|string> What a listing's cards prove about each unlinked picture block, see learnCardPictures(). */
+    private array $cardPictures = array();
     /** @var array<string,list<array{href:string,text:string}>> Listing anchors by markup hash. */
     private array $anchorsByMarkup = array();
 
@@ -148,6 +150,10 @@ final class ListingQueryLoops
             $fields = array();
             $listingIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($sourceListingMarkup);
             $matchedCards = $this->cardRanges($listingIndex, $posts, $minimumCards);
+            // The loop also renders the posts that only a numbered page lists.
+            $captures = array(array($sourceListingMarkup, $matchedCards ?? array()));
+            foreach ($foldedListingMarkup[$page['source_path']] ?? array() as $capture) $captures[] = array($capture, $this->cardRanges(new BlockMarkupIndex($capture), $posts, 1) ?? array());
+            $this->learnCardPictures($captures);
             $decline = function (string $reason) use ($page, $isArchive, $matchedCards, $postChromeSettled): void {
                 if (!$postChromeSettled || (!$isArchive && null === $matchedCards) || null === $this->recordFinding) return;
                 ($this->recordFinding)(array('code' => 'wordpress_site_plan_listing_query_declined', 'source_path' => $page['source_path'], 'reason_code' => $reason, 'message' => 'Listing query declined: ' . $reason . '.'));
@@ -208,6 +214,14 @@ final class ListingQueryLoops
             $page['content_hash'] = WordPressSitePlan::contentHash($replaced);
             $cards = $matchedCards ?? array();
             $this->registerQueryContainer($replaced);
+            if (str_contains($replaced, '<!-- wp:post-featured-image')) {
+                foreach ($captures as $position => [$capture, $captureCards]) foreach ($captureCards as $card) {
+                    $image = $this->cardFeaturedImage(substr($capture, $card['offset'], $card['length']), $card['post'], $card['route']);
+                    if (null === $image) continue;
+                    if (0 === $position) $featuredImages[$card['post']['source_path']] = $image;
+                    else $featuredImages[$card['post']['source_path']] ??= $image;
+                }
+            }
             foreach ($fields as $source => $values) $postMeta[$source] = ($postMeta[$source] ?? array()) + $values;
             foreach ($cards as $card) {
                 $cardMarkup = substr($sourceListingMarkup, $card['offset'], $card['length']);
@@ -220,10 +234,6 @@ final class ListingQueryLoops
                         if (null !== $image) $featuredImages[$card['post']['source_path']] = $image;
                         break;
                     }
-                }
-                if (str_contains($replaced, '<!-- wp:post-featured-image')) {
-                    $image = $this->cardFeaturedImage($cardMarkup, $card['post'], $card['route']);
-                    if (null !== $image) $featuredImages[$card['post']['source_path']] = $image;
                 }
                 $description = ListingExcerptProjection::description($card['post']);
                 if (null === $description) continue;
@@ -314,6 +324,64 @@ final class ListingQueryLoops
     }
 
     /**
+     * Tell the thumbnail from decoration by what the cards show together at
+     * the same place; one card alone cannot tell. Records, by image block:
+     * true for the thumbnail, the block to repeat for a picture every card
+     * shares, and false for any other picture beside a proven thumbnail.
+     *
+     * The thumbnail is the place where most cards show a picture of their
+     * own (posts may reuse one) and more so than at any other place. A card
+     * that links a picture to its post already names its thumbnail.
+     *
+     * @param list<array{string,array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}>}> $captures
+     */
+    private function learnCardPictures(array $captures): void
+    {
+        $places = array();
+        $linked = false;
+        foreach ($captures as [$markup, $cards]) foreach ($cards as $card) {
+            $slice = substr($markup, $card['offset'], $card['length']);
+            // Every image of a card that is one link is already its post's.
+            if (str_contains($slice, '"tagName":"a"') || self::isStretchedLinkCard((string) (PostBlocks::sourceAttributes($slice)['className'] ?? ''))) return;
+            $index = new BlockMarkupIndex($slice);
+            $alike = array();
+            foreach ($index->ranges() as $range) {
+                $leaf = substr($slice, $range['offset'], $range['length']);
+                if (array() !== $index->children($range) || (!self::isResponsiveMedia($leaf) && 'image' !== PostBlocks::sourceBlockName($leaf)) || null === ($image = PostBlocks::leadImage($leaf))) continue;
+                if (array() !== $this->anchors($leaf)) {
+                    $linked = $linked || $this->linksOnlyToRoute($leaf, $card['route']);
+                    continue;
+                }
+                // Numbered, lazy-loading and engine classes differ between cards of one design.
+                $place = implode(' ', preg_grep('/^(?:$|blocks-engine-|be-|has-|is-)|lazy|-\d+$/i', self::blockClasses($leaf), PREG_GREP_INVERT) ?: array());
+                $alike[$place] = ($alike[$place] ?? 0) + 1;
+                $places[$place . '#' . $alike[$place]][] = array('leaf' => $leaf, 'picture' => (string) PostBlocks::imageIdentity($image), 'alt' => $image['alt']);
+            }
+        }
+        $known = $own = array();
+        foreach ($places as $place => $shown) {
+            if (count($shown) < 2) continue;
+            $uses = array_count_values(array_column($shown, 'picture'));
+            $own[$place] = count(array_keys($uses, 1, true)) / count($shown);
+            // The page's first image alone states a loading priority; repeat a later one.
+            if (1 === count($uses) && 1 === count(array_unique(array_column($shown, 'alt')))) $known += array_fill_keys(array_column($shown, 'leaf'), $shown[1]['leaf']);
+        }
+        arsort($own);
+        $thumbnail = array_key_first($own);
+        [$most, $next] = array_values($own) + array(0, 0);
+        if (!$linked && $most > 0.5 && $most > $next) {
+            $known += array_fill_keys(array_column($places[$thumbnail], 'leaf'), true);
+            foreach ($places as $shown) $known += array_fill_keys(array_column($shown, 'leaf'), false);
+        }
+        $this->cardPictures = $known + $this->cardPictures;
+    }
+
+    private static function isResponsiveMedia(string $slice): bool
+    {
+        return 1 === preg_match('~^<!-- wp:[a-z0-9-]+/responsive-media\b~', $slice);
+    }
+
+    /**
      * Whether each card shows a picture no other card shows. A picture several
      * cards share is decoration, and one card alone cannot tell the two apart.
      *
@@ -384,8 +452,9 @@ final class ListingQueryLoops
 
     /**
      * A captured single image, optionally inside a one-child presentation box.
-     * A responsive image or an image linked to this post can supply the
-     * slot; other media and mixed-content boxes are not optional.
+     * A responsive image, an image linked to this post or the thumbnail the
+     * listing's cards prove together can supply the slot; other media and
+     * mixed-content boxes are not optional.
      *
      * @param array{offset:int,length:int} $range
      */
@@ -394,9 +463,10 @@ final class ListingQueryLoops
         $slice = substr($index->markup, $range['offset'], $range['length']);
         $children = $index->children($range);
         if (array() === $children) {
-            $responsive = 1 === preg_match('~^<!-- wp:[a-z0-9-]+/responsive-media\b~', $slice);
+            $known = $this->cardPictures[$slice] ?? null;
+            if (null !== $known && true !== $known) return null;
             $links = $this->anchors($slice);
-            if (!$responsive && ('image' !== PostBlocks::sourceBlockName($slice) || (array() === $links && !isset(PostBlocks::sourceAttributes($slice)['metadata']['blocksEngineImageSelection'])))) return null;
+            if (!self::isResponsiveMedia($slice) && ('image' !== PostBlocks::sourceBlockName($slice) || (array() === $links && true !== $known && !isset(PostBlocks::sourceAttributes($slice)['metadata']['blocksEngineImageSelection'])))) return null;
             if (!$this->linksOnlyToRoute($slice, $route)) return null;
             if (null === PostBlocks::leadImage($slice)) return null;
             return PostBlocks::featuredImage($slice, array() !== $links);
@@ -1286,6 +1356,14 @@ final class ListingQueryLoops
             $failure = 'share_control';
             return null;
         }
+        $picture = $this->cardPictures[$slice] ?? null;
+        if (is_string($picture)) return array('markup' => $picture, 'title' => false, 'content' => false);
+        // Neither the thumbnail nor shared: repeating one post's picture, or
+        // the article in its place, would be wrong for the other posts.
+        if (false === $picture) {
+            $failure = 'image_markup';
+            return null;
+        }
         $className = (string) (PostBlocks::sourceAttributes($slice)['className'] ?? '');
         if (preg_match('/\b(?:social|share-button|twitter-share)\b/', $className)) {
             return array('markup' => '', 'title' => false, 'content' => false);
@@ -1802,7 +1880,7 @@ final class ListingQueryLoops
             }
         }
         $name = PostBlocks::sourceBlockName($slice);
-        if ($hasRouteLink && (in_array($name, array('heading', 'post-title'), true) || (in_array($name, array('paragraph', 'list-item'), true) && ListingExcerptProjection::text($slice) === ($post['title'] ?? null)))) {
+        if ($hasRouteLink && (in_array($name, array('heading', 'post-title'), true) || (in_array($name, array('paragraph', 'list-item'), true) && self::isPostTitle(ListingExcerptProjection::text($slice), $post)))) {
             return 'title';
         }
         $timestamp = is_string($post['publication_timestamp'] ?? null) ? $post['publication_timestamp'] : null;
@@ -1874,7 +1952,21 @@ final class ListingQueryLoops
     /** @param array<string,mixed> $post */
     private static function printsTitle(string $slice, array $post): bool
     {
-        return 'paragraph' === PostBlocks::sourceBlockName($slice) && is_string($post['title'] ?? null) && '' !== $post['title'] && ListingExcerptProjection::text($slice) === $post['title'];
+        return 'paragraph' === PostBlocks::sourceBlockName($slice) && self::isPostTitle(ListingExcerptProjection::text($slice), $post);
+    }
+
+    /**
+     * Whether the text is the title the post is imported with, or its
+     * document title, which an SEO plugin may have rewritten.
+     *
+     * @param array<string,mixed> $post
+     */
+    private static function isPostTitle(string $text, array $post): bool
+    {
+        foreach (array($post['metadata']['title'] ?? null, $post['title'] ?? null) as $title) {
+            if ('' !== $text && is_string($title) && $text === ListingExcerptProjection::text($title)) return true;
+        }
+        return false;
     }
 
     /**
