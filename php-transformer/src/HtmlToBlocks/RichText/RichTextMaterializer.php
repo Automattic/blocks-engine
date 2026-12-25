@@ -176,6 +176,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
             $hint->parentNode?->removeChild($hint);
         }
+        $this->dropRepeatedFragmentAnchors($element, $serialized);
         if ( (!$includeElement || in_array($serialized->tagName, self::BREAK_RUN_TAGS, true)) && $serialized->getElementsByTagName('br')->length > 0 ) {
             $this->preserveBreakOnlyRun($serialized, $includeElement ? array() : $excludedTags);
         }
@@ -220,6 +221,12 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) {
                 // Drop the empty wrapper, not its text: a whitespace-only span still separates words.
                 $text = $targetInline->textContent;
+                $targetId = $this->retainedFragmentTargetId($sourceInline);
+                if ( '' !== $targetId ) {
+                    $target = $targetInline->ownerDocument->createElement('span');
+                    $target->setAttribute('id', $targetId);
+                    $targetInline->parentNode?->insertBefore($target, $targetInline);
+                }
                 if ( '' === $text ) {
                     $targetInline->parentNode?->removeChild($targetInline);
                 } else {
@@ -294,6 +301,34 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return SourceDom::innerHtml($body);
+    }
+
+    /**
+     * The id an otherwise dropped empty inline leaves behind as a link target.
+     * In a heading or paragraph, where tables of contents and other pages
+     * point, it needs no link in this document; a label or a menu item keeps
+     * only an id the document links to.
+     */
+    private function retainedFragmentTargetId(DOMElement $inline): string
+    {
+        $id = $this->styleResolver->inlineFragmentTargetId($inline);
+        if ( '' === $id ) {
+            return '';
+        }
+
+        return SourceDom::hasAncestorTag($inline, array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p' ))
+            || SourceDom::documentReferencesFragmentId($inline, SourceDom::namedFragmentTargetId($inline)) ? $id : '';
+    }
+
+    /** Only the first element with an id is a link's target; a repeated empty `<a>` would duplicate the id. */
+    private function dropRepeatedFragmentAnchors(DOMElement $element, DOMElement $serialized): void
+    {
+        $targets = iterator_to_array($serialized->getElementsByTagName('a'));
+        foreach ( iterator_to_array($element->getElementsByTagName('a')) as $index => $anchor ) {
+            if ( isset($targets[$index]) && SourceDom::isBareFragmentTarget($anchor) && '' === $this->styleResolver->inlineFragmentTargetId($anchor) ) {
+                $targets[$index]->parentNode?->removeChild($targets[$index]);
+            }
+        }
     }
 
     /**

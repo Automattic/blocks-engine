@@ -133,6 +133,9 @@ $assert(! SourceDom::documentHasOtherFragmentTarget($solo, 'only'), 'a sole frag
 $referenced = $element('<main><p><a href="#section-anchor">Jump</a></p><div id="section-anchor"></div></main>');
 $referencedTarget = $referenced->getElementsByTagName('div')->item(0);
 $assert($referencedTarget instanceof DOMElement && SourceDom::documentReferencesFragmentId($referencedTarget, 'section-anchor'), 'a hash href addresses the matching fragment id');
+$encoded = $element('<main><a href="#%D9%85">Jump</a><div id="%D9%85"></div></main>');
+$encodedTarget = $encoded->getElementsByTagName('div')->item(0);
+$assert($encodedTarget instanceof DOMElement && SourceDom::documentReferencesFragmentId($encodedTarget, '%D9%85'), 'a hash href addresses an id authored percent-encoded');
 $unreferenced = $element('<main><p>Copy</p><div id="sdk-mount"></div></main>');
 $unreferencedTarget = $unreferenced->getElementsByTagName('div')->item(0);
 $assert($unreferencedTarget instanceof DOMElement && ! SourceDom::documentReferencesFragmentId($unreferencedTarget, 'sdk-mount'), 'an unused id is not an address');

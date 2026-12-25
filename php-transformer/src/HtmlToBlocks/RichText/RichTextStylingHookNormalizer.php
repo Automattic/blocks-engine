@@ -113,7 +113,7 @@ final class RichTextStylingHookNormalizer
      */
     public function isStylingHookSpan(DOMElement $element): bool
     {
-        if ( 'span' !== strtolower($element->tagName) ) {
+        if ( 'span' !== strtolower($element->tagName) || SourceDom::isBareFragmentTarget($element) ) {
             return false;
         }
 
@@ -261,7 +261,7 @@ final class RichTextStylingHookNormalizer
 
     /**
      * Source identity that RichText can retain on a semantic inline carrier.
-     * Classes, safe ids, and data attributes are selector hooks, unlike an
+     * Classes, ids, and data attributes are selector hooks, unlike an
      * arbitrary inline style that RichText cannot safely round-trip.
      *
      * @return array<string, string>
@@ -273,8 +273,8 @@ final class RichTextStylingHookNormalizer
             $name = strtolower($attribute->nodeName);
             if ( 'class' === $name && '' !== trim($attribute->nodeValue ?? '') ) {
                 $attributes['class'] = $attribute->nodeValue ?? '';
-            } elseif ( 'id' === $name && '' !== SourceDom::safeAnchor($attribute->nodeValue ?? '') ) {
-                $attributes['id'] = SourceDom::safeAnchor($attribute->nodeValue ?? '');
+            } elseif ( 'id' === $name && '' !== SourceDom::anchorAttributeValue($attribute->nodeValue ?? '') ) {
+                $attributes['id'] = SourceDom::anchorAttributeValue($attribute->nodeValue ?? '');
             } elseif ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-wp-') && 'data-blocks-engine-richtext-marker' !== $name ) {
                 $attributes[$name] = $attribute->nodeValue ?? '';
             }
@@ -626,6 +626,13 @@ final class RichTextStylingHookNormalizer
 
         $listItemHasBlockContent = null !== WrapperDecision::listItemContentHoisting('core/list-item' === $name, fn (): bool => $this->sourceElementClassifier->hasBlockContentChildren($body));
 
+        if ( 'core/file' !== $name && '' === (string) ($attrs['anchor'] ?? '') ) {
+            $anchor = $this->takeLeadingFragmentTarget($body);
+            if ( '' !== $anchor ) {
+                $attrs['anchor'] = $anchor;
+            }
+        }
+
         $hoistedClasses      = '';
         $hoistedDeclarations = array();
         $hoistedFontSizes    = array();
@@ -714,6 +721,41 @@ final class RichTextStylingHookNormalizer
         }
 
         return $attrs;
+    }
+
+    /**
+     * Remove the empty link target that starts the content and return its id,
+     * for a block without an id of its own to take as its `anchor`. A target
+     * author rules select by id stays, so they do not style the whole block.
+     */
+    private function takeLeadingFragmentTarget(DOMElement $body): string
+    {
+        $node = $body->firstChild;
+        while ( null !== $node ) {
+            if ( XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? '') ) {
+                $node = $node->nextSibling;
+                continue;
+            }
+            if ( ! $node instanceof DOMElement ) {
+                return '';
+            }
+            if ( SourceDom::isBareFragmentTarget($node) ) {
+                $id = SourceDom::namedFragmentTargetId($node);
+                if ( $this->styleResolver->authorRulesSelectId($id) ) {
+                    return '';
+                }
+                $node->parentNode?->removeChild($node);
+
+                return $id;
+            }
+            // A target inside a textless link or decoration belongs to it.
+            if ( '' === trim($node->textContent ?? '') ) {
+                return '';
+            }
+            $node = $node->firstChild;
+        }
+
+        return '';
     }
 
     /**

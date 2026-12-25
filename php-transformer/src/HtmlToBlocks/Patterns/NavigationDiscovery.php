@@ -2197,12 +2197,8 @@ final class NavigationDiscovery
                 return false;
             }
             // A bare `#` is an in-place control (a collapse toggle), not a destination.
-            // A browser matches the fragment as written, then percent-decoded:
-            // an id may itself be authored percent-encoded (WordPress TOC
-            // plugins write `id="%D9%84..."` for non-Latin headings).
             if ( '#' !== $href ) {
-                $raw = substr($href, 1);
-                $fragments[] = array_unique(array( SourceDom::anchorAttributeValue($raw), SourceDom::anchorAttributeValue(rawurldecode($raw)) ));
+                $fragments[] = SourceDom::linkedFragmentIds($href);
             }
         }
         if ( array() === $fragments || ! $this->isInContentRegion($element) ) {
@@ -2228,7 +2224,7 @@ final class NavigationDiscovery
         foreach ( $fragments as $candidates ) {
             $addressed = false;
             foreach ( $candidates as $fragment ) {
-                if ( '' !== $fragment && isset($targets[$fragment]) ) {
+                if ( isset($targets[$fragment]) ) {
                     $addressed = true;
                     break;
                 }

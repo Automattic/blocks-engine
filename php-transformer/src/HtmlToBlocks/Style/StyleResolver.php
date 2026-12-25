@@ -26,6 +26,9 @@ final class StyleResolver implements ElementPresentationResolver
     /** @var array<string,true>|null */
     private ?array $scopedAnchorIdentities = null;
 
+    /** @var array<string,true>|null */
+    private ?array $authorSelectorIds = null;
+
     /** Viewport the desktop cascade is evaluated at: the capture's desktop reference. */
     public const DESKTOP_REFERENCE_WIDTH = 1440.0;
 
@@ -2139,6 +2142,40 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
         return EngineMarker::editorAnchorClass($anchor);
+    }
+
+    /**
+     * The id an empty inline element keeps as a link target, or '' when an
+     * earlier element of its document already has that id. A responsive
+     * variant's copy is renamed the way a block's own `anchor` is.
+     */
+    public function inlineFragmentTargetId(DOMElement $element): string
+    {
+        $id = SourceDom::namedFragmentTargetId($element);
+        if ( '' === $id ) {
+            return '';
+        }
+        $variant = SourceDom::documentVariantRoot($element);
+        $taken = false;
+        foreach ( $this->session->authorStyleAnalysis()->sourceFragmentTargets($id) as $owner ) {
+            if ( $owner->isSameNode($element) ) {
+                if ( $taken ) {
+                    return '';
+                }
+                break;
+            }
+            $taken = $taken || SourceDom::documentVariantRoot($owner) === $variant;
+        }
+
+        return $id . $this->documentVariantIdDisambiguationSuffix($element, $id);
+    }
+
+    /** Whether an author rule selects `$id`, so moving the id would move its styling. */
+    public function authorRulesSelectId(string $id): bool
+    {
+        $this->authorSelectorIds ??= CssRuleAnalyzer::referencedIds($this->session->authorStyleAnalysis()->combinedCss());
+
+        return isset($this->authorSelectorIds[$id]);
     }
 
     /**

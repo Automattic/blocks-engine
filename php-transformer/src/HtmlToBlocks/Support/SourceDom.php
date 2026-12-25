@@ -480,6 +480,45 @@ final class SourceDom
     }
 
     /**
+     * The ids a link's fragment addresses. A browser matches the fragment as
+     * written, then percent-decoded: an id may itself be authored
+     * percent-encoded (`id="%D9%84"` for a non-Latin heading).
+     *
+     * @return list<string>
+     */
+    public static function linkedFragmentIds(string $href): array
+    {
+        $hash = strpos($href, '#');
+        if ( false === $hash ) {
+            return array();
+        }
+        $fragment = substr($href, $hash + 1);
+
+        return array_values(array_unique(array_filter(
+            array( self::anchorAttributeValue($fragment), self::anchorAttributeValue(rawurldecode($fragment)) ),
+            static fn (string $id): bool => '' !== $id
+        )));
+    }
+
+    /**
+     * An empty inline element left with nothing but the name links address it by.
+     */
+    public static function isBareFragmentTarget(DOMElement $element): bool
+    {
+        if ( ! in_array(strtolower($element->tagName), array( 'a', 'span' ), true)
+            || '' !== $element->textContent || 0 !== self::childElementCount($element) ) {
+            return false;
+        }
+        foreach ( $element->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->name), array( 'id', 'name' ), true) ) {
+                return false;
+            }
+        }
+
+        return '' !== self::namedFragmentTargetId($element);
+    }
+
+    /**
      * An empty, href-less `<a>` whose only job is to be a fragment target.
      */
     public static function isEmptyNamedFragmentTarget(DOMElement $element): bool
@@ -632,12 +671,8 @@ final class SourceDom
                 continue;
             }
 
-            $href = self::attr($candidate, 'href');
-            if ( '' !== $href ) {
-                $hash = strpos($href, '#');
-                if ( false !== $hash && $id === self::anchorAttributeValue(rawurldecode(substr($href, $hash + 1))) ) {
-                    return true;
-                }
+            if ( in_array($id, self::linkedFragmentIds(self::attr($candidate, 'href')), true) ) {
+                return true;
             }
 
             foreach ( array( 'aria-labelledby', 'aria-describedby', 'aria-controls' ) as $attribute ) {

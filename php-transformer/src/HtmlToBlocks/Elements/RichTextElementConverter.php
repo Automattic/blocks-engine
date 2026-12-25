@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 use DOMElement;
 
@@ -156,7 +157,7 @@ final class RichTextElementConverter implements ElementConverter
         if ( ! $hasStructuralHtml && ! $this->runtime->hasVisibleText($content)
             && ! SourceDom::carriesOnlyRichTextInlineImages($element)
             && ! $this->richTextMaterializer->containsNativeSvgImageObject($content) ) {
-            return $this->emptySourceTextBlock($element, 'core/heading', array('level' => $level));
+            return $this->emptySourceTextBlock($element, 'core/heading', $content, array('level' => $level));
         }
 
         return $this->createBlock->createBlock(
@@ -174,16 +175,22 @@ final class RichTextElementConverter implements ElementConverter
     }
 
     /** Empty native text shares the existing footprint and source-identity path. */
-    private function emptySourceTextBlock(DOMElement $element, string $name, array $extra = array()): ?array
+    private function emptySourceTextBlock(DOMElement $element, string $name, string $content, array $extra = array()): ?array
     {
+        // The link targets in it are all it holds besides white space.
+        $targets = array_values(array_filter(
+            iterator_to_array(HtmlSerialization::parseFragment('<body>' . $content . '</body>')->getElementsByTagName('*')),
+            SourceDom::isBareFragmentTarget(...)
+        ));
+        $linked = array_filter($targets, static fn (DOMElement $target): bool => SourceDom::documentReferencesFragmentId($element, SourceDom::namedFragmentTargetId($target)));
         // Paragraphs retain their established source-box contract (#2802).
         // Headings previously dropped unconditionally; retain only proven boxes.
-        if ('core/paragraph' !== $name && !$this->context->shouldPreserveEmptySourceText($element)) {
+        if ('core/paragraph' !== $name && array() === $linked && !$this->context->shouldPreserveEmptySourceText($element)) {
             return null;
         }
         $attributes = $this->presentationAttributesWithBakedFontSize($element);
         $attributes['className'] = SourceDom::mergeClassNames((string) ($attributes['className'] ?? ''), self::EMPTY_SOURCE_PARAGRAPH_CLASS);
-        return $this->createBlock->createBlock($name, array_merge($attributes, $extra, array('content' => '')), array(), $element);
+        return $this->createBlock->createBlock($name, array_merge($attributes, $extra, array('content' => implode('', array_map(SourceDom::outerHtml(...), $targets)))), array(), $element);
     }
 
     /**
@@ -569,7 +576,7 @@ final class RichTextElementConverter implements ElementConverter
 
                 return $textBlocks[0] ?? null;
             }
-            return $this->emptySourceTextBlock($element, 'core/paragraph');
+            return $this->emptySourceTextBlock($element, 'core/paragraph', $content);
         }
 
         return $this->createBlock->createBlock(

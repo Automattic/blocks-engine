@@ -28,6 +28,8 @@ final class AuthorStyleAnalysis
     private array $sourceElementsByTag = array();
     /** @var array<string, list<DOMElement>> */
     private array $sourceElementsById = array();
+    /** @var array<string, list<DOMElement>> `<a name>` targets without an id. */
+    private array $sourceAnchorsByName = array();
     /** @var array<string, list<DOMElement>> */
     private array $sourceElementsByClass = array();
     /** @var array<string, list<DOMElement>> */
@@ -154,6 +156,8 @@ final class AuthorStyleAnalysis
             $id = $element->getAttribute('id');
             if ( '' !== $id ) {
                 $this->sourceElementsById[$id][] = $element;
+            } elseif ( '' !== ( $name = SourceDom::namedFragmentTargetId($element) ) ) {
+                $this->sourceAnchorsByName[$name][] = $element;
             }
             foreach ( SourceDom::tokens($element->getAttribute('class')) as $class ) {
                 if ( '' !== $class ) {
@@ -196,6 +200,8 @@ final class AuthorStyleAnalysis
     public function sourceElementIds(): array { return array_keys($this->sourceElementsById); }
     /** @return list<DOMElement> */
     public function sourceElementsById(string $id): array { return $this->sourceElementsById[$id] ?? array(); }
+    /** @return list<DOMElement> The elements a link to `#$id` can address: by id first, then `<a name>`. */
+    public function sourceFragmentTargets(string $id): array { return array_merge($this->sourceElementsById($id), $this->sourceAnchorsByName[$id] ?? array()); }
     /** Author class attribute predicates bound to this document's source class tokens. */
     public function classAttributeSelectors(): ClassAttributeSelectorProjection
     {
