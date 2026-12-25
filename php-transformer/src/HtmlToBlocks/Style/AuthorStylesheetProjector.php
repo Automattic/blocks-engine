@@ -4399,6 +4399,7 @@ final class AuthorStylesheetProjector
                 } elseif ('' !== $packing && $this->packsInlineItems($element)) {
                     $rendered['justify-content'] = $packing;
                 }
+                if (isset($rendered['width']) && $context->selectorProjections->isNavigationListMergedWithParent($path)) $rendered['width'] = $this->navigationRootWidth($element, $rendered['width']);
                 if (array() === $rendered) continue;
                 $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
             }
@@ -4408,6 +4409,21 @@ final class AuthorStylesheetProjector
             $rules .= implode(',', array_unique($selectors)) . '{' . $body . '}';
         }
         return $rules;
+    }
+
+    /**
+     * The merged root stands for the source nav and its list. A list that
+     * fills a nav of its own authored width is as wide as that nav; on the
+     * root `100%` would measure the nav's parent instead.
+     */
+    private function navigationRootWidth(DOMElement $list, string $width): string
+    {
+        $nav = $list->parentNode;
+        if ('100%' !== CssValueInspector::comparable(CssValueInspector::withoutImportant($width)) || !$nav instanceof DOMElement) return $width;
+        $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($nav, 'width');
+        $own = $declared->isConditional() ? '' : CssValueInspector::withoutImportant($declared->resolvedValue());
+        if (in_array(CssValueInspector::comparable($own), array('', 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer'), true)) return $width;
+        return $own . (CssValueInspector::isImportant($width) ? ' !important' : '');
     }
 
     /**
