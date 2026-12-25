@@ -566,7 +566,7 @@ final class RichTextElementConverter implements ElementConverter
         }
 
         if ( ! $this->runtime->hasVisibleText($content)
-            && ! SourceDom::containsNamedIconLink($element)
+            && ! $this->context->hasMeaningfulTextlessInline($element)
             && ! SourceDom::carriesOnlyRichTextInlineImages($element)
             && ! $this->richTextMaterializer->containsNativeSvgImageObject($content) ) {
             // An empty paragraph that scripts address by selector must keep a

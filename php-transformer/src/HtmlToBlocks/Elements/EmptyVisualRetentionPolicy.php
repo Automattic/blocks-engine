@@ -633,6 +633,27 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return true;
     }
 
+    /**
+     * Whether a text block without visible text still shows or offers
+     * something inline: a named icon link, or an inline child the author's
+     * styles draw, such as an icon-font glyph or a background image.
+     */
+    public function hasMeaningfulTextlessInline(DOMElement $element): bool
+    {
+        if ( SourceDom::containsNamedIconLink($element) ) {
+            return true;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement
+                && ( 'a' === strtolower($child->tagName) || $this->isInlineContentElement($child) )
+                && $this->emptyElementFootprint->subtreeIsDrawnByStyles($child) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function hasEmptyVisualInlineChild(DOMElement $element): bool
     {
         foreach ( $element->childNodes as $child ) {
