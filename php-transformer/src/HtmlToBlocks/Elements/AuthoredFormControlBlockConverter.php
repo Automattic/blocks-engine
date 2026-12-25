@@ -99,7 +99,7 @@ final class AuthoredFormControlBlockConverter
         $attrs = array_filter(array(
             'htmlFor' => SourceDom::attr($label, 'for'),
             'id' => SourceDom::attr($label, 'id'),
-            'className' => SourceDom::attr($projected, 'class'),
+            'className' => $this->hostClassName($label, SourceDom::attr($projected, 'class')),
             'style' => SourceDom::attr($label, 'style'),
             'content' => $this->labelContent($label),
             'sourceAttributes' => SourceAttribute::staticAttributes(SourceDom::htmlAttributes($label), array_values(AuthoredLabelBlockGenerator::HOST_ATTRIBUTES)),
@@ -152,10 +152,46 @@ final class AuthoredFormControlBlockConverter
                 unset($attrs['className']);
             }
         }
+        $path = $label->getNodePath() ?? '';
+        $projections = $this->session->authorSelectorProjectionState();
+        $attrs['className'] = implode(' ', array_diff(
+            SourceDom::tokens($attrs['className'] ?? ''),
+            array_diff($projections->attributeStateProjectionMarkers($path), $projections->attributeStateProjectionMarkersForHost($path, AuthoredLabelBlockGenerator::carries(...)))
+        ));
+        if ( '' === $attrs['className'] ) {
+            unset($attrs['className']);
+        }
         $markup = $generator->markup($attrs);
         $registry = $this->session->requireGeneratedBlockRegistry();
         $registry->register(AuthoredLabelBlockGenerator::class, $generator->definition($registry->namespace()));
         return BlockFactory::leaf($registry->blockName(AuthoredLabelBlockGenerator::LOCAL_NAME), $attrs, $markup);
+    }
+
+    /**
+     * A generated host keeps only the attributes its block declares. The
+     * attribute-state classes stand in for the ones an author selector tests.
+     */
+    private function hostClassName(DOMElement $source, string $className): string
+    {
+        return SourceDom::mergeClassNames(
+            $className,
+            ...$this->session->authorSelectorProjectionState()->attributeStateProjectionMarkers($source->getNodePath() ?? '')
+        );
+    }
+
+    /**
+     * A label folded into its control's host is still the subject of rewritten
+     * `label` rules, so a state class needs the label marker beside it.
+     */
+    private function foldedLabelClassName(DOMElement $label): string
+    {
+        $projections = $this->session->authorSelectorProjectionState();
+        $className = SourceDom::attr($label, 'class');
+        if ( array() !== $projections->attributeStateProjectionMarkers($label->getNodePath() ?? '') ) {
+            $className = SourceDom::mergeClassNames($className, $projections->tagMarker('label'));
+        }
+
+        return $this->hostClassName($label, $className);
     }
 
     /**
@@ -245,7 +281,7 @@ final class AuthoredFormControlBlockConverter
             'selectedSummary' => $this->selectedOptionSummary($options),
             'label' => $labelElement instanceof DOMElement ? $this->metadataBuilder->labelText($labelElement) : ($this->metadataBuilder->precedingLabel($select)['text'] ?? ''),
             'labelMarkup' => $labelElement instanceof DOMElement ? ($this->richTextLabelContent)($labelElement) : '',
-            'labelClassName' => $labelElement instanceof DOMElement ? SourceDom::attr($labelElement, 'class') : '',
+            'labelClassName' => $labelElement instanceof DOMElement ? $this->foldedLabelClassName($labelElement) : '',
             'labelStyle' => $labelElement instanceof DOMElement ? SourceDom::attr($labelElement, 'style') : '',
             'required' => $select->hasAttribute('required'),
             'disabled' => $select->hasAttribute('disabled'),
@@ -386,7 +422,7 @@ final class AuthoredFormControlBlockConverter
             'value' => SourceDom::attr($input, 'value'),
             'placeholder' => SourceDom::attr($input, 'placeholder'),
             'ariaLabel' => SourceDom::attr($input, 'aria-label'),
-            'className' => SourceDom::attr($input, 'class'),
+            'className' => $this->hostClassName($input, SourceDom::attr($input, 'class')),
             'style' => SourceDom::attr($input, 'style'),
             'min' => SourceDom::attr($input, 'min'),
             'max' => SourceDom::attr($input, 'max'),
@@ -411,7 +447,7 @@ final class AuthoredFormControlBlockConverter
             'labelMarkup' => $label instanceof DOMElement ? ($this->richTextLabelContent)($label) : '',
             'labelId' => $label instanceof DOMElement ? SourceDom::attr($label, 'id') : '',
             'labelAfterControl' => $label instanceof DOMElement && $this->inputBeforeCaption($input, $label),
-            'labelClassName' => $label instanceof DOMElement ? SourceDom::attr($label, 'class') : '',
+            'labelClassName' => $label instanceof DOMElement ? $this->foldedLabelClassName($label) : '',
             'labelStyle' => $label instanceof DOMElement ? SourceDom::attr($label, 'style') : '',
         ), static fn (mixed $value): bool => is_array($value) ? array() !== $value : (is_bool($value) ? $value : '' !== $value));
         // A hidden token the server issued for the captured page view is spent.
@@ -540,7 +576,7 @@ final class AuthoredFormControlBlockConverter
             'readOnly' => $textarea->hasAttribute('readonly'),
             'label' => $label instanceof DOMElement ? $this->metadataBuilder->labelText($label) : ($this->metadataBuilder->precedingLabel($textarea)['text'] ?? ''),
             'labelMarkup' => $label instanceof DOMElement ? ($this->richTextLabelContent)($label) : '',
-            'labelClassName' => $label instanceof DOMElement ? SourceDom::attr($label, 'class') : '',
+            'labelClassName' => $label instanceof DOMElement ? $this->foldedLabelClassName($label) : '',
             'labelStyle' => $label instanceof DOMElement ? SourceDom::attr($label, 'style') : '',
         ), static fn (mixed $value): bool => is_array($value) ? array() !== $value : (is_bool($value) ? $value : '' !== $value));
         $attrs = array_replace($attrs, $state ?? array());

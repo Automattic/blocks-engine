@@ -15,6 +15,12 @@ final class AuthoredLabelBlockGenerator
     public const LOCAL_NAME = 'authored-label';
     public const HOST_ATTRIBUTES = array('htmlFor' => 'for', 'id' => 'id', 'className' => 'class', 'style' => 'style');
 
+    /** Whether the host keeps this source attribute. */
+    public static function carries(string $name): bool
+    {
+        return in_array($name, self::HOST_ATTRIBUTES, true) || array() !== SourceAttribute::staticAttributes(array($name => ''));
+    }
+
     /** @return array<string, mixed> */
     public function definition(string $namespace): array
     {
