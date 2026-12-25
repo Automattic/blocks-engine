@@ -49,6 +49,13 @@ final class PrevailingTextStyles
     private const CHROME = '.wp-block-template-part:not(:has(>.wp-block-post-title))';
 
     /**
+     * The outermost captured chrome of a shell frame: what stands beside the
+     * template's main content. The frontend renders those parts without
+     * their wrapper.
+     */
+    private const FRAME_CHROME = ':where(.wp-site-blocks :has(main))>:where(:not(main,:has(main),.wp-block-template-part))';
+
+    /**
      * @param array<string,mixed> $theme theme.json with the prevailing values stated.
      * @param array<string,string> $source The source's root values the theme no longer states, by usage field.
      * @param bool $link Whether the theme states a link colour the source does not.
@@ -172,13 +179,27 @@ final class PrevailingTextStyles
             if ('' !== $css) $sources[$css][] = $document;
         }
         $other = self::CHROME . '{' . self::declarations($this->source) . "}\n";
-        if ($this->link) $other .= ':where(' . self::CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+        // A layer yields to every size and family the chrome states itself.
+        $other .= '@layer blocks-engine-source-text{' . self::FRAME_CHROME . '{' . self::declarations($this->source) . "}}\n";
+        if ($this->link) $other .= ':where(' . self::CHROME . ',' . self::FRAME_CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
         // The group that stands for a captured body restates its base, and
         // the generated templates wrap their content in it too.
         $other .= '[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . ']:where(:not(.wp-block-template-part *)){' . self::declarations(array_fill_keys(array_keys($this->source), 'inherit')) . "}\n";
         $sheets = array(array('asset' => self::asset($other), 'sources' => null));
         foreach ($sources as $css => $loaders) $sheets[] = array('asset' => self::asset($css), 'sources' => $loaders);
         return $sheets;
+    }
+
+    /**
+     * Whether an asset is one of these sheets. They read the theme's presets
+     * and differ from its defaults by design, so binding must leave them be:
+     * it would take the reads for the source's own and drop the restated font.
+     *
+     * @param array<string,mixed> $asset
+     */
+    public static function owns(array $asset): bool
+    {
+        return 'engine-support' === ($asset['source'] ?? null) && str_contains((string) ($asset['target_path'] ?? ''), '/' . self::ASSET_PREFIX);
     }
 
     /**

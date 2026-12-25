@@ -210,6 +210,17 @@ foreach (array_keys($based) as $source) {
 $release = array_values(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains((string) $asset['content'], '[data-be-d]')));
 $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
 if (1 !== count($release) || 1 !== preg_match('/if \( ! \( .*is_front_page\(\).*' . preg_quote(basename($release[0]['target_path']), '/') . '/', $bootstrap)) throw new RuntimeException('the body wrapper must follow Global Styles on every route without a captured document');
+// Where the base equals presets, the sheets read the theme's own and keep the
+// family: a read nothing defines computes to the inherited value instead.
+$noted = array_map(static fn(string $html): string => str_replace('</main>', '<p class="note">Small</p></main>', $html), $based);
+[$theme, , $plan] = $compile(array('style.css' => $css . '.note{font-size:10px}') + $noted);
+$defined = array();
+foreach (array('font-size' => 'fontSizes', 'font-family' => 'fontFamilies') as $kind => $group) foreach ($theme['settings']['typography'][$group] ?? array() as $preset) $defined[] = "--wp--preset--$kind--" . $preset['slug'];
+foreach ($plan['assets'] as $asset) {
+    if (!str_starts_with(basename($asset['target_path']), 'engine-support-source-text-')) continue;
+    preg_match_all('/var\((--[\w-]+)/', $asset['content'], $reads);
+    if (array() === $reads[1] || array() !== array_diff($reads[1], $defined) || 1 !== preg_match('/^(?:body|\.wp-block-template-part)[^{]*\{[^}]*font-family:/', $asset['content'])) throw new RuntimeException('the source base must read presets the theme defines and state its family: ' . $asset['content']);
+}
 // Once the owner changes a value in Global Styles, the captured base lets go
 // of that value alone, on captured documents and in the chrome of the others.
 // A second link colour keeps the first out of the source's own link default,
