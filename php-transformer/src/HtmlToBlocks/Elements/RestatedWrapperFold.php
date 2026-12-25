@@ -477,6 +477,15 @@ final class RestatedWrapperFold
         $tokenIndex = $this->subjectIndex($tokenEntries);
         $wrapperRules = $this->matched($wrapper, $before, $tokenIndex);
         $childBefore = $this->matched($child, $before, $tokenIndex);
+        // What the wrapper declares is judged on these two elements alone, so
+        // it is asked before every rule is read for everything inside them.
+        if (null === $only) {
+            $failure = $this->unprovenDeclarationFailure($wrapperRules, $childBefore, $wrapper, $child, $evidence);
+            if (null !== $failure) {
+                $this->variants = array();
+                return $failure;
+            }
+        }
         // Only a rule the fold can reach may match a descendant or a sibling
         // differently after it. A descendant keeps its own attributes, so it
         // has the same candidates in both documents.
@@ -634,9 +643,6 @@ final class RestatedWrapperFold
                 if ($this->matchesInSourceDocument($arm, $tokens, $wrapper)) return self::failure(self::SELECTOR_MATCH_CHANGED, 'arm:' . $arm);
             }
         }
-
-        $failure = $this->unprovenDeclarationFailure($wrapperRules, $childBefore, $wrapper, $child, $evidence);
-        if (null !== $failure) return $failure;
 
         $armsBySelector = array();
         foreach ($arms as $key => $selectorArms) {

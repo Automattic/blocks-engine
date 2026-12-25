@@ -703,4 +703,18 @@ $oneRefused = $refusedReads(1, true) - $refusedReads(1, false);
 $tenRefused = $refusedReads(10, true) - $refusedReads(10, false);
 rwf_assert($tenRefused <= 5 * max(1, $oneRefused), "ten wrappers refused by one rule should not cost ten full proofs ({$oneRefused} reads for one, {$tenRefused} for ten)");
 
+// 21. What the wrapper declares is judged on the wrapper and its child alone:
+//     a wrapper it keeps costs no reads of the rules for what is inside.
+$contestedReads = static function (int $items, bool $withEvidence): int {
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c">' . str_repeat('<p class="item">Item</p>', $items) . '</div></div></main></body></html>';
+    $options = array('source' => 'contested-reads', 'static_css' => '.col{overflow:hidden}.inner{overflow:visible}' . str_repeat('.col .inner .item{color:red}', 50));
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, array('w' => array('box' => array(8, 120, 1424, 200)), 'c' => array('box' => array(8, 120, 1424, 200))))['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || str_contains(json_encode($result, JSON_THROW_ON_ERROR), '"' . RestatedWrapperFold::WRAPPER_DECLARATION_CONTESTED . '"'), 'the wrapper declaration should be contested');
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$fewInside = $contestedReads(2, true) - $contestedReads(2, false);
+$manyInside = $contestedReads(20, true) - $contestedReads(20, false);
+rwf_assert($manyInside <= $fewInside + 50, "a contested wrapper should not read the rules for what is inside it ({$fewInside} reads with 2 items, {$manyInside} with 20)");
+
 echo "restated-wrapper-fold: ok\n";
