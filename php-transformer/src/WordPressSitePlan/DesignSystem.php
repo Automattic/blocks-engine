@@ -67,7 +67,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
  *   block sizes fill the scale up to 8.
  * - Owner scale: the palette holds at most 12 colours and the type scale 8
  *   sizes, whatever adds to them; past that, values blocks use keep their
- *   place over values only stylesheets paint (withinOwnerScale()).
+ *   place over values only stylesheets paint, font sizes by number of
+ *   uses (withinOwnerScale()).
  * - Spacing: positive absolute lengths merge only when they are the same
  *   pixel length. The 10 heaviest are kept and ordered by size.
  * - Widths: centred `max-width` containers; the heaviest is the content
@@ -883,7 +884,9 @@ final class DesignSystem
      * keep the order they were collected in, by how much of the pages they
      * cover, except that one no block or theme-wide style uses (PresetUses)
      * goes last: without a preset a block's value becomes a literal, while
-     * paint that stays in a stylesheet loses nothing on the block. Derived
+     * paint that stays in a stylesheet loses nothing on the block. Font sizes
+     * go by how many blocks use them before how much they cover, so a small
+     * size on many blocks is kept over a large one on a few. Derived
      * tints and shades only take the room plain colours leave; using one
      * uses the colour it follows.
      *
@@ -918,12 +921,12 @@ final class DesignSystem
 
     /**
      * The `$limit` presets that keep a place in the owner's scale, in their
-     * original order: the reserved slugs, then the used ones, then the
-     * rest, each by weight and then position.
+     * original order: the reserved slugs, then the used ones, most used
+     * first, then the rest, each by weight and then position.
      *
      * @template T of array{slug:string,weight:int}
      * @param list<T> $presets
-     * @param array<string,true> $used Used slugs, as keys.
+     * @param array<string,int|true> $used Used slugs, as keys, with their number of uses where that ranks them.
      * @param list<string> $reserved
      * @return list<T>
      */
@@ -932,7 +935,7 @@ final class DesignSystem
         if (count($presets) <= $limit) return $presets;
         $rank = static fn(int $index): array => array(
             in_array($presets[$index]['slug'], $reserved, true) ? 0 : 1,
-            isset($used[$presets[$index]['slug']]) ? 0 : 1,
+            -(int) ($used[$presets[$index]['slug']] ?? 0),
             -$presets[$index]['weight'],
             $index,
         );

@@ -17,13 +17,17 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
  * page through stylesheets is no use, nor is an inline colour in rich text:
  * conversion restates there what stylesheets paint on the element.
  *
+ * Font sizes are counted: each block that reads one is a place the owner
+ * would otherwise have to edit by hand. Colours are only marked as used, since
+ * the area they cover says more about a palette than the number of blocks.
+ *
  * @internal
  */
 final class PresetUses
 {
     /** @var array<string,true> */
     private array $colors = array();
-    /** @var array<string,true> */
+    /** @var array<string,int> */
     private array $fontSizes = array();
 
     /** @param array<string,mixed> $tokens Root custom properties every document that declares them agrees on. */
@@ -34,7 +38,7 @@ final class PresetUses
     /**
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
-     * @return array{colors:array<string,true>,font_sizes:array<string,true>} Used preset slugs, as keys.
+     * @return array{colors:array<string,true>,font_sizes:array<string,int>} Used preset slugs, as keys; font sizes with their number of uses.
      */
     public static function of(DesignSystem $system, array $markups, array $usageBySource): array
     {
@@ -103,7 +107,7 @@ final class PresetUses
         $value = $this->resolve($value);
         $slug = $this->system->fontSizeSlug($value);
         foreach ($this->system->fontSizes as $size) if ($size['size'] === $value) $slug = $size['slug'];
-        if (null !== $slug) $this->fontSizes[$slug] = true;
+        if (null !== $slug) $this->fontSizes[$slug] = ($this->fontSizes[$slug] ?? 0) + 1;
     }
 
     private function resolve(mixed $value): string
