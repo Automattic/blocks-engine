@@ -1780,8 +1780,8 @@ final class AuthorStylesheetProjector
         // A shared utility can size padding-free wrappers for one control but
         // the padded link for another. Partition only those declarations, and
         // send each group through the same projection and inner-fill APIs.
-        if ( null === $controls ) {
-            $subjects = null;
+        if ( array() !== $controls ) {
+            $subjects = $controls;
             $rest = array();
             $partitioned = '';
             foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
@@ -1808,13 +1808,13 @@ final class AuthorStylesheetProjector
                     // Keep non-controls in the original rule's variable scope.
                     if ( array() !== array_diff(array_keys($resolvedGroups), array( $value )) ) {
                         if ( array() !== $rest ) {
-                            $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional);
+                            $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional, $controls);
                             $rest = array();
                         }
                         foreach ( $resolvedGroups as $resolved => $group ) {
                             $partitioned .= $this->rewriteStyleRule($prelude, $name . ':' . $resolved, $context, $inConditional, $group);
                         }
-                        $projected = $this->rewriteSelectorPrelude($prelude, $context, false, false, true);
+                        $projected = null === $controls ? $this->rewriteSelectorPrelude($prelude, $context, false, false, true) : '';
                         $nonControls = $this->withoutButtonPresentationProjectionSelectors($projected, implode(',', array_map(
                             static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
                             $subjects
@@ -1837,13 +1837,13 @@ final class AuthorStylesheetProjector
                     continue;
                 }
                 if ( array() !== $rest ) {
-                    $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional);
+                    $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional, $controls);
                     $rest = array();
                 }
                 foreach ( $groups as $group ) {
                     $partitioned .= $this->rewriteStyleRule($prelude, $declaration, $context, $inConditional, $group);
                 }
-                $projected = $this->rewriteSelectorPrelude($prelude, $context, false, false, true);
+                $projected = null === $controls ? $this->rewriteSelectorPrelude($prelude, $context, false, false, true) : '';
                 $nonControls = $this->withoutButtonPresentationProjectionSelectors($projected, implode(',', array_map(
                     static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
                     $subjects
@@ -1853,7 +1853,7 @@ final class AuthorStylesheetProjector
                 }
             }
             if ( '' !== $partitioned ) {
-                return $partitioned . ( array() === $rest ? '' : $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional) );
+                return $partitioned . ( array() === $rest ? '' : $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional, $controls) );
             }
         }
         $markers = null === $controls ? null : array_map(static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')', $controls);
@@ -3748,10 +3748,26 @@ final class AuthorStylesheetProjector
             return $unchanged;
         }
 
+        $rules = '';
+        if ( array() !== $guarded ) {
+            $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($guarded);
+            // A button the same rule sizes is never the figure. Its height can
+            // belong on the button's wrapper, so it takes the usual projection.
+            $controls = $this->buttonDeclarationRouting->buttonSizeSubjects($prelude, $context);
+            if ( array() !== $controls ) {
+                $original = array_filter(array( $this->withoutButtonPresentationProjectionSelectors(implode(',', $original), implode(',', array_map(
+                    static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
+                    $controls
+                ))) ));
+                $rules = $this->rewriteStyleRule($prelude, $css, $context, false, $controls);
+            }
+            $rules = ( array() === $original ? '' : implode(',', $original) . '{' . $css . '}' ) . $rules;
+        }
+
         return array(
             'body' => implode(';', $retained),
             'owned' => $owned,
-            'rules' => array() === $guarded ? '' : implode(',', $original) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($guarded) . '}',
+            'rules' => $rules,
         );
     }
 
