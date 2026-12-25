@@ -514,12 +514,12 @@ final class GeneratedSupportStylesheetState
         return $this->navigationLinkLeadingIcons[$className] ?? '';
     }
 
-    /** @var array<string, array{box: string, glyph: string}> */
+    /** @var array<string, array{box: string, glyph: string, item: string, content: string}> */
     private array $navigationSubmenuIconGeometry = array();
 
-    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph): void
+    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph, string $item = '', string $content = ''): void
     {
-        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph);
+        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content);
     }
 
     public function registerNavigationSubmenuBackground(string $className, string $color): void
@@ -612,7 +612,10 @@ final class GeneratedSupportStylesheetState
             if (str_contains($serializedBlocks, $className)) {
                 // Core owns overlay spacing; this bridge is only for the
                 // non-overlay menu. Do not alter its accessible toggle markup.
-                $selector = '.wp-block-navigation .wp-block-navigation-item.' . $className . ':not(.is-menu-open *)>.wp-block-navigation__submenu-icon';
+                $item = '.wp-block-navigation .wp-block-navigation-item.' . $className . ':not(.is-menu-open *)';
+                $selector = $item . '>.wp-block-navigation__submenu-icon';
+                if ( '' !== $geometry['item'] ) $parts[] = $item . '{' . $geometry['item'] . '}';
+                if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
                 $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
             }
