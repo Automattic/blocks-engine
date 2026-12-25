@@ -17,13 +17,19 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
  * page through stylesheets is no use, nor is an inline colour in rich text:
  * conversion restates there what stylesheets paint on the element.
  *
+ * Font sizes are counted: each block that reads one is a place the owner
+ * would otherwise have to edit by hand. Colours are only marked as used, since
+ * the area they cover says more about a palette than the number of blocks.
+ * The size of a text block with no visible character is no use either: it only
+ * sets the height of an empty line.
+ *
  * @internal
  */
 final class PresetUses
 {
     /** @var array<string,true> */
     private array $colors = array();
-    /** @var array<string,true> */
+    /** @var array<string,int> */
     private array $fontSizes = array();
 
     /** @param array<string,mixed> $tokens Root custom properties every document that declares them agrees on. */
@@ -34,7 +40,7 @@ final class PresetUses
     /**
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
-     * @return array{colors:array<string,true>,font_sizes:array<string,true>} Used preset slugs, as keys.
+     * @return array{colors:array<string,true>,font_sizes:array<string,int>} Used preset slugs, as keys; font sizes with their number of uses.
      */
     public static function of(DesignSystem $system, array $markups, array $usageBySource): array
     {
@@ -46,13 +52,25 @@ final class PresetUses
         foreach (array($system->root, $system->elements, array($system->buttonVariation)) as $styles) $uses->addThemeStyles($styles);
         $classStyles = PresetCascade::mergeClassStyles($usageBySource);
         foreach ($markups as $markup) {
-            if (!preg_match_all('/<!-- wp:([a-z0-9\/-]+) (\{.*?\}) \/?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
-            foreach ($blocks as [, $name, $json]) {
+            if (!preg_match_all('/<!-- wp:([a-z0-9\/-]+) (\{.*?\}) \/?-->/s', $markup, $blocks, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) continue;
+            foreach ($blocks as [[$opening, $offset], [$name], [$json]]) {
                 $attributes = json_decode($json, true);
-                if (is_array($attributes)) $uses->addBlock((string) preg_replace('/^core\//', '', $name), $attributes, $classStyles);
+                if (!is_array($attributes)) continue;
+                $name = (string) preg_replace('/^core\//', '', $name);
+                $blank = in_array($name, array('paragraph', 'heading'), true) && self::isBlank($markup, $offset + strlen($opening));
+                $uses->addBlock($name, $attributes, $classStyles, $blank);
             }
         }
         return array('colors' => $uses->colors, 'font_sizes' => $uses->fontSizes);
+    }
+
+    /** Whether a text block, from the end of its opening comment, shows no character. */
+    private static function isBlank(string $markup, int $start): bool
+    {
+        $end = strpos($markup, '<!-- /wp:', $start);
+        if (false === $end) return false;
+        $text = html_entity_decode(strip_tags(substr($markup, $start, $end - $start)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return 1 === preg_match('/^[\s\x{00A0}\x{200B}-\x{200D}\x{2060}\x{FEFF}]*$/u', $text);
     }
 
     /** @param array<array-key,mixed> $styles Root or element styles, by field or by element and field. */
@@ -69,7 +87,7 @@ final class PresetUses
      * @param array<string,mixed> $attributes
      * @param array<string,array<string,string>> $classStyles
      */
-    private function addBlock(string $name, array $attributes, array $classStyles): void
+    private function addBlock(string $name, array $attributes, array $classStyles, bool $blank): void
     {
         $style = ArrayField::array($attributes, 'style');
         $rendered = $classStyles[PresetCascade::authoredClassKey(ArrayField::string($attributes, 'className'))] ?? array();
@@ -85,7 +103,7 @@ final class PresetUses
         $this->addColor($style['elements']['link']['color']['text'] ?? null);
         $this->addColor($style['border']['color'] ?? null);
         foreach (array('top', 'right', 'bottom', 'left') as $side) $this->addColor($style['border'][$side]['color'] ?? null);
-        $this->addFontSize($own($style['typography']['fontSize'] ?? null, 'fontSize', 'font-size'));
+        if (!$blank) $this->addFontSize($own($style['typography']['fontSize'] ?? null, 'fontSize', 'font-size'));
     }
 
     private function addColor(mixed $value): void
@@ -103,7 +121,7 @@ final class PresetUses
         $value = $this->resolve($value);
         $slug = $this->system->fontSizeSlug($value);
         foreach ($this->system->fontSizes as $size) if ($size['size'] === $value) $slug = $size['slug'];
-        if (null !== $slug) $this->fontSizes[$slug] = true;
+        if (null !== $slug) $this->fontSizes[$slug] = ($this->fontSizes[$slug] ?? 0) + 1;
     }
 
     private function resolve(mixed $value): string

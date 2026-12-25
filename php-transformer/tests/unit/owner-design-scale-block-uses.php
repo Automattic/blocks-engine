@@ -49,6 +49,18 @@ $assert('#f8f1e7' === ($palette['base'] ?? null) && '#111111' === ($palette['con
 $assert('1rem' === ($scale['medium'] ?? null) || '16px' === ($scale['medium'] ?? null), 'The body size stays (' . json_encode($scale) . ').');
 $assert($compile($css, $html)[0] === $system, 'The same source gives the same scale.');
 
+// Between sizes blocks carry, the one on many small blocks keeps its slot
+// over one on a single block with far more text.
+$repeated = '<p>' . str_repeat('Body copy in the main text colour. ', 200) . '</p>';
+foreach (array(20, 23, 26, 29, 32, 35, 38, 41) as $i => $px) $repeated .= '<p style="font-size:' . $px . 'px">' . str_repeat('Large copy ', 60 - $i) . '</p>';
+$repeated .= str_repeat('<p style="font-size:7px">Fine print.</p>', 5) . str_repeat('<p style="font-size:5px"><span>&#8203;</span></p>', 9);
+[$system, $markup] = $compile('body{margin:0;font-family:sans-serif;font-size:16px}', $repeated);
+$scale = array_column($system['font_sizes'], 'size', 'slug');
+$assert(DesignSystem::MAX_FONT_SIZES === count($scale) && in_array('7px', $scale, true) && isset($scale['medium']), 'The most used size keeps a slot (' . json_encode($scale) . ').');
+$assert(!in_array('5px', $scale, true) && str_contains($markup, 'font-size:5px'), 'The size of blank lines takes no slot (' . json_encode($scale) . ').');
+$assert(!str_contains($markup, 'font-size:7px'), 'Every block with the most used size reads its preset.');
+$assert(str_contains($markup, 'font-size:23px') && !in_array('23px', $scale, true), 'A size without room renders as the literal it was.');
+
 // The ranking itself, on constructed presets.
 $system = static function (array $colors, array $fontSizes = array()): DesignSystem {
     $instance = (new ReflectionClass(DesignSystem::class))->newInstanceWithoutConstructor();
