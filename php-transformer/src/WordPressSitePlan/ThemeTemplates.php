@@ -28,6 +28,18 @@ final class ThemeTemplates
     private const LISTING_TEMPLATES = array('index', 'archive', 'search');
 
     /**
+     * Whether a template holds a content slot inside a layout frame, which
+     * the front end renders without the Post Content element.
+     *
+     * @param array<int,array<string,mixed>> $templates
+     */
+    public static function frameContent(array $templates): bool
+    {
+        foreach ($templates as $template) if (str_contains((string) ($template['canonical_block_markup'] ?? ''), WordPressSitePlan::FRAME_CONTENT_CLASS)) return true;
+        return false;
+    }
+
+    /**
      * Whether the new-page template renders a post as single.html would: it
      * shows the post title over the post content, and no single template is
      * shipped. ThemeBootstrap then selects it for posts as well as pages.

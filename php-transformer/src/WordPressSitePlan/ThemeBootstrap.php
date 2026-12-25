@@ -613,9 +613,11 @@ PHP;
             $sourcePaths = is_array($part['placement']['source_paths'] ?? null) ? $part['placement']['source_paths'] : array((string) ($part['placement']['source_path'] ?? preg_replace('/#.*$/', '', (string) ($part['source_path'] ?? ''))));
             foreach ($sourcePaths as $sourcePath) if (is_string($sourcePath) && '' !== $sourcePath && '' !== (string) ($part['slug'] ?? '')) $partSlugsBySource[$sourcePath][] = (string) $part['slug'];
         }
+        $editorCopies = EditorCanvasStylesheets::copies($assets);
         foreach ($stylesheetEnqueues as $enqueue) {
             $asset = $enqueue['asset'];
             if (!StylesheetActivation::active($asset) || 'frontend' === ($asset['stylesheet_target'] ?? 'both') || isset($importLoaded[$asset['target_path']])) continue;
+            $asset = array_replace($asset, array_intersect_key($editorCopies[$asset['target_path']] ?? array(), array('target_path' => true, 'content_hash' => true)));
             $partSlugs = array();
             foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $owner) foreach ($partSlugsBySource[(string) ($owner['source_path'] ?? '')] ?? array() as $slug) $partSlugs[$slug] = true;
             foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $editorScope) {
@@ -770,8 +772,7 @@ PHP;
         // post-content element would be an extra box in that layout, so the
         // marked block renders only its content.
         self::serve($lines, $served, $units, 'template_parts');
-        foreach ($templates as $template) {
-            if (!str_contains((string) ($template['canonical_block_markup'] ?? ''), WordPressSitePlan::FRAME_CONTENT_CLASS)) continue;
+        if (ThemeTemplates::frameContent($templates)) {
             $lines[] = strtr(<<<'PHP'
 add_filter( 'render_block_core/post-content', static function ( string $content, array $block ): string {
     if ( ! in_array( '__FRAME_CONTENT__', preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) ), true ) || ! preg_match( '/^<([a-z][a-z0-9-]*)\b[^>]*>(.*)<\/\1>\s*$/s', $content, $match ) ) return $content;
@@ -791,7 +792,6 @@ PHP, array(
                 '__SLOT_ID_SUFFIX__' => PostDeviceDocuments::SLOT_ID_SUFFIX,
                 '__VARIANT_PREFIX__' => preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, '/'),
             ));
-            break;
         }
         // Captured pages share page.html with their content-owned layout. A page
         // authored after the import, carrying no captured identity and no
@@ -1278,6 +1278,8 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         foreach ($assets as $asset) foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[$path] = true;
         // A route's copy of a shared sheet loads only in that sheet's place.
         $partTargets += RouteStylesheetDeliveries::deliveryTargets($assets);
+        // An editor copy loads only where the editor would load its original.
+        foreach (EditorCanvasStylesheets::copies($assets) as $copy) $partTargets[$copy['target_path']] = true;
         $byTarget = array_column($assets, null, 'target_path');
         foreach ($assets as $index => $asset) {
             // For the routes the source has no document for, such as search.
