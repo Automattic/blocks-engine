@@ -304,7 +304,8 @@ final class ReadableFormBlockBuilder
             $this->controlElements,
             $this->session->authorStyleAnalysis()->stylesheetAssets(true),
             $this->session->sourceStyleResolutionState()->formLayoutCss(),
-            $structure
+            $structure,
+            $this->session->sourceStyleResolutionState()->selectorMatchCache
         );
         $children = array();
         foreach ( $structure as $entry ) {
