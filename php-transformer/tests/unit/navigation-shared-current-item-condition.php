@@ -19,8 +19,8 @@ foreach ($routes as $served => $title) {
         . $items . '</ul></nav></header><main><h1>' . $title . '</h1></main></body></html>';
 }
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
-$menu = json_encode(array_diff_key($plan, array('assets' => true, 'pages' => true)));
-if (!str_contains($menu, 'menu-entry') || str_contains($menu, 'menu-is-active')) throw new RuntimeException('The shared menu keeps item classes and drops the current one.');
+preg_match_all('/"className":"([^"]*\bmenu-entry\b[^"]*)"/', stripslashes((string) json_encode($plan)), $items);
+if (3 !== count($items[1]) || str_contains(implode($items[1]), 'menu-is-active')) throw new RuntimeException('The shared menu keeps item classes and drops the current one.');
 $css = implode('', array_column($plan['assets'], 'content'));
 preg_match_all('/[^{}]*wp-block-navigation-item[^{}]*\{margin-left:22px\}/', $css, $rules);
 $live = array_filter($rules[0], static fn (string $rule): bool => str_contains($rule, '[aria-current="page"]') && str_contains($rule, ':first-child') && !str_contains($rule, 'menu-is-active'));
