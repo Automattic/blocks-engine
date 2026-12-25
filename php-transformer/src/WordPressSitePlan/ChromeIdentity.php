@@ -691,6 +691,10 @@ final class ChromeIdentity
      */
     private static function canonicalizeIdentityStyles(array &$attrs): void
     {
+        if (is_string($attrs[CaptureEvidence::VIEWPORT_ENTRANCE] ?? null) && is_string($attrs[CaptureEvidence::DEVICE_INLINE] ?? null)) {
+            $styles = self::withoutEntranceClears($attrs[CaptureEvidence::DEVICE_INLINE], $attrs[CaptureEvidence::VIEWPORT_ENTRANCE]);
+            if ('' === $styles) unset($attrs[CaptureEvidence::DEVICE_INLINE]); else $attrs[CaptureEvidence::DEVICE_INLINE] = $styles;
+        }
         foreach ($attrs as $name => &$value) {
             if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) {
                 unset($attrs[$name]);
@@ -705,6 +709,23 @@ final class ChromeIdentity
                 if ('' === $value) unset($attrs[$name]);
             }
         }
+    }
+
+    /**
+     * Per-device styles without the empty ones on a device the entrance plays
+     * on. The capture settles an entrance with an inline style, so an empty
+     * one there only says it saw the entrance play: part of the evidence that
+     * identity ignores. An empty style on any other device clears the
+     * element's own style, and every declaration is presentation.
+     */
+    private static function withoutEntranceClears(string $deviceStyles, string $evidence): string
+    {
+        $styles = json_decode($deviceStyles, true);
+        $playing = json_decode($evidence, true)['devices'] ?? null;
+        if (!is_array($styles) || !is_array($playing)) return $deviceStyles;
+        $kept = array_filter($styles, static fn(mixed $style, int|string $device): bool => '' !== $style || !in_array($device, $playing, true), ARRAY_FILTER_USE_BOTH);
+        if (count($kept) === count($styles)) return $deviceStyles;
+        return array() === $kept ? '' : (string) json_encode($kept, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /** @param array<string,mixed> $value */

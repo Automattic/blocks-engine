@@ -86,7 +86,9 @@ final class RouteFrameIdentities
             foreach ($own as $position => $anchor) $placeholders[$anchor] = "\x01" . $position . "\x01";
             $hooks = array();
             foreach (array('opening', 'closing') as $side) $hooks[$side] = self::hooks(self::renamed((string) $frame[$side], $placeholders));
-            $layouts[RouteShellVariants::frameIdentity(array('opening' => $hooks['opening']['bare'], 'closing' => $hooks['closing']['bare']))][] = $index;
+            // Exactly what mergedHooks() can merge: a looser key lets one frame
+            // that only looks alike keep every other member of its group apart.
+            $layouts[hash('sha256', $hooks['opening']['bare'] . "\0" . $hooks['closing']['bare'])][] = $index;
             $identities[$index] = array('anchors' => $own, 'route_class' => $routeClass, 'hooks' => $hooks, 'placeholders' => $placeholders);
         }
         $aliases = array();
