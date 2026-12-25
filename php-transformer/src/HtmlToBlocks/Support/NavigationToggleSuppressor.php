@@ -1926,20 +1926,19 @@ final class NavigationToggleSuppressor
 
     private function computeMenuVisibilityEvidence(DOMElement $element): bool
     {
-        for ( $node = $element; $node instanceof DOMElement && 'body' !== strtolower($node->tagName); $node = $node->parentNode ) {
-            if ( SourceDom::isDocumentVariantRoot($node) ) {
-                break;
-            }
-            if ( $this->sourceElementIsHidden($node) ) {
+        if ( 'body' === strtolower($element->tagName) || SourceDom::isDocumentVariantRoot($element) ) {
+            return false;
+        }
+        if ( $this->sourceElementIsHidden($element) ) {
+            return true;
+        }
+        foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'display')->conditional() as $value ) {
+            if ( 'none' === CssValueInspector::comparable($value) ) {
                 return true;
             }
-            foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($node, 'display')->conditional() as $value ) {
-                if ( 'none' === CssValueInspector::comparable($value) ) {
-                    return true;
-                }
-            }
         }
-        return false;
+        // Siblings share their ancestors' answer: read each ancestor once.
+        return $element->parentNode instanceof DOMElement && $this->hasMenuVisibilityEvidence($element->parentNode);
     }
 
     private function navigationLandmarkAncestor(DOMElement $element): ?DOMElement
