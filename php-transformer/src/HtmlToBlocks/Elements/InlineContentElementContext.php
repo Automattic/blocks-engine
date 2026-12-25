@@ -22,6 +22,7 @@ final class InlineContentElementContext
      * @param (Closure(DOMElement): void)|null $rememberNativeDisclosureRoot
      * @param (Closure(DOMElement): bool)|null $retainsRuntimeTextLeafInRichText
      * @param (Closure(DOMElement): list<string>)|null $semanticMarkers
+     * @param (Closure(DOMElement): bool)|null $isPseudoPaintedRichTextInline
      */
     public function __construct(
         private readonly PatternTreeConverter $tree,
@@ -36,7 +37,8 @@ final class InlineContentElementContext
         private readonly Closure $emptyVisualSpacerBlock,
         private readonly ?Closure $rememberNativeDisclosureRoot = null,
         private readonly ?Closure $retainsRuntimeTextLeafInRichText = null,
-        private readonly ?Closure $semanticMarkers = null
+        private readonly ?Closure $semanticMarkers = null,
+        private readonly ?Closure $isPseudoPaintedRichTextInline = null
     ) {
     }
 
@@ -77,6 +79,7 @@ final class InlineContentElementContext
     }
     public function isStructuralListItem(DOMElement $element): bool { return $this->listStructure->isStructuralListItem($element); }
     public function shouldPreserveEmptyVisualElement(DOMElement $element): bool { return ($this->shouldPreserveEmptyVisualElement)($element); }
+    public function isPseudoPaintedRichTextInline(DOMElement $element): bool { return null !== $this->isPseudoPaintedRichTextInline && ($this->isPseudoPaintedRichTextInline)($element); }
     /** @return array<string, mixed> */
     public function emptyVisualSpacerBlock(DOMElement $element): array { return ($this->emptyVisualSpacerBlock)($element); }
     public function rememberNativeDisclosureRoot(DOMElement $element): void { if ( null !== $this->rememberNativeDisclosureRoot ) { ($this->rememberNativeDisclosureRoot)($element); } }

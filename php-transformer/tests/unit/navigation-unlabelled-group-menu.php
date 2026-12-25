@@ -104,7 +104,7 @@ foreach ($cases as $case) {
 
     $menuMarkup = $results[$case['list']]['menus'];
     $items = array();
-    if ( false !== preg_match_all('/<!-- wp:navigation-(?:link|submenu) \{"label":"((?:[^"\\\\]|\\\\.)*)","url":"((?:[^"\\\\]|\\\\.)*)"/', $menuMarkup, $matches, PREG_SET_ORDER) ) {
+    if ( false !== preg_match_all('/<!-- wp:navigation-(?:link|submenu) \{(?:"className":"[^"]*",)?"label":"((?:[^"\\\\]|\\\\.)*)","url":"((?:[^"\\\\]|\\\\.)*)"/', $menuMarkup, $matches, PREG_SET_ORDER) ) {
         foreach ($matches as $match) {
             $items[] = array($match[1], $match[2]);
         }

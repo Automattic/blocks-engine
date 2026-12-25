@@ -66,14 +66,16 @@ final class SocialLinksPattern implements PatternRecognizerInterface
 
     public function recognize(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
     {
-        return $this->recognizeCluster($element, $context, self::hasSocialIntent($element));
+        $iconNavigation = 'nav' === strtolower($element->tagName) && $this->hasOnlyServiceIcons($element, $context);
+        return $this->recognizeCluster($element, $context, $iconNavigation || self::hasSocialIntent($element), $iconNavigation);
     }
 
-    private function recognizeCluster(DOMElement $element, PatternContext $context, bool $explicit): ?PatternRecognitionResult
+    private function recognizeCluster(DOMElement $element, PatternContext $context, bool $explicit, bool $iconNavigation = false): ?PatternRecognitionResult
     {
         // A source navigation landmark carries menu semantics that core/social-links
         // cannot retain; NavigationPattern owns that dynamic landmark contract.
-        if ( self::hasOtherSemanticOwner($element) ) {
+        // A landmark holding nothing but social icons has no menu to retain.
+        if ( ! $iconNavigation && self::hasOtherSemanticOwner($element) ) {
             return null;
         }
         $anchors = $this->anchors($element);
@@ -86,12 +88,12 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         // alignment belongs to the outer box, while responsive gap and margins
         // belong to the inner row; flattening them loses the row's CSS hooks.
         $children = $this->directChildElements($element);
-        if ( in_array(strtolower($element->tagName), array('div', 'section', 'span'), true)
+        if ( ($iconNavigation || in_array(strtolower($element->tagName), array('div', 'section', 'span'), true))
             && 1 === count($children)
-            && in_array(strtolower($children[0]->tagName), array('div', 'span'), true)
+            && in_array(strtolower($children[0]->tagName), $iconNavigation ? array('div', 'span', 'ul', 'ol') : array('div', 'span'), true)
             && $this->hasOnlyChild($element, $children[0])
         ) {
-            $row = $this->recognizeCluster($children[0], $context, $explicit);
+            $row = $this->recognizeCluster($children[0], $context, $explicit, $iconNavigation);
             if ( null !== $row ) {
                 return new PatternRecognitionResult($this->createBlock->createBlock(
                     'core/group',
@@ -135,6 +137,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
                 }
             }
             foreach ($anchor->getElementsByTagName('svg') as $svg) {
+                if ($iconNavigation) SourceDom::inlineSpriteUses($svg);
                 if (!$this->drawsArtwork($svg)) continue;
                 $color = $context->capturedGlyphColor($svg);
                 if (!$this->matchesCoreArtwork($svg, $service)) {
@@ -156,7 +159,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $paint = $this->nativeArtworkPaint($anchor, $context);
             if (null !== $paint) $artworkPaint[$index] = $paint;
         }
-        $declined = $this->hasNavigationAncestor($element) ? array() : array_diff_key($artworkAnchors, $artworkPaint);
+        $declined = ! $iconNavigation && $this->hasNavigationAncestor($element) ? array() : array_diff_key($artworkAnchors, $artworkPaint);
+        // The menu's own links can draw artwork the native icons cannot.
+        if ($iconNavigation && array() !== $declined) return null;
         $nativeArtwork = array() !== $artworkPaint && count($artworkPaint) === count($artworkAnchors);
         if (count($declined) === count($anchors) && null !== $context->markupContext() && null !== $context->buttonContext()) {
             // The existing editable link companion retains inline artwork and
@@ -597,6 +602,19 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $links++;
         }
         return 2 <= $links;
+    }
+
+    /** Every link is a bare icon for a known service, and at least one is a profile rather than an email address. */
+    private function hasOnlyServiceIcons(DOMElement $element, PatternContext $context): bool
+    {
+        $services = array();
+        foreach ($this->anchors($element) as $anchor) {
+            $service = self::serviceForUrl(LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href')));
+            if (null === $service || !$this->hasIcon($anchor) || '' !== $this->visibleText($anchor, $context)) return false;
+            $services[$service] = true;
+        }
+        unset($services['mail']);
+        return array() !== $services;
     }
 
     /** Social intent declared by the element or an enclosing region it is not owned away from. */

@@ -21,7 +21,7 @@
     { "path": "blocks.0.innerBlocks.1", "name": "core/preformatted", "attrs": { "content": "  alpha\n    beta\n" } },
     { "path": "blocks.0.innerBlocks.2", "name": "core/paragraph", "attrs": { "content": "Use <code>inline()</code> safely." } },
     { "path": "blocks.0.innerBlocks.3", "name": "core/paragraph", "attrs": { "content": "<code>standalone()</code>" } },
-    { "path": "blocks.0.innerBlocks.4", "name": "core/navigation", "attrs": { "className": "primary" } },
+    { "path": "blocks.0.innerBlocks.4", "name": "core/navigation", "attrs": { "className": "primary blocks-engine-navigation-inline-links" } },
     { "path": "blocks.0.innerBlocks.4.innerBlocks.0", "name": "core/navigation-link", "attrs": { "label": "Alpha", "url": "/alpha", "kind": "custom" } },
     { "path": "blocks.0.innerBlocks.4.innerBlocks.1", "name": "core/navigation-link", "attrs": { "label": "Unsafe", "kind": "custom" } }
   ],
@@ -33,7 +33,7 @@
     { "path": "blocks.0.innerBlocks.4.innerBlocks", "assert": "count", "count": 2 },
     { "path": "fallbacks", "assert": "count", "count": 0 },
     { "path": "blocks.0.innerBlocks.4.innerBlocks.1.attrs.url", "assert": "equals", "value": null },
-    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:navigation {\"className\":\"primary\",\"overlayMenu\":\"never\"} -->" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:navigation {\"className\":\"primary blocks-engine-navigation-inline-links\",\"overlayMenu\":\"never\",\"layout\":{\"type\":\"default\"}} -->" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:navigation-link {\"label\":\"Alpha\",\"url\":\"/alpha\",\"kind\":\"custom\"} -->" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:navigation-link {\"label\":\"Unsafe\",\"kind\":\"custom\"} -->" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "wp-block-navigation__container" },

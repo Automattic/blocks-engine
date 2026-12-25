@@ -1281,6 +1281,42 @@ final class SourceDom
     }
 
     /**
+     * Whether a link's only content is empty inline markup, the icon, and an
+     * `aria-label` on the link or on an exposed icon element names it. Such a
+     * link is a working control although it holds no text.
+     */
+    public static function isNamedIconLink(DOMElement $element): bool
+    {
+        if ( 'a' !== strtolower($element->tagName) || '' !== trim($element->textContent ?? '')
+            || ( ! self::hasBlankHref($element) && '' === self::safeNavigationUrl(self::attr($element, 'href'))) ) {
+            return false;
+        }
+
+        $icons = self::descendantElements($element);
+        $named = '' !== trim(self::attr($element, 'aria-label'));
+        foreach ( $icons as $icon ) {
+            if ( 'img' === strtolower($icon->tagName) || ! RichTextInlineTags::isAllowed($icon->tagName) ) {
+                return false;
+            }
+            $named = $named || ('' !== trim(self::attr($icon, 'aria-label')) && ! self::hasAriaHiddenAncestor($icon));
+        }
+
+        return $named && array() !== $icons;
+    }
+
+    /** Whether an element holds a {@see isNamedIconLink()} link, which must survive without visible text. */
+    public static function containsNamedIconLink(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('a') as $link ) {
+            if ( self::isNamedIconLink($link) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a text element's every `<img>` is an inline image that RichText
      * carries as its `core/image` object format: a real, safe source sitting
      * directly in the element or inside links and inline formatting. This also
@@ -2508,6 +2544,56 @@ final class SourceDom
         }
 
         return $clone;
+    }
+
+    /**
+     * Replace an icon's one `<use>` of an in-document symbol with the shapes it
+     * draws, so the SVG's own markup is its artwork. The SVG takes a symbol's
+     * viewBox, because the symbol fills it. A positioned or unresolved `<use>` stays.
+     */
+    public static function inlineSpriteUses(DOMElement $svg): void
+    {
+        $document = $svg->ownerDocument;
+        $uses = iterator_to_array($svg->getElementsByTagName('use'), false);
+        if ( ! $document instanceof DOMDocument || 1 !== count($uses) ) {
+            return;
+        }
+        $use = $uses[0];
+        $href = trim(self::attr($use, 'href') ?: self::attr($use, 'xlink:href'));
+        if ( ! str_starts_with($href, '#') || '' !== self::attr($use, 'x') . self::attr($use, 'y') . self::attr($use, 'width') . self::attr($use, 'height') . self::attr($use, 'transform') ) {
+            return;
+        }
+        // The first element with the id is its definition, as in the browser.
+        foreach ( $document->getElementsByTagName('*') as $definition ) {
+            if ( self::attr($definition, 'id') !== substr($href, 1) ) {
+                continue;
+            }
+            if ( 'symbol' !== strtolower($definition->tagName) ) {
+                return;
+            }
+            // Each group keeps the paint its source element passes down.
+            $groups = array();
+            foreach ( array( $use, $definition ) as $source ) {
+                $group = $document->createElement('g');
+                foreach ( $source->attributes as $attribute ) {
+                    if ( ! in_array(strtolower($attribute->nodeName), array( 'id', 'href', 'xlink:href', 'viewbox', 'preserveaspectratio', 'width', 'height', 'xmlns' ), true) ) {
+                        $group->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
+                    }
+                }
+                $groups[] = $group;
+            }
+            foreach ( $definition->childNodes as $child ) {
+                $groups[1]->appendChild($child->cloneNode(true));
+            }
+            $groups[0]->appendChild($groups[1]);
+            $viewBox = self::attr($definition, 'viewBox') ?: self::attr($definition, 'viewbox');
+            if ( '' !== $viewBox ) {
+                $svg->removeAttribute('viewbox');
+                $svg->setAttribute('viewBox', $viewBox);
+            }
+            $use->parentNode?->replaceChild($groups[0], $use);
+            return;
+        }
     }
 
     public static function elementContains(DOMElement $container, DOMElement $element): bool

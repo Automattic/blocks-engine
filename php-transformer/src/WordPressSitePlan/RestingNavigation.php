@@ -22,6 +22,8 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
  */
 final class RestingNavigation
 {
+    private const SPACE_AFTER_CLASS = 'blocks-engine-navigation-space-after';
+
     /** Navigation item attributes that carry presentation beside its classes. */
     private const INLINE_PRESENTATION = array('style' => true, 'color' => true, 'typography' => true);
 
@@ -65,6 +67,42 @@ final class RestingNavigation
     }
 
     public static function markup(string $markup, bool $semanticIdentity = false): string
+    {
+        // A space in the source follows every link of a row but the last. It
+        // belongs to the link's place, not to the look a current link takes
+        // from the links beside it, so each link keeps its own.
+        $spaced = array();
+        $link = -1;
+        $markup = self::withNavigationLinks($markup, static function (array $attrs) use (&$spaced, &$link): array {
+            ++$link;
+            $classes = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
+            if (!in_array(self::SPACE_AFTER_CLASS, $classes, true)) return $attrs;
+            $spaced[$link] = true;
+            $attrs['className'] = implode(' ', array_diff($classes, array(self::SPACE_AFTER_CLASS)));
+            if ('' === $attrs['className']) unset($attrs['className']);
+            return $attrs;
+        });
+        $markup = self::restingMarkup($markup, $semanticIdentity);
+        if (array() === $spaced) return $markup;
+        $link = -1;
+        return self::withNavigationLinks($markup, static function (array $attrs) use ($spaced, &$link): array {
+            if (!isset($spaced[++$link])) return $attrs;
+            return array('className' => trim(($attrs['className'] ?? '') . ' ' . self::SPACE_AFTER_CLASS)) + $attrs;
+        });
+    }
+
+    /** @param callable(array<string,mixed>):array<string,mixed> $edit */
+    private static function withNavigationLinks(string $markup, callable $edit): string
+    {
+        return preg_replace_callback('/<!--\s*wp:(navigation-(?:link|submenu))\s+(\{.*?\})\s*(\/)?-->/s', static function (array $match) use ($edit): string {
+            $attrs = json_decode($match[2], true);
+            if (!is_array($attrs)) return $match[0];
+            $edited = $edit($attrs);
+            return $edited === $attrs ? $match[0] : self::navigationBlockOpening($match[1], $edited, '' !== ($match[3] ?? ''));
+        }, $markup) ?? $markup;
+    }
+
+    private static function restingMarkup(string $markup, bool $semanticIdentity): string
     {
         $markup = self::normalizeExistingPanelSnapshots($markup);
         $stateCarrierCounts = array();

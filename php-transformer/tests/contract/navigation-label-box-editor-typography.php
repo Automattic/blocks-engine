@@ -16,8 +16,9 @@ $frontend = array('blocks' => $result['serialized_blocks'], 'assets' => array_va
 // Canonical subject-set ordering changes only the navigation instance name
 // and its dependent asset hashes. Projected box rules name the box marker
 // (#6307) so they stay off sibling elements. The UA body margin restores
-// post-content margin collapse (#8378). Keep the frontend byte-locked.
-if ('ff07c6135cc1a8de88b287c67673e8f5cdaeee176a9ba47fe237c7fc23cfde0c' !== hash('sha256', json_encode($frontend))) {
+// post-content margin collapse (#8378). Links no rule styles keep the
+// browser's underline and link colour (#9810). Keep the frontend byte-locked.
+if ('3d907699847f7633960e3ac28c489d0b7652ab9493e4138e57813a0bc6c8deed' !== hash('sha256', json_encode($frontend))) {
     throw new RuntimeException('Frontend markup or stylesheet output changed.');
 }
 $native = StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($result['serialized_blocks']);
