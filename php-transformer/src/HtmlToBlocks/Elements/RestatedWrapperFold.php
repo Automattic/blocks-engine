@@ -22,6 +22,10 @@ use Closure;
 use DOMElement;
 use DOMNode;
 
+// Compiled to opcodes only when named: matching calls these millions of times a page.
+use function array_key_exists;
+use function count;
+
 /**
  * The restatement proof behind {@see WrapperDecision::restatedWrapperFold()}
  * (#7505, part of #7471 stage 2).
@@ -233,6 +237,9 @@ final class RestatedWrapperFold
     /** @var array<string, array<string, true>> Wrapper declarations excluded from the child, by wrapper selector, for the proof under way. */
     private array $exclusions = array();
 
+    /** @var array<string, array<string, mixed>> Arms read for one fold are read again for the next. */
+    private array $parses = array();
+
     /** @var array<string, true> Keys of the rules that refused an earlier fold of this page. */
     private array $refusingRules = array();
 
@@ -427,7 +434,7 @@ final class RestatedWrapperFold
             foreach ($tokenEntries as $key => $entry) {
                 if (isset($variants[$key])) continue;
                 foreach ($projections->restatedSelectorArms((string) $entry['selector']) as $arm) {
-                    $parsed = CssSelectorMatcher::parse($this->elementSelector($arm));
+                    $parsed = $this->parsed($this->elementSelector($arm));
                     if (! ($parsed['supported'] ?? false) || ! $current->matches($child, $this->elementSelector($arm), $parsed, true)['matches']) continue;
                     $variants[$key] = array($arm, array());
                     break;
@@ -435,7 +442,7 @@ final class RestatedWrapperFold
             }
         }
         foreach ($variants as $key => [$text]) {
-            $parsed = CssSelectorMatcher::parse($this->elementSelector($text));
+            $parsed = $this->parsed($this->elementSelector($text));
             if (! ($parsed['supported'] ?? false)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $tokenEntries[$key]['selector']);
             $variants[$key] = array($text, $parsed);
         }
@@ -604,7 +611,7 @@ final class RestatedWrapperFold
             foreach ($arms as $key => $selectorArms) {
                 $entry = $entriesByKey[$key];
                 foreach (array_keys($selectorArms) as $arm) {
-                    $parsed = CssSelectorMatcher::parse($this->elementSelector($arm));
+                    $parsed = $this->parsed($this->elementSelector($arm));
                     $text = $this->elementSelector($arm);
                     $checked = array(array($child, isset($childBefore[$key]) || isset($wrapperRules[$key])));
                     foreach ($descendants as $index => $node) $checked[] = array($node, isset($descendantsBefore[$index][$key]));
@@ -650,6 +657,16 @@ final class RestatedWrapperFold
             $armsBySelector[$selector] = array_values(array_unique(array_merge($armsBySelector[$selector] ?? array(), array_keys($selectorArms))));
         }
         return array('failure' => null, 'detail' => '', 'arms' => $armsBySelector, 'exclusions' => $this->exclusionList());
+    }
+
+    /**
+     * The shared parse cache is bounded, and a page's rules overflow it.
+     *
+     * @return array<string, mixed>
+     */
+    private function parsed(string $selector): array
+    {
+        return $this->parses[$selector] ??= CssSelectorMatcher::parse($selector);
     }
 
     /**
@@ -2191,7 +2208,7 @@ final class RestatedWrapperFold
                 $join = trim($join);
                 $arm .= ('' === $join ? ' ' : ' ' . $join . ' ') . $parts[$offset + 1];
             }
-            $parsed = CssSelectorMatcher::parse($this->elementSelector($arm));
+            $parsed = $this->parsed($this->elementSelector($arm));
             if ($parsed['supported'] && $after->matches($node, $this->elementSelector($arm), $parsed, true)['matches']) return $arm . $pseudoElement;
         }
         return null;
@@ -2229,7 +2246,7 @@ final class RestatedWrapperFold
     private function matchesInSourceDocument(string $arm, array $tokens, DOMElement $wrapper): bool
     {
         $arm = $this->elementSelector($arm);
-        $parsed = CssSelectorMatcher::parse($this->elementSelector($arm));
+        $parsed = $this->parsed($this->elementSelector($arm));
         if (! $parsed['supported']) return true;
         $this->armSourceMatches ??= new RestatedArmSourceMatches($this->session->sourceStyleResolutionState()->selectorMatchCache);
         // The folded wrapper leaves the output, and its subtree was proven under the fold.

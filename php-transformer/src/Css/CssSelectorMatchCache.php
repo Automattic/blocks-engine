@@ -9,6 +9,15 @@ use DOMElement;
 use DOMNode;
 use WeakMap;
 
+// Compiled to opcodes only when named: matching calls these millions of times a page.
+use function array_key_exists;
+use function chr;
+use function count;
+use function is_array;
+use function is_string;
+use function ord;
+use function strlen;
+
 /** Caches immutable-DOM selector inputs for one author-selector discovery pass. */
 final class CssSelectorMatchCache
 {

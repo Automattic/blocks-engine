@@ -8,6 +8,14 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
+// Compiled to opcodes only when named: matching calls these millions of times a page.
+use function array_key_exists;
+use function chr;
+use function count;
+use function is_array;
+use function ord;
+use function strlen;
+
 /** Parses a conservative CSS selector subset and matches it without mutating a DOM. */
 final class CssSelectorMatcher
 {
