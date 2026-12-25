@@ -7,8 +7,17 @@ use DOMElement;
 
 interface RichTextMaterialization
 {
-    /** @param array<int, string> $excludedTags */
-    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string;
+    /**
+     * @param array<int, string> $excludedTags
+     * @param DOMElement|null $liftedTarget The {@see blockFragmentTarget()} whose id the block takes, left out of the content.
+     */
+    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null): string;
+
+    /**
+     * The empty fragment target at the start of a heading or paragraph whose
+     * id can become the block's own; null when the block already has one.
+     */
+    public function blockFragmentTarget(DOMElement $block): ?DOMElement;
 
     /** Inner markup for an element lowered to its own RichText value. */
     public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string;

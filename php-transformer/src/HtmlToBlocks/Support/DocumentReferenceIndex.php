@@ -48,10 +48,7 @@ final class DocumentReferenceIndex
         foreach ($document->getElementsByTagName('*') as $candidate) {
             $identity = trim(SourceDom::attr($candidate, 'id'));
             if ('' !== $identity) $index->ids[$identity][] = $candidate;
-            $ids = array();
-            $href = SourceDom::attr($candidate, 'href');
-            $hash = strpos($href, '#');
-            if (false !== $hash) $ids[] = SourceDom::anchorAttributeValue(rawurldecode(substr($href, $hash + 1)));
+            $ids = SourceDom::hrefFragmentIds(SourceDom::attr($candidate, 'href'));
             foreach (array('aria-labelledby', 'aria-describedby', 'aria-controls') as $attribute) {
                 foreach (SourceDom::tokens(SourceDom::attr($candidate, $attribute)) as $id) $ids[] = $id;
             }

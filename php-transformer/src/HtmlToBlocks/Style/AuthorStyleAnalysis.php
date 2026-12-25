@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
@@ -196,6 +197,14 @@ final class AuthorStyleAnalysis
     public function sourceElementIds(): array { return array_keys($this->sourceElementsById); }
     /** @return list<DOMElement> */
     public function sourceElementsById(string $id): array { return $this->sourceElementsById[$id] ?? array(); }
+
+    /** Whether an author selector names this id. A colour (`color:#add`) is not a selector. */
+    public function selectsId(string $id): bool
+    {
+        $selector = '#' . CssIdent::escape($id);
+        return str_contains($this->combinedCss, $selector)
+            && 1 === preg_match('/' . preg_quote($selector, '/') . '(?![\w-])[^;{}]*\{/', $this->combinedCss);
+    }
     /** Author class attribute predicates bound to this document's source class tokens. */
     public function classAttributeSelectors(): ClassAttributeSelectorProjection
     {

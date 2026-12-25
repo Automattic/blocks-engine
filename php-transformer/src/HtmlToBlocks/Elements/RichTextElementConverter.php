@@ -132,7 +132,8 @@ final class RichTextElementConverter implements ElementConverter
     /** @return array<string, mixed>|null */
     private function convertHeading(DOMElement $element, int $level): ?array
     {
-        $content        = $this->richTextMaterializer->content($element);
+        $target         = $this->richTextMaterializer->blockFragmentTarget($element);
+        $content        = $this->richTextMaterializer->content($element, liftedTarget: $target);
         $withLowered    = $this->richTextMaterializer->contentWithInlineSafeButtonsLowered($element, $content);
         if ( null !== $withLowered ) {
             $content = $withLowered;
@@ -156,13 +157,13 @@ final class RichTextElementConverter implements ElementConverter
         if ( ! $hasStructuralHtml && ! $this->runtime->hasVisibleText($content)
             && ! SourceDom::carriesOnlyRichTextInlineImages($element)
             && ! $this->richTextMaterializer->containsNativeSvgImageObject($content) ) {
-            return $this->emptySourceTextBlock($element, 'core/heading', array('level' => $level));
+            return $this->emptySourceTextBlock($element, 'core/heading', $target, array('level' => $level));
         }
 
         return $this->createBlock->createBlock(
             'core/heading',
             array_merge(
-                $this->presentationAttributesWithBakedFontSize($element),
+                $this->textBlockAttributes($element, $target),
                 array(
                     'content' => $content,
                     'level'   => $level,
@@ -174,16 +175,33 @@ final class RichTextElementConverter implements ElementConverter
     }
 
     /** Empty native text shares the existing footprint and source-identity path. */
-    private function emptySourceTextBlock(DOMElement $element, string $name, array $extra = array()): ?array
+    private function emptySourceTextBlock(DOMElement $element, string $name, ?DOMElement $target, array $extra = array()): ?array
     {
         // Paragraphs retain their established source-box contract (#2802).
         // Headings previously dropped unconditionally; retain only proven boxes.
-        if ('core/paragraph' !== $name && !$this->context->shouldPreserveEmptySourceText($element)) {
+        $linked = null !== $target && SourceDom::documentReferencesFragmentId($target, SourceDom::namedFragmentTargetId($target));
+        if ('core/paragraph' !== $name && !$linked && !$this->context->shouldPreserveEmptySourceText($element)) {
             return null;
         }
-        $attributes = $this->presentationAttributesWithBakedFontSize($element);
+        $attributes = $this->textBlockAttributes($element, $target);
         $attributes['className'] = SourceDom::mergeClassNames((string) ($attributes['className'] ?? ''), self::EMPTY_SOURCE_PARAGRAPH_CLASS);
         return $this->createBlock->createBlock($name, array_merge($attributes, $extra, array('content' => '')), array(), $element);
+    }
+
+    /**
+     * The attributes of a native text block, which takes the id of the empty
+     * fragment target its text starts with.
+     *
+     * @return array<string, mixed>
+     */
+    private function textBlockAttributes(DOMElement $element, ?DOMElement $target): array
+    {
+        $attributes = $this->presentationAttributesWithBakedFontSize($element);
+        if ( null !== $target ) {
+            $attributes['anchor'] = $this->presentationResolver->fragmentAnchor($target);
+        }
+
+        return $attributes;
     }
 
     /**
@@ -493,7 +511,8 @@ final class RichTextElementConverter implements ElementConverter
             return $soleControl;
         }
 
-        $content         = $this->richTextMaterializer->content($element);
+        $target          = $this->richTextMaterializer->blockFragmentTarget($element);
+        $content         = $this->richTextMaterializer->content($element, liftedTarget: $target);
         $withLowered     = $this->richTextMaterializer->contentWithInlineSafeButtonsLowered($element, $content);
         if ( null !== $withLowered ) {
             $content = $withLowered;
@@ -560,6 +579,8 @@ final class RichTextElementConverter implements ElementConverter
                 $attributes = $this->presentationResolver->presentationAttributes($element);
                 if ( $fragmentTarget ) {
                     $attributes['anchor'] = $fragmentId;
+                } elseif ( null !== $target ) {
+                    $attributes['anchor'] = $this->presentationResolver->fragmentAnchor($target);
                 }
                 return $this->createBlock->createBlock('core/group', $attributes, array(), $element);
             }
@@ -570,12 +591,12 @@ final class RichTextElementConverter implements ElementConverter
 
                 return $textBlocks[0] ?? null;
             }
-            return $this->emptySourceTextBlock($element, 'core/paragraph');
+            return $this->emptySourceTextBlock($element, 'core/paragraph', $target);
         }
 
         return $this->createBlock->createBlock(
             'core/paragraph',
-            array_merge($this->presentationAttributesWithBakedFontSize($element), array( 'content' => $content )),
+            array_merge($this->textBlockAttributes($element, $target), array( 'content' => $content )),
             array(),
             $element
         );

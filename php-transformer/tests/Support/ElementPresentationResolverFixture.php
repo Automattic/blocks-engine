@@ -23,6 +23,9 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
     public function presentationAttributes(DOMElement $element, array $excludedGeometryProperties = array(), array $forcedGeometryProperties = array()): array
     { return ($this->presentationAttributes)($element, $excludedGeometryProperties, $forcedGeometryProperties); }
 
+    public function fragmentAnchor(DOMElement $element): string
+    { return $element->getAttribute('id'); }
+
     public function presentationDeclarations(DOMElement $element): array
     { return null === $this->presentationDeclarations ? array() : ($this->presentationDeclarations)($element); }
 

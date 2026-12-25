@@ -609,6 +609,43 @@ final class SourceDom
     }
 
     /**
+     * Whether a link to this fragment identifier reaches this element: no
+     * element before it in the same captured document variant carries it.
+     */
+    public static function isFirstFragmentTarget(DOMElement $element, string $id): bool
+    {
+        $root = self::documentVariantRoot($element) ?? $element->ownerDocument?->documentElement;
+        foreach ( $root?->getElementsByTagName('*') ?? array() as $candidate ) {
+            if ( $candidate->isSameNode($element) ) {
+                return true;
+            }
+            if ( $id === self::anchorAttributeValue(self::attr($candidate, 'id'))
+                || ( 'a' === strtolower($candidate->tagName) && $id === self::anchorAttributeValue(self::attr($candidate, 'name')) ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The identifiers an href's fragment can address: a browser looks for the
+     * fragment as written first, then for its percent-decoded form.
+     *
+     * @return list<string>
+     */
+    public static function hrefFragmentIds(string $href): array
+    {
+        $hash = strpos($href, '#');
+        if ( false === $hash ) {
+            return array();
+        }
+        $fragment = substr($href, $hash + 1);
+
+        return array_values(array_unique(array( self::anchorAttributeValue($fragment), self::anchorAttributeValue(rawurldecode($fragment)) )));
+    }
+
+    /**
      * Whether another element in the same document addresses this fragment
      * identifier: a hash href, a label `for`, or an ARIA idref. An unused
      * `id` is not an address — it is a name with no reader.
@@ -632,12 +669,8 @@ final class SourceDom
                 continue;
             }
 
-            $href = self::attr($candidate, 'href');
-            if ( '' !== $href ) {
-                $hash = strpos($href, '#');
-                if ( false !== $hash && $id === self::anchorAttributeValue(rawurldecode(substr($href, $hash + 1))) ) {
-                    return true;
-                }
+            if ( in_array($id, self::hrefFragmentIds(self::attr($candidate, 'href')), true) ) {
+                return true;
             }
 
             foreach ( array( 'aria-labelledby', 'aria-describedby', 'aria-controls' ) as $attribute ) {
