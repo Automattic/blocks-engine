@@ -17,7 +17,7 @@ foreach (array('list rows' => array('ul', 'li'), 'paragraph rows' => array('div'
         $details = "<$box class=\"meta\"><$row><time class=\"event-date\" datetime=\"2026-11-$day\">$weekday, November $day, 2026</time></$row><$row><span>$day:00 to $day:30</span></$row><$row>Festival Hall</$row></$box>";
         $cards .= "<article class=\"event\"><h2><a href=\"/events/nov-$day/\">$title</a></h2>$details<div><p>The true story of $title.</p></div></article>";
         $files["events/nov-$day/index.html"] = "<head><title>$title</title><meta property=\"og:type\" content=\"article\"><meta property=\"article:published_time\" content=\"2026-11-{$day}T00:00:00Z\"><meta name=\"description\" content=\"The true story of $title.\"></head>"
-            . "<main><article><h1>$title</h1>$details<p>" . str_repeat('A small cast tells it with music over two acts. ', 8) . '</p></article></main>';
+            . "<main><article><h1>$title</h1>$details<p>" . str_repeat("A small cast tells it with music on $weekday. ", 8) . '</p></article></main>';
     }
     $files['events/index.html'] = "<title>Events</title><main><div class=\"list\">$cards</div></main>";
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
