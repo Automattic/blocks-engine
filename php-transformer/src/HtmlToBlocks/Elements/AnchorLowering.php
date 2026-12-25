@@ -77,7 +77,15 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 return $image instanceof DOMElement ? $this->imageLowering->convertImage($image, null, $picture, $anchor) : null;
             }
             $image = SourceDom::firstChildElement($anchor, 'img');
-            return $image instanceof DOMElement ? $this->imageLowering->convertImage($image, null, null, $anchor) : null;
+            $media = $image instanceof DOMElement ? $this->imageLowering->convertImage($image, null, null, $anchor) : null;
+            if ( null === $media || ! $this->linkSizesRatioBox($anchor, $anchor) ) {
+                return $media;
+            }
+            // An unlinked anchor whose own padding gives the image its height
+            // is a plain box: without it the image's line box sets the height.
+            $attrs = $this->styleResolver->presentationAttributes($anchor);
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), implode(' ', $this->linkBoxCarrierClasses($anchor)));
+            return $this->blocks->createBlock('core/group', $attrs, array( $media ), $anchor);
         }
         if ( $this->runtimeIslands->isRuntimeDomTarget($anchor)
             || array() !== SourceDom::eventMetadata($anchor)
