@@ -45,7 +45,7 @@ foreach ($plan['assets'] as $asset) {
     $content = (string) ($asset['content'] ?? '');
     if ('css' !== $asset['kind'] || !str_contains($content, '--sample-')) continue;
     if (!empty($asset['stylesheet_instances'])) {
-        $assert(1 === preg_match('/:where\((:root:is\(\.be-r-[0-9a-f]+\))\) (\.be-m-[^,{]+),\2:where\(\1\)/', $content), 'Fixture gates a rule-match class as a pair');
+        $assert(!str_contains($content, '.be-m-'), 'The shared sheet leaves a class gated on one route to the copy of that route');
         continue;
     }
     if (!str_contains($content, '.be-m-')) continue;

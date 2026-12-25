@@ -23,8 +23,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
  * without the arms that require a route class that document's root does not
  * carry. The copy keeps every other rule in its order, so on that route (and
  * in its page editor, which stamps the same root classes) it matches exactly
- * what the shared sheet matches. The shared sheet stays as it is for the
- * frame fallback, where no route's classes are known. Documents whose roots
+ * what the shared sheet matches. The shared sheet then serves the frame
+ * fallback and the documents without a copy, and keeps only what those can
+ * match ({@see self::withoutDeliveredArms()}). Documents whose roots
  * agree on the sheet's route classes share one copy, and a copy saving less
  * than {@see MIN_SAVED_BYTES} is not written. An empty copy instead drops
  * the route's instances, unless that would leave the sheet without any
@@ -620,6 +621,46 @@ final class RouteStylesheetDeliveries
         }
         if (array() === $dropped) return $assets;
         return array_values(array_filter($assets, static fn(array $asset): bool => !isset($dropped[(string) ($asset['target_path'] ?? '')])));
+    }
+
+    /**
+     * A sheet whose documents load copies stays behind for the views no
+     * captured document owns (an entry made after the import, a plugin's
+     * page, search), and still carried every route's gated arms there. Those
+     * views carry only the root classes the bootstrap lends them, so the
+     * sheet keeps the arms that can match on them, or on a document that
+     * still loads the sheet itself. Arms requiring authored classes stay: an
+     * owner can copy captured content into a new entry.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $rootDocuments
+     * @return list<array<string,mixed>>
+     */
+    public static function withoutDeliveredArms(array $assets, array $pages, array $rootDocuments = array()): array
+    {
+        if (array() === array_filter(array_column($assets, self::FIELD))) return $assets;
+        $documents = StylesheetScopes::documentsBySource($pages, $rootDocuments);
+        $routeClasses = static fn(array $classes): array => array_filter($classes, static fn(int|string $class): bool => 1 === preg_match(self::ROUTE_CLASS, (string) $class), ARRAY_FILTER_USE_KEY);
+        $rootClasses = array_map(static fn(array $document): array => $routeClasses(array_fill_keys(preg_split('/\s+/', (string) ($document['document_metadata']['root_attributes']['class'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array(), true)), $documents);
+        $known = array_replace(array(), ...array_values($rootClasses));
+        $borrowing = array_merge(
+            array_map($routeClasses, DocumentRootContext::uncapturedRootClasses(array_merge($pages, $rootDocuments))),
+            array_values(array_intersect_key($rootClasses, ThemeBootstrap::documentsWithoutOwnSequence($assets, $pages, $rootDocuments)))
+        );
+        foreach ($assets as $index => $asset) {
+            if (empty($asset[self::FIELD])) continue;
+            $sources = array_fill_keys(array_column($asset['stylesheet_instances'], 'source_path'), true);
+            $roots = array_merge($borrowing, array_values(array_intersect_key($rootClasses, array_diff_key($sources, $asset[self::FIELD]))));
+            preg_match_all('/(?<!\\\\)\.(be-rs?-[0-9a-f]+)(?![\w\\\\-])/', $asset['content'], $matches);
+            $named = array_intersect_key(array_fill_keys($matches[1], true), $known);
+            $absent = array_diff_key($named, ...$roots);
+            if (array() === $absent) continue;
+            $decision = array('required' => $absent, 'apart' => array(), 'excluded' => array(), 'unmatched' => array(), 'markers' => array(), 'ids' => array(), 'present' => array_intersect_key($named, ...$roots), 'absent' => $absent);
+            $content = self::routeCopyContent($asset['content'], $decision, true, array(), null, new AbsentClasses(self::CLASS_SPELLING, false), new AbsentClasses(self::CLASS_SPELLING, true), new AbsentClasses(self::ID_SPELLING, true));
+            if (null !== $content) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, (string) $content);
+        }
+        return $assets;
     }
 
     /**

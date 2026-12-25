@@ -260,6 +260,39 @@ PHP;
     }
 
     /**
+     * The entrypoint and native archive captures describe listing or
+     * front-page surfaces, not the design for newly authored entries.
+     *
+     * @param array<string,mixed> $page
+     */
+    private static function designsNewEntries(array $page): bool
+    {
+        return isset($page['post_type']) && empty($page['entrypoint']) && !isset($page['archive_query']);
+    }
+
+    /**
+     * The root classes of each state {@see self::bootstrap()} lends to a view
+     * no captured document owns: what every document shares, what every entry
+     * shares and what every entry of one post type shares.
+     *
+     * @param array<int,array<string,mixed>> $pages The documents the bootstrap reads.
+     * @return list<array<string,true>>
+     */
+    public static function uncapturedRootClasses(array $pages): array
+    {
+        $groups = array();
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            $attributes = SourceClassIdentity::projectRoot($page['document_metadata']['root_attributes'] ?? array());
+            $groups['all'][] = $attributes;
+            if (!self::designsNewEntries($page)) continue;
+            $groups['entries'][] = $attributes;
+            $groups['type:' . $page['post_type']][] = $attributes;
+        }
+        return array_values(array_map(static fn(array $roots): array => array_fill_keys(preg_split('/\s+/', self::sharedAttributes($roots)['class'] ?? '', -1, PREG_SPLIT_NO_EMPTY) ?: array(), true), $groups));
+    }
+
+    /**
      * @param array<int,array<string,mixed>> $pages
      * @param array<string,string> $donors PresentationDonors::identities()
      */
@@ -277,9 +310,7 @@ PHP;
             $type = $page['post_type'] ?? null;
             $row = array('identity' => $page['reconciliation_identity'], 'path' => 'post' === $type ? null : trim((string) ($page['route']['path'] ?? ''), '/'), 'front_page' => !empty($page['entrypoint']), 'attributes' => SourceClassIdentity::projectRoot($attributes), 'body_attributes' => SourceClassIdentity::projectRoot($bodyAttributes));
             $rows[] = $row;
-            // The entrypoint and native archive captures describe listing or
-            // front-page surfaces, not the design for newly authored entries.
-            if (null !== $type && !$row['front_page'] && !isset($page['archive_query'])) {
+            if (self::designsNewEntries($page)) {
                 $singular[] = $row;
                 $byType[$type][] = $row;
             }
