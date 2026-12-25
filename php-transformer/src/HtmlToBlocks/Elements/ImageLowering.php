@@ -1098,7 +1098,11 @@ final class ImageLowering
                 if ( '' !== $captionMarginClassName ) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $captionMarginClassName);
                 }
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $captionCarrier);
+                $attrs['className'] = SourceDom::mergeClassNames(
+                    (string) ($attrs['className'] ?? ''),
+                    $this->styleResolver->imageBox()->figurePartInlineStyleClassName($caption, 'figcaption'),
+                    $captionCarrier
+                );
             }
         }
 
@@ -1199,6 +1203,10 @@ final class ImageLowering
 
         // A figure the engine synthesized holds an image that sat outside one.
         if ($figure instanceof DOMElement && ! in_array(SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS, SourceDom::tokens(SourceDom::attr($figure, 'class')), true)) {
+            $attrs['className'] = SourceDom::mergeClassNames(
+                (string) ($attrs['className'] ?? ''),
+                $this->styleResolver->imageBox()->figurePartInlineStyleClassName($image, 'img')
+            );
             $imagePresentation = SourceDeclarations::inline($image);
             foreach (array('display', 'vertical-align') as $property) {
                 if (! isset($imagePresentation[$property])) {

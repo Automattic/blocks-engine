@@ -98,6 +98,33 @@ final class ImageBoxResolver
         return $className;
     }
 
+    /**
+     * Restate the inline paint and type of a figure's image or caption.
+     *
+     * core/image saves both parts itself, so neither can keep a source style
+     * attribute. Author rules reach them by selector; only inline declarations
+     * need a carrier, and those outrank any author rule that is not important.
+     */
+    public function figurePartInlineStyleClassName(DOMElement $part, string $partSelector): string
+    {
+        $restatements = array();
+        foreach (SourceDeclarations::inline($part) as $property => $value) {
+            if (1 !== preg_match('/^(?:color|background(?:-color|-image)?|border(?:-[a-z-]+)?|box-shadow|padding(?:-[a-z]+)?|font(?:-[a-z]+)?|line-height|letter-spacing|text-(?:align|transform|decoration|shadow)|white-space)$/', $property)) {
+                continue;
+            }
+            $value = CssValueInspector::carriableDeclarationValue($value);
+            if ('' !== $value) {
+                $restatements[] = $property . ':' . $value . '!important';
+            }
+        }
+        if (array() === $restatements) {
+            return '';
+        }
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($part) . "\nfigure-part-inline-style\n" . implode(';', $restatements));
+        $this->session->layoutGeometryState()->registerRule($className, '.' . $className . ' ' . $partSelector . '{' . implode(';', $restatements) . '}');
+        return $className;
+    }
+
     /** Carry box spacing lost on a display:contents synthetic image figure. */
     public function syntheticFlexImageBoxClassName(DOMElement $image): string
     {
