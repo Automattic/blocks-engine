@@ -2834,8 +2834,8 @@ final class AuthorSelectorProjector
     }
 
     /**
-     * Extra arms for a selector whose subject is a label or the submit button
-     * of a source comment form. Core renders both afresh, with its own classes
+     * Extra arms for a selector whose subject is a label, the submit button or
+     * the title of a source comment form. Core renders them afresh, with its own classes
      * and none of our markers. A universal subject already reaches them.
      *
      * @return list<string>
@@ -2848,8 +2848,15 @@ final class AuthorSelectorProjector
         if ( ! ($parsed['supported'] ?? false) || self::hasBareUniversalSubject($parsed) ) {
             return array();
         }
-        $controls = WordPressCommentForm::renderedControls($this->matchingSourceElements($source, $parsed, $context));
+        $elements = $this->matchingSourceElements($source, $parsed, $context);
+        $controls = WordPressCommentForm::renderedControls($elements);
         $arms = array();
+        if ( array() !== array_filter($elements, WordPressCommentForm::isReplyTitle(...)) ) {
+            // The doubled class outranks Core's two-class margin reset. The id
+            // is an attribute test because a source that renames Core's title
+            // names neither the id nor the class, and pruning reads the source.
+            $arms[] = $this->projectSemanticTarget('.wp-block-post-comments-form.wp-block-post-comments-form :where([id="reply-title"])', $source, $parsed, $context);
+        }
         foreach ( $controls['labels'] as $label ) {
             $arms[] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context);
         }

@@ -927,7 +927,7 @@ final class AuthorStylesheetProjector
         return array() !== $subjects;
     }
 
-    /** The rule again for the labels and submit button Core renders in place of the source comment form's. */
+    /** The rule again for the title, labels and submit button Core renders in place of the source comment form's. */
     private function runtimeCommentControlRule(string $prelude, string $body, AuthorStylesheetProjectionContext $context): string
     {
         if ( '' === trim($body) || ! $context->emits('<!-- wp:post-comments-form') ) return '';
