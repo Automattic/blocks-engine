@@ -42,4 +42,8 @@ $assert('antialiased' === ($rules['body']['-webkit-font-smoothing'] ?? null), 'U
 // A component's own shorthand is not a Global Styles default and stays whole.
 [, $componentRules] = $compile(str_replace('h1{font-family:var(--serif)}', 'h1{font-family:var(--serif)}.note{font:italic 700 .9rem/1.2 var(--serif)}', str_replace('<p>', '<p class="note">', $source)));
 $assert(str_contains($componentRules['.note']['font'] ?? '', 'italic 700'), 'A component font shorthand stays source-owned: ' . json_encode($componentRules['.note'] ?? null));
+// The last of several equal body rules owns the root font (#2523).
+[$theme] = $compile('<html><head><title>Quotes</title><style>html{font-family:sans-serif}body{font-family:Georgia,serif}</style><style>body{font-family:Verdana,sans-serif}</style></head><body><main><h1>Quotes</h1><p>Text.</p></main></body></html>');
+$families = array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug');
+$assert('var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null) && 'Verdana,sans-serif' === ($families['body'] ?? null), 'The later body rule is the root font: ' . json_encode($families));
 echo "Body font shorthand yields to Global Styles passed\n";
