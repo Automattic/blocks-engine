@@ -253,6 +253,20 @@ if ( ! str_contains($compiledCss, 'font-family:Georgia,serif') ) {
     $failures[] = 'link ownership keeps the footer font rule in author CSS';
 }
 
+// Core has a menu's links inherit their item's colour over the group's link
+// control: the rule through the group keeps painting them, and the control
+// stands for the group's plain links alone.
+foreach ( array( '' => false, '<p>Call <a href="/call">us</a></p>' => true ) as $plain => $owns ) {
+    $menu = ( new HtmlTransformer() )->transform('<!doctype html><html><head><style>footer{background:#222}footer a{color:#eee}</style></head><body><main><h1>Home</h1></main>'
+        . '<footer><nav><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></nav>' . $plain . '</footer></body></html>', array())->toArray();
+    if ( ! preg_match('/wp-block-navigation-item__content[^{}]*\{[^{}]*color:#eee/', implode("\n", array_column($menu['assets'], 'content'))) ) {
+        $failures[] = 'the footer rule still paints the menu links';
+    }
+    if ( $owns !== str_contains((string) $menu['serialized_blocks'], '"elements":{"link":{"color":{"text":"#eee"}}}') ) {
+        $failures[] = 'the footer link control stands for its plain links alone';
+    }
+}
+
 if ( array() !== $failures ) {
     fwrite(STDERR, "FAIL group-owns-descendant-link-color\n- " . implode("\n- ", $failures) . "\n");
     exit(1);
