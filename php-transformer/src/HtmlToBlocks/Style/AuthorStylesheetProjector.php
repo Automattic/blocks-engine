@@ -191,7 +191,7 @@ final class AuthorStylesheetProjector
             $context->onlyMatchedRules
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
-        $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
+        $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles, $context->selectorProjections->releasedIds());
         $projected = EngineMarker::compactDeviceScope($projected);
         if ( array() !== $ids ) {
             $hasNamespace = (bool) preg_match('/@namespace\b/i', $projected);

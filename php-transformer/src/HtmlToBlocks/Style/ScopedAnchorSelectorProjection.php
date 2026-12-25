@@ -16,10 +16,13 @@ final class ScopedAnchorSelectorProjection
     /** On a projected captured dialog: attributes its opened state changed, null when removed. */
     public const OPENED_ATTRIBUTES = 'data-blocks-engine-opened-attributes';
 
-    /** @return array<string,true> */
-    public static function identities(AuthorStyleAnalysis $source): array
+    /**
+     * @param array<string,true> $released Ids the output left to a runtime block ({@see AuthorSelectorProjectionState::releaseId()}).
+     * @return array<string,true>
+     */
+    public static function identities(AuthorStyleAnalysis $source, array $released = array()): array
     {
-        $ids = array();
+        $ids = $released;
         foreach ($source->sourceElementIds() as $id) {
             $id = (string) $id;
             if ('' === SourceDom::safeAnchor($id)) continue;
@@ -81,8 +84,9 @@ final class ScopedAnchorSelectorProjection
     /** Alternatives retain authored specificity and the original, unrenamed hook. */
     public static function selector(string $selector, array $ids): string
     {
-        $selector = preg_replace_callback('/(^|[\s>+~,(])#([A-Za-z][A-Za-z0-9_-]*)/', static function (array $match) use ($ids): string {
-            return isset($ids[$match[2]]) ? $match[1] . ':is(#' . $match[2] . ',.' . EngineMarker::editorAnchorClass($match[2]) . ')' : $match[0];
+        // An id anywhere in a compound (`div#id`), but not an escaped `#` or one inside an attribute value.
+        $selector = preg_replace_callback('/\[(?:[^\]"\']++|"[^"]*+"|\'[^\']*+\')*+\](*SKIP)(*FAIL)|(?<!\\\\)#([A-Za-z][A-Za-z0-9_-]*+)/', static function (array $match) use ($ids): string {
+            return isset($ids[$match[1]]) ? ':is(#' . $match[1] . ',.' . EngineMarker::editorAnchorClass($match[1]) . ')' : $match[0];
         }, $selector) ?? $selector;
         return preg_replace_callback('/\[\s*id\s*=\s*(?:"([A-Za-z][A-Za-z0-9_-]*)"|\'([A-Za-z][A-Za-z0-9_-]*)\'|([A-Za-z][A-Za-z0-9_-]*))\s*\]/i', static function (array $match) use ($ids): string {
             $id = ($match[1] ?? '') ?: (($match[2] ?? '') ?: ($match[3] ?? ''));

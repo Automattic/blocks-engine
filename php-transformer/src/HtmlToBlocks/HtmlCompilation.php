@@ -1512,6 +1512,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $shellArtifacts = $geometryIdentity->rewrite($shellArtifacts, $geometryReplacements);
             $this->session->assetMaterializationState()->restore($geometryIdentity->rewrite($geometryAssets, $geometryReplacements));
         }
+        // Every pass that moves an id or a form has run, so the tree now shows
+        // which containers hold the form that prints these ids itself.
+        $projections = $this->session->authorSelectorProjectionState();
+        $blocks = Elements\CommentFormIds::release($blocks, $projections);
+        foreach ( $shellArtifacts as &$shellArtifact ) {
+            $shellBlocks = Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections);
+            if ( $shellBlocks !== $shellArtifact['_binding_blocks'] ) {
+                $shellArtifact['_binding_blocks'] = $shellBlocks;
+                $shellArtifact['block_markup'] = $this->runtime->serializeBlocks($shellBlocks);
+            }
+        }
+        unset($shellArtifact);
         $readableMarkup = '';
         foreach ($fallbacks as $fallback) {
             if ( is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks'] ) {
