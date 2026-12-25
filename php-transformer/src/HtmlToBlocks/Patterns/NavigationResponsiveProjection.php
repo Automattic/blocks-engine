@@ -853,7 +853,11 @@ final class NavigationResponsiveProjection
             || ! $this->displaysOnlyAs($navigation, array( 'block', 'flow-root' ), $context) || ! $this->collapsesSpaces($navigation, $context) ) {
             return false;
         }
+        $display = $context->styleResolver()->conditionalStyle()->authoredControlPresentation($anchors[0], array( 'display' ));
         foreach ( $anchors as $index => $anchor ) {
+            if ( $display !== $context->styleResolver()->conditionalStyle()->authoredControlPresentation($anchor, array( 'display' )) ) {
+                return false;
+            }
             if ( 'core/navigation-link' !== ($links[$index]['blockName'] ?? '') || ! in_array($context->cascadeDisplay($anchor, true), array( 'inline', 'inline-block' ), true)
                 || ! $this->displaysOnlyAs($anchor, array( 'inline', 'inline-block', 'block' ), $context)
                 || $context->isFloated($anchor) || $context->isOutOfFlow($anchor) ) {

@@ -355,7 +355,6 @@ final class NavigationPattern implements PatternRecognizerInterface
         $linkStyles = $navigationContext->session()->generatedSupportStylesheetState();
         $commonTextAttrs = $this->responsive->commonNavigationLinkTextAttributes($links, $linkStyles);
         if ( $listSource instanceof DOMElement || $inlineLinks ) {
-            // The links' own text size must not resize the line they sit in.
             unset($commonTextAttrs['style']['typography']);
         }
         if ( $listSource instanceof DOMElement ) {
@@ -401,7 +400,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($navigationSource, 'never' === ($navigationAttrs['overlayMenu'] ?? '') ? $listSource : null, 'default' === ($navigationAttrs['layout']['type'] ?? '') ? ($navigationAttrs['style']['spacing']['blockGap'] ?? null) : null));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $element, $navigationContext);
         $ownsLinkColor = isset($navigationAttrs['customTextColor']);
-        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
+        // The size of inline links must not resize the line they sit in.
+        if ( ! $inlineLinks ) $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $navigationSource);
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.
@@ -415,6 +415,9 @@ final class NavigationPattern implements PatternRecognizerInterface
         );
         if ( null === $listSource && ! $label instanceof DOMElement && $this->linksAreDirectAnchorsOf($links, $directAnchors, $navigationSource) ) {
             $navigationContext->recordBareAnchorRowStretch($navigationSource, $scopedClasses);
+        }
+        if ( $inlineLinks ) {
+            $navigationContext->recordInlineLinkDisplay($navigationSource, $directAnchors[0]);
         }
         $this->items->recordNavigationSources($links, $directAnchors, $listItems, $navigationSource, $navigationContext);
 
