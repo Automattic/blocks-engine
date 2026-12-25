@@ -21,14 +21,17 @@ $assert = static function (bool $condition, string $message): void {
 };
 $sheet = static fn (string $devices, string $css): string => '<style data-blocks-engine-capture-device-style="' . $devices . '" data-blocks-engine-capture-source-media="all" media="not all">' . $css . '</style>';
 $gate = static fn (string ...$devices): string => ':where(' . implode(',', array_map(static fn (string $device): string => '[data-blocks-engine-capture-device-document="' . $device . '"]', $devices)) . ') ';
-$colors = static function (string $head, string $body): array {
-    $markup = (string) ((new ArtifactCompiler())->compile(array(
+$compile = static function (string $head, string $body): string {
+    return (string) ((new ArtifactCompiler())->compile(array(
         'entrypoint' => 'index.html',
         'files' => array('index.html' => '<!doctype html><html lang="en"><head><title>Bakery</title>'
-            . '<style>:root{--ink:0,71,255}</style>' . $head
+            . '<style>:root{--ink:0,71,255;--type:normal 14px/1.4 Georgia,serif}</style>' . $head
             . '<script data-blocks-engine-capture-device-selection="">document.documentElement.setAttribute("data-blocks-engine-capture-selected-document","desktop");</script>'
             . '</head><body>' . $body . '</body></html>'),
     ))->toArray()['serialized_blocks'] ?? '');
+};
+$colors = static function (string $head, string $body) use ($compile): array {
+    $markup = $compile($head, $body);
     preg_match_all('/<!-- wp:paragraph (\{.*?\}) -->\s*<p[^>]*>(Bread[^<]*)</', $markup, $found);
 
     return array_map(static fn (string $attrs): ?string => json_decode($attrs, true)['style']['color']['text'] ?? null, array_combine($found[2], $found[1]));
@@ -67,6 +70,16 @@ $found = $colors(
 $assert(
     array('Bread on wide screens' => 'rgb(0,71,255)', 'Bread on phones' => '#aa0000') === $found,
     'Text only some devices show states the colour they give it. Got: ' . json_encode($found)
+);
+
+// A class whose whole font is one token gives its family to the block too.
+$markup = $compile(
+    $sheet('desktop tablet mobile', $gate('desktop') . '.note{font:var(--type)}'),
+    str_replace('<p class="note">', '<p class="note" style="font-size:14px">', $document('desktop'))
+);
+$assert(
+    1 === preg_match('/<!-- wp:paragraph (\{[^>]*?\}) -->\s*<p[^>]*>Bread on desktop</', $markup, $found) && str_contains($found[1], 'amily'),
+    'A paragraph names the family its class recipe holds in a token. Got: ' . ($found[1] ?? $markup)
 );
 
 // Negative: one paragraph every device shows, in a colour only one of them
