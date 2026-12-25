@@ -1511,6 +1511,11 @@ final class NavigationItemExtractor
             if ('' !== $resolvedTextColor) $itemAttrs['style']['color']['text'] = $resolvedTextColor;
         }
 
+        // A link at the browser's own colour does not show its item's.
+        $showsDefaultColor = $navigationContext?->defaultLinkPresentation()->showsDefaultColor($anchor) ?? false;
+        if ( $showsDefaultColor && '' === $this->navigationTextColorFromStyle($navigationContext->resolvedStyle($anchor)) ) {
+            unset($itemAttrs['style']['color']['text']);
+        }
         $textColor = trim((string) ($itemAttrs['style']['color']['text'] ?? ''));
         $stateMask = $this->navigationColorStateMask($anchor, $navigationContext);
         $conditionalColors = array();
@@ -1530,7 +1535,7 @@ final class NavigationItemExtractor
         if ( $atRest ) {
             $sourceItem = $item->isSameNode($anchor) ? null : $item;
             $restingColor = $this->navigationTextColorFromStyle($navigationContext->restingStyle($anchor));
-            if ( '' === $restingColor && null !== $sourceItem ) $restingColor = $this->navigationTextColorFromStyle($navigationContext->restingStyle($sourceItem));
+            if ( '' === $restingColor && null !== $sourceItem && ! $showsDefaultColor ) $restingColor = $this->navigationTextColorFromStyle($navigationContext->restingStyle($sourceItem));
             $restingConditionalColors = array();
             if ( '' !== $restingColor ) list( 'base' => $restingColor, 'conditional' => $restingConditionalColors ) = $this->conditionalLinkColor($item, $anchor, $restingColor, $navigationContext, true);
             if ( '' !== $textColor && ( $textColor !== $restingColor || $conditionalColors !== $restingConditionalColors ) ) {
@@ -1541,6 +1546,8 @@ final class NavigationItemExtractor
             $currentBox = $navigationContext->currentItemBox($anchor, $sourceItem);
             if ( '' !== $currentBox['content'] ) $currentPresentation[] = $currentBox['content'];
             $currentReset = $currentBox['item_reset'];
+            $currentDecoration = $navigationContext->defaultLinkPresentation()->currentDecoration($anchor, $item);
+            if ( '' !== $currentDecoration ) $currentPresentation[] = $currentDecoration;
             $textColor = $restingColor;
             $conditionalColors = $restingConditionalColors;
             if ( '' === $textColor ) unset($itemAttrs['style']['color']['text']); else $itemAttrs['style']['color']['text'] = $textColor;
@@ -1624,6 +1631,8 @@ final class NavigationItemExtractor
                 $baseAttrs['style']['typography']['textDecorationColor'] = $decorationColor;
             }
         }
+
+        $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext?->defaultLinkPresentation()->marker($anchor, $item, $hasAuthoredCurrentState) ?? '');
 
         // Source ownership is retained in the transformer provenance report.
         // Core does not register either attribute, so serializing them would make

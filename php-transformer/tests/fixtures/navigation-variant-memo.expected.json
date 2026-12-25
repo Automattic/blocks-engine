@@ -29,6 +29,7 @@
                         {
                             "blockName": "core/navigation-link",
                             "attrs": {
+                                "className": "blocks-engine-link-default-474920e6adaa",
                                 "label": "Start",
                                 "url": "/start",
                                 "kind": "custom"
@@ -43,6 +44,7 @@
                         {
                             "blockName": "core/navigation-link",
                             "attrs": {
+                                "className": "blocks-engine-link-default-474920e6adaa",
                                 "label": "Details",
                                 "url": "/details",
                                 "kind": "custom"
@@ -123,6 +125,7 @@
                         {
                             "blockName": "core/navigation-link",
                             "attrs": {
+                                "className": "blocks-engine-link-default-474920e6adaa",
                                 "label": "Start",
                                 "url": "/start",
                                 "kind": "custom"
@@ -137,6 +140,7 @@
                         {
                             "blockName": "core/navigation-link",
                             "attrs": {
+                                "className": "blocks-engine-link-default-474920e6adaa",
                                 "label": "Details",
                                 "url": "/details",
                                 "kind": "custom"
@@ -182,5 +186,5 @@
             "_wrapper_normalization_boundary": "non_wrapper_terminal"
         }
     ],
-    "serialized_blocks": "<!-- wp:custom/layout-shell {\"wrappers\":[{\"tagName\":\"div\",\"attributes\":{\"class\":\"data-blocks-engine-capture-desktop-document\",\"data-blocks-engine-capture-document-scope\":\"\"}}]} --><div class=\"data-blocks-engine-capture-desktop-document\" data-blocks-engine-capture-document-scope=\"\"><!-- wp:navigation {\"className\":\"desktop-links blocks-engine-list-navigation\",\"style\":{\"spacing\":{\"blockGap\":\"0px\"}},\"overlayMenu\":\"never\"} --><!-- wp:navigation-link {\"label\":\"Start\",\"url\":\"/start\",\"kind\":\"custom\"} /--><!-- wp:navigation-link {\"label\":\"Details\",\"url\":\"/details\",\"kind\":\"custom\"} /--><!-- /wp:navigation --><!-- wp:heading {\"level\":1} --><h1 class=\"wp-block-heading\">Overview</h1><!-- /wp:heading --></div><!-- /wp:custom/layout-shell --><!-- wp:custom/layout-shell {\"wrappers\":[{\"tagName\":\"div\",\"attributes\":{\"class\":\"data-blocks-engine-capture-mobile-document\",\"data-blocks-engine-capture-document-scope\":\"\"}}]} --><div class=\"data-blocks-engine-capture-mobile-document\" data-blocks-engine-capture-document-scope=\"\"><!-- wp:navigation {\"metadata\":{\"blocksEngineNavigationContainer\":{\"className\":\"\",\"ownsSource\":true}},\"className\":\"blocks-engine-list-navigation blocks-engine-native-responsive-navigation blocks-engine-native-navigation-toggle-f2c3b31f2f15 blocks-engine-navigation-full-rows blocks-engine-navigation-full-list\",\"style\":{\"spacing\":{\"blockGap\":\"0px\"}},\"overlayMenu\":\"always\",\"hasIcon\":false} --><!-- wp:navigation-link {\"label\":\"Start\",\"url\":\"/start\",\"kind\":\"custom\"} /--><!-- wp:navigation-link {\"label\":\"Details\",\"url\":\"/details\",\"kind\":\"custom\"} /--><!-- /wp:navigation --><!-- wp:heading {\"level\":1} --><h1 class=\"wp-block-heading\">Overview</h1><!-- /wp:heading --></div><!-- /wp:custom/layout-shell -->"
+    "serialized_blocks": "<!-- wp:custom/layout-shell {\"wrappers\":[{\"tagName\":\"div\",\"attributes\":{\"class\":\"data-blocks-engine-capture-desktop-document\",\"data-blocks-engine-capture-document-scope\":\"\"}}]} --><div class=\"data-blocks-engine-capture-desktop-document\" data-blocks-engine-capture-document-scope=\"\"><!-- wp:navigation {\"className\":\"desktop-links blocks-engine-list-navigation\",\"style\":{\"spacing\":{\"blockGap\":\"0px\"}},\"overlayMenu\":\"never\"} --><!-- wp:navigation-link {\"className\":\"blocks-engine-link-default-474920e6adaa\",\"label\":\"Start\",\"url\":\"/start\",\"kind\":\"custom\"} /--><!-- wp:navigation-link {\"className\":\"blocks-engine-link-default-474920e6adaa\",\"label\":\"Details\",\"url\":\"/details\",\"kind\":\"custom\"} /--><!-- /wp:navigation --><!-- wp:heading {\"level\":1} --><h1 class=\"wp-block-heading\">Overview</h1><!-- /wp:heading --></div><!-- /wp:custom/layout-shell --><!-- wp:custom/layout-shell {\"wrappers\":[{\"tagName\":\"div\",\"attributes\":{\"class\":\"data-blocks-engine-capture-mobile-document\",\"data-blocks-engine-capture-document-scope\":\"\"}}]} --><div class=\"data-blocks-engine-capture-mobile-document\" data-blocks-engine-capture-document-scope=\"\"><!-- wp:navigation {\"metadata\":{\"blocksEngineNavigationContainer\":{\"className\":\"\",\"ownsSource\":true}},\"className\":\"blocks-engine-list-navigation blocks-engine-native-responsive-navigation blocks-engine-native-navigation-toggle-f2c3b31f2f15 blocks-engine-navigation-full-rows blocks-engine-navigation-full-list\",\"style\":{\"spacing\":{\"blockGap\":\"0px\"}},\"overlayMenu\":\"always\",\"hasIcon\":false} --><!-- wp:navigation-link {\"className\":\"blocks-engine-link-default-474920e6adaa\",\"label\":\"Start\",\"url\":\"/start\",\"kind\":\"custom\"} /--><!-- wp:navigation-link {\"className\":\"blocks-engine-link-default-474920e6adaa\",\"label\":\"Details\",\"url\":\"/details\",\"kind\":\"custom\"} /--><!-- /wp:navigation --><!-- wp:heading {\"level\":1} --><h1 class=\"wp-block-heading\">Overview</h1><!-- /wp:heading --></div><!-- /wp:custom/layout-shell -->"
 }

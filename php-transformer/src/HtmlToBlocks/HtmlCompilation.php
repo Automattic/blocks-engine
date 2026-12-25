@@ -1333,7 +1333,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
         $timer->start('transform.source_parse');
         $sourceBodyClasses = $this->documentEnvelope->documentBodyClassNames($html);
-        $this->session->installSourceDocument($this->documentEnvelope->documentRootTheme($html), NativeGetFormBlockBuilder::declaredDocumentHosts($html));
+        // A site file, a whole document or anything with author CSS; `html` names a source without a path.
+        $isPage = ! in_array($this->session->sourcePath(), array( '', 'html' ), true) || '' !== trim($staticCss) || 1 === preg_match('/<(?:!doctype|html|body|style)\b/i', $html);
+        $this->session->installSourceDocument($this->documentEnvelope->documentRootTheme($html), NativeGetFormBlockBuilder::declaredDocumentHosts($html), $isPage);
         $normalizedHtml = CaptureReplayScripts::withoutReplayScripts(
             SourceDom::normalizeHtml5VoidElements($this->documentEnvelope->documentBodyHtml($this->documentEnvelope->protectHeadingParagraphs($this->documentEnvelope->normalizeExplicitPlaintextElements($html)), $this->session->boxTreeWrapperEvidence()->hasEvidence()))
         );
