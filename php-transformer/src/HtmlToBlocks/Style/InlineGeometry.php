@@ -879,6 +879,13 @@ final class InlineGeometry
             return '.' . $className;
         }
         [$ids, $classes] = ($this->authorNormalDeclarationSpecificity)($element, $overrides);
+        // Author margin rules are published up to two class tiers above their
+        // source weight, to beat Core's flow resets (marginShimmedSelectors()).
+        $margins = array_values(array_filter($overrides, static fn (string $property): bool => str_starts_with($property, 'margin')));
+        $margin = array() === $margins ? array( 0, 0, 0 ) : ($this->authorNormalDeclarationSpecificity)($element, $margins);
+        if ( array( 0, 0, 0 ) !== $margin ) {
+            $classes = max($classes, $margin[1] + 2);
+        }
         // `:root` contributes one class-level unit, so a single carrier class
         // already beats any rule with fewer than two.
         if ( 0 < $ids ) {
