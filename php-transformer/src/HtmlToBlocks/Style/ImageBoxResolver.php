@@ -98,6 +98,62 @@ final class ImageBoxResolver
         return $className;
     }
 
+    /**
+     * Restate the inline paint and type of a figure's image or caption.
+     *
+     * core/image saves both parts itself, so neither can keep a source style
+     * attribute. Author rules reach them by selector; only inline declarations
+     * need a carrier, and those outrank any author rule that is not important.
+     */
+    public function figurePartInlineStyleClassName(DOMElement $part, string $partSelector): string
+    {
+        $restatements = array();
+        foreach (SourceDeclarations::inline($part) as $property => $value) {
+            if (1 !== preg_match('/^(?:color|background(?:-color|-image)?|border(?:-[a-z-]+)?|box-shadow|padding(?:-[a-z]+)?|font(?:-[a-z]+)?|line-height|letter-spacing|text-(?:align|transform|decoration|shadow)|white-space)$/', $property)) {
+                continue;
+            }
+            $value = CssValueInspector::carriableDeclarationValue($value);
+            if ('' !== $value) {
+                $restatements[] = $property . ':' . $value . '!important';
+            }
+        }
+        if (array() === $restatements) {
+            return '';
+        }
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($part) . "\nfigure-part-inline-style\n" . implode(';', $restatements));
+        $this->session->layoutGeometryState()->registerRule($className, '.' . $className . ' ' . $partSelector . '{' . implode(';', $restatements) . '}');
+        return $className;
+    }
+
+    /**
+     * Restate a bare block image's inline auto side margins on its figure.
+     *
+     * The synthetic figure takes the image's width, so the image fills it and
+     * its own auto margins no longer place it on the line.
+     */
+    public function injectedFigureAutoMarginClassName(DOMElement $image): string
+    {
+        $inline = SourceDeclarations::inline($image);
+        $declared = ($this->authorDeclaredPropertyValues)($image, array('display'))['display'] ?? array();
+        $display = $inline['display'] ?? (array() === $declared ? '' : end($declared));
+        if ('block' !== CssValueInspector::comparable($display)) {
+            return '';
+        }
+        $sides = isset($inline['margin']) ? CssValueInspector::expandBoxShorthand(CssValueInspector::withoutImportant($inline['margin'])) : array();
+        $margins = array();
+        foreach (array('right' => 1, 'left' => 3) as $side => $index) {
+            if ('auto' === CssValueInspector::comparable($inline['margin-' . $side] ?? $sides[$index] ?? '')) {
+                $margins[] = 'margin-' . $side . ':auto';
+            }
+        }
+        if (array() === $margins) {
+            return '';
+        }
+        $className = $this->session->layoutGeometryState()->allocateCarrier(($this->geometryStructuralPath)($image) . "\ninjected-figure-auto-margin\n" . implode(';', $margins));
+        $this->session->layoutGeometryState()->registerRule($className, ':root .' . $className . '{' . implode(';', $margins) . '}');
+        return $className;
+    }
+
     /** Carry box spacing lost on a display:contents synthetic image figure. */
     public function syntheticFlexImageBoxClassName(DOMElement $image): string
     {

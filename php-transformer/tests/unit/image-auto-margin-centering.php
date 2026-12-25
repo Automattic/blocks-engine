@@ -13,10 +13,11 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 // full-width figure, so its margins belong on the leaf. A rule whose subject
 // moved onto the synthetic figure (a class on the image) sizes the figure; the
 // leaf fills it, so its margins, auto included, stay on the figure (#7879).
+// An inline width sizes both, so inline auto margins belong on both.
 $runtime = new Runtime();
 foreach (array(
     array('leaf', '<style>.widget img{display:block;width:200px;margin:0 auto}</style><div class="widget"><img src="/logo.png"></div>'),
-    array('leaf', '<div><img src="/logo.png" style="display:block;width:200px;margin:0 auto"></div>'),
+    array('both', '<div><img src="/logo.png" style="display:block;width:200px;margin:0 auto"></div>'),
     array('leaf', '<div><a href="/home"><img src="/logo.png" style="display:block;width:200px;margin-left:auto;margin-right:auto"></a></div>'),
     array('leaf', '<style>.widget img{display:block;width:200px;margin-inline:auto}</style><div class="widget"><img src="/logo.png"></div>'),
     array('figure', '<style>.worm{width:clamp(90px,14vw,155px);margin:0 auto 16px;display:block}</style><div class="card"><img class="worm" src="/logo.png" alt=""></div>'),
@@ -46,7 +47,7 @@ foreach (array(
             }
         });
     }
-    $expected = 'leaf' === $owner ? array(true, false) : array(false, true);
+    $expected = array('figure' !== $owner, 'leaf' !== $owner);
     if (array($leafMargin, $figureMargin) !== $expected || str_contains($markup, 'margin-left:auto')) {
         throw new RuntimeException('Auto margins must center the ' . $owner . ' that carries the image width: ' . $html . ' leaf=' . (int) $leafMargin . ' figure=' . (int) $figureMargin . ' ' . $markup);
     }
@@ -65,6 +66,7 @@ if ('' !== $chrome) {
         . '<div class="card"><img class="worm" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10" alt=""><h3>One</h3></div>'
         . '<div class="card"><img class="worm" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10" alt=""><h3>Two</h3></div>'
         . '<div class="card leaf"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10" alt=""><h3>Three</h3></div>'
+        . '<div class="card"><img style="display:block;width:120px;margin:0 auto" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10" alt=""><h3>Four</h3></div>'
         . '</div></body></html>';
     $result = (new HtmlTransformer())->transform($source)->toArray();
     $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
@@ -87,8 +89,8 @@ if ('' !== $chrome) {
                 preg_match('/data-boxes="([^"]+)"/', $output, $match);
                 $boxes[$page] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
             }
-            if (!is_array($boxes['source']) || !is_array($boxes['output']) || 3 !== count($boxes['source']) || 3 !== count($boxes['output'])) {
-                throw new RuntimeException('Chrome must measure three source and three output images at ' . $width . ': ' . json_encode($boxes));
+            if (!is_array($boxes['source']) || !is_array($boxes['output']) || 4 !== count($boxes['source']) || 4 !== count($boxes['output'])) {
+                throw new RuntimeException('Chrome must measure four source and four output images at ' . $width . ': ' . json_encode($boxes));
             }
             foreach ($boxes['source'] as $index => $box) {
                 foreach (array(0, 2) as $axis) {
