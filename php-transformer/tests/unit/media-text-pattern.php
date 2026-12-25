@@ -1141,7 +1141,7 @@ $figureWrappedElement = $elementByClass(
 $figureWrapped = $match($figureWrappedElement, array( $paragraph ), $fallbacks, $record);
 $assertSame('core/media-text', $figureWrapped['blockName'] ?? null, 'Figure-wrapped image pane still matches core/media-text.');
 $assertSame('in', $figureWrapped['attrs']['mediaFigureClassName'] ?? null, 'Enclosing source figure class reaches mediaFigureClassName.');
-$assertTrue(! array_key_exists('className', $figureWrapped['attrs'] ?? array()), 'Enclosing source figure class does not leak onto the wrapper className.');
+$assertSame(MediaTextPattern::SOURCE_PADDING_CLASS, $figureWrapped['attrs']['className'] ?? null, 'Enclosing source figure class does not leak onto the wrapper className.');
 
 $fallbacks = array();
 $record = array();

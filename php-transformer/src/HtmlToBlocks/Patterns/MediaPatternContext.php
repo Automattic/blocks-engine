@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ImageDimensionResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SiblingOverlay;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -66,6 +68,31 @@ final class MediaPatternContext
         }
         return false;
     }
+
+    /**
+     * Whether a rule that pads the element finds it by its parent, its siblings
+     * or nothing but its place, so it misses the element inside another box.
+     */
+    public function paddingDependsOnParent(DOMElement $element): bool
+    {
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') as $rule) {
+            $pads = false;
+            foreach ($rule['declarations'] ?? array() as $property => $value) {
+                $pads = $pads || (str_starts_with((string) $property, 'padding') && CssValueInspector::isNonZero(CssValueInspector::withoutImportant((string) $value)));
+            }
+            if (! $pads) {
+                continue;
+            }
+            $selector = CssSelectorMatcher::parse((string) ($rule['selector'] ?? ''));
+            if (! CssSelectorMatcher::dependsOnlyOnAncestors($selector)
+                || '>' === ($selector['combinators'][count($selector['combinators']) - 1] ?? '')
+                || array() === CssSelectorMatcher::requiredTokens($selector['compounds'][count($selector['compounds']) - 1])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether the source lays one child over the other at some viewport (a caption on a picture). */
     public function overlaysSiblings(DOMElement $parent, DOMElement $first, DOMElement $second): bool
     {
