@@ -71,6 +71,13 @@ final class RichTextMaterializer implements RichTextMaterialization
             || RichTextInlineTags::isUnknownHtmlElement($element);
     }
 
+    /** An `<a>` that links nowhere and holds nothing, which may be a fragment target. */
+    private static function isBareAnchor(DOMElement $element): bool
+    {
+        return 'a' === strtolower($element->tagName) && ! $element->hasAttribute('href')
+            && 0 === SourceDom::childElementCount($element) && '' === trim($element->textContent ?? '');
+    }
+
     /**
      * Format tags RichText keeps by name only, stripping their class and
      * style, with the user-agent styling a bare tag carries.
@@ -165,8 +172,53 @@ final class RichTextMaterializer implements RichTextMaterialization
         $last->parentNode?->replaceChild($root->ownerDocument->createTextNode("\u{200B}"), $last);
     }
 
+    public function blockFragmentTarget(DOMElement $block): ?DOMElement
+    {
+        if ( '' !== SourceDom::anchorAttributeValue(SourceDom::attr($block, 'id')) ) {
+            return null;
+        }
+        $first = null;
+        foreach ( (new \DOMXPath($block->ownerDocument))->query('.//node()', $block) ?: array() as $node ) {
+            if ( $node instanceof DOMElement ) {
+                if ( 0 < SourceDom::childElementCount($node) || '' !== trim($node->textContent) ) {
+                    continue;
+                }
+                if ( ! $this->inlinePolicy->isEmptyInlineFragmentTarget($node, true) ) {
+                    break;
+                }
+                if ( $this->isLinkedFragmentTarget($node) ) {
+                    return $node;
+                }
+                $first ??= $node;
+            } elseif ( XML_TEXT_NODE === $node->nodeType && '' !== trim($node->textContent) ) {
+                break;
+            }
+        }
+
+        return $first;
+    }
+
+    private function isLinkedFragmentTarget(DOMElement $target): bool
+    {
+        return SourceDom::documentReferencesFragmentId($target, SourceDom::namedFragmentTargetId($target));
+    }
+
+    /**
+     * RichText saves a textless element as a start tag alone, so a target that
+     * stays in the text holds a word joiner: invisible, without width, and out
+     * of flow so it adds no line box.
+     */
+    private function holdFragmentTarget(DOMElement $source, DOMElement $target): void
+    {
+        $held = $target->ownerDocument->createElement('mark', "\u{2060}");
+        $held->setAttribute('id', $this->styleResolver->fragmentAnchor($source));
+        $held->setAttribute('style', 'position:absolute');
+        $held->setAttribute('role', 'none');
+        $target->parentNode?->insertBefore($held, $target);
+    }
+
     /** @param array<int, string> $excludedTags */
-    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string
+    public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false, ?DOMElement $liftedTarget = null): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
         // Legacy libxml may put following text inside an HTML5 void <wbr>.
@@ -181,7 +233,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
         $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
         $content = $this->normalizeMarkupAttributes($content);
-        if ( '' === $content || ( ! preg_match('/<(?:span|font|em|i|strong|b|mark|small|sub|sup)\b/i', $content) && ! RichTextInlineTags::containsUnknownElement($content) ) ) {
+        if ( '' === $content || ( ! preg_match('/<(?:span|font|em|i|strong|b|mark|small|sub|sup|a(?![^>]*\shref\s*=))\b/i', $content) && ! RichTextInlineTags::containsUnknownElement($content) ) ) {
             return $content;
         }
 
@@ -194,7 +246,7 @@ final class RichTextMaterializer implements RichTextMaterialization
 
         $sourceInlines = $includeElement && self::isMaterializedInline($element) ? array($element) : array();
         foreach ( $element->getElementsByTagName('*') as $sourceInline ) {
-            if ( $sourceInline instanceof DOMElement && self::isMaterializedInline($sourceInline) ) {
+            if ( $sourceInline instanceof DOMElement && ( self::isMaterializedInline($sourceInline) || self::isBareAnchor($sourceInline) ) ) {
                 for ( $parent = $sourceInline->parentNode; $parent instanceof DOMElement && $parent !== $element; $parent = $parent->parentNode ) {
                     if ( in_array(strtolower($parent->tagName), $excludedTags, true) ) {
                         continue 2;
@@ -206,18 +258,27 @@ final class RichTextMaterializer implements RichTextMaterialization
 
         $targetInlines = array();
         foreach ( $body->getElementsByTagName('*') as $targetInline ) {
-            if ( $targetInline instanceof DOMElement && self::isMaterializedInline($targetInline) ) {
+            if ( $targetInline instanceof DOMElement && ( self::isMaterializedInline($targetInline) || self::isBareAnchor($targetInline) ) ) {
                 $targetInlines[] = $targetInline;
             }
         }
 
+        $holdsTargets = 1 === preg_match('/^(?:p|h[1-6])$/i', $element->tagName);
         foreach ( $targetInlines as $index => $targetInline ) {
             $sourceInline = $sourceInlines[$index] ?? null;
             if ( ! $sourceInline instanceof DOMElement ) {
                 continue;
             }
 
-            if ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) {
+            $lifted = null !== $liftedTarget && $sourceInline->isSameNode($liftedTarget);
+            $held = ! $lifted && $holdsTargets && $this->inlinePolicy->isEmptyInlineFragmentTarget($sourceInline) && $this->isLinkedFragmentTarget($sourceInline);
+            if ( $held ) {
+                $this->holdFragmentTarget($sourceInline, $targetInline);
+            } elseif ( ! $lifted && self::isBareAnchor($sourceInline) ) {
+                continue;
+            }
+
+            if ( $lifted || $held || ( '' === trim($sourceInline->textContent ?? '') && 0 === SourceDom::childElementCount($sourceInline) && ! $this->preservesInlineSpaces($sourceInline) && ! $this->inlinePolicy->retainsEmptyRichTextInline($sourceInline) ) ) {
                 // Drop the empty wrapper, not its text: a whitespace-only span still separates words.
                 $text = $targetInline->textContent;
                 if ( '' === $text ) {

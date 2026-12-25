@@ -2141,6 +2141,12 @@ final class StyleResolver implements ElementPresentationResolver
         return EngineMarker::editorAnchorClass($anchor);
     }
 
+    public function fragmentAnchor(DOMElement $element): string
+    {
+        $id = SourceDom::namedFragmentTargetId($element);
+        return '' === $id ? '' : $id . $this->documentVariantIdDisambiguationSuffix($element, $id);
+    }
+
     /**
      * The suffix that disambiguates `$id` on `$element` from another
      * responsive document variant's copy of the same id, or '' when no

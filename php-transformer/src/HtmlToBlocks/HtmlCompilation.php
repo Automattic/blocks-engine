@@ -2621,6 +2621,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         return $this->emptyVisualRetention->retainsEmptyRichTextInline($element);
     }
 
+    public function isEmptyInlineFragmentTarget(DOMElement $element, bool $movesToBlock = false): bool
+    {
+        return $this->emptyVisualRetention->isEmptyInlineFragmentTarget($element, $movesToBlock);
+    }
+
     public function richTextMarker(DOMElement $element): string
     {
         return $this->authorLayoutOwnership->richTextMarker($element);

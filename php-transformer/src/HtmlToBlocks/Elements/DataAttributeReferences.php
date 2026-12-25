@@ -50,4 +50,20 @@ final class DataAttributeReferences
 
         return false;
     }
+
+    /** Whether a document script names the id, as a whole string or in a selector. */
+    public static function isIdScriptReferenced(HtmlTransformerSession $session, DOMElement $element, string $id): bool
+    {
+        $name = preg_quote($id, '/');
+        $references = '/(["\'`])' . $name . '\\1|["\'`\\s,>+~]#' . $name . '(?![\\w-])/';
+        // An artifact compile moves the page's scripts out of the document.
+        $scripts = array_column($session->runtimeBehaviorState()->runtimeProjectionScriptAssets(), 'content');
+        foreach ( $element->ownerDocument?->getElementsByTagName('script') ?? array() as $script ) {
+            if ( ! str_contains(strtolower($script->getAttribute('type')), 'json') ) {
+                $scripts[] = $script->textContent;
+            }
+        }
+
+        return 1 === preg_match($references, implode("\n", $scripts));
+    }
 }
