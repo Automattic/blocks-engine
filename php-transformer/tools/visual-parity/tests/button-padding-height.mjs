@@ -88,6 +88,41 @@ try {
             assert.ok(Math.abs(actual[key] - expected[key === 'wrapper' ? 'link' : key]) <= 1, `${name} ${key} must match source`);
         }
     }
+    // The capture overlay swaps a device's classes in at runtime, onto the
+    // core/button wrapper. That wrapper generates no box here, so the height
+    // those classes set must act on the link.
+    const deviceAttribute = 'data-blocks-engine-capture-device-class';
+    const deviceBase = '.row{display:flex;flex-direction:column}.cta{display:flex;align-items:center;box-sizing:content-box;padding:14px 16px;border:0;font-size:14px;line-height:20px;background:#246;color:#fff}';
+    for (const [name, css, desktop, phone] of [
+        ['maximum', '.cta.cta--phone{max-height:14px}', 48, 42],
+        ['minimum', '.cta.cta--phone{min-height:30px}', 48, 58],
+        ['height', '.cta.cta--phone{height:14px}', 48, 42],
+        ['height over a resting height', '.cta{height:24px}.cta.cta--phone{height:14px}', 52, 42],
+        ['maximum by tag', 'button.cta--phone{max-height:14px}', 48, 42],
+        ['maximum under a condition', '@media (max-width:600px){.cta.cta--phone{max-height:14px}}', 48, 42],
+    ]) {
+        const classes = JSON.stringify({ desktop: 'cta', mobile: 'cta cta--phone' }).replaceAll('"', '&quot;');
+        const fixture = `<!doctype html><style>${deviceBase}${css}</style><div class="row"><button type="button" class="cta" ${deviceAttribute}="${classes}">Order</button></div>`;
+        const output = transform(fixture);
+        const heights = async (html, selector) => {
+            const measured = [];
+            for (const width of [1440, 390]) {
+                await page.setViewportSize({ width, height: 600 });
+                await page.setContent(html);
+                if (390 === width) {
+                    await page.evaluate(() => document.querySelectorAll('.cta').forEach(element => element.classList.add('cta--phone')));
+                }
+                measured.push(await page.locator(selector).evaluate(element => element.getBoundingClientRect().height));
+            }
+            return measured;
+        };
+        const expected = await heights(fixture, 'button');
+        const actual = await heights(`<!doctype html><style>${wordpressButtonCss}${output.css}</style>${output.html}`, '.wp-block-button__link');
+        console.log(`Device class ${name}: source=${expected} transformed=${actual}`);
+        assert.deepEqual(expected, [desktop, phone]);
+        assert.deepEqual(actual, expected, `device class ${name} must reach the button link`);
+    }
+    await page.setViewportSize({ width: 1440, height: 600 });
     const mixed = readFileSync(path.join(root, 'tests/fixtures/button-mixed-padding-height.html'), 'utf8');
     const mixedOutput = transform(mixed);
     const expectedMixed = await measure(mixed, 'button');
