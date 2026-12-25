@@ -497,7 +497,10 @@ final class AccordionPattern implements PatternRecognizerInterface
             }
 
             $title = $this->titleElement($element);
-            if ( ! $title instanceof DOMElement || ! ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($element, $title) ) ) {
+            if ( ! $title instanceof DOMElement
+                || ! ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($element, $title) )
+                || $this->isDialogTriggerItem($element, $title)
+            ) {
                 return false;
             }
             $hasNonNativeDisclosure = true;
@@ -535,6 +538,11 @@ final class AccordionPattern implements PatternRecognizerInterface
             return false;
         }
 
+        $title = $this->titleElement($element);
+        if ( $title instanceof DOMElement && $this->isDialogTriggerItem($element, $title) ) {
+            return false;
+        }
+
         $class = strtolower($this->trimmedAttribute($element, 'class'));
         if ( str_contains($class, 'item')
             || str_contains($class, 'accordion')
@@ -543,8 +551,6 @@ final class AccordionPattern implements PatternRecognizerInterface
         ) {
             return true;
         }
-
-        $title = $this->titleElement($element);
 
         return $title instanceof DOMElement && ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($element, $title) );
     }
@@ -557,7 +563,11 @@ final class AccordionPattern implements PatternRecognizerInterface
                 continue;
             }
             $title = $this->titleElement($child);
-            if ( $title instanceof DOMElement && ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($child, $title) ) && 2 <= ++$disclosures ) {
+            if ( $title instanceof DOMElement
+                && ( $this->isDisclosureTitle($title) || $this->isItemLevelDisclosure($child, $title) )
+                && ! $this->isDialogTriggerItem($child, $title)
+                && 2 <= ++$disclosures
+            ) {
                 return true;
             }
         }
@@ -589,6 +599,14 @@ final class AccordionPattern implements PatternRecognizerInterface
         }
 
         return false;
+    }
+
+    /** Buttons that each open a dialog can sit side by side without being the rows of an accordion. */
+    private function isDialogTriggerItem(DOMElement $item, DOMElement $title): bool
+    {
+        $control = $this->isItemLevelDisclosure($item, $title) ? $item : $this->disclosureControlElement($title);
+
+        return $this->opensDialog($control, $this->panelElement($item, $control));
     }
 
     private function isDisclosureTitle(DOMElement $title): bool

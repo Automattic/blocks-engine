@@ -13,6 +13,19 @@ trait PatternDomHelpersTrait
     }
 
     /**
+     * Whether a toggle opens a dialog. A dialog lies over the page and has its
+     * own focus and close contract, which no core disclosure block provides.
+     */
+    private function opensDialog(DOMElement $toggle, ?DOMElement $panel): bool
+    {
+        return 'dialog' === strtolower($this->trimmedAttribute($toggle, 'aria-haspopup'))
+            || ( $panel instanceof DOMElement
+                && ( 'dialog' === strtolower($panel->tagName)
+                    || in_array(strtolower($this->trimmedAttribute($panel, 'role')), array( 'dialog', 'alertdialog' ), true)
+                    || 'true' === strtolower($this->trimmedAttribute($panel, 'aria-modal')) ) );
+    }
+
+    /**
      * The phrasing label of a disclosure control, without its decorative icon.
      *
      * core/accordion-heading stores the label as RichText and draws its own

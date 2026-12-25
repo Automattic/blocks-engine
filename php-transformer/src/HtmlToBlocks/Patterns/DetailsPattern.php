@@ -253,10 +253,9 @@ final class DetailsPattern implements PatternRecognizerInterface
         }
         // A modal has a distinct focus/close contract. Native details cannot
         // replace that behavior or consume the source's runtime binding.
-        if ('dialog' === strtolower($this->trimmedAttribute($toggle, 'aria-haspopup'))
-            || 'dialog' === strtolower($panel->tagName)
-            || in_array(strtolower($this->trimmedAttribute($panel, 'role')), array('dialog', 'alertdialog'), true)
-            || 'true' === strtolower($this->trimmedAttribute($panel, 'aria-modal'))) return null;
+        if ( $this->opensDialog($toggle, $panel) ) {
+            return null;
+        }
 
         $panelBranch = $this->headerForToggle($element, $panel);
         if ( ! $panelBranch instanceof DOMElement || $this->hasContentBesides($panelBranch, $panel) ) {
