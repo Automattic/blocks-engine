@@ -25,11 +25,18 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
  */
 final class ListingQueryLoops
 {
+    /** Blocks a source can set a card's summary in. */
+    private const SUMMARY_BLOCKS = array('paragraph', 'preformatted', 'code', 'verse');
+
     /** @var list<string> */
     private array $queryContainers = array();
 
     /** @var array<string,string> Authored card excerpts by post source path. */
     private array $authoredExcerpts = array();
+    /** @var array<string,string> Card excerpts of posts shown only on numbered pages, by post source path. */
+    private array $foldedExcerpts = array();
+    /** @var array<string,string> Proven author names by post source path. */
+    private array $authors = array();
     /** @var array<string,array<string,true>> Card texts each post shows on several listings, by post source path. */
     private array $listedSummaries = array();
     /** @var array<string,bool|string> What a listing's cards prove about each unlinked picture block, see learnCardPictures(). */
@@ -113,7 +120,9 @@ final class ListingQueryLoops
         // Native archives inherit their own query or stay as captured; they
         // are never a section's fixed listing.
         $archiveSources = array();
+        $this->authors = array();
         foreach ($taxonomyEntities as $entity) {
+            if ('author' === $entity['kind']) $this->authors += array_fill_keys($entity['membership_source_paths'], (string) $entity['name']);
             $source = $entity['archive']['source_path'] ?? null;
             if (null === $source) continue;
             $archiveSources[$source] = true;
@@ -176,7 +185,8 @@ final class ListingQueryLoops
             }
             $consumedMenus = array();
             $failure = null;
-            $replaced = $this->replaceMarkup($sourceListingMarkup, $posts, $fields, $isArchive, null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure);
+            $foldedCards = null === $matchedCards || null !== $sectionRoute ? array() : $this->foldedCards($listingIndex, $matchedCards, $posts, $foldedListingMarkup[$page['source_path']] ?? array());
+            $replaced = $this->replaceMarkup($sourceListingMarkup, $posts, $fields, $isArchive, null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure, foldedCards: $foldedCards);
             // A page can list the same posts again (a "most recent" scroller
             // beside the main list); each further list becomes its own loop.
             for ($next = $replaced; null !== $next && null === $sectionRoute;) {
@@ -223,8 +233,8 @@ final class ListingQueryLoops
                 }
             }
             foreach ($fields as $source => $values) $postMeta[$source] = ($postMeta[$source] ?? array()) + $values;
-            foreach ($cards as $card) {
-                $cardMarkup = substr($sourceListingMarkup, $card['offset'], $card['length']);
+            foreach (array_merge($cards, $foldedCards) as $card) {
+                $cardMarkup = $card['markup'] ?? substr($sourceListingMarkup, $card['offset'], $card['length']);
                 $cardIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($cardMarkup);
                 if (str_contains($replaced, 'blocks-engine-listing-background')) {
                     foreach ((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($card['post']['canonical_block_markup']))->ranges() as $leadRange) {
@@ -244,7 +254,10 @@ final class ListingQueryLoops
             }
         }
         unset($page);
-        $excerpts = $this->authoredExcerpts + $excerpts;
+        $excerpts = $this->authoredExcerpts + $this->foldedExcerpts + $excerpts;
+        foreach (array_diff_key($this->foldedExcerpts, $this->authoredExcerpts) as $source => $text) {
+            if ($text !== (ListingExcerptProjection::declaredDescription($pagesBySource[$source]) ?? ListingExcerptProjection::description($pagesBySource[$source]))) $postMeta[$source][ListingExcerptProjection::META_KEY] = $text;
+        }
         foreach ($pages as &$page) if (isset($excerpts[$page['source_path']])) $page['metadata']['excerpt'] = $excerpts[$page['source_path']];
         unset($page);
         foreach ($pages as &$page) if (isset($featuredImages[$page['source_path']]) && !isset($page['metadata']['featured_image'])) $page['metadata']['featured_image'] = $featuredImages[$page['source_path']];
@@ -283,6 +296,42 @@ final class ListingQueryLoops
         foreach ($shown as $text => $shownBy) foreach ($shownBy as $source => $shownOn) {
             if (count($shownOn) > 1) $this->listedSummaries[(string) $source][(string) $text] = true;
         }
+    }
+
+    /**
+     * The cards on a listing's numbered pages of posts its first page does not
+     * show: the blocks of the first page's card kind that link to one listed
+     * post only. A wrapper of a lone card can qualify beside the card itself;
+     * the card template's alignment tells them apart.
+     *
+     * @param array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}> $cards
+     * @param array<int,array<string,mixed>> $posts
+     * @param list<string> $captures
+     * @return list<array{markup:string,offset:int,length:int,route:string,post:array<string,mixed>}>
+     */
+    private function foldedCards(BlockMarkupIndex $index, array $cards, array $posts, array $captures): array
+    {
+        if (array() === $captures) return array();
+        $kind = static fn(string $slice): array => array(PostBlocks::sourceBlockName($slice), PostBlocks::sourceAttributes($slice)['tagName'] ?? null);
+        $roots = array_map(static fn(array $card): string => substr($index->markup, $card['offset'], $card['length']), $cards);
+        $classes = 1 === count($roots) ? array() : array_filter(array_intersect(...array_map(self::blockClasses(...), $roots)), static fn(string $class): bool => !preg_match('/^(?:blocks-engine-|be-)/', $class));
+        $routes = array();
+        foreach ($posts as $post) if (is_string($post['route']['path'] ?? null)) $routes[$post['route']['path']] = $post;
+        $shown = array_fill_keys(array_column($cards, 'route'), true);
+        $cardKind = $kind($roots[0]);
+        $folded = array();
+        foreach ($captures as $capture) {
+            foreach ((new BlockMarkupIndex($capture))->ranges() as $range) {
+                $slice = substr($capture, $range['offset'], $range['length']);
+                if ($kind($slice) !== $cardKind || array_diff($classes, self::blockClasses($slice))) continue;
+                $linked = array();
+                foreach ($this->anchors($slice) as $anchor) $linked += array_intersect_key(array_flip(self::routeKeys($anchor['href'])), $routes);
+                $route = (string) array_key_first($linked);
+                if (1 !== count($linked) || isset($shown[$route])) continue;
+                $folded[] = array('markup' => $slice, 'offset' => 0, 'length' => $range['length'], 'route' => $route, 'post' => $routes[$route]);
+            }
+        }
+        return $folded;
     }
 
     /**
@@ -540,7 +589,7 @@ final class ListingQueryLoops
     }
 
     /** @param array<int,array<string,mixed>> $posts */
-    private function replaceMarkup(string $markup, array $posts, array &$fields = array(), bool $inheritQuery = false, ?string $sectionSlug = null, array $foldedRoutes = array(), array &$consumedMenus = array(), bool $furtherList = false, ?string &$failure = null): ?string
+    private function replaceMarkup(string $markup, array $posts, array &$fields = array(), bool $inheritQuery = false, ?string $sectionSlug = null, array $foldedRoutes = array(), array &$consumedMenus = array(), bool $furtherList = false, ?string &$failure = null, array &$foldedCards = array()): ?string
     {
         $documentIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
         // A further list repeats several of the listed posts; one remaining
@@ -549,7 +598,7 @@ final class ListingQueryLoops
         if (null === $cards) {
             return $this->replaceArchives($markup, $posts);
         }
-        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure);
+        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards);
         if (null === $template) {
             return $this->replaceArchives($markup, $posts);
         }
@@ -747,8 +796,10 @@ final class ListingQueryLoops
 
     /**
      * @param array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}> $cards
+     * @param list<array<string,mixed>> $foldedCards Cards from foldedCards(). They supply their posts' values, never a
+     *        reason to decline; those that do not match the template are dropped.
      */
-    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null): ?string
+    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null, array &$foldedCards = array()): ?string
     {
         $markup = $documentIndex->markup;
         $this->cardDates = self::cardDates($documentIndex, $cards);
@@ -777,8 +828,10 @@ final class ListingQueryLoops
             $boundGroups[$first['offset'] + $picture['offset']] = $picture['template'];
         }
         $groups = $this->linkedMetadataGroups($documentIndex, $first);
+        $groupKeys = array();
         foreach ($groups as $index => $group) {
             $key = 'blocks_engine_listing_labels_' . substr(hash('sha256', $group['markup']), 0, 12);
+            $groupKeys[$index] = $key;
             $content = ListingFieldProjection::content($group['paragraphs']);
             $paragraph = ListingFieldProjection::paragraph($group['paragraphs'][0], PostBlocks::sourceAttributes($group['paragraphs'][0]), $key, $content);
             $bound = $group['markup'];
@@ -816,9 +869,9 @@ final class ListingQueryLoops
             $sharedText = null === $sharedText ? $texts : array_intersect_key($sharedText, $texts);
         }
         $authored = $this->authoredExcerpts($markup, $cards, $sharedText ?? array());
-        // Only listing-proven summaries need the opaque slot. Existing
+        // Only summaries the listing or their ellipsis proves need the opaque slot. Existing
         // description and clipped-text bindings still respect full-content cards.
-        $excerptLeaves = ($authored['usesListedEvidence'] ?? false) ? $authored['leaves'] : array();
+        $excerptLeaves = ($authored['opaque'] ?? false) ? $authored['leaves'] : array();
         if (array() !== $excerptLeaves) {
             $adjusted = $this->withoutExcerptBodySlots($documentIndex, $bodySlots, $excerptLeaves);
             if (null === $adjusted) {
@@ -828,12 +881,25 @@ final class ListingQueryLoops
                 $bodySlots = $adjusted;
             }
         }
-        $literalFields = $this->literalFields($markup, $templateCards, $fields, $bodySlots, $excerptLeaves);
+        // Folded cards follow the document, so every card reads by offset.
+        $evidence = $markup;
+        foreach ($foldedCards as &$card) {
+            $card['offset'] = strlen($evidence);
+            $evidence .= $card['markup'];
+            $bodySlots[$card['offset']] = $this->postBodyRanges(new BlockMarkupIndex($card['markup']), $card['post'], $card['route']);
+        }
+        unset($card);
+        $literalFields = $this->literalFields($evidence, $templateCards, $fields, $bodySlots, $excerptLeaves, $foldedCards);
         if (null === $literalFields) {
             $failure = 'card_structure';
+            $foldedCards = array();
             return $this->fullArticleTemplate($documentIndex, $cards);
         }
         $boundGroups += $literalFields;
+        foreach (array() === $groupKeys ? array() : $foldedCards as $card) {
+            $rows = $this->linkedMetadataGroups(new BlockMarkupIndex($card['markup']), array('offset' => 0) + $card);
+            foreach ($groupKeys as $index => $key) $fields[$card['post']['source_path']][$key] = ListingFieldProjection::content($rows[$index]['paragraphs'] ?? array());
+        }
         $excerptOverrides = array();
         if (null !== $authored) {
             foreach ($cards as $card) {
@@ -870,6 +936,10 @@ final class ListingQueryLoops
         if (null !== $authored && str_contains($template, 'blocksEngineListingExcerpt')) {
             $this->authoredExcerpts += $authored['excerpts'];
             foreach ($excerptOverrides as $source => $text) $fields[$source][ListingExcerptProjection::META_KEY] = $text;
+            foreach ($foldedCards as $card) {
+                $text = ListingExcerptProjection::text($card['leaves'][$first['offset'] + $authored['leaves'][$first['offset']]] ?? '');
+                if ('' !== $text) $this->foldedExcerpts[$card['post']['source_path']] ??= $text;
+            }
         }
         // An id that some card lacks names the template card's own instance
         // (a per-card menu button); the loop repeats the template per post.
@@ -967,14 +1037,16 @@ final class ListingQueryLoops
      * @param array<string,array<string,string>> $fields
      * @param array<int,array<int,true>> $bodySlots Body offsets by card offset.
      * @param array<int,int> $excerptLeaves Each card's excerpt leaf offset by card offset.
+     * @param list<array<string,mixed>> $foldedCards Reduced to one aligned card per post, each with its
+     *        `leaves`: its own leaf markup by the template card's leaf offset.
      * @return array<int,string>|null Null when rows cannot be safely aligned.
      */
-    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array()): ?array
+    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array(), array &$foldedCards = array()): ?array
     {
         $rows = array();
         $trees = array();
         $slotted = array();
-        foreach ($cards as $card) {
+        foreach (array_merge($cards, $foldedCards) as $card) {
             $row = array();
             $slice = substr($markup, $card['offset'], $card['length']);
             $sliceIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
@@ -1050,7 +1122,9 @@ final class ListingQueryLoops
             $matches = array();
             if (array() !== $actual) {
                 $other = $tree[$actual[0]];
-                if ($node['name'] === $other['name'] && (array() === $node['children']) === (array() === $other['children'])) {
+                // A numbered page's summary is told by its place, not proven on its own.
+                $sameName = $node['name'] === $other['name'] || ('post-excerpt' === $node['name'] && in_array($other['name'], self::SUMMARY_BLOCKS, true));
+                if ($sameName && (array() === $node['children']) === (array() === $other['children'])) {
                     $children = $align($node['children'], $other['children'], $template, $tree);
                     $rest = $align(array_slice($expected, 1), array_slice($actual, 1), $template, $tree);
                     if (null !== $children && null !== $rest) {
@@ -1065,12 +1139,23 @@ final class ListingQueryLoops
             // Ambiguous omissions are not evidence of a corresponding slot.
             return $memo[$key] = 1 === count($matches) ? $matches[0] : null;
         };
-        foreach ($trees as $tree) {
+        $aligned = array();
+        foreach ($trees as $treeIndex => $tree) {
             $memo = array();
+            $card = $foldedCards[$treeIndex - count($cards)] ?? null;
+            if (null !== $card && isset($aligned[$card['post']['source_path']])) continue;
             $row = $align(array(array_key_first($trees[0])), array(array_key_first($tree)), $trees[0], $tree);
+            if (null !== $card) {
+                if (null === $row) continue;
+                $card['leaves'] = array();
+                foreach ($row as $index => $leaf) $card['leaves'][$rows[0][$index]['offset']] = $leaf['markup'] ?? null;
+                $aligned[$card['post']['source_path']] = $card;
+                continue;
+            }
             if (null === $row) return null;
             $rows[] = $row;
         }
+        $foldedCards = array_values($aligned);
         $bound = array();
         $bodyTexts = array();
         foreach ($rows[0] as $index => $first) {
@@ -1089,8 +1174,14 @@ final class ListingQueryLoops
                     ksort($presence);
                     $key = 'blocks_engine_listing_image_' . substr(hash('sha256', $first['image'] . serialize($presence)), 0, 12);
                     $bound[$first['offset']] = ListingFieldProjection::optional($first['image'], $key);
+                    foreach ($foldedCards as $card) $presence[$card['post']['source_path']] = null === $card['leaves'][$first['offset']] ? '0' : '1';
                     foreach ($presence as $source => $value) $fields[$source][$key] = $value;
                 }
+                continue;
+            }
+            $line = $optional ? null : $this->datedOrBylineRow($markup, $cards, array_column($rows, $index), $foldedCards, $fields);
+            if (null !== $line) {
+                $bound[$first['offset']] = $line;
                 continue;
             }
             $values = array();
@@ -1144,12 +1235,113 @@ final class ListingQueryLoops
                 $signature = $shape;
                 $values[] = $match[2];
             }
-            if (count(array_unique($values)) < 2) continue;
+            $foldedValues = array();
+            foreach ($foldedCards as $card) $foldedValues[$card['post']['source_path']] = ListingFieldProjection::content(array((string) $card['leaves'][$first['offset']]));
+            $foldedDiffers = array_filter($foldedValues, static fn(string $value): bool => ListingExcerptProjection::text($value) !== ListingExcerptProjection::text($values[0]));
+            if (count(array_unique($values)) < 2 && array() === $foldedDiffers) continue;
             $key = 'blocks_engine_listing_labels_' . substr(hash('sha256', $first['markup'] . ':' . $index), 0, 12);
             $bound[$first['offset']] = ListingFieldProjection::paragraph($first['markup'], PostBlocks::sourceAttributes($first['markup']), $key, $values[0]);
             foreach ($cards as $cardIndex => $card) $fields[$card['post']['source_path']][$key] = $values[$cardIndex];
+            foreach ($foldedValues as $source => $value) $fields[$source][$key] = $value;
         }
         return $bound;
+    }
+
+    /**
+     * A card line around its post's author or date. The author's name is a
+     * dynamic block when every card names its own post's proven author. Copy
+     * beside the dynamic blocks that differs between cards (an author no
+     * evidence proves) binds per post, so no post repeats another's.
+     *
+     * @param list<array<string,mixed>> $cards
+     * @param list<array{markup:string,offset:int}> $leaves The line's leaf in each card.
+     * @param list<array<string,mixed>> $foldedCards
+     * @param array<string,array<string,string>> $fields
+     * @return string|null Null when the line needs no binding of its own.
+     */
+    private function datedOrBylineRow(string $markup, array $cards, array $leaves, array $foldedCards, array &$fields): ?string
+    {
+        if ('paragraph' !== PostBlocks::sourceBlockName($leaves[0]['markup'])) return null;
+        $lines = array();
+        foreach ($cards as $cardIndex => $card) {
+            if ($this->isLinkedCardTitle($markup, $card, $leaves[$cardIndex]['offset'])) return null;
+            $lines[] = array($leaves[$cardIndex]['markup'], $card['post'], $card['route']);
+        }
+        foreach ($foldedCards as $card) if (null !== $card['leaves'][$leaves[0]['offset']]) $lines[] = array($card['leaves'][$leaves[0]['offset']], $card['post'], $card['route']);
+        $rows = array_map(fn(array $line): ?array => self::rowParts($this->cardAuthor($line[0], $line[1])), $lines);
+        $byline = !in_array(null, $rows, true) && 1 === count(array_unique(array_column($rows, 'blocks'), SORT_REGULAR));
+        if (!$byline) {
+            $dated = function (array $line): ?array {
+                $postIndex = new BlockMarkupIndex((string) ($line[1]['canonical_block_markup'] ?? ''));
+                return 'date' === $this->classifyCardBlock($line[0], $line[1], $line[2], $postIndex) ? self::rowParts($this->cardDate($line[0], $line[1], $line[2])) : null;
+            };
+            if (array() === ($dated($lines[0])['copy'] ?? array())) return null;
+            $rows = array_map($dated, $lines);
+        }
+        $template = $rows[0]['markup'];
+        $bound = false;
+        foreach (array_reverse($rows[0]['copy'], true) as $slot => $copy) {
+            $text = ListingExcerptProjection::text($copy['markup']);
+            $values = array();
+            $differs = false;
+            foreach ($rows as $lineIndex => $row) {
+                // A line whose own date is not proven still tells whether it shares this copy.
+                $own = null === $row && str_contains(ListingExcerptProjection::text($lines[$lineIndex][0]), $text) ? $copy : ($row['copy'][$slot] ?? null);
+                $values[$lines[$lineIndex][1]['source_path']] = null === $own ? '' : ListingFieldProjection::content(array($own['markup']));
+                $differs = $differs || $text !== ListingExcerptProjection::text($own['markup'] ?? '');
+            }
+            if (!$differs) continue;
+            $bound = true;
+            $key = 'blocks_engine_listing_labels_' . substr(hash('sha256', $rows[0]['markup'] . ':' . $slot), 0, 12);
+            $template = substr_replace($template, ListingFieldProjection::paragraph($copy['markup'], PostBlocks::sourceAttributes($copy['markup']), $key, ListingFieldProjection::content(array($copy['markup']))), $copy['offset'], strlen($copy['markup']));
+            foreach ($values as $source => $value) $fields[$source][$key] = $value;
+        }
+        return $byline || $bound ? $template : null;
+    }
+
+    /**
+     * A line split around its dynamic blocks: their names, and the copy
+     * paragraph at each place before, between or after them.
+     *
+     * @return array{markup:string,blocks:list<string>,copy:array<int,array{markup:string,offset:int}>}|null
+     */
+    private static function rowParts(?string $markup): ?array
+    {
+        if (null === $markup) return null;
+        $index = new BlockMarkupIndex($markup);
+        $root = $index->ranges()[0];
+        $blocks = array();
+        $copy = array();
+        foreach ($index->children($root) ?: array($root) as $range) {
+            $slice = substr($markup, $range['offset'], $range['length']);
+            if ('paragraph' === PostBlocks::sourceBlockName($slice)) $copy[count($blocks)] = array('markup' => $slice, 'offset' => $range['offset']);
+            else $blocks[] = PostBlocks::sourceBlockName($slice);
+        }
+        return array('markup' => $markup, 'blocks' => $blocks, 'copy' => $copy);
+    }
+
+    /**
+     * A card line naming its post's proven author, with the name and the
+     * post's date as dynamic blocks.
+     *
+     * @param array<string,mixed> $post
+     */
+    private function cardAuthor(string $slice, array $post): ?string
+    {
+        $name = $this->authors[$post['source_path'] ?? ''] ?? '';
+        if ('' === $name || !str_contains(ListingExcerptProjection::text($slice), $name)) return null;
+        $format = $this->cardDates?->format($slice);
+        if (in_array($name, array_map(ListingExcerptProjection::text(...), array_column($this->anchors($slice), 'text')), true)) {
+            $author = PostBlocks::author($slice, $post, true, $format);
+            return $slice === $author ? null : $author;
+        }
+        return PostBlocks::unlinkedAuthor($slice, $name, $post, true, $format);
+    }
+
+    /** @param array<string,mixed> $post */
+    private function cardDate(string $slice, array $post, string $route): string
+    {
+        return PostBlocks::date($slice, listingCard: true, linkToPost: array() !== $this->anchors($slice) && $this->linksOnlyToRoute($slice, $route), format: $this->cardDates?->format($slice), post: $post);
     }
 
     /**
@@ -1263,7 +1455,7 @@ final class ListingQueryLoops
      *
      * @param list<array<string,mixed>> $cards
      * @param array<string,bool> $sharedText
-     * @return array{excerpts:array<string,string>,leaves:array<int,int>,usesListedEvidence:bool}|null
+     * @return array{excerpts:array<string,string>,leaves:array<int,int>,opaque:bool}|null
      */
     private function authoredExcerpts(string $markup, array $cards, array $sharedText): ?array
     {
@@ -1283,7 +1475,7 @@ final class ListingQueryLoops
                 $anchors = $this->anchors($leaf);
                 // A slot can mix declared descriptions, clipped body text,
                 // and summaries shown only on listings (including code blocks).
-                if (!in_array(PostBlocks::sourceBlockName($leaf), array('paragraph', 'preformatted', 'code', 'verse'), true)) continue;
+                if (!in_array(PostBlocks::sourceBlockName($leaf), self::SUMMARY_BLOCKS, true)) continue;
                 $cut = ListingExcerptProjection::matches($leaf, $card['post']) || (array() === $anchors && (ListingExcerptProjection::isFlattenedBodyPrefix($text, $paragraphs)
                     || ListingExcerptProjection::isCutSummary($text, $card['post'], $paragraphs)));
                 $listed = array() === $anchors && isset($this->listedSummaries[$card['post']['source_path']][$text]);
@@ -1303,7 +1495,7 @@ final class ListingQueryLoops
                 if ('title' === $kind) $titled[$slot] = true;
                 // An excerpt may repeat a whole body paragraph verbatim.
                 if ($cut || in_array($kind, array('unbound', 'body'), true)) {
-                    $slots[$slot][$cardIndex][] = array('text' => $text, 'offset' => $range['offset'], 'listed' => !$cut && $listed);
+                    $slots[$slot][$cardIndex][] = array('text' => $text, 'offset' => $range['offset'], 'opaque' => $cut ? !ListingExcerptProjection::matches($leaf, $card['post']) && ListingExcerptProjection::endsInEllipsis($text) : $listed);
                 }
             }
         }
@@ -1311,16 +1503,16 @@ final class ListingQueryLoops
         if (1 !== count($slots)) return null;
         $excerpts = array();
         $leaves = array();
-        $usesListedEvidence = false;
+        $opaque = false;
         foreach (reset($slots) as $cardIndex => [$found]) {
             $source = $cards[$cardIndex]['post']['source_path'];
             // A post shows one excerpt wherever it is listed.
             if ($found['text'] !== ($this->authoredExcerpts[$source] ?? $found['text'])) return null;
             $excerpts[$source] = $found['text'];
             $leaves[$cards[$cardIndex]['offset']] = $found['offset'];
-            $usesListedEvidence = $usesListedEvidence || $found['listed'];
+            $opaque = $opaque || $found['opaque'];
         }
-        return array('excerpts' => $excerpts, 'leaves' => $leaves, 'usesListedEvidence' => $usesListedEvidence);
+        return array('excerpts' => $excerpts, 'leaves' => $leaves, 'opaque' => $opaque);
     }
 
     /** @param array<string,mixed> $card */
@@ -1408,7 +1600,7 @@ final class ListingQueryLoops
                 return array('markup' => PostBlocks::title($slice), 'title' => true, 'content' => false);
             }
             if ('date' === $kind) {
-                return array('markup' => PostBlocks::date($slice, listingCard: true, linkToPost: array() !== $this->anchors($slice) && $this->linksOnlyToRoute($slice, $route), format: $this->cardDates?->format($slice), post: $post), 'title' => false, 'content' => false);
+                return array('markup' => $this->cardDate($slice, $post, $route), 'title' => false, 'content' => false);
             }
             if ('featured-image' === $kind) {
                 return array('markup' => PostBlocks::featuredImage($slice), 'title' => false, 'content' => false);
