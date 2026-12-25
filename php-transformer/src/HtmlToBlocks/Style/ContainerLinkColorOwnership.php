@@ -17,7 +17,7 @@ use DOMElement;
  * colour only when that rule is what paints every plain link in it, at rest
  * and at every screen width: same arm, same value, no inline or `!important`
  * colour, no viewport variant, no nearer container the arm also names. Links
- * that are lowered to controls (buttons) or native social links are not
+ * that are lowered to controls (buttons), menu links or native social links are not
  * painted by the control and keep their own paint. The author declaration then yields to the control
  * ({@see AuthorStylesheetProjector}), so an editor's link colour wins.
  */
@@ -47,8 +47,10 @@ final class ContainerLinkColorOwnership
             }
             $path = $anchor->getNodePath() ?? '';
             // Core paints a native social link's anchor with its item's icon
-            // colour above the link control, so neither kind is painted by it.
-            if ( '' === $path || $this->projections->isButtonPresentationPath($path) || '' !== $this->projections->socialAnchorMarker($path) ) {
+            // colour above the link control, and has a menu link inherit its
+            // item's, so none of these is painted by it.
+            if ( '' === $path || $this->projections->isButtonPresentationPath($path) || '' !== $this->projections->socialAnchorMarker($path)
+                || $this->isMenuLink($anchor) ) {
                 continue;
             }
             if ( isset(SourceDeclarations::inline($anchor)['color']) ) {
@@ -150,6 +152,21 @@ final class ContainerLinkColorOwnership
         $control = array( 'color' => array( 'text' => $color ) );
 
         return $holdsHover ? $control + array( ':hover' => $control ) : $control;
+    }
+
+    /** Whether core/navigation renders the link, itself or as part of one of its items. */
+    private function isMenuLink(DOMElement $anchor): bool
+    {
+        if ( $this->projections->isNavigationSourcePath($anchor->getNodePath() ?? '', AuthorSelectorProjectionState::NAVIGATION_ANCHOR) ) {
+            return true;
+        }
+        for ( $node = $anchor->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $this->projections->isNavigationSourcePath($node->getNodePath() ?? '', AuthorSelectorProjectionState::NAVIGATION_ITEM) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether the arm selects a plain link through the text block or an element inside it. */
