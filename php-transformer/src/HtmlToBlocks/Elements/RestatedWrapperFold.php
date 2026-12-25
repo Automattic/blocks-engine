@@ -977,7 +977,10 @@ final class RestatedWrapperFold
         foreach ($this->matched($node, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
             if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
             foreach ($entry['declarations'] as $property => $value) {
-                if ('position' === strtolower((string) $property) && ! in_array(self::plainValue((string) $value), array('static', 'relative', 'sticky'), true)) return true;
+                if ('position' !== strtolower((string) $property)) continue;
+                // `var(--pinned,static)` where nothing sets `--pinned` is static.
+                $value = $this->styleResolver?->customProperties->undeclaredFallback((string) $value, $node) ?? (string) $value;
+                if (! in_array(self::plainValue($value), array('static', 'relative', 'sticky'), true)) return true;
             }
         }
         if ($node !== $element && 1 === preg_match('/position\s*:\s*(?!static|relative|sticky)/i', SourceDom::attr($node, 'style'))) return true;

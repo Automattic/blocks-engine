@@ -267,6 +267,7 @@ final class ArtifactPageCompiler
             'runtime_behavioral_selectors' => $runtimeDomSelectors,
             'runtime_projection_selectors' => $runtimeProjectionSelectors,
             'runtime_motion_names'      => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $files),
+            'runtime_custom_properties' => $this->runtimeSelectors->runtimeCustomProperties($html, $sourcePath, $files),
             'runtime_projection_script_assets' => $runtimeProjectionScriptAssets,
             'theme_preference_ownership' => $themePreferenceOwnership,
             'runtime_canvas_selectors'  => $this->runtimeSelectors->runtimeCanvasSelectors($html, $sourcePath, $files),

@@ -170,6 +170,7 @@ final class ArtifactCompiler
             'runtime_dom_selectors'    => $runtimeDomSelectors,
             'runtime_behavioral_selectors' => $runtimeDomSelectors,
             'runtime_motion_names'     => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $normalized['files']),
+            'runtime_custom_properties' => $this->runtimeSelectors->runtimeCustomProperties($html, $sourcePath, $normalized['files']),
             'runtime_canvas_selectors' => $this->runtimeSelectors->runtimeCanvasSelectors($html, $sourcePath, $normalized['files']),
         );
     }
