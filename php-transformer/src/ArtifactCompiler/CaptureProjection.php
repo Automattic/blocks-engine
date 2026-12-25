@@ -13,6 +13,7 @@ final class CaptureProjection
      */
     public function project(array $files, string $sourceUrl = '', ?array $hrefConditions = null, ?PayloadReader $sidecarReader = null): array
     {
+        $files = (new ListingSortPopupProjector())->project($files);
         $runtimeOwned = (new RuntimeOwnedRegionProjector())->project($files);
         $dialogs = (new CapturedDialogProjector())->project($runtimeOwned['files']);
         $collections = (new CapturedCollectionProjector())->project($dialogs['files']);
