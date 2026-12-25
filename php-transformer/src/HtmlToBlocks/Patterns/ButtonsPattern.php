@@ -388,15 +388,14 @@ final class ButtonsPattern
         // becomes the link surface even when its label retains an icon.
         // Presentational wrappers that remain inside the link are descendants,
         // not the control surface: in that case the anchor still owns it.
-        // A split control (the anchor paints, its label pads) whose label the
-        // saved RichText still renders keeps that padded label box inside the
-        // link: the anchor alone is the link surface, as in the source.
-        $splitLabel = $this->splitControlLabel($anchor, $buttons);
-        $keptLabel = null !== $splitLabel && $buttons->labelRendersDescendant($splitLabel, $text) ? $splitLabel : null;
+        // A label box the saved RichText still renders stays inside the link:
+        // the anchor alone is the link surface, as in the source.
+        $surface = $this->buttonSurfaceElement($anchor);
         $presentationElement ??= $this->staticAnchorButtonSurface($anchor)
-            ?? ($retainsDescendants || null !== $keptLabel || $this->signalClassifier->hasStyleSignal($anchor, $buttons->controlSurfaceStyle($anchor))
+            ?? (null === $surface || $retainsDescendants || $buttons->labelRendersDescendant($surface, $text)
+                || $this->signalClassifier->hasStyleSignal($anchor, $buttons->controlSurfaceStyle($anchor))
                 ? $anchor
-                : ($this->buttonSurfaceElement($anchor) ?? $anchor));
+                : $surface);
         if ( $retainsDescendants ) {
             // The native button is unwrapped into the link surface, not kept
             // as label markup. Its author selectors still need control carriers.
@@ -410,7 +409,7 @@ final class ButtonsPattern
         if ( $hasAuthoredStyleRules && ($presentationElement === $anchor || $presentationElement->parentNode === $anchor) ) {
             $this->removeSourceControlClasses($attrs, $presentationElement);
         }
-        $labelAttrs = $this->buttonLabelPresentationAttributes($anchor, $buttons, ! $retainsDescendants, $keptLabel);
+        $labelAttrs = $this->buttonLabelPresentationAttributes($anchor, $buttons, ! $retainsDescendants, $text);
         // A whole-label box can supply a missing fill, but must not replace the
         // control's paint. Conditional background families stay on projected
         // author selectors rather than native attrs, so check the cascade too.
@@ -448,10 +447,10 @@ final class ButtonsPattern
      * Whole-label boxes can own paint as well as text. When their markup is
      * absorbed into the control, carry their native supports too; otherwise
      * their author selectors no longer have a subject. Retained descendants,
-     * and a split control's label the link still renders ($keptLabel), own
+     * and label boxes the saved label ($labelHtml) still renders, own
      * separate boxes and must not paint or pad the enclosing link.
      */
-    private function buttonLabelPresentationAttributes(DOMElement $anchor, ButtonPatternContext $buttons, bool $absorbsBoxes, ?DOMElement $keptLabel = null): array
+    private function buttonLabelPresentationAttributes(DOMElement $anchor, ButtonPatternContext $buttons, bool $absorbsBoxes, string $labelHtml = ''): array
     {
         $text = $this->plainText(SourceDom::innerHtml($anchor));
         $style = array();
@@ -467,7 +466,7 @@ final class ButtonsPattern
             $native = $this->styleResolver->nativeAttributes($presentation)['style'] ?? array();
             // 100% on a label inherits the control's winning size.
             if ('100%' === ($native['typography']['fontSize'] ?? '')) unset($native['typography']['fontSize']);
-            if ($absorbsBoxes && $label !== $keptLabel) {
+            if ($absorbsBoxes && ! $buttons->labelRendersDescendant($label, $labelHtml)) {
                 $native = $this->withoutNonPresentationalValues($native);
                 $style = array_replace_recursive($style, $native);
                 continue;

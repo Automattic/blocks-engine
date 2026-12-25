@@ -76,12 +76,14 @@ final class MarkedRender
      * With `$properties` (a pattern of property names) only the rules that
      * declare one are read, and a rule behind a state the static render does
      * not have (`:disabled`, a vendor state) is read without that test under a
-     * `state` condition: it may match wherever the rest of it does.
+     * `state` condition: it may match wherever the rest of it does. With
+     * `$states` the rules behind an interaction state or an open popover are
+     * read that way too instead of dropped.
      *
      * @param array<int,array<string,mixed>> $assets
      * @return list<array<string,mixed>>|null
      */
-    public static function rules(array $assets, ?string $properties = null): ?array
+    public static function rules(array $assets, ?string $properties = null, bool $states = false): ?array
     {
         $sheets = array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && 'editor' !== ($asset['stylesheet_target'] ?? null)));
         $analysis = (new CssRuleAnalyzer())->analyze($sheets, '', array('*'), 8000000, 100000, 100000, 8);
@@ -99,10 +101,10 @@ final class MarkedRender
             if (1 === preg_match('/^:host\b/i', $selector)) continue;
             $parsed = $rule['parsed_selector'];
             if (!$element || !($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null)) {
-                if (self::outsideArguments($selector, self::STATES)) continue;
+                if (!$states && self::outsideArguments($selector, self::STATES)) continue;
                 $parsed = CssSelectorMatcher::parse((string) preg_replace(array('/:only-child(?![\w-])/i', '/:only-of-type(?![\w-])/i', '/:not\(\s*:popover-open\s*\)/i'), array(':first-child:last-child', ':first-of-type:last-of-type', ':not([' . self::MARKER . '-popover-open])'), $selector));
                 if (null !== $properties && (!($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null))) {
-                    $state = ':(?:hover|active|focus|focus-within|focus-visible|visited|target|disabled|enabled|checked|indeterminate|required|optional|valid|invalid|read-only|read-write|placeholder-shown|autofill|-(?:moz|ms|webkit)-[a-z-]+)(?![\w(-])';
+                    $state = ':(?:hover|active|focus|focus-within|focus-visible|visited|target|popover-open|disabled|enabled|checked|indeterminate|required|optional|valid|invalid|read-only|read-write|placeholder-shown|autofill|-(?:moz|ms|webkit)-[a-z-]+)(?![\w(-])';
                     $selector = (string) preg_replace(array('/:not\(\s*' . $state . '\s*\)/i', '/' . $state . '/i'), '', $selector, -1, $dropped);
                     if (0 === $dropped) return null;
                     $parsed = CssSelectorMatcher::parse(1 === preg_match('/(?:^|[\s>+~])$/', $selector) ? $selector . '*' : $selector);

@@ -191,7 +191,7 @@ final class AuthorStylesheetProjector
             $context->onlyMatchedRules
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
-        $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
+        $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles, $context->selectorProjections->releasedIds());
         $projected = EngineMarker::compactDeviceScope($projected);
         if ( array() !== $ids ) {
             $hasNamespace = (bool) preg_match('/@namespace\b/i', $projected);
@@ -1087,7 +1087,7 @@ final class AuthorStylesheetProjector
         $body = $svgLeaf['body'];
         $boxlessDisplay = $this->boxlessFigureDisplayProjection($prelude, $body, $declarations, '' !== $imagePrelude || '' !== $svgImagePrelude, $context);
         $body = $boxlessDisplay['body'];
-        $imagePlacement['rules'] = $boxlessDisplay['rules'] . $imagePlacement['rules'];
+        $imagePlacement['rules'] = $boxlessDisplay['rules'] . $this->flexItemFigureDisplayRule($prelude, $declarations, $context) . $imagePlacement['rules'];
         $imageRule = '' === $imagePrelude
             ? ''
             : $this->imageProjectionBridgeRule($prelude, $imagePrelude, $declarations, $context);
@@ -3901,6 +3901,35 @@ final class AuthorStylesheetProjector
         return $rule;
     }
 
+    /**
+     * A flex/grid-item image's figure is box-less (see EngineSupportCss) and
+     * the leaf carries the item box. An authored display on the same class
+     * outranks that default and gives the figure a box, so a margin or width
+     * applies once on the figure and again on the leaf. Restate the box-less
+     * display right after the author's, at the same weight and conditions. A
+     * value that hides the image, or may hide it through a variable, stays.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function flexItemFigureDisplayRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        $display = CssValueInspector::comparable($declarations['display'] ?? '');
+        if ( in_array($display, array( '', 'none', 'contents' ), true) || str_contains($display, 'var(')
+            || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS)
+            || ( ! $this->selectsFlexItemImage($prelude, $context) && ! $this->selectsFlexItemLinkImage($prelude, $context) ) ) {
+            return '';
+        }
+        $figures = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($prelude, $context, false, false, true)) ?? array() as $selector ) {
+            if ( self::canMatchSyntheticImageFigure($selector) ) {
+                $figures[] = rtrim($selector) . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ')';
+            }
+        }
+        $important = str_contains(strtolower($declarations['display']), '!important') ? '!important' : '';
+
+        return array() === $figures ? '' : implode(',', $figures) . '{display:contents' . $important . '}';
+    }
+
     private function selectsFlexItemLinkImage(string $prelude, AuthorStylesheetProjectionContext $context): bool
     {
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
@@ -4370,6 +4399,7 @@ final class AuthorStylesheetProjector
                 } elseif ('' !== $packing && $this->packsInlineItems($element)) {
                     $rendered['justify-content'] = $packing;
                 }
+                if (isset($rendered['width']) && $context->selectorProjections->isNavigationListMergedWithParent($path)) $rendered['width'] = $this->navigationRootWidth($element, $rendered['width']);
                 if (array() === $rendered) continue;
                 $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
             }
@@ -4379,6 +4409,21 @@ final class AuthorStylesheetProjector
             $rules .= implode(',', array_unique($selectors)) . '{' . $body . '}';
         }
         return $rules;
+    }
+
+    /**
+     * The merged root stands for the source nav and its list. A list that
+     * fills a nav of its own authored width is as wide as that nav; on the
+     * root `100%` would measure the nav's parent instead.
+     */
+    private function navigationRootWidth(DOMElement $list, string $width): string
+    {
+        $nav = $list->parentNode;
+        if ('100%' !== CssValueInspector::comparable(CssValueInspector::withoutImportant($width)) || !$nav instanceof DOMElement) return $width;
+        $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($nav, 'width');
+        $own = $declared->isConditional() ? '' : CssValueInspector::withoutImportant($declared->resolvedValue());
+        if (in_array(CssValueInspector::comparable($own), array('', 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer'), true)) return $width;
+        return $own . (CssValueInspector::isImportant($width) ? ' !important' : '');
     }
 
     /**

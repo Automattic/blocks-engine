@@ -65,8 +65,8 @@ final class ArchiveEntities
         return '/' !== $route && PageRoute::isCanonical($route) && !str_contains($route, '_');
     }
 
-    /** The most taxonomy terms a plan carries. */
-    public const MAX_TERMS = 256;
+    /** The most taxonomy terms a plan carries; `TaxonomyProjection::withinTermBound()` selects them. */
+    public const MAX_TERMS = 10000;
 
     public static function assertTerms(array $entities, array $pagesBySource): void
     {

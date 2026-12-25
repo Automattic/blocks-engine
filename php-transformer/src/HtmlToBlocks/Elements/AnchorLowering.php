@@ -755,7 +755,82 @@ final class AnchorLowering implements ButtonLinkLeftovers
         return $hasHeading || $hasImage
             || (null !== SourceDom::firstChildElement($anchor, 'div')
                 && null !== SourceDom::firstChildElement($anchor, 'p'))
-            || $this->wrapsSingleLabel($anchor);
+            || $this->wrapsSingleLabel($anchor)
+            || $this->labelsNestedDetails($anchor);
+    }
+
+    /**
+     * Whether a headingless text card opens with a label paragraph and goes on
+     * with details of its own (a product's name, then its price), all inside
+     * plain div boxes. The label names the destination, as a heading would.
+     * The hitbox of the link on it covers the card only when no box between
+     * them is a containing block, and nothing positioned lies over it. Only
+     * the label stays a link, so the browser's own link colour and underline
+     * must not be what paints the details.
+     */
+    private function labelsNestedDetails(DOMElement $anchor): bool
+    {
+        $label = null;
+        foreach ( $anchor->getElementsByTagName('p') as $paragraph ) {
+            if ( '' !== trim($paragraph->textContent) ) {
+                $label = $paragraph;
+                break;
+            }
+        }
+        if ( null === $label || $anchor->hasAttribute('aria-current')
+            || str_contains(SourceDom::attr($label, 'class'), 'blocks-engine-synthetic-paragraph') ) {
+            return false;
+        }
+        $text = trim($anchor->textContent);
+        $name = trim($label->textContent);
+        if ( $text === $name || ! str_starts_with($text, $name) ) {
+            return false;
+        }
+        for ( $box = $label->parentNode; $box !== $anchor; $box = $box->parentNode ) {
+            if ( ! $box instanceof DOMElement || 'div' !== strtolower($box->tagName) ) {
+                return false;
+            }
+        }
+        $decorations = array_merge(...array_values($this->authoredValues($anchor, array('text-decoration', 'text-decoration-line'))));
+        if ( array() === $decorations || array() !== array_diff($decorations, array('none')) ) {
+            return false;
+        }
+        $hidden = $this->styleResolver->hiddenState();
+        $colored = array() !== $this->authoredValues($anchor, array('color'));
+        foreach ( SourceDom::descendantElements($anchor) as $descendant ) {
+            // A screen-reader label is taken out of flow, but covers nothing.
+            if ( $hidden->isVisuallyHiddenAtRest($descendant) ) {
+                continue;
+            }
+            if ( ! $colored && SourceDom::hasDirectText($descendant) ) {
+                for ( $box = $descendant; $box !== $anchor && array() === $this->authoredValues($box, array('color')); $box = $box->parentNode );
+                if ( $box === $anchor ) {
+                    return false;
+                }
+            }
+            $placed = $this->authoredValues($descendant, array('position', 'transform'));
+            if ( array() !== array_diff($placed['position'] ?? array(), array('static')) || array() !== array_diff($placed['transform'] ?? array(), array('none')) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Every value author rules or the inline style give these properties.
+     *
+     * @param array<int, string> $properties
+     * @return array<string, array<int, string>>
+     */
+    private function authoredValues(DOMElement $element, array $properties): array
+    {
+        $values = $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
+        foreach ( array_intersect_key(SourceDeclarations::inline($element), array_flip($properties)) as $property => $value ) {
+            $values[$property][] = $value;
+        }
+
+        return array_map(static fn (array $each): array => array_map(static fn (string $value): string => strtolower(trim(str_replace('!important', '', $value))), $each), array_filter($values));
     }
 
     /**

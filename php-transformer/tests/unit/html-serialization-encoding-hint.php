@@ -22,6 +22,12 @@ for ($pass = 1; $pass <= 3; ++$pass) {
     $assert(str_contains($html, "caf\u{e9}") || str_contains($html, 'caf&eacute;'), "pass {$pass} keeps UTF-8 text");
 }
 
+// The text is UTF-8 already, so a legacy charset label must not decode it again.
+foreach (array('<meta charset="iso-8859-1">', '<meta charset=windows-1252>', '<meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1">') as $label) {
+    $document = HtmlSerialization::parseDocument("<html><head>{$label}</head><body><p>caf\u{e9}</p></body></html>");
+    $assert("caf\u{e9}" === trim($document->textContent), "{$label} keeps UTF-8 text (libxml " . LIBXML_DOTTED_VERSION . '): ' . trim($document->textContent));
+}
+
 // Author comments that merely mention xml stay in the page.
 $document = HtmlSerialization::parseDocument('<html><body><!-- xml encoding notes --><p>x</p></body></html>');
 $assert(str_contains((string) HtmlSerialization::documentHtml($document), '<!-- xml encoding notes -->'), 'author comments survive');

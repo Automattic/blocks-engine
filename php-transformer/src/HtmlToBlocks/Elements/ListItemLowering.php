@@ -30,7 +30,8 @@ final class ListItemLowering
         private readonly ListStructure $listStructure,
         private readonly RichTextMaterializer $richTextMaterializer,
         private readonly WrapperCoalescer $wrapperCoalescer,
-        private readonly AuthorLayoutOwnership $authorLayoutOwnership
+        private readonly AuthorLayoutOwnership $authorLayoutOwnership,
+        private readonly RenderNeutralElements $renderNeutralElements
     ) {
     }
 
@@ -38,36 +39,26 @@ final class ListItemLowering
     public function decomposeStructuralList(DOMElement $list, array &$fallbacks): array
     {
         $items = array();
-        foreach ( $this->listStructure->listMemberElements($list) as $child ) {
-            if ( 'li' !== strtolower($child->tagName) ) {
-                if ( ! $this->listStructure->listNonItemChildCarriesContent($child) ) {
-                    continue;
-                }
-
-                $block = $this->tree->element($child, $fallbacks, true);
-                if ( null !== $block ) {
-                    $items[] = $block;
-                }
+        foreach ( $list->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-
-            $children = $this->tree->children($child, $fallbacks, true);
-            if ( array() === $children ) {
+            if ( ! $this->listStructure->isListItemWrapper($child) ) {
+                array_push($items, ...$this->structuralMemberBlocks($child, $fallbacks));
                 continue;
             }
-            if ( null === WrapperDecision::singleChildCandidate($children) ) {
-                $coalesced = $this->wrapperCoalescer->coalescedSingleGroupWrapper($child, $children[0]);
-                if ( null !== $coalesced ) {
-                    $items[] = $coalesced;
-                    continue;
+            $wrapped = array();
+            foreach ( $child->childNodes as $item ) {
+                if ( $item instanceof DOMElement ) {
+                    array_push($wrapped, ...$this->structuralMemberBlocks($item, $fallbacks));
                 }
             }
-            $items[] = $this->blocks->createBlock(
-                'core/group',
-                array_merge($this->authorLayoutOwnership->cssOwnedGroupAttributes($child), array( 'tagName' => 'li' )),
-                $children,
-                $child
-            );
+            // A wrapper the author sizes, spaces or lays out is the box the
+            // list places, and its items fit inside it. Any other adds nothing.
+            if ( array() !== $wrapped && ! $this->renderNeutralElements->isInitialBlockBoxWrapper($child) ) {
+                $wrapped = array( $this->blocks->createBlock('core/group', $this->authorLayoutOwnership->cssOwnedGroupAttributes($child), $wrapped, $child) );
+            }
+            array_push($items, ...$wrapped);
         }
 
         return $this->blocks->createBlock(
@@ -79,6 +70,36 @@ final class ListItemLowering
             $items,
             $list
         );
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return list<array<string, mixed>>
+     */
+    private function structuralMemberBlocks(DOMElement $child, array &$fallbacks): array
+    {
+        if ( 'li' !== strtolower($child->tagName) ) {
+            $block = $this->listStructure->listNonItemChildCarriesContent($child) ? $this->tree->element($child, $fallbacks, true) : null;
+            return null === $block ? array() : array( $block );
+        }
+
+        $children = $this->tree->children($child, $fallbacks, true);
+        if ( array() === $children ) {
+            return array();
+        }
+        if ( null === WrapperDecision::singleChildCandidate($children) ) {
+            $coalesced = $this->wrapperCoalescer->coalescedSingleGroupWrapper($child, $children[0]);
+            if ( null !== $coalesced ) {
+                return array( $coalesced );
+            }
+        }
+
+        return array( $this->blocks->createBlock(
+            'core/group',
+            array_merge($this->authorLayoutOwnership->cssOwnedGroupAttributes($child), array( 'tagName' => 'li' )),
+            $children,
+            $child
+        ) );
     }
 
     /**

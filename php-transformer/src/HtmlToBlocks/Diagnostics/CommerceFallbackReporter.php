@@ -1663,6 +1663,7 @@ final class CommerceFallbackReporter
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),
                 fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
+                selectorMatchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache,
                 additionalControls: $additionalControls,
                 controlCaption: null === $caption ? null : array( 'control' => $captioned, 'caption' => $caption )
             ))->build(

@@ -36,14 +36,16 @@ final class LayoutShellLowering
      * panel's `hidden` and the trigger's `aria-expanded`. A core/group whose
      * control box publishes the source element on the front end keeps that
      * exact contract, so the surface stays core instead of a layout shell.
-     * Any other script-state wrapper keeps its layout shell.
+     * A captured dialog panel without a capture trigger (its opener was bound
+     * to a projected dialog instead) only has to stay closed, which the same
+     * control box does. Any other script-state wrapper keeps its layout shell.
      *
      * @param list<array<string, mixed>> $innerBlocks
      * @return array<string, mixed>
      */
     public function scriptStateBlock(DOMElement $element, array $innerBlocks): array
     {
-        return $this->capturedListboxSurfaceBlock($element, $innerBlocks)
+        return $this->capturedSurfaceBlock($element, $innerBlocks)
             ?? $this->blockForElements(array( $element ), $innerBlocks, $element);
     }
 
@@ -51,11 +53,11 @@ final class LayoutShellLowering
      * @param list<array<string, mixed>> $innerBlocks
      * @return array<string, mixed>|null
      */
-    private function capturedListboxSurfaceBlock(DOMElement $element, array $innerBlocks): ?array
+    private function capturedSurfaceBlock(DOMElement $element, array $innerBlocks): ?array
     {
         $tagName = strtolower($element->tagName);
         if ( ! in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true) || in_array($tagName, array( 'form', 'fieldset' ), true)
-            || ( '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_TRIGGER)) && '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_PANEL)) )
+            || ( '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_TRIGGER)) && '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_PANEL)) && ! $this->isUnwiredDialogPanel($element) )
         ) {
             return null;
         }
@@ -73,6 +75,14 @@ final class LayoutShellLowering
             'className' => SourceDom::attr($element, 'class'),
             'metadata' => array( 'blocksEngineControlBox' => $box ),
         ), static fn (mixed $value): bool => '' !== $value), $innerBlocks, $element);
+    }
+
+    /** A closed captured dialog panel that no capture trigger on the page opens. */
+    private function isUnwiredDialogPanel(DOMElement $element): bool
+    {
+        return $element->hasAttribute('hidden')
+            && '' !== trim($element->getAttribute(CaptureEvidence::DIALOG_PANEL))
+            && ! $this->styleResolver->hiddenState()->hasRetainedCaptureDialogTrigger($element);
     }
 
     /**

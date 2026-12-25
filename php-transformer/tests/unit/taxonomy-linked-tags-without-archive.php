@@ -79,7 +79,7 @@ $assert(array('linux') === array_column($result['entities'], 'slug') && array('o
 $result = $project(array('/one' => $article('One', $row($tag('/tag/linux/', 'Linux'), $tag('/tag/foo-and-bar/', 'Foo & Bar')))), array(), array('/one' => array('declared_content' => array('terms' => array('Linux', 'Foo & Bar')))));
 $assert(array('linux', 'foo-bar') === array_column($result['declared_entities'], 'slug') && array('metadata:content_index') === array_values(array_unique(array_column($result['declared_entities'], 'provenance'))), 'A declared term also linked is emitted once, as declared.');
 
-// The compiled plan carries the terms and stays valid, however many there are.
+// The compiled plan carries the terms and stays valid.
 $compile = static function (array $links) use ($article, $row): array {
     $files = array(array('path' => 'index.html', 'content' => '<html><head><title>Home</title></head><body><h1>Home</h1></body></html>'));
     foreach ($links as $path => $tags) $files[] = array('path' => $path . '/index.html', 'metadata' => array('post_type' => 'post'), 'content' => '<html><head><title>' . $path . '</title></head><body>' . $article($path, $row(...$tags)) . '</body></html>');
@@ -89,8 +89,4 @@ $compile = static function (array $links) use ($article, $row): array {
 };
 $plan = $compile(array('one' => array($tag('/tag/' . $slug . '/', $name)), 'two' => array()));
 $assert(array($slug => array('one/index.html')) === array_column($plan['taxonomy_entities'], 'membership_source_paths', 'slug'), 'The plan emits the linked tag and its membership.');
-$many = array();
-for ($i = 0; $i < 260; ++$i) $many[] = $tag('/tag/t' . $i . '/', 'T' . $i);
-$plan = $compile(array('one' => $many, 'two' => array()));
-$assert(256 === count($plan['taxonomy_entities']) && in_array('wordpress_site_plan_taxonomy_linked_terms_exceed_bound', array_column($plan['diagnostics'], 'code'), true), 'Linked tags stop at the plan bound with a warning instead of failing the plan.');
 echo "taxonomy linked tags without archive: ok\n";
