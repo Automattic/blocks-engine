@@ -109,6 +109,8 @@ final class AuthorSelectorProjectionState
     private array $idSubjectMarkers = array();
     /** @var array<string, true> Paths an attribute-ancestry rule binds by their own id. */
     private array $idBoundPaths = array();
+    /** @var array<string, true> Source ids an emitted block left to the runtime block that prints them. */
+    private array $releasedIds = array();
 
     /** @var array<string, array<string, string>> */
     private array $stableAttributeMarkers = array();
@@ -1620,6 +1622,18 @@ final class AuthorSelectorProjectionState
     public function isBoundByOwnId(string $path): bool
     {
         return isset($this->idBoundPaths[$path]);
+    }
+
+    /** Records an id whose source element keeps only its editor anchor class in the output. */
+    public function releaseId(string $id): void
+    {
+        $this->releasedIds[$id] = true;
+    }
+
+    /** @return array<string, true> */
+    public function releasedIds(): array
+    {
+        return $this->releasedIds;
     }
 
     /** Records an author selector whose data predicates stay live in the output. */

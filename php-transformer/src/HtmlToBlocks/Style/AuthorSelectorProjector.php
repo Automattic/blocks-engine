@@ -2342,7 +2342,7 @@ final class AuthorSelectorProjector
         if ( null === $this->idSubjectMarkers || $this->idSubjectMarkup !== $context->emittedMarkup ) {
             $this->idSubjectMarkup = $context->emittedMarkup;
             $this->idSubjectMarkers = new IdSubjectMarkers($context->emittedMarkup);
-            $this->scopedAnchorIds = ScopedAnchorSelectorProjection::identities($context->authorStyles);
+            $this->scopedAnchorIds = ScopedAnchorSelectorProjection::identities($context->authorStyles, $projections->releasedIds());
         }
         $shared = '';
         $hooks = array();
