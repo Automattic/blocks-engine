@@ -262,7 +262,7 @@ final class RuntimeEntityCollector
         foreach ( ArrayField::array($fallback, 'products') as $product ) {
             if ( ! is_array($product) ) continue;
             if (is_string($product['url'] ?? null)) {
-                $route = SchemaProductEvidence::urlRoute($product['url'], $sourcePath);
+                $route = ltrim(SchemaProductEvidence::pageRoute($product['url'], $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot), '/');
                 if (isset($this->productRoutes[$route])) $product['slug'] = $this->productRoutes[$route];
             }
             if ( is_array($product['template_slots'] ?? null) && is_scalar($product['name'] ?? null) && '' !== trim((string) $product['name']) ) {

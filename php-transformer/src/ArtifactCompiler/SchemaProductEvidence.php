@@ -95,10 +95,10 @@ final class SchemaProductEvidence
         $alternates = array();
         $defaults = array();
         foreach ($documents as $path => $content) {
-            $page = self::routePath(self::entryRelative($path, $entryRoot));
+            $page = ltrim(self::pageRoute('/' . self::entryRelative($path, $entryRoot), $path, $entryRoot), '/');
             $links = array_filter(HtmlMarkupParser::htmlMarkupNodes($content), static fn(array $node): bool => 'link' === ($node['name'] ?? ''));
             foreach (AlternateLanguageLinks::declared(array_column($links, 'attributes')) as $alternate) {
-                $target = self::urlRoute($alternate['href'], $path);
+                $target = ltrim(self::pageRoute($alternate['href'], $path, $entryRoot), '/');
                 $alternates[$page][] = $target;
                 if ('x-default' === $alternate['hreflang']) $defaults[$target] = true;
             }
