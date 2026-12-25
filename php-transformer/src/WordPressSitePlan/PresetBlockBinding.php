@@ -827,7 +827,8 @@ final class PresetBlockBinding
      * can be bound in two passes. The attributes binding writes take one
      * order, at the place the first of them was authored, so the bytes do not
      * depend on how many passes bound the block: a runtime anchor bound once
-     * still finds the page block bound twice.
+     * still finds the page block bound twice. That place holds when binding
+     * empties the authored `style`, as one pass can where two do not.
      *
      * @param list<string> $authoredKeys
      */
@@ -836,9 +837,10 @@ final class PresetBlockBinding
         $keys = array_keys(get_object_vars($attributes));
         $bound = array_values(array_intersect(self::BOUND_ATTRIBUTES, $keys));
         $order = array();
-        foreach (array_merge(array_intersect($authoredKeys, $keys), array_diff($keys, $authoredKeys)) as $key) {
-            if (!in_array($key, $bound, true)) $order[] = $key;
-            elseif (!in_array($bound[0], $order, true)) array_push($order, ...$bound);
+        foreach (array_merge($authoredKeys, array_diff($keys, $authoredKeys)) as $key) {
+            if (in_array($key, self::BOUND_ATTRIBUTES, true)) {
+                if (array() !== $bound && !in_array($bound[0], $order, true)) array_push($order, ...$bound);
+            } elseif (in_array($key, $keys, true)) $order[] = $key;
         }
         $result = new \stdClass();
         foreach ($order as $key) $result->{$key} = $attributes->{$key};

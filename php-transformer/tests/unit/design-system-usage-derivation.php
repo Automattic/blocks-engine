@@ -512,6 +512,13 @@ $onePass = new PresetBinding($fontSystem, array(), array('a.html' => $fontRows))
 $onePass->useThemeDefaults($fontTheme);
 $once = $onePass->bind('<!-- wp:group {"className":"x"} --><div class="wp-block-group x"></div><!-- /wp:group -->');
 $assert(str_contains($once, '"fontFamily":"') && str_contains($once, 'var:preset|spacing|') && $once === $twoPass->bind($firstPass), 'a block bound in one pass equals the block bound in two: ' . $once);
+// One pass empties an authored style that the first of two passes keeps for its font.
+$styled = '<!-- wp:group {"className":"y","style":{"typography":{"fontFamily":"Lora, serif"},"color":{"text":"#111111"}},"metadata":{"name":"Price"}} --><div class="wp-block-group has-text-color y" style="color:#111111;font-family:Lora, serif"></div><!-- /wp:group -->';
+$twoPass = new PresetBinding($fontSystem, array(), array('a.html' => $fontRows));
+$firstPass = $twoPass->bind($styled);
+$twoPass->useThemeDefaults($fontTheme);
+$once = $onePass->bind($styled);
+$assert(str_contains($firstPass, '"textColor":"') && str_contains($once, '"fontFamily":"') && ! str_contains($once, '"style"') && $once === $twoPass->bind($firstPass), 'a block whose style binding empties is the same after one pass and two: ' . $once);
 $refused = array(
     'elements with the class list disagree' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('!')))),
     'a breakpoint gives another token' => array(array('classes' => 'text-rose', 'properties' => array('color' => array('#e11d48;#111111')))),
