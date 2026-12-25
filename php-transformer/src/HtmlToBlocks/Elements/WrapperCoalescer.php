@@ -93,7 +93,7 @@ final class WrapperCoalescer
 
     private bool $wrapperBudgetExceeded = false;
 
-    /** The document's depth with every run folded: folding below it buys nothing. */
+    /** The document's depth with every run folded that a fold can help: folding below it buys nothing. */
     private int $documentFloor = 0;
 
     /** @var ?\SplObjectStorage<DOMElement, null> */
@@ -121,7 +121,7 @@ final class WrapperCoalescer
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
     public function compressProjectedGroupChains(array $blocks): array
     {
-        $this->documentFloor = max(array( 0, ...array_map(fn (array $block): int => $this->compressedBlockHeight($block), array_values($blocks)) ));
+        $this->documentFloor = $this->foldedDepth($blocks, 1);
         return $this->compressGroupChains($blocks, 1);
     }
 
@@ -306,6 +306,24 @@ final class WrapperCoalescer
         }
 
         return $own + $height;
+    }
+
+    /**
+     * The document's depth once every run that a fold can help is folded. A
+     * branch over the budget even when folded keeps its Groups
+     * ({@see self::normalizeWrapperChain()}), so it counts at the depth those
+     * Groups give it, not at the depth it could have been folded to.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     */
+    private function foldedDepth(array $blocks, int $depth): int
+    {
+        $compressed = $depth - 1 + max(array( 0, ...array_map(fn (array $block): int => $this->compressedBlockHeight($block), array_values($blocks)) ));
+        if ($compressed <= self::MAX_NATIVE_WRAPPER_DEPTH) return $compressed;
+        foreach ($blocks as $block) {
+            $compressed = max($compressed, $this->foldedDepth(ArrayField::array($block, 'innerBlocks'), $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1)));
+        }
+        return $compressed;
     }
 
     /**

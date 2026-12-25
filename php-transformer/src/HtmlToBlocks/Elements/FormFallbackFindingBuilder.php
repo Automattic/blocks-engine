@@ -48,11 +48,12 @@ final class FormFallbackFindingBuilder
                 }
             }
         }
-        $layoutGraph ??= FormBuildScope::layoutGraph($element, null, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+        $layoutGraph ??= FormBuildScope::layoutGraph($element, null, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), matchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache);
         $presentationBuilder = new FormPresentationGraphBuilder(
             fn (DOMElement $control, string $value): string => $this->context->resolvePresentationValue($control, $value),
             fn (DOMElement $element): string => $this->context->sanitizeInlineSvgMarkup($element),
-            fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control)
+            fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
+            selectorMatchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache
         );
         $formMetadata = $this->metadataBuilder->form($element);
         $containerPresentation = $presentationBuilder->buildContainer($element, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
@@ -135,7 +136,7 @@ final class FormFallbackFindingBuilder
         if ( array() !== $choiceGroups ) {
             $finding['choice_groups'] = $choiceGroups;
         }
-        $steps = true === ($layoutGraph['truncated'] ?? true) ? null : FormBuildScope::stepTrack($element, $layoutGraph, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+        $steps = true === ($layoutGraph['truncated'] ?? true) ? null : FormBuildScope::stepTrack($element, $layoutGraph, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), $this->session->sourceStyleResolutionState()->selectorMatchCache);
         if ( null !== $steps ) {
             $finding['steps'] = $steps;
         }
@@ -144,11 +145,12 @@ final class FormFallbackFindingBuilder
         $topologyBuilder = new FormControlTopologyBuilder();
         $finding['control_topology'] = $topologyBuilder->build($element, $controlElements);
         $finding['sibling_relations'] = $topologyBuilder->directLabelControlPairs($element, $controlElements);
-        $finding['layout_graph'] = FormBuildScope::layoutGraph($element, $controlElements, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+        $finding['layout_graph'] = FormBuildScope::layoutGraph($element, $controlElements, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), matchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache);
         $finding['presentation_graph'] = (new FormPresentationGraphBuilder(
             fn (DOMElement $control, string $value): string => $this->context->resolvePresentationValue($control, $value),
             fn (DOMElement $node): string => $this->context->sanitizeInlineSvgMarkup($node),
             fn (DOMElement $control): ?DOMElement => $this->metadataBuilder->requiredMarker($control),
+            selectorMatchCache: $this->session->sourceStyleResolutionState()->selectorMatchCache,
             controlElements: $controlElements,
             carryLabelStrut: $purchase ? null : function (int $index, DOMElement $label, array $font, float $size, float $height) use (&$finding): void {
                 $this->projectLabelStrut($finding['controls'][$index], $label, $font, $size, $height);

@@ -26,8 +26,9 @@ final class FormWorkflowControlInventory
 
         $assets = $session->authorStyleAnalysis()->stylesheetAssets(true);
         $css = $session->sourceStyleResolutionState()->formLayoutCss();
-        $layout = FormBuildScope::layoutGraph($form, null, $assets, $css);
-        $steps = true === ($layout['truncated'] ?? true) ? null : FormBuildScope::stepTrack($form, $layout, $assets, $css);
+        $matchCache = $session->sourceStyleResolutionState()->selectorMatchCache;
+        $layout = FormBuildScope::layoutGraph($form, null, $assets, $css, matchCache: $matchCache);
+        $steps = true === ($layout['truncated'] ?? true) ? null : FormBuildScope::stepTrack($form, $layout, $assets, $css, $matchCache);
         $intent = FormRuntimeRequirementAnalyzer::intentControls($form);
         if (null === $steps) {
             $panels = (new FormWorkflowPanelDetector())->controls($form, $intent);

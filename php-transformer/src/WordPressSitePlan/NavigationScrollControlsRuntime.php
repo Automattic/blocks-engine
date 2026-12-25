@@ -9,6 +9,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
  * content on their side, so a menu that fits, or a page without script, shows
  * none. Like the source's, they are pointer aids: keyboard and assistive
  * technology reach the links themselves, which scroll into view on focus.
+ *
+ * The menu opens on the current page's item: when it does not fit in the view
+ * at rest, it starts just past the control on its leading side.
  */
 final class NavigationScrollControlsRuntime
 {
@@ -57,6 +60,36 @@ PHP
                 control.style[ back === rtl ? 'marginInlineStart' : 'marginInlineEnd' ] = '-' + ( parseFloat( style.columnGap ) || 0 ) + 'px';
             } );
         }
+        // The controls overlap the links, so aligned links keep clear of them.
+        function controlWidth() {
+            return Math.max.apply( null, controls.map( function( control ) { return control.firstElementChild.offsetWidth; } ) );
+        }
+        var placed = 0;
+        // Bring the current page's item into view, until the visitor scrolls.
+        function showCurrent() {
+            update();
+            // A wider view clamps the offset; any other change is the visitor's.
+            var range = scroller.scrollWidth - scroller.clientWidth;
+            if ( Math.abs( Math.abs( scroller.scrollLeft ) - Math.min( placed, range ) ) > 1 ) return;
+            var item = nav.querySelector( '[aria-current]:not([aria-current="false"]), .current-menu-item, .current-menu-ancestor' );
+            // A current submenu link stands in the row as its top-level item.
+            for ( var menu = item; menu; ) {
+                menu = item.closest( '.wp-block-navigation__submenu-container' );
+                if ( menu ) item = menu.parentElement;
+            }
+            item = item && item.closest( '.wp-block-navigation-item' );
+            if ( ! item ) return;
+            var rtl = 'rtl' === getComputedStyle( nav ).direction;
+            var box = item.getBoundingClientRect();
+            var viewLeft = scroller.getBoundingClientRect().left + scroller.clientLeft;
+            // Distance of the item from the row's start, at rest.
+            var start = rtl ? viewLeft + scroller.clientWidth - box.right - scroller.scrollLeft : box.left - viewLeft + scroller.scrollLeft;
+            var offset = start + box.width <= scroller.clientWidth + 1 ? 0 : Math.max( 0, Math.floor( start ) - controlWidth() );
+            // Only the menu moves, never the page, and without animation.
+            scroller.scrollTo( { left: rtl ? -offset : offset, behavior: 'instant' } );
+            placed = offset;
+            update();
+        }
         controls.forEach( function( control ) {
             // Hidden from assistive technology, so a press must not focus it.
             control.firstElementChild.addEventListener( 'mousedown', function( event ) { event.preventDefault(); } );
@@ -72,20 +105,20 @@ PHP
             if ( ! event.target.matches( ':focus-visible' ) || event.target.closest( '.wp-block-navigation__submenu-container' ) ) return;
             var link = event.target.getBoundingClientRect();
             var view = scroller.getBoundingClientRect();
-            var inset = Math.max.apply( null, controls.map( function( control ) { return control.firstElementChild.offsetWidth; } ) );
+            var inset = controlWidth();
             var before = link.left - view.left - inset;
             var after = link.right - view.right + inset;
             if ( before < 0 ) scroller.scrollBy( before, 0 );
             else if ( after > 0 ) scroller.scrollBy( Math.min( after, before ), 0 );
         } );
         scroller.addEventListener( 'scroll', update, { passive: true } );
-        window.addEventListener( 'resize', update );
+        window.addEventListener( 'resize', showCurrent );
         if ( window.ResizeObserver ) {
-            var observer = new ResizeObserver( update );
+            var observer = new ResizeObserver( showCurrent );
             observer.observe( scroller );
             observer.observe( nav );
         }
-        update();
+        showCurrent();
     }
     function mountAll() {
         var navs = new Set();

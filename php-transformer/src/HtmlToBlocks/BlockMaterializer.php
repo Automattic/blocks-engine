@@ -109,13 +109,14 @@ final class BlockMaterializer
                 }
             }
             $inert = $element->hasAttribute('inert');
-            // Inert slides keep their role and ARIA state. Hidden Groups and
+            // Inert slides and closed dialogs keep their role, ARIA state and the
+            // tabindex a script focuses them by once they open. Hidden Groups and
             // paragraphs keep ARIA so their names and live regions still work
             // when revealed, but do not take over a hidden dialog's role.
             if ($inert || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
                 foreach ($element->attributes ?? array() as $attribute) {
                     $attributeName = strtolower($attribute->nodeName);
-                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($inert && 'role' === $attributeName)) {
+                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($inert && in_array($attributeName, array('role', 'tabindex'), true))) {
                         $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
                     }
                 }

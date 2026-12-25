@@ -78,4 +78,25 @@ $dom = new DOMDocument();
 $slide = $dom->getElementsByTagName('div')->item(0);
 $assert($slide instanceof DOMElement && $slide->hasAttribute('inert') && 'true' === $slide->getAttribute('aria-hidden') && 'group' === $slide->getAttribute('role'), 'The rendered slide starts inert, hidden from assistive technology, with its role');
 $assert('2/3' === $slide->getAttribute('aria-label') && 'slide' === $slide->getAttribute('aria-roledescription'), 'The rendered slide keeps its label and role description');
-echo "Inert carousel slides stay Groups with their resting state.\n";
+
+// A closed filter dialog rests inert too. Its script opens it and moves the
+// focus to it by its tabindex, so the rendered Group carries both.
+$saved = (new HtmlTransformer())->transform(
+    '<main><h1>Shop</h1><div class="filters" data-hook="filters" inert role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="filters-title"><h2 id="filters-title">Filters</h2><p>Size</p></div></main>'
+)->toArray()['serialized_blocks'];
+$assert(! str_contains($saved, 'layout-shell'), 'A closed inert dialog is not a generated layout shell');
+$find = static function (array $blocks) use (&$find): ?array {
+    foreach ($blocks as $block) {
+        if ('core/group' === ($block['blockName'] ?? null) && str_contains((string) ($block['attrs']['className'] ?? ''), 'filters')) return $block;
+        if (null !== ($found = $find($block['innerBlocks'] ?? array()))) return $found;
+    }
+    return null;
+};
+$dialog = $find($runtime->parseBlocks($saved));
+$assert(null !== $dialog, 'The closed dialog is a Group');
+@$dom->loadHTML('<?xml encoding="utf-8"?>' . $GLOBALS['inertSlideRenderFilter'](($dialog['innerContent'][0] ?? '') . '</div>', $dialog));
+$rendered = $dom->getElementsByTagName('div')->item(0);
+$state = array();
+foreach (array('role', 'tabindex', 'aria-modal', 'aria-labelledby') as $name) $state[$name] = $rendered?->hasAttribute($name) ? $rendered->getAttribute($name) : null;
+$assert($rendered->hasAttribute('inert') && array('role' => 'dialog', 'tabindex' => '-1', 'aria-modal' => 'false', 'aria-labelledby' => 'filters-title') === $state, 'The rendered dialog rests closed and stays focusable by script: ' . json_encode($state));
+echo "Inert carousel slides and closed dialogs stay Groups with their resting state.\n";

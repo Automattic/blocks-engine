@@ -1356,14 +1356,14 @@ final class WrapperDecision
         // or a labelled control pad the script reveals) ride
         // with `hidden` in the Group's runtime metadata (BlockMaterializer).
         $runtimeTarget = $signals->isRuntimeDomTarget($element);
-        // A Core block carries a native `inert` too, with the `role` and
-        // `aria-*` beside it, and treats its `style` and data attributes as
+        // A Core block carries a native `inert` too, with the `role`,
+        // `tabindex` and `aria-*` beside it, and treats its `style` and data attributes as
         // on any other wrapper: a carousel slide its script left inert needs
         // no layout shell.
         $inert = $element->hasAttribute('inert');
         $coreCarriedAttribute = static fn (string $name): bool => ! $runtimeTarget && (
             BlockMaterializer::isHiddenCarriedAriaAttribute($name)
-            || ( $inert && ( 'role' === $name || 'style' === $name || str_starts_with($name, 'data-') ) )
+            || ( $inert && ( in_array($name, array( 'role', 'style', 'tabindex' ), true) || str_starts_with($name, 'data-') ) )
             || ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') )
         );
         $coreCarried = $coreCarriesHidden && ! ( $inert && $runtimeTarget )
