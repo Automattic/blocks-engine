@@ -169,7 +169,8 @@ final class PaintedDisclosureIndicator
         return 2 === count($bars) ? $bars : array();
     }
 
-    private function paints(DOMElement $element): bool
+    /** Whether the element draws a box or generated boxes of its own. */
+    public function paints(DOMElement $element): bool
     {
         if ( $this->styles->generatesPseudoElementBox($element) ) return true;
         $box = $this->declared($element, self::BOX_PROPERTIES);

@@ -175,7 +175,7 @@ foreach ( $endIconVariants as $variant => $endIconItem ) {
 
 $iconItem = static fn (string $label): string => '<article><button type="button" aria-expanded="false">'
     . $label . '<svg xmlns="http://www.w3.org/2000/svg" class="resting-mark" data-blocks-engine-capture-disclosure-open-class="expanded-mark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button><div role="region" hidden><p>Answer</p></div></article>';
-$iconResult = $transform('<style>.resting-mark{color:#345678;rotate:0deg}.expanded-mark{rotate:180deg}</style><main><section>'
+$iconResult = $transform('<style>.resting-mark,.expanded-mark{color:#345678}.resting-mark{rotate:0deg}.expanded-mark{rotate:180deg}</style><main><section>'
     . $iconItem('Neutral one') . $iconItem('Neutral two') . '</section></main>');
 $iconCss = $supportCss($iconResult);
 $assert(str_contains($iconCss, 'background-image:url("data:image/svg+xml,'), 'native icon CSS retains source SVG artwork', $iconCss);

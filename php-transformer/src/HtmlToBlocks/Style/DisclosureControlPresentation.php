@@ -3,8 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
-use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -69,12 +67,14 @@ final class DisclosureControlPresentation
      * `iconElements` are the control's elements that core's icon slot now
      * paints; the label must not hold them as well.
      *
-     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, labelDrawsIcon: bool}
+     * `lostIcons` are the label's SVGs that nothing in the block shows.
+     *
+     * @return array{className: string, iconSvg: string, iconPosition: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>, labelDrawsIcon: bool}
      */
     public function accordionToggle(DOMElement $control, ?DOMElement $row = null): array
     {
         $toggle = $this->disclosureControlPresentation($control, 'blocks-engine-accordion-toggle-', $row);
-        $toggle['iconPosition'] = $this->accordionIconPosition($control, $row);
+        $toggle['iconPosition'] = $this->accordionIconPosition($control, $row, $toggle['iconElements'][0] ?? null);
         $toggle['labelDrawsIcon'] = array() === $toggle['iconElements'] && '' === $toggle['iconSvg'] && $this->labelDrawsIcon($control);
 
         return $toggle;
@@ -100,14 +100,14 @@ final class DisclosureControlPresentation
     /**
      * Which side of the label the source toggle renders its icon on.
      *
-     * The icon is the first rendered SVG, `aria-hidden` element or `icon`
-     * classed element in the control (or else its header row) that holds no
-     * label text. Its visual order against the label is resolved where the
+     * The icon is the element core's slot paints, else the first rendered SVG,
+     * `aria-hidden` element or `icon` classed element in the control (or else
+     * its header row) that holds no label text. Its visual order against the label is resolved where the
      * two branch apart: a flex row orders them by `order` and DOM position,
      * reversed by `row-reverse`; inline content orders them by DOM position.
      * Returns `left` only when the icon is proven to precede the label.
      */
-    private function accordionIconPosition(DOMElement $control, ?DOMElement $row): string
+    private function accordionIconPosition(DOMElement $control, ?DOMElement $row, ?DOMElement $painted): string
     {
         $glyph = self::GLYPH_PATTERN;
         foreach ( array( $control, $row ) as $scope ) {
@@ -135,8 +135,8 @@ final class DisclosureControlPresentation
             if ( null === $label ) {
                 return '';
             }
-            $icon = null;
-            foreach ( $scope->getElementsByTagName('*') as $candidate ) {
+            $icon = null !== $painted && self::nodeContains($scope, $painted) ? $painted : null;
+            foreach ( null === $icon ? $scope->getElementsByTagName('*') : array() as $candidate ) {
                 if ( ! $candidate instanceof DOMElement
                     || self::nodeContains($candidate, $label)
                     || 1 !== preg_match($glyph, $candidate->textContent)
@@ -297,7 +297,7 @@ final class DisclosureControlPresentation
      * condition — flattening that to the reference viewport's value would show
      * a small-screen control on every screen.
      *
-     * @return array{className: string, iconSvg: string, iconElements: list<DOMElement>}
+     * @return array{className: string, iconSvg: string, iconElements: list<DOMElement>, lostIcons: list<DOMElement>}
      */
     private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null): array
     {
@@ -320,17 +320,21 @@ final class DisclosureControlPresentation
         $icon = array();
         $iconSource = null;
         $iconElements = array();
+        $lostIcons = array();
+        $unpainted = false;
         $summaryHasMarker = null;
+        $summaryDeclarations = null;
         $openCss = '';
         if ( $isAccordionToggle ) {
             $icon = $this->accordionIcon($control);
-            $iconSource = isset($icon['svg']) ? $control : null;
             if ( array() === $icon && $row instanceof DOMElement && ! $row->isSameNode($control) ) {
                 $icon = $this->accordionIcon($row);
-                $iconSource = isset($icon['svg']) ? $row : null;
             }
             $iconElements = $icon['elements'] ?? array();
-            unset($icon['elements']);
+            $iconSource = isset($icon['image']) ? $iconElements[0] : null;
+            $lostIcons = $icon['lost'] ?? array();
+            $unpainted = isset($icon['unpainted']);
+            unset($icon['elements'], $icon['image'], $icon['lost'], $icon['unpainted']);
             $summaryDeclarations = 'summary' === strtolower($control->tagName) ? $this->styles->resolvedPresentationDeclarations($control) : null;
             if ( null !== $summaryDeclarations ) {
                 $display = CssValueInspector::declared($summaryDeclarations, 'display');
@@ -384,10 +388,11 @@ final class DisclosureControlPresentation
         $titleCss = str_starts_with($prefix, 'blocks-engine-accordion-toggle-')
             ? $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
         $controlDisplay = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
-        if ( '' !== $titleCss && in_array($controlDisplay, array('flex', 'inline-flex'), true) ) {
+        if ( ( '' !== $titleCss || ( null !== $summaryDeclarations && null !== $iconSource ) ) && in_array($controlDisplay, array('flex', 'inline-flex'), true) ) {
             // The retained source label was a flex item. Core's extra title
-            // span must not turn it into inline text and change its wrapping.
-            $titleCss .= ';display:contents';
+            // span must not turn it into inline text and change its wrapping,
+            // nor grow and push the icon away from the label.
+            $titleCss = ( '' !== $titleCss ? $titleCss . ';' : '' ) . 'display:contents';
         }
         if ( $isAccordionToggle && in_array($controlDisplay, array('grid', 'inline-grid'), true) ) {
             // A grid control places each label part and its icon in its own
@@ -406,10 +411,12 @@ final class DisclosureControlPresentation
             }
         }
         if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon && array() === $wrapperBoxCss ) {
-            return array('className' => '', 'iconSvg' => '', 'iconElements' => array());
+            return array('className' => '', 'iconSvg' => '', 'iconElements' => array(), 'lostIcons' => $lostIcons);
         }
 
-        $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
+        // Core's own `+` stands in for a source indicator that cannot be painted.
+        $showsSlot = array() !== $icon || ( $unpainted && true !== $summaryHasMarker );
+        $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' ) . ( $showsSlot && array() === $icon ? '|core-icon' : '' );
         $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) ) . ( '' === $openCss ? '' : '|open:' . $openCss )), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
@@ -443,10 +450,10 @@ final class DisclosureControlPresentation
             $this->support->registerAccordionIconPresentation($marker, array_diff_key($icon, array('svg' => true)));
         }
         if ( null !== $summaryHasMarker ) {
-            $this->support->registerAccordionSummaryPresentation($marker, $summaryHasMarker, array() !== $icon);
+            $this->support->registerAccordionSummaryPresentation($marker, $summaryHasMarker, $showsSlot);
         }
 
-        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements);
+        return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '', 'iconElements' => $iconElements, 'lostIcons' => $lostIcons);
     }
 
     /**
@@ -824,13 +831,13 @@ final class DisclosureControlPresentation
     /**
      * The flex row that holds the source label and its end icon.
      *
+     * @param DOMElement $iconSource The outermost source element that holds only the icon.
      * @return array<string, string>
      */
     private function accordionIconRowLayout(DOMElement $iconSource): array
     {
-        $svg = $iconSource->getElementsByTagName('svg')->item(0);
         $layout = array('column-gap' => '0');
-        for ( $node = $svg?->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+        for ( $node = $iconSource->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
             $declarations = $this->styles->resolvedPresentationDeclarations($node);
             $display = strtolower(trim((string) ($declarations['display'] ?? '')));
             $direction = CssValueInspector::declared($declarations, 'flex-direction') ?: 'row';
@@ -849,7 +856,7 @@ final class DisclosureControlPresentation
                 }
                 break;
             }
-            if ( $node->isSameNode($iconSource) ) {
+            if ( '' !== trim($node->textContent) ) {
                 break;
             }
         }
@@ -857,26 +864,17 @@ final class DisclosureControlPresentation
         return $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($layout);
     }
 
-    /** A `calc()`/custom-property icon size as a positive pixel length, or null. */
-    private function definiteIconLength(string $value, DOMElement $svg): ?string
-    {
-        $resolved = trim($this->styles->customProperties->resolve(CssValueInspector::withoutImportant($value), $svg));
-        if ( '' === $resolved || str_contains($resolved, 'var(') ) return null;
-        $root = CssLength::rootRelative($resolved) ? $this->styles->typography()->documentRootFontSize($svg) : 16.0;
-        $px = null === $root ? null : CssLength::toPx($resolved, $root);
-
-        return null !== $px && $px > 0 ? CssLength::format($px) : null;
-    }
-
-    /** Core owns the icon span; carry matching text-icon geometry or passive SVG artwork.
-     * Expanded class/style attributes come from a verified producer drive.
-     * No icon shape or vendor class name defines an expanded-state rotation.
-     * @return array<string, string|list<DOMElement>>
+    /**
+     * Core owns the icon span; carry matching text-icon geometry, a painted
+     * indicator or passive SVG artwork.
+     *
+     * @return array<string, string|bool|list<DOMElement>>
      */
     private function accordionIcon(DOMElement $control): array
     {
-        $icons = $control->getElementsByTagName('svg');
-        if ( 0 === $icons->length && ! in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $control->getAttribute('class')) ?: array(), true) ) {
+        $icon = ( new SvgDisclosureIndicator($this->styles, $this->svg) )->presentation($control);
+        if ( isset($icon['closed']) || isset($icon['unpainted']) ) return $icon;
+        if ( ! in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $control->getAttribute('class')) ?: array(), true) ) {
             // Core's text icon has a fixed 1.2em box. A source using the same
             // glyph with an intrinsic box must not acquire that minimum height.
             // Core saves the same `+` glyph in its icon slot, whichever
@@ -886,86 +884,14 @@ final class DisclosureControlPresentation
                 $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($span));
                 $box = array_intersect_key($declarations, array_flip(array('width', 'height', 'min-width', 'min-height', 'font-size', 'line-height', 'color', 'font-family')));
                 $css = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(array('width' => 'auto', 'height' => 'auto'), $box));
-                return array('closed' => $css, 'open' => $css);
+                return $icon + array('closed' => $css, 'open' => $css);
             }
             // An empty element the source paints with its own box and
             // generated boxes is the indicator; core's slot restates it.
-            return ( new PaintedDisclosureIndicator($this->styles) )->presentation($control);
+            return $icon + ( new PaintedDisclosureIndicator($this->styles) )->presentation($control);
         }
-        if ( 1 !== $icons->length ) return array();
-        $svg = $icons->item(0);
-        if ( ! $svg instanceof DOMElement || ! SourceDom::svgHasDrawableContent($svg) ) return array();
-        foreach (array('class', 'style') as $attribute) {
-            if ($svg->hasAttribute(CaptureEvidence::DISCLOSURE_CLOSED_PREFIX . $attribute)
-                && $svg->getAttribute($attribute) !== $svg->getAttribute(CaptureEvidence::DISCLOSURE_CLOSED_PREFIX . $attribute)) return array();
-        }
-        $declarations = $this->styles->resolvedPresentationDeclarations($svg);
-        $dimensions = array();
-        foreach ( array('width', 'height') as $property ) {
-            $value = trim((string) ($declarations[$property] ?? $svg->getAttribute($property)));
-            if ( is_numeric($value) ) $value .= 'px';
-            if ( ! preg_match('/^\d+(?:\.\d+)?(?:px|em|rem)$/', $value) ) {
-                // A spacing-scale size (`calc(var(--spacing) * 4)`) is a
-                // definite length once its custom property is resolved.
-                $value = $this->definiteIconLength($value, $svg);
-                if ( null === $value ) return array();
-            }
-            $dimensions[$property] = $value;
-        }
-        $clone = $svg->cloneNode(true);
-        if ( ! $clone instanceof DOMElement ) return array();
-        $inline = SourceDeclarations::parse($clone->getAttribute('style'));
-        unset($inline['transform'], $inline['rotate']);
-        $color = (string) ($declarations['color'] ?? $this->styles->typography()->authoredInheritedPropertyWinner($svg, 'color'));
-        if ( '' !== $color ) {
-            $color = $this->styles->customProperties->resolve($color, $svg);
-            $paint = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array('color' => $color));
-            $inline = array_merge($inline, $paint);
-        }
-        $clone->setAttribute('style', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
-        // Producer state annotations describe the capture, not the artwork.
-        foreach ( iterator_to_array($clone->attributes) as $attribute ) {
-            if ( str_starts_with($attribute->nodeName, CaptureEvidence::ATTRIBUTE_PREFIX) ) $clone->removeAttribute($attribute->nodeName);
-        }
-        $markup = SvgMaterializer::ensureSvgImageNamespace($this->svg->inlineSvgMarkup($clone));
-        if ( ! SourceDom::isSafeSvgContent($markup) ) return array();
-        $base = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($dimensions)
-            . ';display:inline-block;flex-shrink:0;font-size:0;line-height:0;transform:none;rotate:none'
-            . ';background-image:url("data:image/svg+xml,' . rawurlencode($markup) . '");background-repeat:no-repeat;background-position:center;background-size:contain';
-        $stateCss = fn (array $values): string => $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(
-            array('transform' => 'none', 'rotate' => 'none'),
-            array_intersect_key($values, array_flip(array('transform', 'rotate', 'transform-origin', 'translate', 'scale', 'opacity', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay')))
-        ));
-        $closed = $this->styles->resolvedSourceStateDeclarations($svg);
-        $expanded = $svg->cloneNode(true);
-        if ( ! $expanded instanceof DOMElement ) return array();
-        foreach ( array('class', 'style') as $attribute ) {
-            if ( $svg->hasAttribute(CaptureEvidence::DISCLOSURE_OPEN_PREFIX . $attribute) ) {
-                $expanded->setAttribute($attribute, $svg->getAttribute(CaptureEvidence::DISCLOSURE_OPEN_PREFIX . $attribute));
-            }
-        }
-        // A detached state clone loses the source ancestors that author rules
-        // address. The native-identity selector cache already distinguishes
-        // replacement nodes; reuse it with the clone connected in that slot.
-        $parent = $svg->parentNode;
-        if (null === $parent) return array();
-        $parent->replaceChild($expanded, $svg);
-        try {
-            $open = $this->styles->resolvedSourceStateDeclarations($expanded);
-        } finally {
-            $parent->replaceChild($svg, $expanded);
-        }
-        // The background artwork is the editor's rendering; the frontend renders
-        // the actual SVG into the slot, which carries the state transform itself.
-        // Rasterizing the vector before transforming it measurably changes its
-        // antialiased paint, so the live vector owns the observed motion.
-        return array(
-            'closed' => $base . ';' . $stateCss($closed),
-            'open' => $stateCss($open),
-            'vector_closed' => 'display:block;width:100%;height:100%;' . $stateCss($closed),
-            'vector_open' => $stateCss($open),
-            'svg' => $markup,
-        );
+
+        return $icon;
     }
 
     /**
