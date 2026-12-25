@@ -867,21 +867,13 @@ final class SitePlanRun
         // Shell extraction needed the archive documents, but route overrides
         // belong only to documents that actually materialize in WordPress.
         foreach (TaxonomyProjection::sections($pages, $taxonomyProjection['entities'], $this->sourceOrigin) as $entity) if (!isset($entity['archive'])) $taxonomyProjection['entities'][] = $entity;
-        // Terms without a captured archive keep only surviving posts. Linked
-        // tags are unbounded in the source, so they fill what the plan can hold.
-        $termCount = count(array_filter($taxonomyProjection['entities'], static fn(array $entity): bool => 'taxonomy_term' === $entity['kind']));
-        $omitted = 0;
+        // Terms without a captured archive keep only surviving posts.
         $postSources = array_fill_keys(array_column(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null)), 'source_path'), true);
         foreach ($taxonomyProjection['declared_entities'] ?? array() as $entity) {
             $entity['membership_source_paths'] = array_values(array_filter($entity['membership_source_paths'], static fn(string $source): bool => isset($postSources[$source])));
-            if (array() === $entity['membership_source_paths']) continue;
-            if (++$termCount > ArchiveEntities::MAX_TERMS && TaxonomyProjection::LINK_PROVENANCE === $entity['provenance']) {
-                ++$omitted;
-                continue;
-            }
-            $taxonomyProjection['entities'][] = $entity;
+            if (array() !== $entity['membership_source_paths']) $taxonomyProjection['entities'][] = $entity;
         }
-        if ($omitted > 0) $taxonomyProjection['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_linked_terms_exceed_bound', 'severity' => 'warning', 'message' => $omitted . ' tags proven by post links exceed the plan\'s ' . ArchiveEntities::MAX_TERMS . '-term bound and are not imported.');
+        $taxonomyProjection = TaxonomyProjection::withinTermBound($taxonomyProjection);
         // Authors keep only surviving posts and pages: a byline-named listing
         // or archive folds away. Archive templates are built from these
         // entities afterwards, so a dropped author leaves no template behind.
