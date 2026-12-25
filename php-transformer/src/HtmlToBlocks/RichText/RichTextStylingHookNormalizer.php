@@ -675,7 +675,11 @@ final class RichTextStylingHookNormalizer
 
         $this->normalize($body);
 
+        // Edge spaces still present here are painted; the serializer trims them.
         $newContent = $this->styleResolver->innerHtml($body);
+        if ( '' !== $newContent ) {
+            $newContent = substr($content, 0, strspn($content, ' ')) . $newContent . substr($content, strlen(rtrim($content, ' ')));
+        }
         if ( $newContent === $content && '' === $hoistedClasses && array() === $hoistedDeclarations ) {
             return $attrs;
         }
