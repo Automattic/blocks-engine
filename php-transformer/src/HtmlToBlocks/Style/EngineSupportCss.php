@@ -858,9 +858,10 @@ final class EngineSupportCss
         $parts = array();
         if ( self::emitsSyntheticHeading($serializedBlocks) ) {
             // The source was no heading, so neither the browser's nor the
-            // theme's heading look is its own. One type's weight, after the
-            // theme's `h1`, still loses to authored type and class rules.
-            $parts[] = ':is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '){color:inherit;font-family:inherit;font-size:inherit;font-style:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;text-transform:inherit}';
+            // theme's heading look is its own. Two types' weight outranks the
+            // `h1` of the global styles, which WordPress prints after this
+            // stylesheet, and still loses to authored class rules.
+            $parts[] = 'html :is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '){color:inherit;font-family:inherit;font-size:inherit;font-style:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;text-transform:inherit}';
             $parts[] = ':root :where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . ':not(.' . FormFieldFrame::PARAGRAPH_CLASS . ')){margin-block-start:0;margin-block-end:0}';
         }
         // These boxes have no source margins. Keep the selectors at the low

@@ -63,7 +63,8 @@ $assert(1 === preg_match('/:where\(\.(blocks-engine-source-div-[a-z0-9-]+)\)[^{,
 $assert(str_contains($result['serialized_blocks'], '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Native</h1>'), 'a native heading is unchanged', $result['serialized_blocks']);
 
 // Heading defaults, the browser's and the theme's, give way to inheritance.
-$reset = ':is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.blocks-engine-synthetic-heading)';
+// WordPress prints the global styles' `h1` after this rule, so it needs more than one type's weight.
+$reset = 'html :is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.blocks-engine-synthetic-heading)';
 $assert(1 === preg_match('/' . preg_quote($reset, '/') . '\{[^}]*font-size:inherit;[^}]*font-weight:inherit;/', $styles), 'heading typography is neutral', $styles);
 $assert(strpos($styles, $reset) < strpos($styles, '.t:not(') || strpos($styles, $reset) < strpos($styles, '.t{'), 'the neutral styles come before the author rules', $styles);
 $assert(str_contains($styles, ':root :where(.wp-block-heading.blocks-engine-synthetic-heading:not(.blocks-engine-form-paragraph-frame)){margin-block-start:0;margin-block-end:0}'), 'a source without margins gains none', $styles);
