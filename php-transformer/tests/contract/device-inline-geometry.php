@@ -116,4 +116,18 @@ foreach (array('differing' => array('0 0 36px', '280px', false), 'agreeing' => a
     $assert(str_contains($css, 'margin:' . $mobileMargin) && str_contains($css, 'width:' . $mobileWidth), "{$case}: the mobile stylesheet keeps its margin and width.");
 }
 
+// A device-owned inline margin stays above the author margin rules it beat in
+// the source, although those are published above their own source weight.
+$result = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html lang="en"><head><title>Device list indent</title><style>.rich ul{margin-inline:.5em 0}</style></head>'
+        . '<body><main class="rich"><h1>Title</h1><ul style="margin-left:40px" data-blocks-engine-capture-device-inline="{&quot;mobile&quot;:&quot;margin-left:40px;font-size:12px&quot;}"><li><p>One</p></li><li><p>Two</p></li></ul></main></body></html>'),
+))->toArray();
+$css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
+$weight = static function (string $body) use ($css, $assert): array {
+    $assert(1 === preg_match('/([^{}]+)\{' . preg_quote($body, '/') . '\}/', $css, $rule), "The stylesheet declares {$body}.");
+    return array_values(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse(trim($rule[1]))));
+};
+$assert(($weight('margin-left:40px') <=> $weight('margin-inline:.5em 0')) > 0, 'The inline list indent outranks the stylesheet margin.');
+
 fwrite(STDOUT, "Device inline geometry contract passed\n");
