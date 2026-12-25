@@ -11,6 +11,9 @@ use DOMComment;
 /** Recognizes Core's comment form by its endpoint or its own field contract, not arbitrary contact forms. */
 final class WordPressCommentForm
 {
+    /** Field ids the labels of Core's rendered comment form name. */
+    private const LABELLED_FIELDS = array('comment', 'author', 'email', 'url', 'wp-comment-cookies-consent');
+
     public static function matches(DOMElement $element): bool
     {
         if ('form' !== strtolower($element->tagName)) return false;
@@ -35,5 +38,44 @@ final class WordPressCommentForm
         $next = $element->nextSibling;
         while ($next instanceof DOMComment || ($next instanceof DOMText && '' === trim($next->textContent))) $next = $next->nextSibling;
         return $next instanceof DOMElement && self::matches($next);
+    }
+
+    /**
+     * Selectors, inside the form Core renders, for the labels and submit button
+     * among these source elements. A label is addressed by the Core field it
+     * names, so a rule for one field's label does not reach the others; a rule
+     * for every label of the form addresses every rendered label.
+     *
+     * @param list<DOMElement> $elements
+     * @return array{labels: list<string>, submit: string|null}
+     */
+    public static function renderedControls(array $elements): array
+    {
+        $labels = array();
+        $submit = null;
+        $forms = new \SplObjectStorage();
+        foreach ($elements as $element) {
+            $tag = strtolower($element->tagName);
+            $isLabel = 'label' === $tag;
+            // A button without a type submits its form; an input does not.
+            $type = strtolower(trim($element->getAttribute('type')));
+            $isSubmit = 'submit' === $type ? in_array($tag, array('input', 'button'), true) : 'button' === $tag && '' === $type;
+            if (!$isLabel && !$isSubmit) continue;
+            $form = SourceDom::ancestorElement($element, 'form');
+            if (null === $form || !self::matches($form)) continue;
+            if (!$isLabel) {
+                $submit = 'input[type="submit"]';
+                continue;
+            }
+            $forms[$form] = (isset($forms[$form]) ? $forms[$form] : 0) + 1;
+            $field = $element->getAttribute('for');
+            if (in_array($field, self::LABELLED_FIELDS, true)) $labels[] = 'label[for="' . $field . '"]';
+        }
+        foreach ($forms as $form) {
+            $count = $form->getElementsByTagName('label')->length;
+            // A sole label says nothing about the labels of other fields.
+            if ($count === $forms[$form] && ($count > 1 || array() === $labels)) return array('labels' => array('label'), 'submit' => $submit);
+        }
+        return array('labels' => array_values(array_unique($labels)), 'submit' => $submit);
     }
 }

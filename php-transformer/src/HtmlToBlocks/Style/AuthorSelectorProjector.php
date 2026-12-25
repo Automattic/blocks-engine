@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WordPressCommentForm;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
@@ -2830,6 +2831,37 @@ final class AuthorSelectorProjector
     {
         $suffix = null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']);
         return $target . $this->selectorSpecificityShims($parsed, $context) . $suffix;
+    }
+
+    /**
+     * Extra arms for a selector whose subject is a label or the submit button
+     * of a source comment form. Core renders both afresh, with its own classes
+     * and none of our markers. A universal subject already reaches them.
+     *
+     * @return list<string>
+     */
+    public function projectRuntimeCommentControls(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        $host = CssSelectorMatcher::pseudoElementHost($selector);
+        $source = $host['selector'] ?? $selector;
+        $parsed = $host['parsed'] ?? $context->sourceStyles->parsedSelector($source);
+        if ( ! ($parsed['supported'] ?? false) || self::hasBareUniversalSubject($parsed) ) {
+            return array();
+        }
+        $controls = WordPressCommentForm::renderedControls($this->matchingSourceElements($source, $parsed, $context));
+        $arms = array();
+        foreach ( $controls['labels'] as $label ) {
+            $arms[] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context);
+        }
+        if ( null !== $controls['submit'] ) {
+            // Core paints its button defaults at one class of specificity, some
+            // of them after the author stylesheet. The block class stays
+            // outside :where() to add one class to every submit rule: enough to
+            // win, and the rules keep their source order of precedence.
+            $arms[] = $this->projectSemanticTarget('.wp-block-post-comments-form :where(.comment-form ' . $controls['submit'] . ')', $source, $parsed, $context);
+        }
+
+        return array_map(static fn (string $arm): string => $arm . ($host['suffix'] ?? ''), $arms);
     }
 
     /** @param array<string, mixed> $parsed */
