@@ -1078,7 +1078,9 @@ final class WrapperDecision
                 return true;
             }),
             array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($wrapper)),
-            array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($wrapper)),
+            // A motion word in a name says nothing by itself (a slider the page
+            // no longer runs): the element has to move, or a script to name it.
+            array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->runtimeIslands->isMotionSurface($wrapper)),
             array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($wrapper)),
             // Besides the class and the id, an inert attribute is dropped, a
             // read one moves, and one only author CSS reads is projected to
@@ -1124,7 +1126,7 @@ final class WrapperDecision
                 return false;
             }),
             array(self::STAGE_IDENTITY, 'child_runtime_dom_target', function () use (&$sourceChild): bool {
-                return $this->runtimeIslands->isRuntimeDomTarget($sourceChild) || $this->sourceElementClassifier->hasMotionStructureToken($sourceChild);
+                return $this->runtimeIslands->isRuntimeDomTarget($sourceChild) || $this->runtimeIslands->isMotionSurface($sourceChild);
             }, 'child_block_not_from_sole_child'),
             // A moved attribute lands only where the child does not already
             // carry a different value of it.

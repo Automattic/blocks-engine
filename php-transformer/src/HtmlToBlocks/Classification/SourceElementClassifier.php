@@ -267,10 +267,13 @@ final class SourceElementClassifier
         return !preg_match('/!\s*important/i', $style);
     }
 
+    /** Words that name a moving surface, as a regular expression alternation. */
+    public const MOTION_STRUCTURE_WORDS = 'band|carousel|loop|marquee|mask|rail|scroller|slider|ticker|track|viewport';
+
     public function hasMotionStructureToken(DOMElement $element): bool
     {
         $identity = strtolower(SourceDom::authorIdentityAttribute($element, 'class') . ' ' . SourceDom::authorIdentityAttribute($element, 'id'));
-        return (bool) preg_match('/(?:^|[^a-z0-9])(?:band|carousel|loop|marquee|mask|rail|scroller|slider|ticker|track|viewport)(?:[^a-z0-9]|$)/', $identity);
+        return (bool) preg_match('/(?:^|[^a-z0-9])(?:' . self::MOTION_STRUCTURE_WORDS . ')(?:[^a-z0-9]|$)/', $identity);
     }
 
     public function isNonNeutralVisualTopologyDeclaration(string $property, string $value): bool

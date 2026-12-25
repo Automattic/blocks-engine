@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
@@ -1404,6 +1405,27 @@ final class BoxTreeWrapperEvidence
         }
         foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
             if (! self::noBorder(self::style($styles, $property))) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether an element's text reads as part of what surrounds it: at every
+     * captured viewport it has its parent's text colour, and paints no fill
+     * under it. An icon drawn once beside the text is no fill.
+     */
+    public function showsSurroundingTextColor(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        $colors = $this->usedValues($element, 'color');
+        $fills = $this->usedValues($element, 'background-color');
+        if (! $parent instanceof DOMElement || null === $colors || null === $fills || $colors !== $this->usedValues($parent, 'color')) return false;
+        foreach ($fills as $fill) if (! CssValueInspector::isTransparentColor($fill)) return false;
+        $repeats = $this->usedValues($element, 'background-repeat') ?? array();
+        $sizes = $this->usedValues($element, 'background-size') ?? array();
+        foreach ($this->usedValues($element, 'background-image') ?? array('unobserved' => '') as $viewport => $image) {
+            if ('none' === $image) continue;
+            if (! str_starts_with($image, 'url(') || 'no-repeat' !== ($repeats[$viewport] ?? '') || in_array($sizes[$viewport] ?? 'cover', array('cover', 'contain', '100%', '100% 100%'), true)) return false;
         }
         return true;
     }

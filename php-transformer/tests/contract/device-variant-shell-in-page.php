@@ -28,6 +28,7 @@ $rows = array(
     'header pair on one route' => array($pair('header'), false, '', '', 'header'),
     'menu wrapper pair on one route' => array($pair('div'), false, '', '', 'div'),
     'header wrapper pair on one route' => array($pair('div', '', 'header'), false, '', '', 'div'),
+    'menu wrapper pair a tag selector marks' => array($pair('div', ''), false, 'body > div:not(.quiet) > p{margin-top:1px}div:not(.quiet) > nav{margin-top:2px}', '', 'div'),
     'empty header pair on one route' => array((string) preg_replace('~<p>.*?</nav>~', '', $pair('header')), false, '', '', 'header'),
     'header wrapper pair on every route' => array($pair('div', '', 'header'), true, '', '', 'div'),
     'stylesheet selects the attribute' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="open"]{color:red}', '', null),

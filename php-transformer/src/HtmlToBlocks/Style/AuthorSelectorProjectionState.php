@@ -321,10 +321,32 @@ final class AuthorSelectorProjectionState
         return isset($this->innerTextLinks[$path]);
     }
 
-    /** Whether the rule being projected has different arms for the document's inner text links than another rule. */
+    /** @var array<string, true> Inner parts that hold text, which the block's or an ancestor's text colour control reaches. */
+    private array $innerTexts = array();
+
+    /** {@see installInnerSubject()} for a part whose text the block renders afresh. */
+    public function installInnerText(string $path, string $selector): void
+    {
+        $this->installInnerSubject($path, $selector);
+        $this->innerTexts[$path] = true;
+    }
+
+    /** Whether the part at `$path` takes its resting colour from a colour control of the block around it. */
+    public function isInnerColorSubject(string $path): bool
+    {
+        return isset($this->innerTextLinks[$path]) || isset($this->innerTexts[$path]);
+    }
+
+    /** Whether the rule being projected has different arms for the document's inner text and text links than another rule. */
     public function sparesInnerLinkColors(): bool
     {
-        return $this->projectsRestingColor && array() !== $this->innerTextLinks;
+        return $this->projectsRestingColor && ( array() !== $this->innerTextLinks || array() !== $this->innerTexts );
+    }
+
+    /** Whether the arm for the inner part at `$path` gives way to a block's own text colour. */
+    public function sparesInnerTextColor(string $path): bool
+    {
+        return $this->projectsRestingColor && isset($this->innerTexts[$path]);
     }
 
     /** Whether the arm for the inner part at `$path` gives way to a block's own link colour. */
