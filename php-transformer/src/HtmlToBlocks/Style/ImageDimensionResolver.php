@@ -269,6 +269,15 @@ final class ImageDimensionResolver
             // so that auto cannot override responsive stylesheet sizing.
             return '';
         }
+        if ( 'width' === $property ) {
+            $height = $this->imageStylesheetDimension($image, 'height');
+            if ( '' !== $height && '' === $this->imageDimensionValue($height) ) {
+                // Core cannot save a calculated height (`clamp(…)`, `calc(…)`),
+                // and saves `height:auto` beside a width of its own, which
+                // would override it. The stylesheet sizes both axes instead.
+                return '';
+            }
+        }
         $stylesheet = $this->imageStylesheetDimension($image, $property);
         if ( $this->percentageRuleMovesToFigure($image, $property, $stylesheet) ) {
             // The rule's class/id/attribute subject now matches the figure,

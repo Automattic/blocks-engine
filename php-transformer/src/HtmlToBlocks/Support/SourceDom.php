@@ -678,6 +678,21 @@ final class SourceDom
         return strtolower(trim(self::attr($element, 'role')));
     }
 
+    /**
+     * The level a `role="heading"` element is announced at, or null for any
+     * other element and for native headings. ARIA's default is 2, and a block
+     * has no level above 6.
+     */
+    public static function roleHeadingLevel(DOMElement $element): ?int
+    {
+        if ( 'heading' !== self::role($element) || 1 === preg_match('/^h[1-6]$/i', $element->tagName) ) {
+            return null;
+        }
+        $level = filter_var(trim(self::attr($element, 'aria-level')), FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 1 ) ));
+
+        return false === $level ? 2 : min(6, $level);
+    }
+
     /** Whether the element declares `aria-hidden="true"`, in any case or padding. */
     public static function isAriaHidden(DOMElement $element): bool
     {

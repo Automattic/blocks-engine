@@ -86,7 +86,8 @@ final class InlineTextWrapperLowering
         // authored as `<div class="label">` avoided it) do not capture the collapsed
         // paragraph: author `p` type selectors are projected through the source-`p`
         // tag marker, which only elements that were `<p>` in the source carry.
-        if ( 0 === SourceDom::childElementCount($element) ) {
+        // A `role="heading"` wrapper is one heading, so its inline children stay in it.
+        if ( 0 === SourceDom::childElementCount($element) || null !== SourceDom::roleHeadingLevel($element) ) {
             $attrs = array_merge($this->styleResolver->presentationAttributes($element), array( 'content' => $content ));
             // The paragraph is the source div's own block box. The
             // lowered-paragraph reset removes only the UA paragraph margins;

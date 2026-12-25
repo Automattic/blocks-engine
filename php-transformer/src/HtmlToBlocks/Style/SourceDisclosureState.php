@@ -46,6 +46,23 @@ final class SourceDisclosureState
         }
     }
 
+    /** Whether CSS text tests the `open` attribute's presence. */
+    public static function readsOpen(string $css): bool
+    {
+        return str_contains($css, '[') && 1 === preg_match('/\[\s*open\s*\]/i', $css);
+    }
+
+    /** Whether the element stands in a `<details>`, outside its summary. */
+    public static function isPanelContent(DOMElement $element): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'summary' === strtolower($node->tagName) ) return false;
+            if ( 'details' === strtolower($node->tagName) ) return ! $node->isSameNode($element);
+        }
+
+        return false;
+    }
+
     /** The nearest `<details>` that holds the element, or is it. */
     public static function details(DOMElement $element): ?DOMElement
     {

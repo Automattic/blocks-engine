@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDisclosureState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -115,13 +116,21 @@ final class PatternContext
         if ( null === $this->styles ) {
             return array();
         }
-        $declarations = array();
-        foreach ( array('font-family', 'font-size', 'font-weight', 'line-height', 'font-style', 'letter-spacing', 'text-transform') as $property ) {
-            $value = $this->styles->typography()->authoredInheritedPropertyWinner($control, $property);
-            if ( '' !== $value ) {
-                $declarations[$property] = $value;
+        $styles = $this->styles;
+        $read = static function (DOMElement $control) use ($styles): array {
+            $declarations = array();
+            foreach ( array('font-family', 'font-size', 'font-weight', 'line-height', 'font-style', 'letter-spacing', 'text-transform') as $property ) {
+                $value = $styles->typography()->authoredInheritedPropertyWinner($control, $property);
+                if ( '' !== $value ) {
+                    $declarations[$property] = $value;
+                }
             }
-        }
+
+            return $declarations;
+        };
+        // The heading keeps one type for both states, so it takes the closed
+        // one; the toggle restates what the open state changes.
+        $declarations = ( null !== SourceDisclosureState::details($control) && $styles->readsOpenAttribute() ? SourceDisclosureState::read($control, false, $read) : null ) ?? $read($control);
         $mapped = $this->styles->styleAttributeMapper()->map($declarations);
 
         return $mapped['style'] ?? array();

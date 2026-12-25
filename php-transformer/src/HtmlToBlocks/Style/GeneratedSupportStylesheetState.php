@@ -46,6 +46,9 @@ final class GeneratedSupportStylesheetState
     private array $accordionTogglePresentation = array();
 
     /** @var array<string, string> */
+    private array $accordionToggleOpenPresentation = array();
+
+    /** @var array<string, string> */
     private array $accordionTitlePresentation = array();
     /** @var array<string, array<int, string>> */
     private array $disclosureWrapperBoxes = array();
@@ -429,6 +432,12 @@ final class GeneratedSupportStylesheetState
         $this->accordionTogglePresentation[$className] = $declarations;
     }
 
+    /** The declarations an open row's toggle adds to or changes on its closed box. */
+    public function registerAccordionToggleOpenPresentation(string $className, string $declarations): void
+    {
+        $this->accordionToggleOpenPresentation[$className] = $declarations;
+    }
+
     /** @var array<string, array{hasMarker: bool, hasIcon: bool}> */
     private array $accordionSummaries = array();
 
@@ -673,6 +682,11 @@ final class GeneratedSupportStylesheetState
                 // source trigger's box is restated on it from here rather than
                 // carried as markup.
                 $parts[] = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle{' . $declarations . '}';
+            }
+        }
+        foreach ($this->accordionToggleOpenPresentation as $className => $declarations) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle[aria-expanded="true"]{' . $declarations . '}';
             }
         }
         foreach ($this->disclosureControlConditionalPresentation as $className => $rules) {
