@@ -39,6 +39,30 @@ if (! str_contains($result['serialized_blocks'], 'layout-shell') || 20 < $depth(
     throw new RuntimeException('A branch over the document budget must still fold into it.');
 }
 
+// Depth is measured over the document. One run could fold into the budget, but
+// boxes that each hold copy of their own keep another branch over it, so the
+// fold buys nothing: neither branch gets a shell.
+$nest = static function (string $name, int $levels, string $beside = ''): string {
+    $inner = '<p>Leaf</p>';
+    for ($i = $levels; $i > 0; --$i) $inner = '<div id="' . $name . '-' . $i . '">' . $beside . $inner . '</div>';
+    return $inner;
+};
+$run = $nest('run', 21);
+$result = $transform($run . $nest('stuck', 21, '<p>Copy</p>'));
+if (str_contains($result['serialized_blocks'], 'layout-shell')
+    || 'run-1' !== ($result['blocks'][0]['attrs']['anchor'] ?? '')
+    || 'run-2' !== ($result['blocks'][0]['innerBlocks'][0]['attrs']['anchor'] ?? '')) {
+    throw new RuntimeException('A run must stay native when another branch keeps the document over its depth budget.');
+}
+$result = $transform($nest('run', 30) . $nest('stuck', 21, '<p>Copy</p>'));
+if (22 !== $depth($result['blocks'])) {
+    throw new RuntimeException('A run must fold where keeping it would make the document deeper than it has to be.');
+}
+$result = $transform($run . $nest('near', 19, '<p>Copy</p>'));
+if (1 !== substr_count($result['serialized_blocks'], '/layout-shell {') || 20 < $depth($result['blocks'])) {
+    throw new RuntimeException('A run must fold when that brings the document within its depth budget.');
+}
+
 // The document ratio: folding a run of two around branches of single-child
 // boxes no shell can take leaves the ratio exceeded, so it buys nothing.
 $stuck = '';

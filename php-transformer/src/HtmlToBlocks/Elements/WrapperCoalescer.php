@@ -93,6 +93,9 @@ final class WrapperCoalescer
 
     private bool $wrapperBudgetExceeded = false;
 
+    /** The document's depth with every run folded: folding below it buys nothing. */
+    private int $documentFloor = 0;
+
     /** @var ?\SplObjectStorage<DOMElement, null> */
     private ?\SplObjectStorage $sharedPageFrame = null;
 
@@ -116,7 +119,14 @@ final class WrapperCoalescer
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
-    public function compressProjectedGroupChains(array $blocks, int $depth = 1): array
+    public function compressProjectedGroupChains(array $blocks): array
+    {
+        $this->documentFloor = max(array( 0, ...array_map(fn (array $block): int => $this->compressedBlockHeight($block), array_values($blocks)) ));
+        return $this->compressGroupChains($blocks, 1);
+    }
+
+    /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
+    private function compressGroupChains(array $blocks, int $depth): array
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
@@ -165,8 +175,11 @@ final class WrapperCoalescer
         $wrapperHeight = ($semanticRegion ? 0 : $depth - 1) + $this->nativeBlockHeight($block);
         // A shell is only worth its non-core block when folding every chain
         // below could bring this branch within the budget it exceeds.
+        // Depth is measured over the document, so a branch no deeper than
+        // the deepest one stays with everything folded needs no fold.
         $fewestLevels = $depth - 1 + $compressedHeight;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+                && $wrapperHeight > $this->documentFloor
                 && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
@@ -179,9 +192,9 @@ final class WrapperCoalescer
         // it into a generated companion only when native nesting would breach
         // an editability budget, or around an element core/group cannot save.
         $terminalName = (string) ($terminal['blockName'] ?? '');
-        // A branch that stays over budget once every chain in it folds gains
-        // nothing from a shell: native nesting is within budget for it.
-        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']
+        // A branch that stays over budget once every chain in it folds, or is
+        // no deeper than the document then stays, gains nothing from a shell.
+        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
             || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
@@ -213,7 +226,7 @@ final class WrapperCoalescer
             // The chain becomes one level; using its old depth can needlessly
             // turn otherwise native descendants into generated shells.
             $folded = $this->foldWrapperChain($chain, $terminal);
-            $folded['innerBlocks'] = $this->compressProjectedGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
+            $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
             return $folded;
         }
 
@@ -224,7 +237,7 @@ final class WrapperCoalescer
         }
         // Freeform is a conversion fragment, not a saved block level. Its
         // children serialize in place, just as nativeBlockHeight accounts for.
-        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressProjectedGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
+        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
         return $block;
     }
 
