@@ -83,7 +83,8 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
 
         return array() === SourceDom::eventMetadata($element)
             && ! $this->isRuntimeCanvasTarget($element)
-            && ! $this->isRuntimeDomTarget($element);
+            && ! $this->isRuntimeDomTarget($element)
+            && ! DataAttributeReferences::isCanvasScriptReferenced($this->session, $element);
     }
 
     public function isRuntimeDomTarget(DOMElement $element): bool

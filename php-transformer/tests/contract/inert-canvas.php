@@ -20,6 +20,9 @@ $cases = array(
     'painted by border longhands'    => array( $layer . '.fx{border-style:solid;border-width:2px}', '<canvas class="fx" width="64" height="32"></canvas>', '', 'group', '64x32' ),
     'painted by a type selector'     => array( 'canvas{position:absolute;box-shadow:0 0 4px red}', '<canvas class="fx" width="64" height="32"></canvas>', '', 'group', '64x32' ),
     'targeted by a script'           => array( $layer, '<canvas class="fx" id="stage"></canvas>', 'document.getElementById("stage").getContext("2d").fillRect(0,0,9,9);', 'canvas' ),
+    'named through a page helper'    => array( $layer, '<canvas class="fx" id="stage"></canvas>', 'const $=(s)=>document.querySelector(s);draw($("#stage"));function draw(c){c.getContext("2d").fillRect(0,0,9,9)}', 'canvas' ),
+    'class through a page helper'    => array( $layer, '<canvas class="fx"></canvas>', 'const $=(s)=>document.querySelector(s);draw($(".frame .fx"));function draw(c){c.getContext("2d").fillRect(0,0,9,9)}', 'canvas' ),
+    'script draws on its own canvas' => array( $layer, '<canvas class="fx"></canvas>', 'const c=document.createElement("canvas");c.getContext("2d").fillRect(0,0,9,9);', 'omitted' ),
     'with fallback text'             => array( $layer, '<canvas class="fx">Sales by month</canvas>', '', 'canvas' ),
     'with an accessible name'        => array( $layer, '<canvas class="fx" aria-label="Sales by month"></canvas>', '', 'canvas' ),
 );
