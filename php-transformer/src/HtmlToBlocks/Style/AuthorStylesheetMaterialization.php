@@ -261,7 +261,7 @@ final class AuthorStylesheetMaterialization
                 // layers when they declare this margin (or position, or image
                 // max-width). The engine layer is the fallback only when no
                 // author layer owns the property.
-                $bridge = preg_replace('/(?<=[{:;])(?:0|1em|static|none)(?=[;}])/', 'revert-layer', $part);
+                $bridge = preg_replace('/(?<=[{:;])(?:0|1em|static|none|inherit)(?=[;}])/', 'revert-layer', $part);
                 $beforeAuthorCssParts[$coreDefaultResetStart + $offset] = '@layer ' . self::ENGINE_RESET_LAYER . '{' . $part . '}' . $bridge;
             }
             $authorLayerOrder = '@layer ' . self::ENGINE_RESET_LAYER . ',' . substr($authorLayerOrder, strlen('@layer '));

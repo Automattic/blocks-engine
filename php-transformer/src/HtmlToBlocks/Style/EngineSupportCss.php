@@ -747,6 +747,11 @@ final class EngineSupportCss
             $parts[] = ':where(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-item.wp-block-navigation-link){font:inherit}';
         }
 
+        if ( self::emitsSyntheticHeading($serializedBlocks) ) {
+            // A synthetic paragraph announced as a heading is laid out alike.
+            $parts = preg_replace('/(?<=[( ])p\.(?=blocks-engine-synthetic-)/', ':is(p,.wp-block-heading).', $parts) ?? $parts;
+        }
+
         return $parts;
     }
 
@@ -842,9 +847,22 @@ final class EngineSupportCss
         return ':not(.' . implode(',.', $classes) . ')';
     }
 
+    /** Whether a heading block stands for a source element that was no `h1`-`h6`. */
+    private static function emitsSyntheticHeading(string $serializedBlocks): bool
+    {
+        return 1 === preg_match('/<h[1-6]\b[^>]*\bclass="(?=[^"]*\bwp-block-heading\b)[^"]*\b' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '\b/', $serializedBlocks);
+    }
+
     public function coreDefaultResetCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( self::emitsSyntheticHeading($serializedBlocks) ) {
+            // The source was no heading, so neither the browser's nor the
+            // theme's heading look is its own. One type's weight, after the
+            // theme's `h1`, still loses to authored type and class rules.
+            $parts[] = ':is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '){color:inherit;font-family:inherit;font-size:inherit;font-style:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;text-transform:inherit}';
+            $parts[] = ':root :where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . ':not(.' . FormFieldFrame::PARAGRAPH_CLASS . ')){margin-block-start:0;margin-block-end:0}';
+        }
         // These boxes have no source margins. Keep the selectors at the low
         // weight needed to cancel Core's defaults (including :where(figure)).
         foreach ( array(
