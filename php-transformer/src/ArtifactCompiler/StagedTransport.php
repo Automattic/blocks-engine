@@ -1521,6 +1521,7 @@ trait StagedTransport
         $this->pages->sidecarReader = $payloadReader;
         $this->pages->resetSourceEvidence();
         $this->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
+        $this->pages->sourceUrl = RouteLinks::sourceUrl(array($artifact['provenance'] ?? null));
         try {
             return $this->pages->compileSharedInlineShells($files, $entryPath, (new CompanionPluginPayload())->blockNamespace($artifact));
         } finally {
