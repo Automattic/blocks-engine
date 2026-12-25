@@ -137,6 +137,7 @@ final class AuthorStylesheetProjector
                 $css = $this->projectStyleRule($prelude, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips::rewrite($body, $clips), $context, self::ancestorsAreConditional($ancestors), $ancestors, $outerConditions);
                 $css = $this->withProviderFieldWrapperHeight($prelude, $css, $context);
                 $css = $this->layoutDisplayRules($css, $layoutSubjects);
+                $css .= $this->runtimeCommentControlRule($prelude, $body, $context);
                 $bridge = $this->projectedLayerBridge($prelude, $css, $ancestors, $context);
                 if ( '' !== $bridge ) $bridges[$bridge] = true;
                 foreach ( $this->navigationContainerHosts($prelude, $context, $navigationRoots) as $host ) {
@@ -924,6 +925,20 @@ final class AuthorStylesheetProjector
         }
 
         return array() !== $subjects;
+    }
+
+    /** The rule again for the labels and submit button Core renders in place of the source comment form's. */
+    private function runtimeCommentControlRule(string $prelude, string $body, AuthorStylesheetProjectionContext $context): string
+    {
+        if ( '' === trim($body) || ! $context->emits('<!-- wp:post-comments-form') ) return '';
+        $arms = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            // A rule kept as authored for the runtime form already reaches them.
+            if ( ! $this->targetsRuntimeCommentForm($selector, $context) ) {
+                array_push($arms, ...$this->selectors->projectRuntimeCommentControls($selector, $context));
+            }
+        }
+        return array() === $arms ? '' : implode(',', array_unique($arms)) . '{' . $body . '}';
     }
 
     private function targetsRuntimeCommentForm(string $selector, AuthorStylesheetProjectionContext $context): bool
