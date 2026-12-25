@@ -186,8 +186,11 @@ final class PaintedDisclosureIndicator
     /** @return array{box: array<string, string>, before: array<string, string>, after: array<string, string>} */
     private function resolve(DOMElement $indicator): array
     {
-        $resolved = array('box' => $this->declared($indicator, self::BOX_PROPERTIES), 'before' => array(), 'after' => array());
+        $resolved = array('box' => $this->filledBox($indicator, $this->declared($indicator, self::BOX_PROPERTIES)), 'before' => array(), 'after' => array());
         if ( null !== $indicator->firstElementChild ) {
+            // A bar without an offset sits where the wrapper aligns it.
+            $layout = $this->declared($indicator, array('display', 'align-items', 'justify-content'));
+            if ( in_array($layout['display'] ?? '', array('flex', 'inline-flex'), true) ) $resolved['box'] += $layout;
             foreach ( $this->bars($indicator) as $index => $bar ) {
                 $resolved[ 0 === $index ? 'before' : 'after' ] = array('content' => '""') + $this->declared($bar, self::PSEUDO_PROPERTIES);
             }
@@ -202,6 +205,27 @@ final class PaintedDisclosureIndicator
         }
 
         return $resolved;
+    }
+
+    /**
+     * The indicator's box, sized by the elements it alone fills.
+     *
+     * A percentage size reads from a wrapper that core's slot does not have:
+     * on the slot, `width:100%` would take the whole toggle.
+     *
+     * @param array<string, string> $box
+     * @return array<string, string>
+     */
+    private function filledBox(DOMElement $indicator, array $box): array
+    {
+        for ( $parent = $indicator->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
+            $sized = array_intersect(array('width' => $box['width'] ?? '', 'height' => $box['height'] ?? ''), array('100%'));
+            if ( array() === $sized || '' !== trim($parent->textContent) || 1 !== $parent->childElementCount ) break;
+            $outer = $this->declared($parent, array('width', 'height', 'color'));
+            $box = array_merge($box, array_intersect_key($outer, $sized)) + array_intersect_key($outer, array('color' => true));
+        }
+
+        return $box;
     }
 
     /**
