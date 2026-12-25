@@ -5,7 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 /**
  * One pass over a stylesheet, flattening its style rules and diagnostics into
- * the source-ordered stream CssRuleAnalyzer caches and replays.
+ * the source-ordered stream CssRuleAnalyzer caches and replays. A rule is one
+ * entry however many selectors it lists, so its declarations are held once.
  */
 final class CssStylesheetWalk
 {
@@ -18,7 +19,6 @@ final class CssStylesheetWalk
     public function __construct(
         private readonly CssRuleTreeCache $ruleTrees,
         private readonly string $path,
-        private readonly string $hash,
         private readonly array $properties,
         private readonly int $maxCssBytes,
         private readonly int $maxConditionDepth
@@ -124,22 +124,26 @@ final class CssStylesheetWalk
                 $offset = $end + 1;
                 continue;
             }
+            $parsedSelectors = array();
             foreach ( $selectors as $selector ) {
                 $selector = trim($this->normalizeSelectorComments($selector));
                 if ( '' === $selector ) {
                     continue;
                 }
                 $parsed = CssSelectorMatcher::parse($selector);
-                $blockEntries[] = count($this->stream);
-                $this->stream[] = array(
+                $parsedSelectors[] = array(
                     'selector' => $selector,
                     'parsed_selector' => $parsed,
+                    'specificity' => CssSelectorMatcher::specificity($parsed),
+                );
+            }
+            if ( array() !== $parsedSelectors ) {
+                $blockEntries[] = count($this->stream);
+                $this->stream[] = array(
+                    'selectors' => $parsedSelectors,
                     'declarations' => $declarations,
                     'condition' => $condition,
                     'layer' => $layer,
-                    'path' => $this->path,
-                    'hash' => $this->hash,
-                    'specificity' => CssSelectorMatcher::specificity($parsed),
                 );
             }
             $offset = $end + 1;

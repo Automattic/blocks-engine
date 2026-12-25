@@ -46,19 +46,21 @@ final class CssRuleAnalyzer
         $result = array( 'rules' => array(), 'diagnostics' => array(), 'truncated' => false );
         $counters = array( 'order' => 0, 'retained' => 0, 'scanned' => 0, 'max_scanned' => $maxScannedSelectors ?? $maxSelectors );
         ++self::$analyses;
+        $named = array_fill_keys($properties, true);
 
         foreach ( $stylesheets as $sheet ) {
             // cascade_content is the sheet with its @imports expanded where they occur.
             $css = (string) ( $sheet['cascade_content'] ?? $sheet['content'] ?? '' );
-            $stream = $this->stylesheetStream($css, (string) ( $sheet['source_path'] ?? $sheet['path'] ?? '' ), (string) ( $sheet['source_hash'] ?? '' ), $this->linkCondition($sheet), $maxCssBytes, $maxConditionDepth);
-            if ( ! $this->replay($stream, $properties, $maxRules, $maxSelectors, $retainSelector, $result, $counters, $sheet['capture_devices'] ?? array()) ) {
+            $path = (string) ( $sheet['source_path'] ?? $sheet['path'] ?? '' );
+            $stream = $this->stylesheetStream($css, $path, $this->linkCondition($sheet), $maxCssBytes, $maxConditionDepth);
+            if ( ! $this->replay($stream, $path, (string) ( $sheet['source_hash'] ?? '' ), $named, $maxRules, $maxSelectors, $retainSelector, $result, $counters, $sheet['capture_devices'] ?? array()) ) {
                 break;
             }
         }
 
         if ( array() === $stylesheets && '' !== trim($inlineCss) ) {
-            $stream = $this->stylesheetStream($inlineCss, 'inline-style', hash('sha256', $inlineCss), null, $maxCssBytes, $maxConditionDepth);
-            $this->replay($stream, $properties, $maxRules, $maxSelectors, $retainSelector, $result, $counters);
+            $stream = $this->stylesheetStream($inlineCss, 'inline-style', null, $maxCssBytes, $maxConditionDepth);
+            $this->replay($stream, 'inline-style', hash('sha256', $inlineCss), $named, $maxRules, $maxSelectors, $retainSelector, $result, $counters);
         }
 
         $result['diagnostics'] = array_values(array_unique($result['diagnostics']));
@@ -121,17 +123,17 @@ final class CssRuleAnalyzer
     }
 
     /**
-     * The retention-independent analysis of one stylesheet: its style rules'
-     * selectors with all declarations and their diagnostics, in source
-     * order. Each entry records where its condition or layer block ends, so a
+     * The retention-independent analysis of one stylesheet: its style rules
+     * with all selectors and declarations, and their diagnostics, in source
+     * order. Each rule records where its condition or layer block ends, so a
      * replay that reaches a limit can leave that block exactly as the walk
      * would have.
      *
      * @return list<array<string, mixed>>
      */
-    private function stylesheetStream(string $css, string $path, string $hash, ?array $condition, int $maxCssBytes, int $maxConditionDepth): array
+    private function stylesheetStream(string $css, string $path, ?array $condition, int $maxCssBytes, int $maxConditionDepth): array
     {
-        $key = hash('xxh128', $css) . "\0" . serialize(array( $path, $hash, $condition, $maxCssBytes, $maxConditionDepth ));
+        $key = hash('xxh128', $css) . "\0" . serialize(array( $path, $condition, $maxCssBytes, $maxConditionDepth ));
         if ( isset(self::$streams[ $key ]) ) {
             $stream = self::$streams[ $key ];
             unset(self::$streams[ $key ]);
@@ -139,22 +141,23 @@ final class CssRuleAnalyzer
             return self::$streams[ $key ] = $stream;
         }
         ++self::$stylesheetWalks;
-        $stream = ( new CssStylesheetWalk($this->ruleTrees ??= new CssRuleTreeCache(), $path, $hash, array('*'), $maxCssBytes, $maxConditionDepth) )->stream($css, $condition);
-        self::$streamedRules += count(array_filter($stream, static fn (array $entry): bool => isset($entry['selector'])));
+        $stream = ( new CssStylesheetWalk($this->ruleTrees ??= new CssRuleTreeCache(), $path, array('*'), $maxCssBytes, $maxConditionDepth) )->stream($css, $condition);
+        $entries = self::entryCount($stream);
+        self::$streamedRules += self::entryCount(array_filter($stream, static fn (array $entry): bool => isset($entry['selectors'])));
         $bytes = strlen(serialize($stream));
-        if ( count($stream) > self::STREAM_CACHE_ENTRY_BUDGET || $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
+        if ( $entries > self::STREAM_CACHE_ENTRY_BUDGET || $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
             return $stream;
         }
-        while ( self::$streamEntries + count($stream) > self::STREAM_CACHE_ENTRY_BUDGET || self::$streamBytes + $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
+        while ( self::$streamEntries + $entries > self::STREAM_CACHE_ENTRY_BUDGET || self::$streamBytes + $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
             $oldest = (string) array_key_first(self::$streams);
             if ( self::$streamReads[ $oldest ] >= self::$analyses - 1 ) {
                 return $stream;
             }
-            self::$streamEntries -= count(self::$streams[ $oldest ]);
+            self::$streamEntries -= self::entryCount(self::$streams[ $oldest ]);
             self::$streamBytes   -= self::$streamSizes[ $oldest ];
             unset(self::$streams[ $oldest ], self::$streamSizes[ $oldest ], self::$streamReads[ $oldest ]);
         }
-        self::$streamEntries         += count($stream);
+        self::$streamEntries         += $entries;
         self::$streamBytes           += $bytes;
         self::$streamSizes[ $key ]    = $bytes;
         self::$streamReads[ $key ]    = self::$analyses;
@@ -162,16 +165,26 @@ final class CssRuleAnalyzer
     }
 
     /**
+     * What the entry budget counts: each selector and each diagnostic.
+     *
+     * @param list<array<string, mixed>> $stream
+     */
+    private static function entryCount(array $stream): int
+    {
+        return array_sum(array_map(static fn (array $entry): int => count($entry['selectors'] ?? array( $entry )), $stream));
+    }
+
+    /**
      * Apply one caller's retention and limits to a stylesheet stream.
      *
      * @param list<array<string, mixed>> $stream
-     * @param list<string> $properties
+     * @param array<string, true> $named Selected property names; see {@see named()}.
      * @param array{rules: list<array<string, mixed>>, diagnostics: list<string>, truncated: bool} $result
      * @param array{order: int, retained: int, scanned: int, max_scanned: int} $counters
      * @param list<string> $captureDevices Captured devices the sheet is limited to, empty when it applies to all.
      * @return bool False once the selector scan limit stops the analysis.
      */
-    private function replay(array $stream, array $properties, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters, array $captureDevices = array()): bool
+    private function replay(array $stream, string $path, string $hash, array $named, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters, array $captureDevices = array()): bool
     {
         for ( $index = 0, $count = count($stream); $index < $count; ) {
             $entry = $stream[ $index ];
@@ -181,41 +194,41 @@ final class CssRuleAnalyzer
                 ++$index;
                 continue;
             }
-            $entry['declarations'] = self::named($entry['declarations'], $properties);
-            if ( array() === $entry['declarations'] ) {
-                ++$index;
-                continue;
-            }
-            // Unrelated rules must not exhaust a consumer's cascade budget.
-            // Parsing the full stream remains bounded by maxCssBytes.
-            if ( null !== $retainSelector && ! $retainSelector($entry['parsed_selector'], $entry['selector']) ) {
-                ++$index;
-                continue;
-            }
-            if ( ++$counters['scanned'] > $counters['max_scanned'] ) {
-                $result['truncated'] = true;
-                $result['diagnostics'][] = 'css_selector_scan_limit';
-                return false;
-            }
-            if ( $counters['retained'] >= $maxSelectors || count($result['rules']) >= $maxRules ) {
-                $result['truncated'] = true;
-                $result['diagnostics'][] = 'css_rule_or_selector_limit';
-                $index = $entry['block_end'];
-                continue;
-            }
-            ++$counters['retained'];
-            $result['rules'][] = array(
-                'selector' => $entry['selector'],
-                'parsed_selector' => $entry['parsed_selector'],
-                'declarations' => $entry['declarations'],
-                'condition' => $entry['condition'],
-                'layer' => $entry['layer'],
-                'path' => $entry['path'],
-                'hash' => $entry['hash'],
-                'order' => $counters['order']++,
-                'specificity' => $entry['specificity'],
-            ) + ( array() === $captureDevices ? array() : array( 'capture_devices' => $captureDevices ) );
             ++$index;
+            $declarations = self::named($entry['declarations'], $named);
+            if ( array() === $declarations ) {
+                continue;
+            }
+            foreach ( $entry['selectors'] as $selector ) {
+                // Unrelated rules must not exhaust a consumer's cascade budget.
+                // Parsing the full stream remains bounded by maxCssBytes.
+                if ( null !== $retainSelector && ! $retainSelector($selector['parsed_selector'], $selector['selector']) ) {
+                    continue;
+                }
+                if ( ++$counters['scanned'] > $counters['max_scanned'] ) {
+                    $result['truncated'] = true;
+                    $result['diagnostics'][] = 'css_selector_scan_limit';
+                    return false;
+                }
+                if ( $counters['retained'] >= $maxSelectors || count($result['rules']) >= $maxRules ) {
+                    $result['truncated'] = true;
+                    $result['diagnostics'][] = 'css_rule_or_selector_limit';
+                    $index = $entry['block_end'];
+                    break;
+                }
+                ++$counters['retained'];
+                $result['rules'][] = array(
+                    'selector' => $selector['selector'],
+                    'parsed_selector' => $selector['parsed_selector'],
+                    'declarations' => $declarations,
+                    'condition' => $entry['condition'],
+                    'layer' => $entry['layer'],
+                    'path' => $path,
+                    'hash' => $hash,
+                    'order' => $counters['order']++,
+                    'specificity' => $selector['specificity'],
+                ) + ( array() === $captureDevices ? array() : array( 'capture_devices' => $captureDevices ) );
+            }
         }
         return true;
     }
@@ -295,7 +308,7 @@ final class CssRuleAnalyzer
             return array();
         }
         $declarations = array();
-        foreach ( self::named(self::declarationList($body), $properties) as [ 'name' => $name, 'value' => $value ] ) {
+        foreach ( self::named(self::declarationList($body), array_fill_keys($properties, true)) as [ 'name' => $name, 'value' => $value ] ) {
             if ( '' !== $value ) {
                 $declarations[] = array( 'name' => $name, 'value' => preg_replace('/\s+/', ' ', $value) ?? $value );
             }
@@ -309,21 +322,21 @@ final class CssRuleAnalyzer
      * modern property selects both spellings under that name.
      *
      * @param list<array{name: string, value: string}> $declarations
-     * @param list<string> $properties
+     * @param array<string, true> $properties The list's names as keys.
      * @return list<array{name: string, value: string}>
      */
     private static function named(array $declarations, array $properties): array
     {
-        if ( in_array('*', $properties, true) ) {
+        if ( isset($properties['*']) ) {
             return $declarations;
         }
-        $custom = in_array('--*', $properties, true);
+        $custom = isset($properties['--*']);
         $named = array();
         foreach ( $declarations as $declaration ) {
-            if ( ! in_array($declaration['name'], $properties, true) ) {
+            if ( ! isset($properties[$declaration['name']]) ) {
                 $declaration['name'] = self::LEGACY_GAP_NAMES[$declaration['name']] ?? $declaration['name'];
             }
-            if ( in_array($declaration['name'], $properties, true) || ( $custom && str_starts_with($declaration['name'], '--') ) ) {
+            if ( isset($properties[$declaration['name']]) || ( $custom && str_starts_with($declaration['name'], '--') ) ) {
                 $named[] = $declaration;
             }
         }
