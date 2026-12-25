@@ -2300,12 +2300,14 @@ final class WrapperDecision
      *
      * @return array{disposition: WrapperDisposition, tagName: string}
      */
-    public static function layoutShellWrapper(DOMElement $element, bool $fieldBox): array
+    public static function layoutShellWrapper(DOMElement $element, bool $fieldBox, bool $formFrame = false): array
     {
         $sourceTagName = strtolower($element->tagName);
         $disposition = self::firstMatch(array(
             array(self::STAGE_RESTATEMENT, 'custom_element_restated_as_div', fn (): bool => str_contains($sourceTagName, '-')),
             array(self::STAGE_RESTATEMENT, 'field_box_label_restated_as_div', fn (): bool => $fieldBox && 'label' === $sourceTagName),
+            // A `<p>` cannot hold blocks: the browser closes it at the first one.
+            array(self::STAGE_RESTATEMENT, 'form_paragraph_restated_as_div', fn (): bool => ($fieldBox || $formFrame) && 'p' === $sourceTagName),
         ), WrapperDisposition::preserve(...))
             ?? WrapperDisposition::preserve('source_tag', self::STAGE_RESTATEMENT);
 
@@ -2470,6 +2472,7 @@ final class WrapperDecision
             'layout_shell_wrapper' => array(
                 'custom_element_restated_as_div' => self::STAGE_RESTATEMENT,
                 'field_box_label_restated_as_div' => self::STAGE_RESTATEMENT,
+                'form_paragraph_restated_as_div' => self::STAGE_RESTATEMENT,
                 'source_tag' => self::STAGE_RESTATEMENT,
                 'capture_device_visibility_carrier' => self::STAGE_IDENTITY,
                 'runtime_dom_selector_class' => self::STAGE_IDENTITY,

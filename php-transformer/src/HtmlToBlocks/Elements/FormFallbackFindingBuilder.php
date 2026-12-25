@@ -279,7 +279,10 @@ final class FormFallbackFindingBuilder
             $controlShell = $block['_form_control_box'] ?? null;
             if (null !== $fieldShell || null !== $controlShell) {
                 unset($block['_form_field_box'], $block['_form_control_box']);
-                if (null !== $controlShell) {
+                if ('core/group' === ($controlShell['blockName'] ?? null)) {
+                    // No provider presents these frames: they are plain containers.
+                    $block = $this->encloseInGroups($block, $controlShell);
+                } elseif (null !== $controlShell) {
                     // Marked so a provider can present the control's own
                     // frames on its control instead of around its caption.
                     $controlShell['form_control_box'] = $block['form_control_index'];
@@ -339,6 +342,25 @@ final class FormFallbackFindingBuilder
         }
         unset($block);
         return $blocks;
+    }
+
+    /**
+     * Nest the block inside the innermost of a chain of groups.
+     *
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $group
+     * @return array<string, mixed>
+     */
+    private function encloseInGroups(array $block, array $group): array
+    {
+        if (isset($group['innerBlocks'][0])) {
+            $group['innerBlocks'][0] = $this->encloseInGroups($block, $group['innerBlocks'][0]);
+            return $group;
+        }
+        $open = substr((string) $group['innerHTML'], 0, -strlen('</div>'));
+        $group['innerBlocks'] = array($block);
+        $group['innerContent'] = array($open, null, '</div>');
+        return $group;
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LayoutTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RowlessTableLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -84,12 +85,14 @@ final class EngineSupportCss
     );
 
     /**
-     * Zero-margin boxes listed only in a document that serializes them, so a
-     * document without one keeps its flow revert selectors byte for byte.
+     * Boxes with their own margin default listed only in a document that
+     * serializes them, so a document without one keeps its flow revert
+     * selectors byte for byte.
      */
-    private const DOCUMENT_ZERO_MARGIN_BOX_CLASSES = array(
+    private const DOCUMENT_OWN_MARGIN_BOX_CLASSES = array(
         SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS,
         SourceBlockAttributeProjector::SYNTHETIC_AUTO_VIDEO_FIGURE_CLASS,
+        FormFieldFrame::PARAGRAPH_CLASS,
     );
 
     /**
@@ -98,6 +101,10 @@ final class EngineSupportCss
     public function beforeAuthorCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, FormFieldFrame::INLINE_CLASS) ) {
+            // Zero specificity: the source's own display still wins.
+            $parts[] = ':where(.' . FormFieldFrame::INLINE_CLASS . '){display:inline}';
+        }
         if ( str_contains($serializedBlocks, 'blocks-engine-image') ) {
             // Keep the responsive fallback below every authored constraint,
             // including when core/image inserts an anchor around the image.
@@ -575,7 +582,7 @@ final class EngineSupportCss
                 . ':root .editor-styles-wrapper :where(.' . self::CSS_OWNED_LAYOUT_CLASS . ')>div:not([class]):not([id]):not([style]):has(>[data-block].wp-block-group__placeholder){display:contents}';
         }
         if ( str_contains($serializedBlocks, self::CSS_OWNED_FLOW_CLASS) ) {
-            $parts[] = ':root :where(.' . self::CSS_OWNED_FLOW_CLASS . '>p' . self::notZeroMarginBox($serializedBlocks) . '){margin-top:revert;margin-bottom:revert}';
+            $parts[] = ':root :where(.' . self::CSS_OWNED_FLOW_CLASS . '>p' . self::notOwnMarginBox($serializedBlocks) . '){margin-top:revert;margin-bottom:revert}';
         }
         if ( str_contains($serializedBlocks, ButtonLinkDispatcher::POSITIONED_FRAGMENT_LINK_CARRIER_CLASS) ) {
             // Positioned fragment links retain their source anchor and selectors;
@@ -688,7 +695,7 @@ final class EngineSupportCss
             // Cancel Core's author-origin flow margins, not the source's UA
             // margins (notably p's 1em). Author CSS follows and remains in
             // control; synthesized boxes get their own zero-margin resets.
-            $parts[] = ':root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '>*' . self::notZeroMarginBox($serializedBlocks) . '){margin-block-start:revert;margin-block-end:revert}';
+            $parts[] = ':root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '>*' . self::notOwnMarginBox($serializedBlocks) . '){margin-block-start:revert;margin-block-end:revert}';
             // Native flex groups also have Core's physical margin:0 reset.
             // Beat Core's (0,1,1) inline reset. marginSelectorPrelude gives
             // authored margins on these items the same two-class baseline,
@@ -696,7 +703,7 @@ final class EngineSupportCss
             // Emit only for markup using this contract, keeping unrelated
             // CSS-owned flow documents' stylesheets unchanged.
             if ( AuthorLayoutOwnership::emitsCssOwnedFlex($serializedBlocks) ) {
-                $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(*' . self::notZeroMarginBox($serializedBlocks) . '){margin:revert}';
+                $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(*' . self::notOwnMarginBox($serializedBlocks) . '){margin:revert}';
             }
         }
         if ( str_contains($serializedBlocks, self::CSS_OWNED_GRID_CLASS) ) {
@@ -823,10 +830,10 @@ final class EngineSupportCss
      *
      * @return list<string>
      */
-    private static function notZeroMarginBox(string $serializedBlocks): string
+    private static function notOwnMarginBox(string $serializedBlocks): string
     {
         $classes = self::ZERO_MARGIN_BOX_CLASSES;
-        foreach ( self::DOCUMENT_ZERO_MARGIN_BOX_CLASSES as $class ) {
+        foreach ( self::DOCUMENT_OWN_MARGIN_BOX_CLASSES as $class ) {
             if ( str_contains($serializedBlocks, $class) ) {
                 $classes[] = $class;
             }
@@ -886,6 +893,14 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, HtmlCompilation::LOWERED_PARAGRAPH_CLASS) ) {
             $parts[] = ':root :where(p.' . HtmlCompilation::LOWERED_PARAGRAPH_CLASS . '){margin-block-start:0;margin-block-end:0}';
+        }
+        if ( str_contains($serializedBlocks, FormFieldFrame::PARAGRAPH_CLASS) ) {
+            // The div stands for a source <p>, whose user-agent margins it
+            // lacks. Same weight as the flow resets above, below author rules.
+            $parts[] = ':root :where(.' . FormFieldFrame::PARAGRAPH_CLASS . '){margin-block-start:1em;margin-block-end:1em}';
+            if ( AuthorLayoutOwnership::emitsCssOwnedFlex($serializedBlocks) ) {
+                $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(.' . FormFieldFrame::PARAGRAPH_CLASS . '){margin-block-start:1em;margin-block-end:1em}';
+            }
         }
         // A painted source box has no padding of its own: Core's 1em cover
         // padding must not fill the sides the author left unset.

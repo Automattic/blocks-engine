@@ -25,9 +25,10 @@ $measure = static function (string $rules, string $wrapper, string $trail) use (
     $page = '<!doctype html><style>.probe a:where(:not(.wp-element-button)){color:#0b1c10}</style><style>' . $sheet . '</style>'
         . '<div class="wp-block-group ' . $wrapper . '"><nav class="wp-block-breadcrumbs ' . $trail . '"><ol><li><a href="/">Home</a></li><li><a href="/goods/">Goods</a></li><li><span aria-current="page">Lamps</span></li></ol></nav></div>'
         . '<script>document.body.innerHTML="<pre id=measurement>"+[...document.querySelectorAll("nav a")].map(a=>{const s=getComputedStyle(a);return s.color+"/"+s.textDecorationLine}).join(" ")+"</pre>"</script>';
-    $file = HeadlessChrome::tempDirectory() . '/trail.html';
+    $file = HeadlessChrome::tempDirectory() . '/trail-' . bin2hex(random_bytes(6)) . '.html';
     file_put_contents($file, $page);
     $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+    unlink($file);
     return 1 === preg_match('~<pre id="measurement">([^<]*)</pre>~', $dom, $match) ? $match[1] : $dom;
 };
 $twice = static fn (string $value): string => $value . ' ' . $value;
