@@ -220,6 +220,16 @@ final class NavigationStyleProjector
                 $engineRules[] = $boxRule;
             }
         }
+        // A control the source clips away until it takes focus or hover has a box,
+        // but its image paints nothing and the block beneath takes every click.
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
+            foreach ( self::clippedImageCarrierRules(
+                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $this->editorAnchorProjectionCss($projectedAuthorCss) ),
+                'figure.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '.wp-block-image'
+            ) as $clipRule ) {
+                $rules[] = $clipRule;
+            }
+        }
         // A boxless RichText root cannot take focus. Hover reaches the carrier
         // through its painted child before the first click and gives the root
         // a box; selection or focus keeps it editable after the pointer leaves.
@@ -423,17 +433,49 @@ final class NavigationStyleProjector
      */
     private static function hiddenImageCarrierBoxRules(array $stylesheets, string $image): array
     {
+        return self::restoredCarrierRules(
+            array_filter($stylesheets, static fn (string $stylesheet): bool => 1 === preg_match('/display\s*:\s*none/i', $stylesheet)),
+            static fn (array $declarations): bool => 'none' === CssValueInspector::declared($declarations, 'display'),
+            '.wp-block-group:has(>' . $image . ')',
+            'display:block!important'
+        );
+    }
+
+    /**
+     * Unclip an image in the editor only where an author rule clips it, or a
+     * box holding nothing but images, entirely away. A clipped box with other
+     * content is a closed panel or drawer and stays closed; the 1px
+     * screen-reader box has no room for an image, clipped or not.
+     *
+     * @param list<string> $stylesheets
+     * @return list<string>
+     */
+    private static function clippedImageCarrierRules(array $stylesheets, string $image): array
+    {
+        return self::restoredCarrierRules(
+            array_filter($stylesheets, static fn (string $stylesheet): bool => 1 === preg_match('/\bclip(?:-path)?\s*:/i', $stylesheet)),
+            static fn (array $declarations): bool => CssValueInspector::clipsAwayBox($declarations) && ! CssValueInspector::isVisuallyClippedBox($declarations),
+            ':is(' . $image . ',' . $image . ' img,.wp-block-group:has(' . $image . '):not(:has(.block-editor-block-list__block:not(.wp-block-group,.wp-block-image))))',
+            'clip:auto!important;clip-path:none!important'
+        );
+    }
+
+    /**
+     * Restate `$restored` in the canvas for each `$carrier` an author rule
+     * hides, under that rule's own selectors and conditions.
+     *
+     * @param array<string> $stylesheets
+     * @param callable(array<string, string>): bool $hides
+     * @return list<string>
+     */
+    private static function restoredCarrierRules(array $stylesheets, callable $hides, string $carrier, string $restored): array
+    {
         $selectorsByConditions = array();
         foreach ( $stylesheets as $stylesheet ) {
-            if ( ! preg_match('/display\s*:\s*none/i', $stylesheet) ) {
-                continue;
-            }
             ( new CssStylesheetTransformer() )->visitStyleRules(
                 $stylesheet,
-                static function (string $prelude, string $body, array $ancestors) use (&$selectorsByConditions): void {
-                    $display = strtolower(trim((string) ( SourceDeclarations::parse($body)['display'] ?? '' )));
-                    if ( 'none' !== trim((string) preg_replace('/\s*!\s*important$/', '', $display))
-                        || array() !== preg_grep('/^\s*@media\b.*\bwidth\b/is', $ancestors) ) {
+                static function (string $prelude, string $body, array $ancestors) use (&$selectorsByConditions, $hides): void {
+                    if ( ! $hides(SourceDeclarations::parse($body)) || array() !== preg_grep('/^\s*@media\b.*\bwidth\b/is', $ancestors) ) {
                         return;
                     }
                     $key = implode('{', $ancestors);
@@ -451,8 +493,8 @@ final class NavigationStyleProjector
 
         $rules = array();
         foreach ( $selectorsByConditions as $entry ) {
-            $rule = ':root .editor-styles-wrapper .wp-block-group:has(>' . $image . '):is('
-                . implode(',', array_keys($entry['selectors'])) . '){display:block!important}';
+            $rule = ':root .editor-styles-wrapper ' . $carrier . ':is('
+                . implode(',', array_keys($entry['selectors'])) . '){' . $restored . '}';
             foreach ( array_reverse($entry['ancestors']) as $ancestor ) {
                 $rule = $ancestor . '{' . $rule . '}';
             }
