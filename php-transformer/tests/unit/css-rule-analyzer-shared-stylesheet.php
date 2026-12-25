@@ -80,6 +80,22 @@ $secondPassWalks = CssRuleAnalyzer::stylesheetWalks() - $secondStart;
 $assert(160 === $firstPassWalks, 'first multi-sheet pass walks each sheet once across property lists; walked ' . $firstPassWalks);
 $assert(0 === $secondPassWalks && $firstMany === $secondMany, 'second multi-sheet pass reuses all streams with identical results; walked ' . $secondPassWalks);
 
+// A rule's declarations count once toward the byte bound below, not once per
+// selector it lists: a sheet of long grouped rules is walked once for all
+// analyses.
+$grouped = '';
+for ( $rule = 0; $rule < 100; ++$rule ) {
+    $grouped .= implode(',', array_map(static fn(int $arm): string => ".grouped-{$rule}-{$arm}", range(1, 40)))
+        . '{color:red;' . implode(';', array_map(static fn(int $token): string => "--token-{$token}:value", range(1, 40))) . '}';
+}
+$groupedSheet = array( array( 'content' => $grouped, 'source_path' => 'grouped.css', 'source_hash' => 'grouped' ) );
+$readGrouped = static fn(): array => (new CssRuleAnalyzer())->analyze($groupedSheet, '', array( 'color' ), 2097152, 10000, 10000, 4);
+$groupedStart = CssRuleAnalyzer::stylesheetWalks();
+$groupedReads = array( $readGrouped(), $readGrouped(), $readGrouped() );
+$groupedWalks = CssRuleAnalyzer::stylesheetWalks() - $groupedStart;
+$assert(4000 === count($groupedReads[0]['rules']) && $groupedReads[0] === $groupedReads[2], 'every selector of a grouped rule is reported with its declarations');
+$assert(1 === $groupedWalks, 'three analyses of a sheet of grouped rules walk it once; walked ' . $groupedWalks);
+
 // Streams are bounded by bytes as well as entries. Route copies of a large
 // shared stylesheet hold few, very long selector lists; caching every copy
 // kept each one alive for the whole process. Without the bound this case
