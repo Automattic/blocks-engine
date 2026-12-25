@@ -711,6 +711,7 @@ final class PresetBlockBinding
                 }
             }
         }
+        if ($throughClass && !$this->cascade->paintsButtonLink($property, $tokens)) return false;
         if (!$throughClass) {
             if (!isset($element[$field]) || $this->system->colorSlug($element[$field]) !== $slug) return false;
             $stated = false;
@@ -771,6 +772,7 @@ final class PresetBlockBinding
                 }
             }
         }
+        if ($button && in_array($property, array('color', 'background-color'), true) && !$this->cascade->paintsButtonLink($property, $tokens)) return false;
         return $found && $this->cascade->safe($property, $tokens, array(), false, false, $reason, true);
     }
 

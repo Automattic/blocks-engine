@@ -62,6 +62,15 @@ final class PresetCascade
 
     /** @var array<string,array<string,list<string>>> Unconditional single-class colour and font-size declarations. */
     private array $classColors = array();
+
+    /**
+     * Class requirements of resting rules that paint a button's link, by
+     * property: every entry of a requirement lists alternatives.
+     *
+     * @var array<string,array<string,list<list<list<string>>>>>
+     */
+    private array $buttonLinkPaints = array();
+
     /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
     private array $deviceClassColors = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
@@ -117,6 +126,55 @@ final class PresetCascade
         return $this->markRules;
     }
 
+    /**
+     * Whether a delivered resting rule paints `$property` on the link of a
+     * button block with these tokens. A class rule alone is no evidence: the
+     * link does not carry the author class, and a projected rule may name
+     * other controls only.
+     *
+     * @param array<string,true> $tokens
+     */
+    public function paintsButtonLink(string $property, array $tokens): bool
+    {
+        foreach ($this->buttonLinkPaints[$property] ?? array() as $requirements) {
+            foreach ($requirements as $required) {
+                foreach ($required as $alternatives) {
+                    $met = false;
+                    foreach ($alternatives as $classes) $met = $met || array() === array_diff_key(array_flip(array_map(static fn(string $class): string => 'class:' . $class, explode(' ', $classes))), $tokens);
+                    if (!$met) continue 2;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The classes a selector requires of the button block around the link it
+     * selects, or null when it selects anything else or depends on a state,
+     * an attribute or an ancestor.
+     *
+     * @return list<list<string>>|null
+     */
+    private static function buttonLinkRequirement(string $selector): ?array
+    {
+        $ignored = '(?::not\((?:\.be-c-|be-t-)[^()]*\))*';
+        $yields = '(?::not\((?:\.has-(?:text-color|background)|\[style[^()]*)\))*';
+        if (1 !== preg_match('/^((?:\.[\w-]+|:(?:where|is)\(\.[\w.,\s-]+\)|:not\(\.be-c-[^()]*\))+)\s*>\s*:where\(\.wp-block-button__link\)' . $ignored . $yields . $ignored . '$/', $selector, $match)) return null;
+        $wrapper = preg_replace('/:not\([^()]*\)/', '', $match[1]) ?? '';
+        preg_match_all('/:(?:where|is)\(([^()]*)\)|\.([\w-]+)/', $wrapper, $parts, PREG_SET_ORDER);
+        $required = array();
+        foreach ($parts as $part) {
+            $alternatives = array();
+            foreach ('' !== $part[1] ? explode(',', $part[1]) : array('.' . $part[2]) as $compound) {
+                if (1 !== preg_match('/^(?:\.[\w-]+)+$/', trim($compound))) return null;
+                $alternatives[] = str_replace('.', ' ', ltrim(trim($compound), '.'));
+            }
+            $required[] = $alternatives;
+        }
+        return $required;
+    }
+
     /** @param list<string> $ancestors */
     public function indexClassColors(string $prelude, string $body, array $ancestors): void
     {
@@ -127,6 +185,14 @@ final class PresetCascade
                 // Remove only that generated scope, not author contexts/states.
                 $routeScope = ':where\(:root:(?:is|not)\(\.be-r-[a-f0-9]+(?:,\.be-r-[a-f0-9]+)*\)\)';
                 $selector = preg_replace('/^' . $routeScope . ' +|' . $routeScope . '$/', '', trim($selector)) ?? $selector;
+                $required = self::buttonLinkRequirement($selector);
+                if (null !== $required) {
+                    foreach (array('color', 'background-color') as $painted) {
+                        foreach (PresetValues::declarationPairs($body) as [$property]) {
+                            if ($property === $painted || ('background-color' === $painted && 'background' === $property)) $this->buttonLinkPaints[$painted][$selector][] = $required;
+                        }
+                    }
+                }
                 $control = false;
                 if (1 !== preg_match('/^\.([a-zA-Z_][a-zA-Z0-9_-]*)(?::not\(:where\(\.blocks-engine-role-control\)\))?$/', $selector, $match)) {
                     // A single author class projected onto a native

@@ -2559,7 +2559,10 @@ final class AuthorStylesheetProjector
             return ':not([style*="font"]):not([style*="line-height"]):not([style*="letter-spacing"]):not([style*="text-transform"])';
         }
         if ( 'color' === $property ) {
-            return ':not(.has-text-color):not([style*="color:"])';
+            // The declaration must be `color` itself: `border-top-color:` and
+            // `background-color:` contain the same text but state no text
+            // colour. One list keeps the weight of a single attribute.
+            return ':not(.has-text-color):not([style^="color:"],[style*=";color:"],[style*="; color:"])';
         }
         return ':not([style*="text-decoration"])';
     }
