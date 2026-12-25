@@ -99,15 +99,15 @@ $navNoInheritance = ( new HtmlTransformer() )->transform(
 )->toArray();
 $assert(! str_contains(implode("\n", array_column($navNoInheritance['assets'] ?? array(), 'content')), '.wp-block-navigation.plain-nav '), 'a menu with no distinct presentation gets no fabricated rule');
 
-// A source nav landmark keeps native menu semantics, so its icon-only anchors
-// must not silently lose the artwork core/navigation-link cannot save.
+// A source nav landmark with links beyond social profiles keeps native menu
+// semantics, so its icon-only anchors must not silently lose the artwork core/navigation-link cannot save.
 $navIconResult = ( new HtmlTransformer() )->transform(
-    '<style>.social-nav a svg{width:23px;height:23px}</style><nav class="social-nav" aria-label="Social"><a href="https://www.facebook.com/wix" aria-label="Facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M0 0h24v24H0z"></path></svg></a><a href="https://x.com/wix" aria-label="Twitter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle></svg></a></nav>'
+    '<style>.icon-nav a svg{width:23px;height:23px}</style><nav class="icon-nav" aria-label="Tools"><a href="/search" aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M0 0h24v24H0z"></path></svg></a><a href="/account" aria-label="Account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle></svg></a></nav>'
 )->toArray();
 $navIconMarkup = (string) ($navIconResult['serialized_blocks'] ?? '');
 $navIconCss = implode("\n", array_column($navIconResult['assets'] ?? array(), 'content'));
 $assert('core/navigation' === ($navIconResult['blocks'][0]['blockName'] ?? null), 'icon-only anchors inside a nav landmark stay native navigation');
-$assert(str_contains($navIconMarkup, 'screen-reader-text') && str_contains($navIconMarkup, 'Facebook') && str_contains($navIconMarkup, 'Twitter'), 'icon-only navigation links keep their accessible name as a hidden saved label');
+$assert(str_contains($navIconMarkup, 'screen-reader-text') && str_contains($navIconMarkup, 'Search') && str_contains($navIconMarkup, 'Account'), 'icon-only navigation links keep their accessible name as a hidden saved label');
 $assert(1 === preg_match('/blocks-engine-navigation-link-icon-[a-f0-9]{12}/', $navIconMarkup), 'icon-only navigation links carry an opaque icon marker');
 $assert(str_contains($navIconCss, 'background-image:url("data:image/svg+xml,') && str_contains($navIconCss, 'width:23px;height:23px'), 'recovered navigation icons project the source artwork at its source box');
 $assert(str_contains($navIconMarkup, 'screen-reader-text') && ! str_contains($navIconCss, 'visibility:hidden;background-image'), 'recovered navigation icons hide the label without removing it from the accessibility tree');
