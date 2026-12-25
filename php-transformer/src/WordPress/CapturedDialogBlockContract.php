@@ -258,6 +258,17 @@ class CapturedDialogBlockContract
         var to = control( trigger ).getBoundingClientRect();
         dialog.style.translate = Math.round( to.left - from.left ) + 'px ' + Math.round( to.top - from.top ) + 'px';
     }
+    // Source script placed the panel against its trigger. The inline position it
+    // left holds only for the layout it was captured in, so the open panel moves
+    // to the same offset from this trigger, kept inside the page's width.
+    function placeAnchored( dialog, trigger, anchor ) {
+        var box = [ dialog ].concat( Array.from( dialog.querySelectorAll( '*' ) ) ).find( function( node ) { return [ 'absolute', 'fixed' ].indexOf( window.getComputedStyle( node ).position ) > -1; } );
+        if ( ! box ) return;
+        box.style.translate = '';
+        var at = box.getBoundingClientRect(), to = control( trigger ).getBoundingClientRect();
+        var left = Math.max( 0, Math.min( to.left + anchor[ 0 ], document.documentElement.clientWidth - at.width ) );
+        box.style.translate = Math.round( left - at.left ) + 'px ' + Math.round( to.top + anchor[ 1 ] - at.top ) + 'px';
+    }
     // The control a person operates: the trigger itself or the native button
     // or link a block wrapper holds.
     function control( trigger ) {
@@ -410,8 +421,10 @@ class CapturedDialogBlockContract
             applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
             if ( panel ) replayPanels( resting.closed, resting.opened );
-            if ( repeated && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
+            var anchor = 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) && /^(-?\d+) (-?\d+)$/.exec( dialog.getAttribute( 'data-blocks-engine-dialog-anchor' ) || '' );
+            if ( repeated && ! anchor && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            if ( anchor ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] );
             expanded( true );
         }
         // A resting non-modal panel bound to a list item is an overflow menu. Keep
