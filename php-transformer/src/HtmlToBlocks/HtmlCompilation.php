@@ -2323,6 +2323,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
      */
     public function createBlock(string $name, array $attrs = array(), array $innerBlocks = array(), ?DOMElement $sourceElement = null, ?DOMElement $logicalSourceElement = null): array
     {
+        if ( $sourceElement instanceof DOMElement && 'details' === strtolower($sourceElement->tagName) ) {
+            $this->session->authorSelectorProjectionState()->recordDisclosureBlock($sourceElement, $name);
+        }
         if ('core/social-link' === $name && $sourceElement instanceof DOMElement) {
             $anchor = 'a' === strtolower($sourceElement->tagName) ? $sourceElement : $sourceElement->getElementsByTagName('a')->item(0);
             if ($anchor instanceof DOMElement) {

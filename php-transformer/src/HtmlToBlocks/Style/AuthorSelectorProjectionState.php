@@ -77,6 +77,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, true> Source paths of card links whose destination moved onto the card's text. */
     private array $stretchedLinkCards = array();
 
+    /** @var array<string, true> Source `<details>` core/accordion renders as an item. */
+    private array $accordionItemPaths = array();
+
     /** @var list<array{control: DOMElement, states: list<array<string, string>>}> */
     private array $stateColorOwners = array();
 
@@ -754,6 +757,27 @@ final class AuthorSelectorProjectionState
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** Record whether the `<details>` this block was created for is a core/accordion row; a later block for it decides. */
+    public function recordDisclosureBlock(DOMElement $element, string $blockName): void
+    {
+        $path = $element->getNodePath() ?? '';
+        if ( 'core/accordion-item' === $blockName ) {
+            $this->accordionItemPaths[$path] = true;
+        } else {
+            unset($this->accordionItemPaths[$path]);
+        }
+    }
+
+    public function isAccordionItem(string $path): bool
+    {
+        return isset($this->accordionItemPaths[$path]);
+    }
+
+    public function hasAccordionItems(): bool
+    {
+        return array() !== $this->accordionItemPaths;
     }
 
     /** The card link at `$path` became a group; a generated link inside its text carries the destination. */
@@ -1872,7 +1896,7 @@ final class AuthorSelectorProjectionState
             &$this->semanticMarkers, &$this->attributeMarkers, &$this->idSubjectMarkers, &$this->idBoundPaths,
             &$this->stableAttributeMarkers, &$this->ancestorContextAttributeIdentities,
             &$this->attributeStateMarkers, &$this->attributeStateProjectionMarkers, &$this->rootChildMarkers,
-            &$this->tableMarkers, &$this->richTextMarkers, &$this->inlineLayoutCarrierPaths,
+            &$this->tableMarkers, &$this->accordionItemPaths, &$this->richTextMarkers, &$this->inlineLayoutCarrierPaths,
         ) as &$byPath ) {
             $byPath = self::movedPaths($byPath, $moves);
         }

@@ -261,7 +261,11 @@ final class SourceStyleResolutionState
         return $this->remembered($element, $collection, function (DOMElement $element) use ($collection): array {
             $rules = array();
             foreach ( $this->candidateRules($element, $collection) as $rule ) {
-                if ( $this->matches($element, (string) ( $rule['selector'] ?? '' )) ) {
+                $selector = (string) ( $rule['selector'] ?? '' );
+                // A panel's content keeps living under the visitor's state: a
+                // value read from the captured one would be frozen into it.
+                if ( $this->matches($element, $selector)
+                    && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
                     $rules[] = $rule;
                 }
             }

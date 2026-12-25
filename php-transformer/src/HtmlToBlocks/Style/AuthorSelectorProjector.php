@@ -71,6 +71,8 @@ final class AuthorSelectorProjector
      */
     private WeakMap $projectedArms;
 
+    private readonly AccordionOpenStateSelector $accordionOpenState;
+
     private int $selectorArmProjections = 0;
 
     private int $selectorArmProjectionHits = 0;
@@ -80,6 +82,7 @@ final class AuthorSelectorProjector
         private readonly AuthorSelectorSemanticPreparer $semanticPreparer
     ) {
         $this->projectedArms = new WeakMap();
+        $this->accordionOpenState = new AccordionOpenStateSelector($semanticPreparer);
     }
 
     /**
@@ -606,6 +609,8 @@ final class AuthorSelectorProjector
      */
     private function projectSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
+        $openState = $this->projectAccordionOpenState($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
+        if ( null !== $openState ) return $openState;
         $labelState = $this->projectNavigationLabelAncestorState($selector, $context);
         if (null !== $labelState) return $labelState;
         if ( $context->selectorProjections->retainsRuntimeOwnedSelector($selector)
@@ -1028,6 +1033,33 @@ final class AuthorSelectorProjector
             }
         }
         return null;
+    }
+
+    /**
+     * Arms for a rule on the open state of source rows core/accordion renders
+     * ({@see AccordionOpenStateSelector}). The rows' captured state is not
+     * their live one, so subjects reached through a marker are projected for
+     * every row, each arm behind the live state.
+     *
+     * @return list<string>|null
+     */
+    private function projectAccordionOpenState(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): ?array
+    {
+        $plan = $this->accordionOpenState->plan($selector, $context);
+        if ( null === $plan ) {
+            return null;
+        }
+        $parsed = $context->sourceStyles->parsedSelector($selector);
+        $arms = array_map(fn (array $replacements): string => $this->rewriteSourceTagTypes($selector, $parsed, $context, '', $replacements), $plan['arms']);
+        if ( '' === $plan['neutral'] ) {
+            return $arms;
+        }
+        $plain = $this->rewriteSourceTagTypes($plan['neutral'], $context->sourceStyles->parsedSelector($plan['neutral']), $context);
+        foreach ( $this->rememberedSelectorArms($plan['neutral'], $context, $controlWrapper, $subjectArms, $semanticSubjectArms) as $arm ) {
+            if ( $arm !== $plain ) $arms[] = $arm . $plan['gate'];
+        }
+
+        return $arms;
     }
 
     /** @return list<string>|null */
@@ -3249,6 +3281,7 @@ final class AuthorSelectorProjector
                 );
                 $replacements[(int) $parsed['rightmost_rewrite_end']]['value'] = '.wp-block-image > ' . $link . $this->typeSpecificityShim($context) . ' > img' . $imageGuard;
             }
+            $replacements += $this->accordionOpenState->plan($selector, $context)['arms'][0] ?? array();
             $arm = $this->replaceSelectorSpans($selector, $replacements);
             if ( ! (new CoreSelectorScoping())->selectorIsScoped($arm) ) {
                 // The factory class is only a scope key, never a semantic
