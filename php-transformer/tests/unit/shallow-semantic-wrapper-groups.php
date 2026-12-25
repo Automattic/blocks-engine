@@ -38,8 +38,8 @@ if ('core/group' !== ($deep['blocks'][0]['blockName'] ?? '')
     fwrite(STDERR, "FAIL: descendant height must not force semantic ancestors into companion transport\n");
     exit(1);
 }
-// Shared ancestry still counts for mixed container/semantic runs. Compress
-// those containers first, preserving the section as an editable native child.
+// Mixed container/semantic runs are charged against the same document budget:
+// within it, the containers and the section all stay editable Groups.
 $mixed = '<section id="mixed-region"><p>First</p><p>Second</p></section>';
 for ($i = 0; $i < 3; ++$i) {
     $mixed = '<div id="local-' . $i . '">' . $mixed . '</div>';
@@ -52,23 +52,29 @@ $cursor = $mixedResult['blocks'][0];
 for ($i = 0; $i < 5; ++$i) {
     $cursor = $cursor['innerBlocks'][1];
 }
-if (!str_ends_with($cursor['blockName'] ?? '', '/layout-shell')
-    || array('div', 'div', 'div') !== array_column($cursor['attrs']['wrappers'] ?? array(), 'tagName')
-    || 'core/group' !== ($cursor['innerBlocks'][0]['blockName'] ?? '')
-    || 'section' !== ($cursor['innerBlocks'][0]['attrs']['tagName'] ?? '')
-) {
-    fwrite(STDERR, "FAIL: mixed semantic ancestry must retain depth compression and native section identity\n");
+for ($i = 2; $i >= 0; --$i) {
+    if ('core/group' !== ($cursor['blockName'] ?? '') || 'local-' . $i !== ($cursor['attrs']['anchor'] ?? '')) {
+        fwrite(STDERR, "FAIL: mixed semantic ancestry within the document budget must stay native Groups\n");
+        exit(1);
+    }
+    $cursor = $cursor['innerBlocks'][0] ?? array();
+}
+if ('core/group' !== ($cursor['blockName'] ?? '') || 'section' !== ($cursor['attrs']['tagName'] ?? '') || 'mixed-region' !== ($cursor['attrs']['anchor'] ?? '')) {
+    fwrite(STDERR, "FAIL: mixed semantic ancestry must retain native section identity\n");
     exit(1);
 }
-// Mixed semantic/container chains retain their established shell transport.
-// In particular the inline SVG must remain a paragraph adjacent to the heading,
-// not become nested inside newly introduced semantic Groups.
+// Native Groups must not regroup what they hold: the inline SVG must remain a
+// paragraph adjacent to the heading inside the innermost source box.
 $icon = (new HtmlTransformer())->transform('<main><section class="features"><div class="feature"><svg class="benefit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg><h3>Fast</h3><p>Quick care.</p></div></section></main>')->toArray();
-if (!str_ends_with($icon['blocks'][0]['blockName'] ?? '', '/layout-shell')
-    || array('core/paragraph', 'core/heading', 'core/paragraph') !== array_column($icon['blocks'][0]['innerBlocks'] ?? array(), 'blockName')
-    || !str_contains($icon['blocks'][0]['innerBlocks'][0]['attrs']['content'] ?? '', 'benefit-icon')
+$features = $icon['blocks'][0] ?? array();
+$feature = $features['innerBlocks'][0] ?? array();
+if ('core/group' !== ($features['blockName'] ?? '')
+    || 'section' !== ($features['attrs']['tagName'] ?? '')
+    || 'core/group' !== ($feature['blockName'] ?? '')
+    || array('core/paragraph', 'core/heading', 'core/paragraph') !== array_column($feature['innerBlocks'] ?? array(), 'blockName')
+    || !str_contains($feature['innerBlocks'][0]['attrs']['content'] ?? '', 'benefit-icon')
 ) {
-    fwrite(STDERR, "FAIL: mixed semantic SVG chains must retain established paragraph transport\n");
+    fwrite(STDERR, "FAIL: mixed semantic SVG chains must keep the icon paragraph beside its heading\n");
     exit(1);
 }
 echo "PASS: semantic wrappers retain native Groups\n";

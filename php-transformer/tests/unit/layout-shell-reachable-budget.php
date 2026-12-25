@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 // A layout shell replaces editable Groups with one generated block, so a run
 // folds only when folding can meet the budget it exceeds. A mixed run (divs
-// above a region) is charged against a local budget of 8 levels.
+// above a region) is charged against the document budget like any other.
 $transform = static fn (string $html): array => (new HtmlTransformer())->transform($html)->toArray();
 $depth = static function (array $blocks) use (&$depth): int {
     $max = 0;
@@ -20,9 +20,9 @@ $mixed = static function (int $levels): string {
     return '<div id="app"><div id="view"><main id="page">' . $inner . '</main></div></div>';
 };
 
-// Out of reach: levels no fold can remove already pass 8, and the document
-// allows the branch as it is. Every box stays a Group.
-foreach (array(8, 12) as $levels) {
+// Within the document budget, or (20) so deep that levels no fold can remove
+// already pass it: a shell would buy nothing, so every box stays a Group.
+foreach (array(5, 8, 12, 20) as $levels) {
     $result = $transform($mixed($levels));
     $app = $result['blocks'][0] ?? array();
     if (str_contains($result['serialized_blocks'], 'layout-shell')
@@ -30,12 +30,8 @@ foreach (array(8, 12) as $levels) {
         || 'view' !== ($app['innerBlocks'][0]['attrs']['anchor'] ?? '')
         || 'page' !== ($app['innerBlocks'][0]['innerBlocks'][0]['attrs']['anchor'] ?? '')
         || $levels + 4 !== $depth($result['blocks'])) {
-        throw new RuntimeException('A mixed run that cannot meet its budget must keep its native Groups at ' . $levels . ' levels.');
+        throw new RuntimeException('A mixed run that needs no shell, or gains nothing from one, must keep its native Groups at ' . $levels . ' levels.');
     }
-}
-// In reach: folding meets the local budget, so the run still folds.
-if (! str_contains($transform($mixed(5))['serialized_blocks'], 'layout-shell')) {
-    throw new RuntimeException('A mixed run that folding brings within its budget must fold.');
 }
 // Over the document budget, which folding meets: the run still folds.
 $result = $transform($mixed(17));
