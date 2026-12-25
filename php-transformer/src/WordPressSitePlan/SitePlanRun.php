@@ -565,7 +565,7 @@ final class SitePlanRun
         $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
         $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments), $this->headingStyles?->pageTitle($pages));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
-        $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates);
+        $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates, null, $shellFrames['frames']);
         $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
         $articleChrome = $this->postChrome->extractArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords, $templates, $taxonomyProjection['entities'], $this->intrinsicImages($assets), array_column($this->initialDocuments, 'html', 'source_path'));
         $pages = $articleChrome['pages'];
@@ -719,7 +719,7 @@ final class SitePlanRun
         // Match extracted layouts after selector delivery and marker pruning have
         // settled. Variable chrome keeps the styling of its original route.
         $projectedSingles = EntryContentTemplates::project($pages, $templates, $blockThemeChrome['microformats'], $assets, $parts);
-        if (array() !== $projectedSingles) $sharedTemplateTitles += ThemeTemplates::shareOverrides($pages, $parts, $templates, $projectedSingles);
+        if (array() !== $projectedSingles) $sharedTemplateTitles += ThemeTemplates::shareOverrides($pages, $parts, $templates, $projectedSingles, $shellFrames['frames']);
         // Entries sharing a design moved to another template with their chrome.
         $templateSlugs = array_column($templates, 'slug');
         foreach (array_intersect_key($pages, $articlePages) as $page) {

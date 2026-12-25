@@ -186,9 +186,10 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $templates
      * @param array<string,true>|null $only Limit the pass to these overrides, or null for all.
+     * @param array<string,array<string,mixed>> $frames Captured frames by template slug; a shared template keeps its members' frame.
      * @return array<string,string> Shared template titles.
      */
-    public static function shareOverrides(array &$pages, array &$parts, array &$templates, ?array $only = null): array
+    public static function shareOverrides(array &$pages, array &$parts, array &$templates, ?array $only = null, array &$frames = array()): array
     {
         $bySlug = array_column($templates, null, 'slug');
         $groups = array(); $renames = array(); $redundant = array();
@@ -233,6 +234,7 @@ final class ThemeTemplates
             $slug = $prefix . 'shared-' . substr(hash('sha256', $page['post_type'] . "\0" . $bySlug[$key]['canonical_block_markup']), 0, 12);
             while (isset($bySlug[$slug]) || isset($titles[$slug])) $slug .= '-shared';
             $sharedMarkup[$slug] = $bySlug[$key]['canonical_block_markup'];
+            if (isset($frames[$key])) $frames[$slug] = $frames[$key];
             foreach ($indexes as $index) {
                 $renames[TemplateSlugs::forPage($pages[$index])] = $slug;
                 $pages[$index]['route_template'] = $slug;
