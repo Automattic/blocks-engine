@@ -334,6 +334,10 @@ Archives can share only if they also have equivalent provider entities at the
 same block occurrences. One binding per shared occurrence targets the template's
 actual `source_path`, and the kept entity records the source fallback identities
 it replaces. Archives with incompatible bindings retain their own templates.
+An archive that prints no term label can share too. If no two archives are
+identical but some differ only in per-document engine marker seeds, the first of
+the largest such set becomes `tag.html` as its only listed member. The others
+keep their own templates, because their stylesheets name their own markers.
 
 Folded archives record `archive.shared_template: 'tag'` instead of duplicating
 `presentation_markup`. The template lists its captured members and their page

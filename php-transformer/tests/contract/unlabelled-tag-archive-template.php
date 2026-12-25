@@ -1,0 +1,69 @@
+<?php
+declare(strict_types=1);
+
+// Tag archives that print no term label, and whose controls carry each
+// document's own engine marker, still prove one design. A tag created after
+// the import must render with it, not with the index template.
+
+// @blocks-engine-test own-process
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require dirname(__DIR__, 2) . '/tools/shared-chrome-corpus/content-index.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
+
+$assert = static function (bool $condition, string $message, mixed $context = null): void {
+    if (!$condition) {
+        fwrite(STDERR, "FAIL: {$message}\n" . (null === $context ? '' : json_encode($context, JSON_UNESCAPED_SLASHES) . "\n"));
+        exit(1);
+    }
+};
+$origin = 'https://example-bakery.test';
+$compile = static function (array $asides, array $options = array()) use ($origin): array {
+    $header = '<header><nav><a href="/">Home</a><a href="/rye.html">Rye</a></nav></header>';
+    $footer = '<footer><p>Baked daily</p></footer>';
+    $files = array(array('path' => 'website/index.html', 'content' => $header . '<main><h1>Example bakery</h1></main>' . $footer));
+    $posts = $terms = $cards = array();
+    foreach (array(2 => 'Rye', 1 => 'Oat') as $day => $title) {
+        $path = '/' . strtolower($title) . '.html';
+        $time = '<time datetime="2026-05-0' . $day . 'T12:00:00Z">2026-05-0' . $day . '</time>';
+        $posts[] = array('path' => $path, 'kind' => 'post', 'permalink' => $origin . $path, 'published' => '2026-05-0' . $day . 'T12:00:00Z', 'title' => $title, 'terms' => array_keys($asides));
+        $files[] = array('path' => 'website' . $path, 'content' => $header . '<main><article><h1>' . $title . '</h1>' . $time . '<p>Notes on a loaf.</p></article></main>' . $footer);
+        $cards[] = '<article><h2><a href="' . $path . '">' . $title . '</a></h2>' . $time . '</article>';
+    }
+    foreach ($asides as $name => $aside) {
+        $route = '/labels/' . strtolower($name);
+        // Each capture's own sheet styles the control, so each marks it differently.
+        $style = '<style>.frame{width:980px;margin:0 auto}button.share{padding:3px;color:#123456}main > button.share:hover{outline-offset:' . strlen($name) . 'px}</style>';
+        $files[] = array('path' => 'website' . $route . '/index.html', 'content' => '<html><head><title>' . $name . '</title>' . $style . '</head><body>' . $header . '<main class="frame"><p>Fresh from the oven.</p><section>' . implode('', $cards) . '</section><button type="button" class="share">Share</button>' . $aside . '</main>' . $footer . '</body></html>');
+        $terms[] = array('path' => $route . '/index.html', 'kind' => 'term-archive', 'sourceUrl' => $origin . $route, 'name' => $name);
+    }
+    $index = json_encode(array('schema' => 'capture/content-index/v1', 'posts' => $posts, 'terms' => $terms), JSON_THROW_ON_ERROR);
+    return (new ArtifactCompiler())->compile($options + array('entrypoint' => 'website/index.html', 'files' => withContentIndex($files, $index)))->toWordPressSitePlanView()['wordpress_site_plan'];
+};
+
+$asides = array('Rustic' => '', 'Wholemeal' => '', 'Festive' => '<aside><p>Order early</p></aside>');
+$plan = $compile($asides);
+$templates = array_column($plan['templates'], null, 'slug');
+$tags = array_values(array_filter(array_keys($templates), static fn(string $slug): bool => str_starts_with($slug, 'tag')));
+$assert(array('tag', 'tag-wholemeal', 'tag-festive') === $tags, 'unlabelled archives of one design provide the template of a new tag, and every other archive keeps its own', $tags);
+$markup = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$assert(str_contains($markup['tag'], '"inherit":true') && str_contains($markup['tag'], 'class="wp-block-group frame"') && !str_contains($markup['tag'], 'Order early'), 'the tag template is the shared captured listing', $markup['tag']);
+$assert(EngineMarker::all($markup['tag']) !== EngineMarker::all($markup['tag-wholemeal']), 'the captures carry different control markers, which their own stylesheets name');
+$assert(array('rustic') === array_column($templates['tag']['shared_tag_archives'], 'slug'), 'only the capture whose markup is emitted folds into the tag template', $templates['tag']['shared_tag_archives']);
+WordPressSitePlan::assertValid($plan);
+
+// The shared template stays valid once its listing class has its published name.
+$plan = $compile($asides, array('class_namespace' => 'example-bakery'));
+$assert(!in_array('wordpress_site_plan_class_publish_skipped', array_column($plan['diagnostics'], 'code'), true) && isset($plan['published_class_names']), 'a plan with a shared tag template publishes its class names');
+$assert(in_array('tag', array_column($plan['templates'], 'slug'), true), 'the published plan keeps the tag template');
+WordPressSitePlan::assertValid($plan);
+
+// Archives whose designs differ prove no design for another tag.
+$plan = $compile(array('Rustic' => '<aside><p>Baked at dawn</p></aside>', 'Festive' => '<aside><p>Order early</p></aside>'));
+$slugs = array_column($plan['templates'], 'slug');
+$assert(!in_array('tag', $slugs, true) && in_array('tag-rustic', $slugs, true) && in_array('tag-festive', $slugs, true), 'distinct designs share nothing', $slugs);
+WordPressSitePlan::assertValid($plan);
+
+fwrite(STDOUT, "unlabelled tag archive template: passed\n");
