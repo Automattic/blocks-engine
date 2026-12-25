@@ -94,6 +94,15 @@ final class ReadableFormControlBlockConverter
             }
         }
 
+        // A field that shows no text and has no name of its own has nothing to
+        // summarize: prose would replace its empty box with an invented word
+        // or repeat the label beside it.
+        if ( null === $label && 'select' !== $tagName && ! FormControlClassifier::hasFormAncestor($element)
+            && '' === trim($element->textContent . SourceDom::attr($element, 'value') . SourceDom::attr($element, 'placeholder') . SourceDom::attr($element, 'aria-label'))
+        ) {
+            $forceNative = true;
+        }
+
         if ( 'select' === $tagName ) {
             $selectBlock = $this->authoredBlockConverter->select($element, $forceNative, $label);
             if ( null !== $selectBlock ) {
