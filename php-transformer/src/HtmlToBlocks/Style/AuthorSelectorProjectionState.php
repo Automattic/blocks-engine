@@ -519,6 +519,21 @@ final class AuthorSelectorProjectionState
         return preg_replace_callback('/\[\s*(data-[a-z0-9_-]+)[^\]]*\]/i', fn(array $match): string => isset($this->currentNavigationAttributes[strtolower($match[1])]) && $this->selectsCurrentNavigationState($match[0]) ? '' : $match[0], $selector) ?? $selector;
     }
 
+    /**
+     * A compound without the classes and data predicates that name its current
+     * item. A menu shared by every route leaves them off its items, so they
+     * cannot stay beside the runtime marker that replaces them. Arguments of
+     * functional pseudo-classes are kept as written.
+     */
+    public function withoutCurrentNavigationState(string $compound): string
+    {
+        return preg_replace_callback(
+            '/(\((?:[^()]|(?1))*\))(*SKIP)(*FAIL)|\.(?:\\\\.|[A-Za-z0-9_-])+/',
+            fn(array $match): string => $this->selectsCurrentNavigationState($match[0]) ? '' : $match[0],
+            $this->withoutCurrentNavigationAttributes($compound)
+        ) ?? $compound;
+    }
+
     /** CSS attribute selector semantics for one recorded attribute value. */
     private static function attributePredicateMatches(string $operator, string $expected, ?string $value, bool $insensitive): bool
     {

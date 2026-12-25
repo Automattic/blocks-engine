@@ -1110,7 +1110,8 @@ final class AuthorSelectorProjector
             // One shared carrier baseline defeats Core defaults while the
             // original specificity and order arbitrate author declarations.
             $stateSelector = substr($selector, 0, null === $parsed['pseudo_state_suffix_span'] ? null : $parsed['pseudo_state_suffix_span']['start']);
-            if ($context->selectorProjections->selectsCurrentNavigationState($stateSelector)) $target = AuthorSelectorProjectionState::currentNavigationSubject($target);
+            $current = $context->selectorProjections->selectsCurrentNavigationState($stateSelector);
+            if ($current) $target = AuthorSelectorProjectionState::currentNavigationSubject($target);
             elseif ($context->selectorProjections->selectsRestingNavigationState($stateSelector)) $target = AuthorSelectorProjectionState::restingNavigationSubject($target);
             // Many source items share one recorded marker target. Emit
             // that subject once per source rule, not once per matching item.
@@ -1127,7 +1128,9 @@ final class AuthorSelectorProjector
                 // shims below already carry the complete source weight.
                 $span = $parsed['rightmost_compound_span'];
                 $end = $parsed['pseudo_state_suffix_span']['start'] ?? $span['end'];
-                $itemCondition = ':where(' . substr($selector, $span['start'], $end - $span['start']) . ')';
+                $condition = substr($selector, $span['start'], $end - $span['start']);
+                if ($current) $condition = $context->selectorProjections->withoutCurrentNavigationState($condition);
+                $itemCondition = '' === $condition ? '' : ':where(' . $condition . ')';
             }
             $navigationProjection = ':root ' . $target . $itemCondition . $this->selectorSpecificityShims($parsed, $context) . $suffix;
             $navigationSubjects[$navigationProjection] = true;
