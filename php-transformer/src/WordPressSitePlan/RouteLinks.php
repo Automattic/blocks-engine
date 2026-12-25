@@ -262,15 +262,27 @@ final class RouteLinks
     public function withoutShellSelfReferences(string $markup, array $page, array $routes): string
     {
         $source = (string) ($page['source_path'] ?? '');
-        $name = ArtifactPath::filename($source);
-        $url = $this->sourceDocumentReference(str_starts_with(strtolower($name), 'index.') ? '' : $name, $source, $routes);
-        if (null === $url || '' === $url) return $markup;
-        if (str_starts_with(strtolower($name), 'index.') && !str_ends_with($url, '/')) $url .= '/';
+        $url = $this->documentUrl($source, $routes);
+        if (null === $url) return $markup;
         // Exact values only: neither other routes nor URLs merely beginning
         // with the current route are self references. Work on the comparison
         // copy; there is no shared-part current-document URL runtime contract.
         $urls = array_unique(array($url, rtrim($url, '/')));
         return \Automattic\BlocksEngine\PhpTransformer\Support\RouteSelfReference::markup($markup, array_values($urls));
+    }
+
+    /**
+     * The source site address of a captured document; an index document is its directory.
+     *
+     * @param array<int,array<string,mixed>>|null $routes
+     */
+    public function documentUrl(string $source, ?array $routes = null): ?string
+    {
+        $name = ArtifactPath::filename($source);
+        $index = str_starts_with(strtolower($name), 'index.');
+        $url = $this->sourceDocumentReference($index ? '' : $name, $source, $routes ?? $this->routes);
+        if (null === $url || '' === $url) return null;
+        return $index && !str_ends_with($url, '/') ? $url . '/' : $url;
     }
 
     /**
