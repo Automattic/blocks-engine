@@ -1021,6 +1021,10 @@ PHP, array(
             $lines[] = CopyToClipboardRuntime::bootstrap();
         }
         self::serve($lines, $served, $units, 'runtime_attributes');
+        if (self::markupContains($documents, RenderMetadataVocabulary::COMMENT_REPLY_TITLE)) {
+            $lines[] = CommentReplyTitleRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'comment_reply_title');
         foreach (EditorRestingStateRuntime::MARKERS as $marker) {
             if (!self::markupContains($documentsWithMenus, $marker)) continue;
             $lines[] = EditorRestingStateRuntime::source();

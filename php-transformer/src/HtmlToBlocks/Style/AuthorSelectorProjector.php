@@ -2836,11 +2836,11 @@ final class AuthorSelectorProjector
     }
 
     /**
-     * Extra arms for a selector whose subject is a label or the submit button
-     * of a source comment form. Core renders both afresh, with its own classes
+     * Extra arms for a selector whose subject is a label, the submit button or
+     * the title of a source comment form. Core renders them afresh, with its own classes
      * and none of our markers. A universal subject already reaches them.
      *
-     * @return array{labels: list<string>, submit: list<string>}
+     * @return array{title: list<string>, labels: list<string>, submit: list<string>}
      */
     public function projectRuntimeCommentControls(string $selector, AuthorStylesheetProjectionContext $context): array
     {
@@ -2848,11 +2848,18 @@ final class AuthorSelectorProjector
         $source = $host['selector'] ?? $selector;
         $parsed = $host['parsed'] ?? $context->sourceStyles->parsedSelector($source);
         if ( ! ($parsed['supported'] ?? false) || self::hasBareUniversalSubject($parsed) ) {
-            return array( 'labels' => array(), 'submit' => array() );
+            return array( 'title' => array(), 'labels' => array(), 'submit' => array() );
         }
-        $controls = WordPressCommentForm::renderedControls($this->matchingSourceElements($source, $parsed, $context));
+        $elements = $this->matchingSourceElements($source, $parsed, $context);
+        $controls = WordPressCommentForm::renderedControls($elements);
         $suffix = $host['suffix'] ?? '';
-        $arms = array( 'labels' => array(), 'submit' => array() );
+        $arms = array( 'title' => array(), 'labels' => array(), 'submit' => array() );
+        if ( array() !== array_filter($elements, WordPressCommentForm::isReplyTitle(...)) ) {
+            // The doubled class outranks Core's two-class margin reset. The id
+            // is an attribute test because a source that renames Core's title
+            // names neither the id nor the class, and pruning reads the source.
+            $arms['title'][] = $this->projectSemanticTarget('.wp-block-post-comments-form.wp-block-post-comments-form :where([id="reply-title"])', $source, $parsed, $context) . $suffix;
+        }
         foreach ( $controls['labels'] as $label ) {
             $arms['labels'][] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context) . $suffix;
         }

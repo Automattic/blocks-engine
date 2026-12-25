@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use InvalidArgumentException;
 
 /**
@@ -433,6 +434,8 @@ final class ThemeTemplates
          });
          $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
          $hasCommentForm = (bool) array_filter($pages, static fn(array $page): bool => !empty($page['metadata']['native_comment_form']));
+         $replyTitle = array_column(array_column($pages, 'metadata'), 'comment_reply_title')[0] ?? null;
+         $commentForm = '<!-- wp:post-comments-form ' . (null === $replyTitle ? '' : BlockAttributes::encode(array('metadata' => array(RenderMetadataVocabulary::COMMENT_REPLY_TITLE => $replyTitle))) . ' ') . '/-->';
          // Only an explicit binding to a generic listing template reserves
          // its area; unrelated single/page bindings don't affect the fallback.
          $listingAreas = array();
@@ -448,7 +451,7 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle): string {
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle): string {
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
@@ -546,7 +549,7 @@ final class ThemeTemplates
                 $content = '<!-- wp:group ' . $attrs . ' --><div class="wp-block-group" style="margin-right:' . $right . ';margin-left:' . $left . '">' . $title . '<!-- wp:post-content {"layout":{"type":"default"}} /--></div><!-- /wp:group -->';
             }
             if ($hasCommentForm && !str_contains($content, '<!-- wp:post-comments-form') && ('single' === $templateSlug || str_starts_with($templateSlug, 'single-'))) {
-                $content .= "\n" . '<!-- wp:comments --><div class="wp-block-comments"><!-- wp:post-comments-form /--></div><!-- /wp:comments -->';
+                $content .= "\n" . '<!-- wp:comments --><div class="wp-block-comments">' . $commentForm . '</div><!-- /wp:comments -->';
             }
             if ($framed) foreach ($frames[$templateSlug]['shells'] as $shell) $clearance ??= $headerClearances[$shell] ?? null;
             // Captured content already starts below the header.

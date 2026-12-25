@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /**
  * Moves the chrome that every post repeats out of post content and into the
@@ -120,20 +121,26 @@ final class PostChrome
     {
         // Only factor a shared post primitive when every captured post has it
         // and nothing renderable follows any occurrence in its original context.
-        $pattern = '~<!-- wp:comments -->\\s*<div class="wp-block-comments">\\s*<!-- wp:post-comments-form /-->\\s*</div>\\s*<!-- /wp:comments -->~';
+        $pattern = '~<!-- wp:comments -->\\s*<div class="wp-block-comments">\\s*<!-- wp:post-comments-form (?:(\{.*?\}) )?/-->\\s*</div>\\s*<!-- /wp:comments -->~';
         $posts = array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null) && empty($page['synthetic']));
         if (array() === $posts) return $pages;
         $closingOnly = '~\A(?:\s|<!--\s*/wp:[a-zA-Z0-9_/-]+\s*-->|</[a-zA-Z][a-zA-Z0-9:-]*\s*>)*\z~';
+        $attributes = array();
         foreach ($posts as $post) {
             $markup = $post['canonical_block_markup'];
             if (!preg_match_all($pattern, $markup, $matches, PREG_OFFSET_CAPTURE)) return $pages;
             foreach ($matches[0] as [$form, $offset]) {
                 if (1 !== preg_match($closingOnly, substr($markup, $offset + strlen($form)))) return $pages;
             }
+            foreach ($matches[1] as $match) $attributes[$match[0]] = true;
         }
+        // One template form shows one title: forms that word it differently stay.
+        if (1 !== count($attributes)) return $pages;
+        $title = json_decode((string) array_key_first($attributes), true)['metadata'][RenderMetadataVocabulary::COMMENT_REPLY_TITLE] ?? null;
         foreach ($posts as $index => $post) {
             $pages[$index]['canonical_block_markup'] = preg_replace($pattern, '', $post['canonical_block_markup']);
             $pages[$index]['metadata']['native_comment_form'] = true;
+            if (null !== $title) $pages[$index]['metadata']['comment_reply_title'] = $title;
             $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
         }
         return $pages;

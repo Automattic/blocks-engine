@@ -23,6 +23,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Closure;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
 /**
@@ -146,11 +147,12 @@ final class ElementConversionPrelude implements ElementConverter
             }
             return ConversionOutcome::handled($this->createBlock->createBlock('core/' . $type, $attrs, array(), $element));
         }
-        if (WordPressCommentForm::isReplyHeading($element)) return ConversionOutcome::handled(null);
+        if (WordPressCommentForm::isReplyTitle($element)) return ConversionOutcome::handled(null);
         if (WordPressCommentForm::matches($element)) {
             // This is a dynamic destination-site primitive. Source post IDs,
             // nonces, and form values must never become block attributes.
-            $form = $this->createBlock->createBlock('core/post-comments-form');
+            $title = WordPressCommentForm::replyTitle($element);
+            $form = $this->createBlock->createBlock('core/post-comments-form', null === $title ? array() : array('metadata' => array(RenderMetadataVocabulary::COMMENT_REPLY_TITLE => $title)));
             $fonts = WordPressCommentForm::browserFontRules($element, $this->styleResolver);
             if ('' !== $fonts) $this->session->generatedSupportStylesheetState()->registerNativeButton('wp-block-post-comments-form', $fonts);
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {

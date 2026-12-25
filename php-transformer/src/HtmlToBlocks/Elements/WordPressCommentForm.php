@@ -39,12 +39,45 @@ final class WordPressCommentForm
         return 'commentform' === $element->getAttribute('id') && isset($fields['comment_parent']);
     }
 
-    public static function isReplyHeading(DOMElement $element): bool
+    /**
+     * The title Core prints directly before its form. Themes choose its markup,
+     * so it is known by the cancel link Core puts inside it, or by Core's own
+     * heading when replies are not threaded.
+     */
+    public static function isReplyTitle(DOMElement $element): bool
     {
-        if ('reply-title' !== $element->getAttribute('id') || !preg_match('/^h[1-6]$/i', $element->tagName)) return false;
+        if (null === self::cancelLink($element) && ('reply-title' !== $element->getAttribute('id') || !preg_match('/^h[1-6]$/i', $element->tagName))) return false;
         $next = $element->nextSibling;
         while ($next instanceof DOMComment || ($next instanceof DOMText && '' === trim($next->textContent))) $next = $next->nextSibling;
         return $next instanceof DOMElement && self::matches($next);
+    }
+
+    /**
+     * The form's source title for the block that renders it. Null when Core's
+     * own title already says and is the same.
+     *
+     * @return array{text: string, tag: string, style?: string}|null
+     */
+    public static function replyTitle(DOMElement $form): ?array
+    {
+        $title = $form->previousElementSibling;
+        if (null === $title || !self::isReplyTitle($title)) return null;
+        $text = $title->textContent;
+        $cancel = self::cancelLink($title)?->textContent ?? '';
+        // Core prints the link last in the title.
+        if ('' !== $cancel && false !== ($at = strrpos($text, $cancel))) $text = substr_replace($text, '', $at, strlen($cancel));
+        $record = array('text' => trim(preg_replace('/\s+/u', ' ', $text) ?? $text), 'tag' => strtolower($title->tagName));
+        $style = trim($title->getAttribute('style'));
+        if ('' !== $style) $record['style'] = $style;
+        return array('text' => 'Leave a Reply', 'tag' => 'h3') === $record ? null : $record;
+    }
+
+    private static function cancelLink(DOMElement $element): ?DOMElement
+    {
+        foreach ($element->getElementsByTagName('a') as $link) {
+            if ('cancel-comment-reply-link' === $link->getAttribute('id')) return $link;
+        }
+        return null;
     }
 
     /**
