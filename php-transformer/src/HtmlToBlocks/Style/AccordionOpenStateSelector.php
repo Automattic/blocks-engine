@@ -8,7 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
 use DOMElement;
 
 /**
- * Author selectors that read `details[open]`, on rows core/accordion renders.
+ * Author selectors that read `details[open]`, or reach a row's answer through
+ * the row, on rows core/accordion renders.
  *
  * core/accordion-item saves a `<div>` whose open state is the `is-open` class,
  * which core toggles on each click. `[open]` therefore becomes that class (an
@@ -132,7 +133,7 @@ final class AccordionOpenStateSelector
             }
             $combinator = $tokens['combinator_spans'][$index - 1];
             if ( '>' === $tokens['combinators'][$index - 1] && in_array($index - 1, $stateIndexes, true) && array() === $summaries
-                && 1 === preg_match('/^[.#]/', $compound) ) {
+                && 1 === preg_match('/^[.#a-z]/i', $compound) ) {
                 // A child of the row now stands in core's panel.
                 $panel[$combinator['start']] = array('end' => $combinator['end'], 'value' => '>:where(.wp-block-accordion-panel)>');
             }
@@ -163,6 +164,90 @@ final class AccordionOpenStateSelector
             . ( $native ? ',.wp-block-details' . ( $closed ? ':not([open])' : '[open]' ) . ' *' : '' ) . '):not(.' . $context->authorStyles->classSpecificityShim() . ')';
 
         return $plan;
+    }
+
+    /**
+     * The arms of a selector that reaches content through a row, following it
+     * to where core/accordion puts that content: the row is a `<div>`, and what
+     * stood directly in it is a child of its panel.
+     *
+     * Rules on the row or its summary are not followed: their box and type are
+     * restated on the item and the toggle. A `*` subject is left alone too, as
+     * it would reach core's own heading.
+     *
+     * @param array<int, string> $arms
+     * @param \Closure(string): bool $matchesMarkup Whether a selector reaches the emitted blocks.
+     * @return array<int, string>
+     */
+    public function withRowDescendants(string $selector, array $arms, AuthorStylesheetProjectionContext $context, \Closure $matchesMarkup): array
+    {
+        if ( ! $context->selectorProjections->hasAccordionItems() || 1 === preg_match(self::STATE, $selector) ) {
+            return $arms;
+        }
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        $last = count($tokens['compounds']) - 1;
+        if ( ! $tokens['supported'] || $last < 1 || ! self::namesElement($tokens['compounds'][$last]) ) {
+            return $arms;
+        }
+        $rows = array();
+        for ( $index = 0; $index < $last; ++$index ) {
+            foreach ( $this->namedElements($tokens, $index, $context) as $element ) {
+                if ( $context->selectorProjections->isAccordionItem($context->authorStyles->sourcePath($element)) ) {
+                    $rows[$tokens['compounds'][$index]] = true;
+                    break;
+                }
+            }
+        }
+        if ( array() === $rows ) {
+            return $arms;
+        }
+        $followed = array();
+        foreach ( $arms as $arm ) {
+            $tokens = CssSelectorTokenizer::tokenize($arm);
+            $row = array();
+            $panel = array();
+            for ( $index = 0; $tokens['supported'] && $index < count($tokens['compounds']) - 1; ++$index ) {
+                $compound = $tokens['compounds'][$index];
+                if ( ! isset($rows[$compound]) ) {
+                    continue;
+                }
+                $start = $tokens['compound_spans'][$index]['start'];
+                if ( 1 === preg_match('/^details(?![\w-])/i', $compound, $type) ) {
+                    $row[$start] = array('end' => $start + strlen($type[0]), 'value' => ':is(' . $type[0] . ',:where(' . self::ITEM . '))');
+                }
+                if ( '>' === $tokens['combinators'][$index] ) {
+                    $combinator = $tokens['combinator_spans'][$index];
+                    $panel[$combinator['start']] = array('end' => $combinator['end'], 'value' => '>:where(.wp-block-accordion-panel)>');
+                }
+            }
+            $reached = array();
+            foreach ( array( $row, array() === $panel ? array() : $row + $panel ) as $spans ) {
+                if ( array() === $spans ) {
+                    continue;
+                }
+                $subject = $tokens['compound_spans'][count($tokens['compounds']) - 1]['start'];
+                if ( 1 === preg_match('/\G(?:span|button)(?![\w-])/i', $arm, $type, 0, $subject) ) {
+                    // Core builds the toggle from the same elements.
+                    $spans[$subject + strlen($type[0])] = array('end' => $subject + strlen($type[0]), 'value' => ':not(:where(.wp-block-accordion-heading__toggle,.wp-block-accordion-heading__toggle-title,.wp-block-accordion-heading__toggle-icon))');
+                }
+                krsort($spans);
+                $target = $arm;
+                foreach ( $spans as $start => $span ) {
+                    $target = substr($target, 0, $start) . $span['value'] . substr($target, $span['end']);
+                }
+                $resting = (string) preg_replace(array('/::?(?:before|after|marker|first-line|first-letter)$/i', AuthorSelectorProjector::STATE_PSEUDO_CLASS_PATTERN), '', $target);
+                if ( $matchesMarkup($resting) ) {
+                    $reached[] = $target;
+                }
+            }
+            // `:is(details,...)` still names a lone core/details.
+            if ( array() === $reached || array() === $row || array() !== $panel ) {
+                $followed[] = $arm;
+            }
+            array_push($followed, ...$reached);
+        }
+
+        return $followed;
     }
 
     /**
