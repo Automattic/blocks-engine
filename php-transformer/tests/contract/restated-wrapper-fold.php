@@ -580,7 +580,7 @@ $proofReads = static function (string $css, bool $withEvidence) use ($neutral, $
     rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'the proof-read wrapper should fold: ' . $result['serialized_blocks']);
     return (int) $result['metrics']['selector_match_cache_hits'];
 };
-$stateless = '.col{margin:0}.col .inner{padding:1px}.item{color:red}';
+$stateless = '.col{margin:0}.col .inner{padding:1px}.inner{color:red}';
 $stateful = $stateless . '.col:hover .inner{color:blue}';
 $statelessReads = $proofReads($stateless, true) - $proofReads($stateless, false);
 $statefulReads = $proofReads($stateful, true) - $proofReads($stateful, false);
