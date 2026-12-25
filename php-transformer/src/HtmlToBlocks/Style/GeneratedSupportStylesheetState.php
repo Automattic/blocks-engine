@@ -46,6 +46,9 @@ final class GeneratedSupportStylesheetState
     private array $accordionTogglePresentation = array();
 
     /** @var array<string, string> */
+    private array $accordionToggleOpenPresentation = array();
+
+    /** @var array<string, string> */
     private array $accordionTitlePresentation = array();
     /** @var array<string, array<int, string>> */
     private array $disclosureWrapperBoxes = array();
@@ -429,6 +432,12 @@ final class GeneratedSupportStylesheetState
         $this->accordionTogglePresentation[$className] = $declarations;
     }
 
+    /** The declarations an open row's toggle adds to or changes on its closed box. */
+    public function registerAccordionToggleOpenPresentation(string $className, string $declarations): void
+    {
+        $this->accordionToggleOpenPresentation[$className] = $declarations;
+    }
+
     /** @var array<string, array{hasMarker: bool, hasIcon: bool}> */
     private array $accordionSummaries = array();
 
@@ -505,12 +514,12 @@ final class GeneratedSupportStylesheetState
         return $this->navigationLinkLeadingIcons[$className] ?? '';
     }
 
-    /** @var array<string, array{box: string, glyph: string}> */
+    /** @var array<string, array{box: string, glyph: string, item: string, content: string}> */
     private array $navigationSubmenuIconGeometry = array();
 
-    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph): void
+    public function registerNavigationSubmenuIconGeometry(string $className, string $box, string $glyph, string $item = '', string $content = ''): void
     {
-        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph);
+        $this->navigationSubmenuIconGeometry[$className] = array('box' => $box, 'glyph' => $glyph, 'item' => $item, 'content' => $content);
     }
 
     public function registerNavigationSubmenuBackground(string $className, string $color): void
@@ -603,7 +612,10 @@ final class GeneratedSupportStylesheetState
             if (str_contains($serializedBlocks, $className)) {
                 // Core owns overlay spacing; this bridge is only for the
                 // non-overlay menu. Do not alter its accessible toggle markup.
-                $selector = '.wp-block-navigation .wp-block-navigation-item.' . $className . ':not(.is-menu-open *)>.wp-block-navigation__submenu-icon';
+                $item = '.wp-block-navigation .wp-block-navigation-item.' . $className . ':not(.is-menu-open *)';
+                $selector = $item . '>.wp-block-navigation__submenu-icon';
+                if ( '' !== $geometry['item'] ) $parts[] = $item . '{' . $geometry['item'] . '}';
+                if ( '' !== $geometry['content'] ) $parts[] = $item . '>:first-child{' . $geometry['content'] . '}';
                 $parts[] = $selector . '{' . $geometry['box'] . '}';
                 $parts[] = $selector . '>svg{' . $geometry['glyph'] . '}';
             }
@@ -673,6 +685,11 @@ final class GeneratedSupportStylesheetState
                 // source trigger's box is restated on it from here rather than
                 // carried as markup.
                 $parts[] = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle{' . $declarations . '}';
+            }
+        }
+        foreach ($this->accordionToggleOpenPresentation as $className => $declarations) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle[aria-expanded="true"]{' . $declarations . '}';
             }
         }
         foreach ($this->disclosureControlConditionalPresentation as $className => $rules) {

@@ -14,6 +14,9 @@ final class AuthorStylesheetProjectionContext
 
     private ?bool $colorsTrailAtImport = null;
 
+    /** @var array<string, bool> Text => whether the emitted markup holds it. */
+    private array $emitted = array();
+
     public function __construct(
         public readonly AuthorStyleAnalysis $authorStyles,
         public readonly SourceStyleResolutionState $sourceStyles,
@@ -30,6 +33,15 @@ final class AuthorStylesheetProjectionContext
         // fragments have no native document metadata consumer.
         public readonly bool $nativeDocumentContext = false
     ) {}
+
+    /**
+     * Whether the emitted markup holds this text, scanned once: every rule
+     * and selector asks for the same few classes, over the whole page.
+     */
+    public function emits(string $text): bool
+    {
+        return $this->emitted[$text] ??= str_contains($this->emittedMarkup, $text);
+    }
 
     /** {@see AuthorLayoutOwnership::emitsCssOwnedFlex()} over the emitted markup, scanned once. */
     public function emitsCssOwnedFlex(): bool

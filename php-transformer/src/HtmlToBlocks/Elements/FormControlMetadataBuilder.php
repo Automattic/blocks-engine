@@ -468,7 +468,7 @@ final class FormControlMetadataBuilder
 
     private function formPresentation(): FormPresentationGraphBuilder
     {
-        return $this->formPresentationGraph ??= new FormPresentationGraphBuilder();
+        return $this->formPresentationGraph ??= new FormPresentationGraphBuilder(selectorMatchCache: $this->session?->sourceStyleResolutionState()->selectorMatchCache);
     }
 
     /** @return array{0: array<int, array<string, mixed>>, 1: string} */

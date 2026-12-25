@@ -284,9 +284,13 @@ must sit in the article that holds the post's title, outside `aside`, `nav`
 and any card titled by a link to another post. Without an article element, a
 slot that lists posts and a link every post repeats are chrome. Captured
 archives and declared terms take precedence. Two names for one slug report
-`wordpress_site_plan_taxonomy_declared_term_ambiguous`. Tags beyond the plan's
-256-term bound are omitted with the warning
-`wordpress_site_plan_taxonomy_linked_terms_exceed_bound`.
+`wordpress_site_plan_taxonomy_declared_term_ambiguous`.
+
+A plan carries at most 10,000 taxonomy terms. Above that it keeps terms with a
+captured archive first, then the terms with the most posts, with ties in
+taxonomy and slug order; a hierarchical category is kept only with its
+ancestors. The warning `wordpress_site_plan_taxonomy_terms_exceed_bound` counts
+the omitted terms. A content record declares at most 256 terms per post.
 
 Hierarchical routes (`/category/parent/child`, at any depth) use the leaf as
 `slug` and carry an optional `parent` string naming the immediate parent's slug

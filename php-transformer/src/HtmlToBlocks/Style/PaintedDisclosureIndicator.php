@@ -204,8 +204,7 @@ final class PaintedDisclosureIndicator
     }
 
     /**
-     * The indicator resolved in its source's open state, through a connected
-     * clone of the disclosure so author rules addressing its ancestors match.
+     * The indicator resolved in its source's open state.
      *
      * @param list<DOMElement> $elements The closed indicator; the element the
      *   open state shows instead is added.
@@ -213,52 +212,18 @@ final class PaintedDisclosureIndicator
      */
     private function resolveOpen(DOMElement $control, array &$elements): ?array
     {
-        $root = null;
-        for ( $node = $control; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( 'details' === strtolower($node->tagName) ) {
-                $root = $node;
-                break;
-            }
-        }
-        if ( null === $root && $control->hasAttribute('aria-expanded') ) $root = $control;
-        $parent = $root?->parentNode;
-        if ( null === $root || null === $parent ) return null;
-        $clone = $root->cloneNode(true);
-        if ( ! $clone instanceof DOMElement ) return null;
-        $clonedControl = $control->isSameNode($root) ? $clone : self::counterpart($root, $clone, $control);
-        if ( null === $clonedControl ) return null;
-        if ( 'details' === strtolower($clone->tagName) ) $clone->setAttribute('open', '');
-        if ( $clonedControl->hasAttribute('aria-expanded') ) {
-            $clonedControl->setAttribute('aria-expanded', 'true');
-            // Collapse scripts mark the closed control with this class and
-            // remove it together with the attribute's `false`.
-            $classes = preg_split('/\s+/', $clonedControl->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
-            if ( in_array('collapsed', $classes, true) ) $clonedControl->setAttribute('class', implode(' ', array_diff($classes, array('collapsed'))));
-        }
-
-        $parent->replaceChild($clone, $root);
-        try {
+        $open = SourceDisclosureState::read($control, true, function (DOMElement $opened) use ($control, &$elements): ?array {
             // The open state may hide one bar; both still belong to the wrapper.
-            $indicator = ( null === $elements[0]->firstElementChild ? $this->indicator($clonedControl) : null )
-                ?? self::counterpart($control, $clonedControl, $elements[0]);
-            $open = null === $indicator ? null : $this->resolve($indicator);
-        } finally {
-            $parent->replaceChild($root, $clone);
-        }
-        $source = null === $indicator ? null : self::counterpart($clonedControl, $control, $indicator);
-        if ( null !== $source && ! $source->isSameNode($elements[0]) ) $elements[] = $source;
+            $indicator = ( null === $elements[0]->firstElementChild ? $this->indicator($opened) : null )
+                ?? SourceDisclosureState::counterpart($control, $opened, $elements[0]);
+            if ( null === $indicator ) return null;
+            $source = SourceDisclosureState::counterpart($opened, $control, $indicator);
+            if ( null !== $source && ! $source->isSameNode($elements[0]) ) $elements[] = $source;
+
+            return $this->resolve($indicator);
+        });
 
         return $open;
-    }
-
-    /** The element at the same place in a copy of the tree. */
-    private static function counterpart(DOMElement $from, DOMElement $to, DOMElement $element): ?DOMElement
-    {
-        foreach ( $from->getElementsByTagName('*') as $index => $candidate ) {
-            if ( $candidate->isSameNode($element) ) return $to->getElementsByTagName('*')->item($index);
-        }
-
-        return null;
     }
 
     /**

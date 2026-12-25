@@ -257,6 +257,30 @@ $sharedResult = $project($files(
 $sharedMarkers = array_map(static fn (array $file): int => substr_count((string) ($file['content'] ?? ''), 'data-blocks-engine-scroll-state="true"'), array_slice($sharedResult['files'], 0, 3));
 $assert(array(1, 1, 0) === $sharedMarkers, 'a toggle captured on one route projects once onto every route with the identical target and not onto a route whose target differs: ' . json_encode($sharedMarkers));
 
+// Capture numbers a page's nodes and samples its scroll in steps, so one
+// shared control carries another node id, and is read at a slightly other
+// offset, on each route. All its routes replay the most common reading.
+// Another behavior of the identical element, and one that starts elsewhere
+// on its route, stay what they were seen to be.
+$control = array('selector' => 'body > header > div:nth-of-type(1)', 'tag' => 'div');
+$readings = array(
+    'a' => array('thresholdPx' => 500, 'activate' => 'scroll-top'), 'b' => array('thresholdPx' => 500), 'c' => array('thresholdPx' => 600), 'd' => array('thresholdPx' => 456),
+    'unseen' => null,
+    'later' => array('thresholdPx' => 900), 'other' => array('thresholdPx' => 500, 'classes' => array('add' => array('other'), 'remove' => array())),
+);
+$pages = $seen = array();
+foreach (array_keys($readings) as $index => $name) {
+    $pages['https://example.test/' . $name] = str_replace(array('class="bg"', 'class="fill"'), array('class="bg" data-blocks-engine-node-id="n' . (10 * $index) . '"', 'class="fill" data-blocks-engine-node-id="n' . (10 * $index + 1) . '"'), $chrome('Home'));
+    if (null !== $readings[$name]) $seen['https://example.test/' . $name] = array($toggle($control, $readings[$name]));
+}
+$replayed = array();
+foreach (array_slice($project($files($pages, $seen))['files'], 0, count($pages)) as $index => $file) {
+    $config = $scrollStateConfig((string) $file['content']);
+    $replayed[array_keys($readings)[$index]] = array($config['thresholdPx'] ?? null, $config['addClasses'][0] ?? null, $config['activate'] ?? null);
+}
+$common = array(500, 'sticky-animate', 'scroll-top');
+$assert(array('a' => $common, 'b' => $common, 'c' => $common, 'd' => $common, 'unseen' => $common, 'later' => array(900, 'sticky-animate', null), 'other' => array(500, 'other', null)) === $replayed, 'routes replay one reading of a shared control: ' . json_encode($replayed));
+
 $largeChrome = $chrome(str_repeat('Label ', 45000));
 $targetToggle = $toggle(array('selector' => 'body > header', 'tag' => 'header'));
 $largeResult = $project($files(

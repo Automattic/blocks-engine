@@ -93,6 +93,9 @@ final class WrapperCoalescer
 
     private bool $wrapperBudgetExceeded = false;
 
+    /** The document's depth with every run folded that a fold can help: folding below it buys nothing. */
+    private int $documentFloor = 0;
+
     /** @var ?\SplObjectStorage<DOMElement, null> */
     private ?\SplObjectStorage $sharedPageFrame = null;
 
@@ -116,7 +119,14 @@ final class WrapperCoalescer
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
-    public function compressProjectedGroupChains(array $blocks, int $depth = 1): array
+    public function compressProjectedGroupChains(array $blocks): array
+    {
+        $this->documentFloor = $this->foldedDepth($blocks, 1);
+        return $this->compressGroupChains($blocks, 1);
+    }
+
+    /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
+    private function compressGroupChains(array $blocks, int $depth): array
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
@@ -165,8 +175,11 @@ final class WrapperCoalescer
         $wrapperHeight = ($semanticRegion ? 0 : $depth - 1) + $this->nativeBlockHeight($block);
         // A shell is only worth its non-core block when folding every chain
         // below could bring this branch within the budget it exceeds.
+        // Depth is measured over the document, so a branch no deeper than
+        // the deepest one stays with everything folded needs no fold.
         $fewestLevels = $depth - 1 + $compressedHeight;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+                && $wrapperHeight > $this->documentFloor
                 && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
@@ -179,9 +192,9 @@ final class WrapperCoalescer
         // it into a generated companion only when native nesting would breach
         // an editability budget, or around an element core/group cannot save.
         $terminalName = (string) ($terminal['blockName'] ?? '');
-        // A branch that stays over budget once every chain in it folds gains
-        // nothing from a shell: native nesting is within budget for it.
-        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']
+        // A branch that stays over budget once every chain in it folds, or is
+        // no deeper than the document then stays, gains nothing from a shell.
+        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
             || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
@@ -213,7 +226,7 @@ final class WrapperCoalescer
             // The chain becomes one level; using its old depth can needlessly
             // turn otherwise native descendants into generated shells.
             $folded = $this->foldWrapperChain($chain, $terminal);
-            $folded['innerBlocks'] = $this->compressProjectedGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
+            $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
             return $folded;
         }
 
@@ -224,7 +237,7 @@ final class WrapperCoalescer
         }
         // Freeform is a conversion fragment, not a saved block level. Its
         // children serialize in place, just as nativeBlockHeight accounts for.
-        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressProjectedGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
+        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
         return $block;
     }
 
@@ -293,6 +306,24 @@ final class WrapperCoalescer
         }
 
         return $own + $height;
+    }
+
+    /**
+     * The document's depth once every run that a fold can help is folded. A
+     * branch over the budget even when folded keeps its Groups
+     * ({@see self::normalizeWrapperChain()}), so it counts at the depth those
+     * Groups give it, not at the depth it could have been folded to.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     */
+    private function foldedDepth(array $blocks, int $depth): int
+    {
+        $compressed = $depth - 1 + max(array( 0, ...array_map(fn (array $block): int => $this->compressedBlockHeight($block), array_values($blocks)) ));
+        if ($compressed <= self::MAX_NATIVE_WRAPPER_DEPTH) return $compressed;
+        foreach ($blocks as $block) {
+            $compressed = max($compressed, $this->foldedDepth(ArrayField::array($block, 'innerBlocks'), $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1)));
+        }
+        return $compressed;
     }
 
     /**
@@ -1339,12 +1370,15 @@ final class WrapperCoalescer
         return $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null);
     }
 
-    /** @param array<string, mixed> $childBlock */
-    public function matchingSourceChild(DOMElement $element, array $childBlock): ?DOMElement
+    /**
+     * @param array<string, mixed> $childBlock
+     * @param \WeakMap<DOMElement, string>|null $digests Receives the source digest of each element read, for a caller that reads them again.
+     */
+    public function matchingSourceChild(DOMElement $element, array $childBlock, ?\WeakMap $digests = null): ?DOMElement
     {
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $sourceChild = is_int($provenanceId)
-            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''))
+            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''), $digests)
             : null;
         if ( ! $sourceChild instanceof DOMElement && 'core/image' === ($childBlock['blockName'] ?? null) ) {
             $sourceChild = $this->imageLeafInGroupChain($element);
@@ -1365,14 +1399,16 @@ final class WrapperCoalescer
      */
     public function foldedChainSourceChild(DOMElement $element, array $childBlock): ?array
     {
-        $target = $this->matchingSourceChild($element, $childBlock);
+        /** @var \WeakMap<DOMElement, string> $digests */
+        $digests = new \WeakMap();
+        $target = $this->matchingSourceChild($element, $childBlock, $digests);
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $digest = is_int($provenanceId) ? (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? '') : '';
         if (! $target instanceof DOMElement && '' === $digest) return null;
         $folded = array();
         for ($node = ($this->soleElementChild)($element), $depth = 0; $node instanceof DOMElement && $depth < 32; $node = ($this->soleElementChild)($node), ++$depth) {
             if ($node === $target) return array($node, $folded);
-            if (! $target instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($node, $this->session->authorSelectorProjectionState()->tagMarkers())) === $digest) {
+            if (! $target instanceof DOMElement && ($digests[$node] ?? $this->sourceDigest($node)) === $digest) {
                 return array($node, $folded);
             }
             $folded[] = $node;
@@ -2122,14 +2158,23 @@ final class WrapperCoalescer
         return $className;
     }
 
-    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest): ?DOMElement
+    private function sourceDigest(DOMElement $element): string
+    {
+        return hash('sha256', SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers()));
+    }
+
+    /** @param \WeakMap<DOMElement, string>|null $digests Receives the digest of each element read. */
+    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest, ?\WeakMap $digests): ?DOMElement
     {
         if ( '' === $sourceDigest ) {
             return null;
         }
 
         $child = ($this->soleElementChild)($element);
-        while ( $child instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($child, $this->session->authorSelectorProjectionState()->tagMarkers())) !== $sourceDigest ) {
+        while ( $child instanceof DOMElement ) {
+            $childDigest = $this->sourceDigest($child);
+            if ( null !== $digests ) $digests[$child] = $childDigest;
+            if ( $childDigest === $sourceDigest ) break;
             // A native image block may take its source provenance from the img
             // while retaining an image-only anchor as block attributes.
             $anchorChild = 'a' === strtolower($child->tagName) ? ($this->soleElementChild)($child) : null;

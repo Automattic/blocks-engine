@@ -1,0 +1,80 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+/**
+ * Text in one device's captured document states its colour on its block.
+ *
+ * The capture gates each device's sheet to that device's own document, so the
+ * phone sheet never matches the desktop copy. Its silence there is not another
+ * colour, and must not keep the copy's colour out of the block.
+ */
+
+$assert = static function (bool $condition, string $message): void {
+    if (!$condition) {
+        fwrite(STDERR, 'FAIL: ' . $message . PHP_EOL);
+        exit(1);
+    }
+};
+$sheet = static fn (string $devices, string $css): string => '<style data-blocks-engine-capture-device-style="' . $devices . '" data-blocks-engine-capture-source-media="all" media="not all">' . $css . '</style>';
+$gate = static fn (string ...$devices): string => ':where(' . implode(',', array_map(static fn (string $device): string => '[data-blocks-engine-capture-device-document="' . $device . '"]', $devices)) . ') ';
+$colors = static function (string $head, string $body): array {
+    $markup = (string) ((new ArtifactCompiler())->compile(array(
+        'entrypoint' => 'index.html',
+        'files' => array('index.html' => '<!doctype html><html lang="en"><head><title>Bakery</title>'
+            . '<style>:root{--ink:0,71,255}</style>' . $head
+            . '<script data-blocks-engine-capture-device-selection="">document.documentElement.setAttribute("data-blocks-engine-capture-selected-document","desktop");</script>'
+            . '</head><body>' . $body . '</body></html>'),
+    ))->toArray()['serialized_blocks'] ?? '');
+    preg_match_all('/<!-- wp:paragraph (\{.*?\}) -->\s*<p[^>]*>(Bread[^<]*)</', $markup, $found);
+
+    return array_map(static fn (string $attrs): ?string => json_decode($attrs, true)['style']['color']['text'] ?? null, array_combine($found[2], $found[1]));
+};
+$document = static fn (string $device): string => '<div class="data-blocks-engine-capture-' . $device . '-document" data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope="">'
+    . '<main><h1>Fresh today</h1><p class="note">Bread on ' . $device . '</p><p>Open daily</p></main></div>';
+$rule = '.note{color:rgb(var(--ink))}';
+
+$found = $colors(
+    $sheet('desktop tablet', $gate('desktop', 'tablet') . $rule) . $sheet('mobile', $gate('mobile') . $rule),
+    $document('desktop') . $document('mobile') . $document('tablet')
+);
+$assert(
+    array('Bread on desktop' => 'rgb(0,71,255)', 'Bread on mobile' => 'rgb(0,71,255)', 'Bread on tablet' => 'rgb(0,71,255)') === $found,
+    'Each device document states the colour its own sheet gives it. Got: ' . json_encode($found)
+);
+
+// A device without a document of its own shows the desktop's, not the phone's.
+$found = $colors(
+    $sheet('desktop tablet', $gate('desktop', 'tablet') . $rule) . $sheet('mobile', $gate('mobile') . $rule),
+    $document('desktop') . $document('mobile')
+);
+$assert(
+    array('Bread on desktop' => 'rgb(0,71,255)', 'Bread on mobile' => 'rgb(0,71,255)') === $found,
+    'The phone document states its colour when the tablet has no document. Got: ' . json_encode($found)
+);
+
+// One document can hold every device's markup, marked with the devices that
+// show it. The other devices' sheets say nothing about it either.
+$found = $colors(
+    $sheet('desktop tablet', $gate('desktop') . $rule) . $sheet('mobile', $gate('desktop') . '.tiny-note{color:#aa0000}'),
+    '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-device-document="desktop" data-blocks-engine-capture-document-scope=""><main><h1>Fresh today</h1>'
+        . '<section data-blocks-engine-capture-device-hide="mobile"><p class="note">Bread on wide screens</p><p>Open daily</p></section>'
+        . '<section data-blocks-engine-capture-device-only="mobile"><p class="tiny-note">Bread on phones</p><p>Open daily</p></section></main></div>'
+);
+$assert(
+    array('Bread on wide screens' => 'rgb(0,71,255)', 'Bread on phones' => '#aa0000') === $found,
+    'Text only some devices show states the colour they give it. Got: ' . json_encode($found)
+);
+
+// Negative: one paragraph every device shows, in a colour only one of them
+// changes, stays with the author's stylesheets.
+$found = $colors(
+    $sheet('desktop tablet', 'main ' . $rule) . $sheet('mobile', 'main .note{color:#aa0000}'),
+    '<main><h1>Fresh today</h1><p class="note">Bread everywhere</p><p>Open daily</p></main>'
+);
+$assert(array('Bread everywhere' => null) === $found, 'A colour the devices disagree on is not frozen into the block. Got: ' . json_encode($found));
+
+echo "device-document-text-style-ownership: ok\n";

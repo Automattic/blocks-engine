@@ -142,6 +142,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetMa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjectionContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedBlockStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ImageDimensionResolver;
@@ -543,7 +544,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->generatedComponentCandidates = new Support\GeneratedComponentCandidates($this->session, $this->sourceElementClassifier);
         $this->documentEnvelope = new Support\SourceDocumentEnvelope($this->styleResolver);
         $customVideoHosts = new Elements\CustomVideoHostLowering($this->session, $this->styleResolver, $this->imageUrls, $this->runtimeIslands, $mediaLowering, $this->imageLowering, $this->layoutShells, $this);
-        $listItemLowering = new Elements\ListItemLowering($this, $this, $this->runtime, $this->session, $this->styleResolver, $listStructure, $this->richTextMaterializer, $this->wrapperCoalescer, $this->authorLayoutOwnership);
+        $listItemLowering = new Elements\ListItemLowering($this, $this, $this->runtime, $this->session, $this->styleResolver, $listStructure, $this->richTextMaterializer, $this->wrapperCoalescer, $this->authorLayoutOwnership, $this->renderNeutral);
         $structuredInlineItemLowering = new Elements\StructuredInlineItemLowering($this, $this->session, $this->runtime, $this->sourceElementClassifier, $this->styleResolver, $inlineSvgTextGroups, $this->richTextMaterializer);
         $inlineTextWrappers = new Elements\InlineTextWrapperLowering(
             $this,
@@ -673,7 +674,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             function (DOMElement $input): ?array {
                 $fallbacks = array();
                 return $this->patterns($input, $fallbacks, array( Patterns\ButtonPattern::class ));
-            }
+            },
+            fn (DOMElement $button): string => NativeButtonChrome::userAgentTextClasses($button, $this->styleResolver)
         );
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
@@ -1510,6 +1512,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $shellArtifacts = $geometryIdentity->rewrite($shellArtifacts, $geometryReplacements);
             $this->session->assetMaterializationState()->restore($geometryIdentity->rewrite($geometryAssets, $geometryReplacements));
         }
+        // Every pass that moves an id or a form has run, so the tree now shows
+        // which containers hold the form that prints these ids itself.
+        $projections = $this->session->authorSelectorProjectionState();
+        $blocks = Elements\CommentFormIds::release($blocks, $projections);
+        foreach ( $shellArtifacts as &$shellArtifact ) {
+            $shellBlocks = Elements\CommentFormIds::release($shellArtifact['_binding_blocks'], $projections);
+            if ( $shellBlocks !== $shellArtifact['_binding_blocks'] ) {
+                $shellArtifact['_binding_blocks'] = $shellBlocks;
+                $shellArtifact['block_markup'] = $this->runtime->serializeBlocks($shellBlocks);
+            }
+        }
+        unset($shellArtifact);
         $readableMarkup = '';
         foreach ($fallbacks as $fallback) {
             if ( is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks'] ) {
@@ -2309,6 +2323,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
      */
     public function createBlock(string $name, array $attrs = array(), array $innerBlocks = array(), ?DOMElement $sourceElement = null, ?DOMElement $logicalSourceElement = null): array
     {
+        if ( $sourceElement instanceof DOMElement && 'details' === strtolower($sourceElement->tagName) ) {
+            $this->session->authorSelectorProjectionState()->recordDisclosureBlock($sourceElement, $name);
+        }
         if ('core/social-link' === $name && $sourceElement instanceof DOMElement) {
             $anchor = 'a' === strtolower($sourceElement->tagName) ? $sourceElement : $sourceElement->getElementsByTagName('a')->item(0);
             if ($anchor instanceof DOMElement) {
@@ -2460,6 +2477,15 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 ),
                 $this->sourceBlockAttributeProjectionContext()
             );
+            // The block is projected as the paragraph it would be, so the
+            // heading keeps every class and style that paragraph has.
+            if ( 'core/paragraph' === $name && $this->isRoleHeadingText($sourceElement, (string) ($attrs['content'] ?? '')) ) {
+                $name = 'core/heading';
+                $attrs['level'] = SourceDom::roleHeadingLevel($sourceElement);
+                $attrs['content'] = $this->richTextMaterializer->headingPhrasingContent((string) $attrs['content']);
+                // A source `p` keeps its user-agent margins; any other source had none.
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS, 'p' === $sourceTagName ? Elements\FormFieldFrame::PARAGRAPH_CLASS : '');
+            }
             $sourceMaterializationFacts = new SourceBlockMaterializationFacts(
                 $sourceElement,
                 $sourceTagName,
@@ -2501,6 +2527,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $block = $this->blockMaterializer->materialize($name, $attrs, $innerBlocks, $sourceMaterializationFacts, $provenance);
 
         return $this->sourceInterItemSpaces->apply($block, $sourceElement, $provenance);
+    }
+
+    /** Whether the element is announced as a heading and holds only the block's text. */
+    private function isRoleHeadingText(DOMElement $element, string $content): bool
+    {
+        return null !== SourceDom::roleHeadingLevel($element)
+            && $this->runtime->hasVisibleText($content)
+            && ! $this->sourceElementClassifier->hasFlowContentChildren($element);
     }
 
     /**

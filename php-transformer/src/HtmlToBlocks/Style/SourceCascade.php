@@ -146,6 +146,11 @@ final class SourceCascade
             'stroke-opacity' => true,
             'stroke-width' => true,
             'vector-effect' => true,
+            // An inline marker's carrier must outrank each rule for the marker.
+            'list-style' => true,
+            'list-style-type' => true,
+            'list-style-position' => true,
+            'list-style-image' => true,
             'animation' => true,
             'animation-name' => true,
             'opacity' => true,

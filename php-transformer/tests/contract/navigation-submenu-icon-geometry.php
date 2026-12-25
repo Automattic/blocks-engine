@@ -59,4 +59,26 @@ $css = implode("\n", array_map(static fn (array $asset): string => 'css' === ($a
 $assert(1 === preg_match('/blocks-engine-submenu-icon-[a-f0-9]+:not\(\.is-menu-open \*\)>\.wp-block-navigation__submenu-icon\{([^}]+)\}/', $css, $toggle), 'Scoped CSS reaches the out-of-flow chevron\'s toggle.');
 $assert(str_contains($toggle[1], 'position:absolute;left:4px;bottom:calc(50% + -8px);transform:translateY(50%);'), 'The chevron keeps its source place left of the label: ' . $toggle[1]);
 
+
+// A glyph drawn in the text colour takes it from the box around it. Core's
+// toggle stands beside that box, so the toggle states the colour itself; a
+// colour the item owns still reaches it, and one a media query changes is
+// left to the author rule.
+$toggleCss = static function (string $rules, string $class = ''): string {
+    $row = static fn (string $label, string $extra): string => '<div class="row"><a href="/' . strtolower($label) . '">' . $label . '</a>' . $extra . '</div>';
+    $result = (new HtmlTransformer())->transform('<style>ul{list-style:none;margin:0;padding:0}.row{display:flex}.toggle{width:16px;height:16px}.panel{display:none}' . $rules . '</style>'
+        . '<header><nav><ul><li>' . $row('Home', '') . '</li><li class="' . $class . '">' . $row('Dogs', '<div class="toggle"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor"><path d="M6 9l6 6 6-6"/></svg></div>')
+        . '<ul class="panel"><li>' . $row('Kings', '') . '</li></ul></li></ul></nav></header><main><p>Body</p></main>')->toArray();
+    $css = implode("\n", array_column(array_filter($result['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+
+    return 1 === preg_match('/(blocks-engine-submenu-icon-[a-f0-9]+:not\(\.is-menu-open \*\)>\.wp-block-navigation__submenu-icon\{[^}]+)\}/', $css, $match) ? $match[1] : '';
+};
+$plain = $toggleCss('');
+$assert('' !== $plain && ! str_contains($plain, ';color:'), 'A glyph without a colour of its own states none: ' . $plain);
+$light = $toggleCss('.row{color:#f9f9f9}');
+$assert(str_contains($light, ';color:#f9f9f9'), 'The toggle has the colour of the box its glyph stood in: ' . $light);
+$assert($light === $toggleCss('.row{color:#f9f9f9}.current .row{color:#fc0}', 'current'), 'A current item keeps the resting colour, so every route shares one menu.');
+$assert($plain === $toggleCss('li{color:#f9f9f9}.row{color:inherit}'), 'A colour the item owns still reaches the toggle by inheritance.');
+$assert($plain === $toggleCss('.row{color:#f9f9f9}@media(max-width:600px){.row{color:#111}}'), 'A colour that changes with the viewport stays with the author rule.');
+
 echo "navigation submenu icon geometry contract passed\n";

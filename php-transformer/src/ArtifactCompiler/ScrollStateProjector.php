@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
@@ -30,6 +31,8 @@ final class ScrollStateProjector
     private const MAX_TOGGLES_PER_PAGE = 8;
     private const MAX_STYLE_TARGETS_PER_TOGGLE = 4;
     private const MAX_DOCUMENT_SCOPE_CLASSES = 16;
+    /** How far apart, as a share of the offset, two readings of one offset lie. */
+    private const OFFSET_TOLERANCE = 0.2;
 
     /**
      * @param array<int, array<string, mixed>> $files
@@ -134,8 +137,9 @@ final class ScrollStateProjector
             $parts = array();
             foreach ($found['elements'] as $element) {
                 if (!isset($digests[$element])) {
-                    $markup = $element->C14N();
-                    $digests[$element] = is_string($markup) && strlen($markup) <= 262144 ? hash('sha256', $markup) : null;
+                    // Capture numbers each page's nodes, shared chrome included.
+                    $markup = preg_replace('/ ' . BoxTree::NODE_ATTRIBUTE . '="[^"]*"/', '', (string) $element->C14N());
+                    $digests[$element] = is_string($markup) && '' !== $markup && strlen($markup) <= 262144 ? hash('sha256', $markup) : null;
                 }
                 if (null === $digests[$element]) return null;
                 $parts[] = $digests[$element];
@@ -143,36 +147,73 @@ final class ScrollStateProjector
             return hash('sha256', implode('', $parts));
         };
 
-        $shared = array();
+        // Element identity => behavior (everything but where it starts) =>
+        // each place it was read.
+        $readings = array();
         foreach ($togglesByPath as $path => $toggles) {
             $source = $document($path);
-            foreach ($toggles as $toggle) {
+            foreach ($toggles as $index => $toggle) {
                 if (null === $source || ! is_array($toggle) || 'captured' !== ($toggle['status'] ?? null) || ! is_array($toggle['target'] ?? null)) {
                     continue;
                 }
                 $identity = $targetIdentity($source, $toggle['target']);
-                if (null !== $identity) {
-                    $shared[json_encode($toggle, JSON_UNESCAPED_SLASHES) . "\n" . $identity] = $toggle;
-                }
+                if (null === $identity) continue;
+                $behavior = (string) json_encode(array($toggle['classes'] ?? null, $toggle['styleTargets'] ?? null), JSON_UNESCAPED_SLASHES);
+                $readings[$identity][$behavior][] = array('path' => $path, 'index' => $index, 'toggle' => $toggle);
             }
         }
 
-        foreach ($routes->paths() as $path) {
-            $own = array_map(static fn(mixed $toggle): string => (string) json_encode($toggle, JSON_UNESCAPED_SLASHES), $togglesByPath[$path] ?? array());
-            foreach ($shared as $key => $toggle) {
-                $encoded = substr($key, 0, (int) strpos($key, "\n"));
-                if (in_array($encoded, $own, true) || count($own) >= self::MAX_TOGGLES_PER_PAGE) {
+        foreach ($readings as $identity => $behaviors) {
+            $agreed = array();
+            foreach ($behaviors as $places) {
+                foreach ($this->agreedReadings($places) as $reading) {
+                    foreach ($reading['places'] as $place) {
+                        $togglesByPath[$place['path']][$place['index']] = array_replace($place['toggle'], array_diff_key($reading['toggle'], array('target' => true)));
+                    }
+                    $agreed[] = $reading;
+                }
+            }
+            // A route the behavior was not seen on replays the one most routes show.
+            usort($agreed, static fn(array $left, array $right): int => count($right['places']) <=> count($left['places']));
+            $toggle = $agreed[0]['toggle'];
+            $seen = array_fill_keys(array_merge(...array_map(static fn(array $reading): array => array_column($reading['places'], 'path'), $agreed)), true);
+            foreach ($routes->paths() as $path) {
+                if (isset($seen[$path]) || count($togglesByPath[$path] ?? array()) >= self::MAX_TOGGLES_PER_PAGE) {
                     continue;
                 }
                 $source = $document($path);
-                if (null !== $source && $targetIdentity($source, $toggle['target']) === substr($key, strlen($encoded) + 1)) {
+                if (null !== $source && $targetIdentity($source, $toggle['target']) === $identity) {
                     $togglesByPath[$path][] = $toggle;
-                    $own[] = $encoded;
                 }
             }
         }
 
         return $togglesByPath;
+    }
+
+    /**
+     * Capture samples the scroll in steps, so one behavior is read as starting
+     * at slightly other offsets from route to route. Readings near the most
+     * common one take its offset; a clearly different offset is the route's own.
+     *
+     * @param list<array{path:string,index:int,toggle:array<string,mixed>}> $places
+     * @return list<array{toggle:array<string,mixed>,places:list<array{path:string,index:int,toggle:array<string,mixed>}>}>
+     */
+    private function agreedReadings(array $places): array
+    {
+        $offset = static fn(array $place): float => is_numeric($place['toggle']['thresholdPx'] ?? null) ? (float) $place['toggle']['thresholdPx'] : 0.0;
+        $agreed = array();
+        while (array() !== $places) {
+            $counts = array_count_values(array_map(static fn(array $place): string => (string) $offset($place), $places));
+            arsort($counts);
+            $common = (float) array_key_first($counts);
+            $near = array_values(array_filter($places, static fn(array $place): bool => abs($offset($place) - $common) <= $common * self::OFFSET_TOLERANCE));
+            $places = array_values(array_filter($places, static fn(array $place): bool => abs($offset($place) - $common) > $common * self::OFFSET_TOLERANCE));
+            $exact = array_values(array_filter($near, static fn(array $place): bool => $offset($place) === $common));
+            $activate = array_filter(array_column(array_column($near, 'toggle'), 'activate'));
+            $agreed[] = array('toggle' => array_replace($exact[0]['toggle'], array() === $activate ? array() : array('activate' => reset($activate))), 'places' => $near);
+        }
+        return $agreed;
     }
 
     /**

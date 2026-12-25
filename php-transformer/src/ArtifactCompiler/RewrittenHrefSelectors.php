@@ -124,7 +124,7 @@ final class RewrittenHrefSelectors
      *
      * @param array<int, array<string, mixed>> $files
      */
-    private static function links(array $files, string $sourceUrl): ?RouteLinks
+    public static function links(array $files, string $sourceUrl): ?RouteLinks
     {
         $entrypoints = array_column(array_filter($files, static fn(array $file): bool => !empty($file['entrypoint'])), 'path');
         $entry = (string) (ArtifactInput::entryFile($files, $entrypoints)['path'] ?? '');

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -1822,7 +1823,7 @@ final class NavigationToggleSuppressor
     private function isInsideLandmark(DOMElement $element, string $tag, string $role): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( $tag === strtolower($node->tagName) || $role === SourceDom::role($node) ) {
+            if ( $tag === strtolower($node->tagName) || ( $role === SourceDom::role($node) && '' !== ShellLandmarkPolicy::elementLandmarkKind($node) ) ) {
                 return true;
             }
         }

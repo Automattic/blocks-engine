@@ -308,12 +308,12 @@ final class TableAttributesBuilder
             }
         }
 
+        // Core pads every cell by .5em. Restore the source default instead:
+        // `cellpadding`, else the browser's 1px. Projected author cell
+        // selectors and the inline geometry below override it.
         $cellpadding = trim($table->getAttribute('cellpadding'));
-        if ( 1 === preg_match('/^\d+(?:\.\d+)?$/', $cellpadding) ) {
-            // Projected author cell selectors (and inline geometry below)
-            // override this table-wide fallback, which beats core's default.
-            $rules[] = '.' . $marker . '>table th,.' . $marker . '>table td{padding:' . $cellpadding . 'px}';
-        }
+        $padding = 1 === preg_match('/^\d+(?:\.\d+)?$/', $cellpadding) ? $cellpadding : '1';
+        $rules[] = '.' . $marker . '>table th,.' . $marker . '>table td{padding:' . $padding . 'px}';
 
         // Core supplies borders on every cell. Clear them before projected author
         // CSS restores only the source-declared cell sides.

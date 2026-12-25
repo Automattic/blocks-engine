@@ -226,16 +226,18 @@ final class DisclosureControlPresentation
      * address it through the list structure core/accordion replaces, so the
      * resolved, unconditional box is stated on the block itself. A family the
      * source conditions per viewport is left to the source cascade: an inline
-     * reference-viewport value would outrank the author's responsive rule.
+     * reference-viewport value would outrank the author's responsive rule. So
+     * is a family the open state changes, which must follow each click.
      *
      * @return array<string, string>
      */
     public function accordionItemBox(DOMElement $item): array
     {
         $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($item));
+        $stateful = $this->statefulBoxFamilies($item, $declarations);
         $box = array();
         foreach ( $declarations as $property => $value ) {
-            if ( ! preg_match('/^(?:padding|border)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property) ) {
+            if ( ! preg_match('/^(padding|border)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property, $family) || in_array($family[1], $stateful, true) ) {
                 continue;
             }
             if ( array() !== $this->styles->conditionalStyle()->declaredPresentation($item, $property)->conditional() ) {
@@ -245,6 +247,26 @@ final class DisclosureControlPresentation
         }
 
         return $box;
+    }
+
+    /**
+     * The families of a `<details>` box that differ between its two states.
+     *
+     * @param array<string, string> $captured The captured state's declarations.
+     * @return list<string>
+     */
+    private function statefulBoxFamilies(DOMElement $item, array $captured): array
+    {
+        if ( 'details' !== strtolower($item->tagName) || ! $this->styles->readsOpenAttribute() ) {
+            return array();
+        }
+        $other = SourceDisclosureState::read($item, ! $item->hasAttribute('open'), fn (DOMElement $toggled): array => $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($toggled))) ?? $captured;
+
+        return array_values(array_filter(array('padding', 'border'), static function (string $family) use ($captured, $other): bool {
+            $sides = static fn (array $declarations): array => array_filter($declarations, static fn (string $property): bool => str_starts_with($property, $family), ARRAY_FILTER_USE_KEY);
+
+            return $sides($captured) != $sides($other);
+        }));
     }
 
     /**
@@ -299,6 +321,7 @@ final class DisclosureControlPresentation
         $iconSource = null;
         $iconElements = array();
         $summaryHasMarker = null;
+        $openCss = '';
         if ( $isAccordionToggle ) {
             $icon = $this->accordionIcon($control);
             $iconSource = isset($icon['svg']) ? $control : null;
@@ -318,6 +341,15 @@ final class DisclosureControlPresentation
                 $summaryDeclarations += $authorBox;
             }
             $css = $this->accordionToggleBoxCss($control, $row, $iconSource, $css, $summaryDeclarations);
+            if ( null !== $summaryDeclarations && null !== SourceDisclosureState::details($control) && $this->styles->readsOpenAttribute() ) {
+                $box = fn (DOMElement $summary): string => $this->accordionToggleBoxCss(
+                    $summary, null, $iconSource,
+                    $this->disclosureControlCarriedCss($summary, array() !== $conditionalDisplay),
+                    $this->styles->resolvedPresentationDeclarations($summary) + $authorBox
+                );
+                $css = SourceDisclosureState::read($control, false, $box) ?? $css;
+                $openCss = $this->openToggleCss($css, SourceDisclosureState::read($control, true, $box) ?? $css);
+            }
         }
         // The carrier is label content, not a second disclosure box. In
         // particular, copying summary's UA list-item display creates a second
@@ -378,13 +410,16 @@ final class DisclosureControlPresentation
         }
 
         $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) )), 0, 12);
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey . ( array() === $wrapperBoxCss ? '' : serialize($wrapperBoxCss) ) . ( '' === $openCss ? '' : '|open:' . $openCss )), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
             } else {
                 $this->support->registerDisclosureSummaryPresentation($marker, $css, $suppressMarker);
             }
+        }
+        if ( '' !== $openCss ) {
+            $this->support->registerAccordionToggleOpenPresentation($marker, $openCss);
         }
         if ( '' !== $carrierCss ) {
             $this->support->registerDisclosureSummaryContentCarrierPresentation($marker, $carrierCss);
@@ -723,6 +758,17 @@ final class DisclosureControlPresentation
         }
 
         return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($box, $carried));
+    }
+
+    /** What an open row's toggle declares differently; a property only the closed one states is unset. */
+    private function openToggleCss(string $closed, string $open): string
+    {
+        $closed = SourceDeclarations::parse($closed);
+        $open = SourceDeclarations::parse($open);
+
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(
+            array_fill_keys(array_keys(array_diff_key($closed, $open)), 'unset') + array_diff_assoc($open, $closed)
+        );
     }
 
     /** The source control's grid tracks, restated with its carried box. */

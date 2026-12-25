@@ -80,6 +80,22 @@ $secondPassWalks = CssRuleAnalyzer::stylesheetWalks() - $secondStart;
 $assert(160 === $firstPassWalks, 'first multi-sheet pass walks each sheet once across property lists; walked ' . $firstPassWalks);
 $assert(0 === $secondPassWalks && $firstMany === $secondMany, 'second multi-sheet pass reuses all streams with identical results; walked ' . $secondPassWalks);
 
+// A rule's declarations count once toward the byte bound below, not once per
+// selector it lists: a sheet of long grouped rules is walked once for all
+// analyses.
+$grouped = '';
+for ( $rule = 0; $rule < 100; ++$rule ) {
+    $grouped .= implode(',', array_map(static fn(int $arm): string => ".grouped-{$rule}-{$arm}", range(1, 40)))
+        . '{color:red;' . implode(';', array_map(static fn(int $token): string => "--token-{$token}:value", range(1, 40))) . '}';
+}
+$groupedSheet = array( array( 'content' => $grouped, 'source_path' => 'grouped.css', 'source_hash' => 'grouped' ) );
+$readGrouped = static fn(): array => (new CssRuleAnalyzer())->analyze($groupedSheet, '', array( 'color' ), 2097152, 10000, 10000, 4);
+$groupedStart = CssRuleAnalyzer::stylesheetWalks();
+$groupedReads = array( $readGrouped(), $readGrouped(), $readGrouped() );
+$groupedWalks = CssRuleAnalyzer::stylesheetWalks() - $groupedStart;
+$assert(4000 === count($groupedReads[0]['rules']) && $groupedReads[0] === $groupedReads[2], 'every selector of a grouped rule is reported with its declarations');
+$assert(1 === $groupedWalks, 'three analyses of a sheet of grouped rules walk it once; walked ' . $groupedWalks);
+
 // Streams are bounded by bytes as well as entries. Route copies of a large
 // shared stylesheet hold few, very long selector lists; caching every copy
 // kept each one alive for the whole process. Without the bound this case
@@ -101,6 +117,33 @@ for ( $i = 0; $i < 110; ++$i ) {
 $evictionStart = CssRuleAnalyzer::stylesheetWalks();
 $analyzeProbe();
 $assert(1 === CssRuleAnalyzer::stylesheetWalks() - $evictionStart, 'large parsed selector lists evict an older stream instead of all staying cached');
+
+// Every pass over a page reads its stylesheets in the same order. When they
+// hold slightly more than a cache keeps, dropping the oldest entry for the
+// newest drops each one just before it is read again, so every pass would
+// redo all of them. A later pass may only redo what did not fit.
+$pageSheets = array();
+$pageSelectors = array();
+for ( $i = 0; $i < 25; ++$i ) {
+    $selector = '.page-' . $i . ':is(' . $arms . ')';
+    $pageSelectors[] = $selector;
+    $css = $selector . '{color:red}';
+    $pageSheets[] = array( 'content' => $css, 'source_path' => "page-{$i}.css", 'source_hash' => hash('sha256', $css) );
+}
+$readPage = static fn(): array => (new CssRuleAnalyzer())->analyze($pageSheets, '', array( 'color' ), 2097152, 1000, 1000, 4);
+$firstRead = $readPage();
+$repeatStart = CssRuleAnalyzer::stylesheetWalks();
+$repeats = array( $readPage(), $readPage(), $readPage() );
+$repeatWalks = CssRuleAnalyzer::stylesheetWalks() - $repeatStart;
+$assert($repeats === array( $firstRead, $firstRead, $firstRead ), 'repeated passes over the page answer as the first did');
+$assert($repeatWalks > 0 && $repeatWalks <= 3 * 5, 'three more passes over 25 stylesheets walk only those past the byte budget; walked ' . $repeatWalks);
+
+$pageSelectors = array_slice($pageSelectors, 0, 10);
+$firstParses = array_map(static fn(string $selector): array => CssSelectorMatcher::parse($selector), $pageSelectors);
+$parseStart = CssSelectorMatcher::parseCount();
+$repeatParses = array_map(static fn(string $selector): array => CssSelectorMatcher::parse($selector), $pageSelectors);
+$assert($firstParses === $repeatParses, 'a selector read again answers as its first parse did');
+$assert(0 === CssSelectorMatcher::parseCount() - $parseStart, 'a second pass over 10 selectors larger than the parsed bound parses none again; parsed ' . (CssSelectorMatcher::parseCount() - $parseStart));
 
 $selectors = static fn(array $analysis): array => array_column($analysis['rules'], 'selector');
 $limited = (new CssRuleAnalyzer())->analyze($sheet, '', array( 'color' ), 100000, 2, 10, 4, $keepAll, 10);

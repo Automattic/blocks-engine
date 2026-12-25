@@ -87,7 +87,7 @@ final class RepeatedBlockStyles
     private const DYNAMIC_PARAGRAPHS = array('core/site-title', 'core/site-tagline', 'core/post-excerpt', 'core/comment-content', 'core/term-description', 'core/tag-cloud', 'core/latest-comments', 'core/rss');
 
     /** Group tags with no user-agent margin. */
-    private const MARGINLESS_GROUP_TAGS = array('div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'nav');
+    public const MARGINLESS_GROUP_TAGS = array('div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'nav');
 
     /** Declarations that set each physical margin side (horizontal, left-to-right writing). */
     private const SIDE_PROPERTIES = array(

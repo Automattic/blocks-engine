@@ -67,10 +67,13 @@ final class FormLayoutGraphBuilder
         return self::$builds;
     }
 
-    /** @param list<DOMElement>|null $controlElements Explicit inventory in metadata row order. */
-    public function __construct(private readonly ?array $controlElements = null)
+    /**
+     * @param list<DOMElement>|null $controlElements Explicit inventory in metadata row order.
+     * @param CssSelectorMatchCache|null $sharedMatchCache The compile's match memo for the form's document; by default each build owns one.
+     */
+    public function __construct(private readonly ?array $controlElements = null, private readonly ?CssSelectorMatchCache $sharedMatchCache = null)
     {
-        $this->selectorCache = new CssSelectorMatchCache();
+        $this->selectorCache = $sharedMatchCache ?? new CssSelectorMatchCache();
         $this->customProperties = new FormCustomPropertyResolver($this->selectorCache);
     }
 
@@ -87,7 +90,7 @@ final class FormLayoutGraphBuilder
         // One match memo per build: the layout analyses and both presentation
         // builders below re-ask the same (element, selector) questions of the
         // same stylesheet set, and each match is computed once for all of them.
-        $selectorCache = $this->selectorCache = new CssSelectorMatchCache();
+        $selectorCache = $this->selectorCache = $this->sharedMatchCache ?? new CssSelectorMatchCache();
         $this->customProperties = new FormCustomPropertyResolver($selectorCache);
         $controls = array();
         $relevant = array();

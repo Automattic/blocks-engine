@@ -355,12 +355,17 @@ final class EngineSupportCss
             // The figure carries the source video's sized box (an aspect ratio
             // or a fixed height). The video fills it as the source did; with
             // no definite figure height, 100% stays auto.
-            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . ')>video{width:100%;height:100%}'
+            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . ')>video{width:100%;height:100%}';
+        }
+        foreach ( array( SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS ) as $sizedVideoFigure ) {
+            if ( str_contains($serializedBlocks, $sizedVideoFigure) ) {
                 // A native video letterboxes its poster and frames (`contain`)
                 // unless the source chose a fit, whose class now sits on the
-                // figure. Core covers any poster; restore the source fit.
-                . ':where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '){object-fit:contain}'
-                . '.wp-block-video.' . SourceBlockAttributeProjector::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS . '>video{object-fit:inherit}';
+                // figure. Core covers any poster; restore the source fit and
+                // the part of the frame it keeps in view.
+                $parts[] = ':where(figure.' . $sizedVideoFigure . '){object-fit:contain}'
+                    . '.wp-block-video.' . $sizedVideoFigure . '>video{object-fit:inherit;object-position:inherit}';
+            }
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_LINE_VIDEO_FIGURE_CLASS) ) {
             // Core's `.wp-block-video video{vertical-align:middle}` closes the
@@ -687,6 +692,13 @@ final class EngineSupportCss
             // must not cover native controls after its source runtime is absent.
             $parts[] = ':where(.' . HtmlCompilation::EMPTY_VISUAL_GROUP_CLASS . '){pointer-events:none!important}';
         }
+        foreach ( NativeButtonChrome::USER_AGENT_TEXT as $class => $declaration ) {
+            // Only the editor draws the control as a div; the published button
+            // takes these from the browser. Zero specificity, as there.
+            if ( str_contains($serializedBlocks, $class) ) {
+                $parts[] = ':where(div.' . $class . '){' . $declaration . '}';
+            }
+        }
         if ( str_contains($serializedBlocks, RowlessTableLowering::EMPTY_TABLE_BOX_CLASS) ) {
             // Zero specificity: the source's own display still wins.
             $parts[] = ':where(.' . RowlessTableLowering::EMPTY_TABLE_BOX_CLASS . '){display:table}';
@@ -745,6 +757,11 @@ final class EngineSupportCss
             // The generated item's font reset must yield to source item
             // typography, including low-specificity list selectors.
             $parts[] = ':where(.wp-block-navigation.blocks-engine-list-navigation .wp-block-navigation-item.wp-block-navigation-link){font:inherit}';
+        }
+
+        if ( self::emitsSyntheticHeading($serializedBlocks) ) {
+            // A synthetic paragraph announced as a heading is laid out alike.
+            $parts = preg_replace('/(?<=[( ])p\.(?=blocks-engine-synthetic-)/', ':is(p,.wp-block-heading).', $parts) ?? $parts;
         }
 
         return $parts;
@@ -842,9 +859,23 @@ final class EngineSupportCss
         return ':not(.' . implode(',.', $classes) . ')';
     }
 
+    /** Whether a heading block stands for a source element that was no `h1`-`h6`. */
+    private static function emitsSyntheticHeading(string $serializedBlocks): bool
+    {
+        return 1 === preg_match('/<h[1-6]\b[^>]*\bclass="(?=[^"]*\bwp-block-heading\b)[^"]*\b' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '\b/', $serializedBlocks);
+    }
+
     public function coreDefaultResetCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( self::emitsSyntheticHeading($serializedBlocks) ) {
+            // The source was no heading, so neither the browser's nor the
+            // theme's heading look is its own. Two types' weight outranks the
+            // `h1` of the global styles, which WordPress prints after this
+            // stylesheet, and still loses to authored class rules.
+            $parts[] = 'html :is(h1,h2,h3,h4,h5,h6):where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '){color:inherit;font-family:inherit;font-size:inherit;font-style:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;text-transform:inherit}';
+            $parts[] = ':root :where(.wp-block-heading.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . ':not(.' . FormFieldFrame::PARAGRAPH_CLASS . ')){margin-block-start:0;margin-block-end:0}';
+        }
         // These boxes have no source margins. Keep the selectors at the low
         // weight needed to cancel Core's defaults (including :where(figure)).
         foreach ( array(
@@ -908,6 +939,11 @@ final class EngineSupportCss
             if ( str_contains($serializedBlocks, $marker) ) {
                 $parts[] = ':root :where(.wp-block-cover.' . $marker . '){padding:0}';
             }
+        }
+        if ( str_contains($serializedBlocks, BreadcrumbTrailRecognizer::AFTER_SEPARATOR_CLASS) ) {
+            // Core's own weight, printed after it: every author rule for the
+            // separator is projected at this weight or more, and comes later.
+            $parts[] = '.wp-block-breadcrumbs:where(.' . BreadcrumbTrailRecognizer::AFTER_SEPARATOR_CLASS . ') li:not(:last-child)::after{margin:0;opacity:1}';
         }
         // A layout shell's inner-blocks carrier keeps the source wrapper's own
         // position in the canvas; authored editor position copies still win.

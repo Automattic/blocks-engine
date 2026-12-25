@@ -1220,7 +1220,7 @@ final class CapturedDialogProjector
         if ($panel->hasAttribute(CaptureEvidence::EXISTING_PANEL) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) || $trigger->hasAttribute(CaptureEvidence::DIALOG_PANEL_STATE) || $this->isNativeGalleryPanel($panel)) return false;
         foreach (array($panel, $trigger) as $node) {
             for ($parent = $node->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode) {
-                if ($parent->hasAttribute(CaptureEvidence::DIALOG_PANEL) || in_array(ShellLandmarkPolicy::landmarkKind($parent->tagName, trim($parent->getAttribute('role'))), array('header', 'footer', 'nav'), true)) return false;
+                if ($parent->hasAttribute(CaptureEvidence::DIALOG_PANEL) || in_array(ShellLandmarkPolicy::elementLandmarkKind($parent), array('header', 'footer', 'nav'), true)) return false;
             }
         }
 
@@ -1796,7 +1796,7 @@ final class CapturedDialogProjector
     private function chromeTriggerIdentity(DOMElement $trigger): ?string
     {
         for ($node = $trigger->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
-            $area = ShellLandmarkPolicy::landmarkKind($node->tagName, trim($node->getAttribute('role')));
+            $area = ShellLandmarkPolicy::elementLandmarkKind($node);
             if ('main' === $area) return null;
             if ('header' === $area || 'footer' === $area) {
                 return $area . "\n" . hash('sha256', SourceShells::identity((string) $trigger->ownerDocument?->saveHTML($trigger)));

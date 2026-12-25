@@ -38,7 +38,7 @@ final class SharedPageFrame
     {
         $children = array();
         $shapes = '';
-        $kind = ShellLandmarkPolicy::landmarkKind($element->tagName, $element->getAttribute('role'));
+        $kind = ShellLandmarkPolicy::elementLandmarkKind($element);
         $main = 'main' === $kind;
         foreach (self::children($element) as [$opening, $child]) {
             $outline = self::outline($child, $known);

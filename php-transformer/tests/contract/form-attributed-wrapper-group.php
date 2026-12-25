@@ -11,7 +11,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // class, a static aria state, builder data hooks and a capture
 // responsive-fragment hook. Each frame is still an ordinary container: the
 // readable form lowers it to a native core/group. Its static data and aria
-// attributes render from the block's runtime metadata, and author rules
+// attributes, and the tabindex of a box that takes the focus itself,
+// render from the block's runtime metadata, and author rules
 // reading them also address the selector marker the group carries.
 $css = '<style>'
     . '[data-mesh-id=f-grid]{display:grid;gap:8px}'
@@ -27,6 +28,7 @@ $html = '<html><head>' . $css . '</head><body><form id="news" class="news-form" 
     . '<div data-mesh-id="f-grid" data-testid="mesh-container-content">'
     . $field('first', 'First name', 'first-name', 'text')
     . $field('mail', 'Email', 'email', 'email')
+    . '<div class="choices" tabindex="-1"><p>Pick a day</p><label><input type="checkbox" name="day" value="mon"> Monday</label></div>'
     . '<div id="submit-box" class="submit-box" aria-disabled="false" data-blocks-engine-capture-responsive-fragment="submit-box">'
     . '<button class="send" type="submit">Subscribe</button></div>'
     . '</div></div></form></body></html>';
@@ -77,6 +79,10 @@ foreach (array('first', 'mail') as $id) {
     $assert(isset($box['innerBlocks'][1]['innerBlocks'][0]['form_control_index']), $id . ' field box retains the SSI control index.');
 }
 
+// A script focuses this box by its tabindex; the box is still a container.
+$choices = $byClass['choices'] ?? array();
+$assert('core/group' === ($choices['blockName'] ?? null) && array('tabindex' => '-1') === ($choices['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), 'A focusable box is a native group that renders its tabindex: ' . json_encode($choices['attrs'] ?? null));
+
 $submit = $byClass['submit-box'] ?? array();
 $assert('core/group' === ($submit['blockName'] ?? null), 'The submit box is a native group.');
 $runtime = $submit['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? array();
@@ -86,7 +92,7 @@ $assert(str_contains(json_encode($submit['innerBlocks'] ?? array()) ?: '', 'subm
 // The grid frame keeps its author layout through the attribute marker.
 $grid = null;
 foreach ($byClass as $class => $block) {
-    if (str_starts_with($class, 'blocks-engine-attribute-') && 'core/group' === ($block['blockName'] ?? null) && 3 === count($block['innerBlocks'] ?? array())) $grid = array($class, $block);
+    if (str_starts_with($class, 'blocks-engine-attribute-') && 'core/group' === ($block['blockName'] ?? null) && 4 === count($block['innerBlocks'] ?? array())) $grid = array($class, $block);
 }
 $assert(null !== $grid, 'The grid frame is a native group carrying its attribute marker.');
 [$marker, $gridBlock] = $grid;

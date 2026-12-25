@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButto
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
 
 /** Finds source landmarks, rows, menu chrome, and owned submenu shapes. @internal */
@@ -2265,7 +2266,7 @@ final class NavigationDiscovery
         for ( $node = $element->parentNode; $node instanceof DOMElement && 'body' !== strtolower($node->tagName); $node = $node->parentNode ) {
             $tag = strtolower($node->tagName);
             $role = strtolower(trim(SourceDom::attr($node, 'role')));
-            if ( in_array($tag, array( 'header', 'footer' ), true) || in_array($role, array( 'banner', 'contentinfo' ), true) ) {
+            if ( in_array($tag, array( 'header', 'footer' ), true) || ( in_array($role, array( 'banner', 'contentinfo' ), true) && '' !== ShellLandmarkPolicy::elementLandmarkKind($node) ) ) {
                 return false;
             }
             if ( in_array($tag, array( 'main', 'article' ), true) || in_array($role, array( 'main', 'article' ), true) ) {

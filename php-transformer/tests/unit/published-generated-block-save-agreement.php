@@ -13,7 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
 // save() against the published content: a carousel, whose save() composes
 // classes from attributes, a copy-to-clipboard control holding its own
 // payload (core/button cannot hold it), whose save() writes
-// a fixed inner class, and an icon-only button, whose save() writes its inner
+// a fixed inner class, and an icon-only button with raster artwork, whose save() writes its inner
 // SVG from an HTML string attribute that shares a class with its wrapper.
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -25,7 +25,7 @@ $compiled = (new ArtifactCompiler())->compile(array(
     'files' => array('index.html' => '<!doctype html><html><head><title>Gallery</title><style>' . $source['css']
         . '[data-hook="more"],[data-hook="more"] *{fill:#333}</style></head><body><main>' . $source['html']
         . '<div class="code"><p>npm install blocks</p><span role="button" tabindex="0" aria-label="Copy the installer&#039;s command"><pre aria-hidden="true"><textarea readonly>npm install blocks</textarea></pre></span></div>'
-        . '<button type="button" aria-label="More actions" data-hook="more"><span class="icon"><svg width="19" viewBox="0 0 19 19" aria-hidden="true"><path d="M2 5h3v3H2z"></path></svg></span></button></main></body></html>'),
+        . '<button type="button" aria-label="More actions" data-hook="more"><span class="icon"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="" width="4" height="4"><svg width="19" viewBox="0 0 19 19" aria-hidden="true"><path d="M2 5h3v3H2z"></path></svg></span></button></main></body></html>'),
 ));
 $plan = $compiled->toWordPressSitePlanView()['wordpress_site_plan'];
 $assert(isset($plan[ClassPublisher::MAP_KEY]), 'the public site-plan path published the plan');
