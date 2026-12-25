@@ -1811,6 +1811,7 @@ final class AuthorSelectorProjector
         static $cachedRoot = null;
         static $cache = null;
         static $index = null;
+        static $answers = array();
         $markup = $context->emittedMarkup;
         $root = $context->authorStyles->sourceBody();
         if ( $cachedMarkup !== $markup || $cachedRoot !== $root || null === $cache || null === $index ) {
@@ -1830,8 +1831,9 @@ final class AuthorSelectorProjector
             }
             $cache = new CssSelectorMatchCache();
             $index = $cache->subjectElementIndex($elements);
+            $answers = array();
         }
-        return $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
+        return $answers[$selector] ??= $cache->anySubjectMatches($index, $selector, CssSelectorMatcher::parse($selector), false);
     }
 
     /**

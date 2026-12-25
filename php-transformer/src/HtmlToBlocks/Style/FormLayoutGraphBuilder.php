@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormContr
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssAnalysisLimits;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleListCandidates;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
@@ -53,6 +54,8 @@ final class FormLayoutGraphBuilder
     private ?array $firstDataEntryControls = null;
     /** Selector match memo for one build's document; replaced at every build() so it never spans documents. */
     private CssSelectorMatchCache $selectorCache;
+    /** Subject indexes over one build's rule lists; replaced with {@see $selectorCache} at every build(). */
+    private CssRuleListCandidates $ruleCandidates;
     /** Custom-property resolution over {@see $selectorCache}; replaced with it at every build(). */
     private FormCustomPropertyResolver $customProperties;
 
@@ -74,6 +77,7 @@ final class FormLayoutGraphBuilder
     public function __construct(private readonly ?array $controlElements = null, private readonly ?CssSelectorMatchCache $sharedMatchCache = null)
     {
         $this->selectorCache = $sharedMatchCache ?? new CssSelectorMatchCache();
+        $this->ruleCandidates = new CssRuleListCandidates($this->selectorCache);
         $this->customProperties = new FormCustomPropertyResolver($this->selectorCache);
     }
 
@@ -91,6 +95,7 @@ final class FormLayoutGraphBuilder
         // builders below re-ask the same (element, selector) questions of the
         // same stylesheet set, and each match is computed once for all of them.
         $selectorCache = $this->selectorCache = $this->sharedMatchCache ?? new CssSelectorMatchCache();
+        $this->ruleCandidates = new CssRuleListCandidates($selectorCache);
         $this->customProperties = new FormCustomPropertyResolver($selectorCache);
         $controls = array();
         $relevant = array();
@@ -1045,7 +1050,7 @@ final class FormLayoutGraphBuilder
         }
         $conditional = array();
         $matched = 0;
-        foreach ( $rules as $rule ) {
+        foreach ( $this->ruleCandidates->forElement($element, $rules) as $rule ) {
             // Cascade layers reorder precedence; they are not unlayered
             // structural facts. Emitting them here as if they were unlayered
             // made optional layout graphs look complete, so providers declined

@@ -38,6 +38,9 @@ final class ListingQueryLoops
     /** Date forms proven by the cards of the template being built. */
     private ?PostBylineDates $cardDates = null;
 
+    /** Whether the card being templated prints its post's own summary. */
+    private bool $cardShowsSummary = false;
+
     /** @var \WeakMap<\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex, array<string,true>> Every block of a post is compared with its leaves. */
     private \WeakMap $leafTextsByIndex;
 
@@ -784,6 +787,7 @@ final class ListingQueryLoops
                 }
             }
         }
+        $this->cardShowsSummary = self::showsSummary($documentIndex, $first);
         $compact = !array_filter($cards, fn(array $card): bool => !$this->isExcerptCard($markup, $card, $sharedText ?? array()));
         $bodyOffsets = array();
         foreach ($bodySlots[$first['offset']] as $offset => $slot) $bodyOffsets[$first['offset'] + $offset] = $slot;
@@ -1331,6 +1335,7 @@ final class ListingQueryLoops
             if ('featured-image' === $kind) {
                 return array('markup' => PostBlocks::featuredImage($slice), 'title' => false, 'content' => false);
             }
+            if ('body' === $kind && '' !== ListingExcerptProjection::text($slice) && !$this->standsForPostBody($index, $range, $postIndex, $post)) $kind = 'unbound';
             if ('unbound' === $kind) {
                 // Repeating an unbound per-post literal is no more truthful than
                 // rendering the full article in its place. Decline the listing.
@@ -1428,6 +1433,39 @@ final class ListingQueryLoops
             }
         }
         return array('markup' => $slice, 'title' => $foundTitle, 'content' => $emittedContent && !$foundTitle);
+    }
+
+    /**
+     * Whether a card leaf that repeats a line of the post stands for its body.
+     * An event card's time row does not: beside the post's own summary, or in
+     * a list that shows only part of the post, rendering the post there would
+     * print the whole article inside the card.
+     *
+     * @param array{offset:int,length:int} $range
+     * @param array<string,mixed> $post
+     */
+    private function standsForPostBody(BlockMarkupIndex $index, array $range, BlockMarkupIndex $postIndex, array $post): bool
+    {
+        $slice = substr($index->markup, $range['offset'], $range['length']);
+        $inList = 'list-item' === PostBlocks::sourceBlockName($slice);
+        if (!$inList && (!$this->cardShowsSummary || ListingExcerptProjection::matches($slice, $post))) return true;
+        for ($shown = $range; $inList && null !== ($parent = $index->parent($shown)); $shown = $parent) {
+            if (!in_array(PostBlocks::sourceBlockName(substr($index->markup, $parent['offset'], $parent['length'])), array('list', 'list-item'), true)) break;
+        }
+        $text = ListingExcerptProjection::text(substr($index->markup, $shown['offset'], $shown['length']));
+
+        return 2 * mb_strlen($text) >= mb_strlen(implode(' ', self::bodyTexts($postIndex, $post)));
+    }
+
+    /** Whether a card prints its post's declared summary. */
+    private static function showsSummary(BlockMarkupIndex $index, array $card): bool
+    {
+        foreach ($index->ranges() as $range) {
+            if ($range['offset'] < $card['offset'] || $range['offset'] >= $card['offset'] + $card['length'] || array() !== $index->children($range)) continue;
+            if (ListingExcerptProjection::matches(substr($index->markup, $range['offset'], $range['length']), $card['post'])) return true;
+        }
+
+        return false;
     }
 
     /** The card's summary leaf as a post-excerpt slot that keeps its presentation. */

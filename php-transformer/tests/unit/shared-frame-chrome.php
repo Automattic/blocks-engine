@@ -7,10 +7,11 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 // Chrome a captured frame repeats around every page (a scroll marker, a
 // back-to-top control and a chat link with an image after the app shell) is stored once and referenced from
-// each generated template, instead of being inlined into every template.
+// each generated template, instead of being inlined into every template. The
+// template two pages with a frame of their own share references it too.
 $fail = static function (string $message): never { fwrite(STDERR, "FAIL: {$message}\n"); exit(1); };
-$style = '<style>.chat{position:fixed;right:0;bottom:60px}.app{min-height:100vh}.marker{height:0;overflow:hidden}.to-top{display:inline-block;padding:8px 16px;border-radius:24px;background:#fff;color:#116dff}#root>.to-top{margin:12px}</style>';
-$page = static fn(string $title): string => '<html><head><title>' . $title . '</title>' . $style . '</head><body><div id="root">'
+$style = '<style>.chat{position:fixed;right:0;bottom:60px}.app{min-height:100vh}.rule{height:4px;background:#116dff}.marker{height:0;overflow:hidden}.to-top{display:inline-block;padding:8px 16px;border-radius:24px;background:#fff;color:#116dff}#root>.to-top{margin:12px}</style>';
+$page = static fn(string $title, string $frame = ''): string => '<html><head><title>' . $title . '</title>' . $style . '</head><body><div id="root">' . $frame
     . '<div class="app"><header><strong>Atelier</strong><nav><a href="/">Home</a><a href="/about/">About</a></nav></header>'
     . '<main><section><h1>' . $title . '</h1><p>Read about ' . $title . ' and the work we do.</p></section></main>'
     . '<footer><p>Atelier contact details</p></footer></div>'
@@ -21,6 +22,8 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
     'index.html' => $page('Home'),
     'about/index.html' => $page('About'),
     'contact/index.html' => $page('Contact'),
+    'privacy/index.html' => $page('Privacy', '<div class="rule"></div>'),
+    'terms/index.html' => $page('Terms', '<div class="rule"></div>'),
     'chat.png' => (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
 )))->toWordPressSitePlanView()['wordpress_site_plan'];
 
@@ -29,6 +32,7 @@ $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug')
 $writes = array_column($plan['writes'], 'payload', 'target_path');
 $framed = array_filter($templates, static fn(string $markup): bool => str_contains($markup, 'id="root"'));
 if (count($framed) < 3) $fail('the fixture should render several framed templates');
+if (array() === array_filter(array_keys($framed), static fn(string $slug): bool => str_starts_with($slug, 'page-shared-'))) $fail('the two pages with their own frame should share a template');
 
 // No template inlines the repeated chrome; each piece is stored in one part
 // that every framed template references where the frame had it.

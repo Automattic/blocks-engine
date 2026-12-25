@@ -1084,12 +1084,9 @@ final class SourceBlockAttributeProjector
 
     private function isPanelInOverlayLayer(DOMElement $element): bool
     {
-        if ( ! $this->hasOpaqueColor($element) ) {
-            return false;
-        }
         for ( $layer = $element->parentNode; $layer instanceof DOMElement; $layer = $layer->parentNode ) {
             if ( $this->overlaysEarlierImage($layer) ) {
-                return true;
+                return $this->hasOpaqueColor($element);
             }
         }
         return false;

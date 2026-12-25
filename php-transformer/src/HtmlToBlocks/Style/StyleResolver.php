@@ -38,6 +38,12 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public const MOBILE_REFERENCE_WIDTH = 390.0;
 
+    /** @var array<string, array<string, string>> {@see authorStructuralDeclarations()} without the inline style, by element key. */
+    private array $authorStructuralRules = array();
+    /** The match cache, and its revision, that {@see $authorStructuralRules} was read from. */
+    private ?\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache $authorStructuralMatches = null;
+    private int $authorStructuralRevision = 0;
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
         private readonly StyleResolutionContext $context,
@@ -631,7 +637,7 @@ final class StyleResolver implements ElementPresentationResolver
             }
             if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
                 if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) {
-                    self::keepPaintedSpaceRuns($targets[$index]);
+                    self::keepPaintedSpaceRuns($targets[$index], $clone, 'pre-wrap' === $collapse);
                     $paintsSpaces[$targets[$index]] = true;
                 }
                 continue;
@@ -722,20 +728,44 @@ final class StyleResolver implements ElementPresentationResolver
      * between two words), so the editor would show less space than the front
      * end. Alternate no-break spaces into each run, with one at an edge of the
      * text: both views then paint every space, and the run still wraps.
+     *
+     * A `pre-wrap` run that ends its line hangs when the line is full. No-break
+     * spaces there would wrap onto a line of their own, so it stays plain.
      */
-    private static function keepPaintedSpaceRuns(DOMElement $element): void
+    private static function keepPaintedSpaceRuns(DOMElement $element, DOMElement $root, bool $hangsAtLineEnd): void
     {
         foreach ($element->childNodes as $child) {
             $text = $child instanceof \DOMText ? (string) $child->nodeValue : '';
             if (!str_contains($text, '  ')) continue;
+            if ($hangsAtLineEnd && str_ends_with($text, '  ') && '' !== trim($root->textContent, ' ') && self::endsLine($child, $root)) {
+                $hanging = substr($text, strlen(rtrim($text, ' ')));
+                $text = rtrim($text, ' ');
+            } else {
+                $hanging = '';
+            }
             $child->nodeValue = (string) preg_replace_callback('/ {2,}/', static function (array $run) use ($text): string {
                 $length = strlen($run[0][0]);
                 $atEnd = $run[0][1] + $length === strlen($text);
                 $spaces = '';
                 for ($i = 0; $i < $length; $i++) $spaces .= 0 === $i % 2 || ($atEnd && $i === $length - 1) ? "\u{00A0}" : ' ';
                 return $spaces;
-            }, $text, -1, $count, PREG_OFFSET_CAPTURE);
+            }, $text, -1, $count, PREG_OFFSET_CAPTURE) . $hanging;
         }
+    }
+
+    /** Whether only spaces follow a text node before a line break or the end of the value. */
+    private static function endsLine(\DOMNode $node, DOMElement $root): bool
+    {
+        while (!$node->isSameNode($root)) {
+            for ($next = $node->nextSibling; null !== $next; $next = $next->nextSibling) {
+                if ($next instanceof \DOMComment) continue;
+                if ($next instanceof DOMElement && 'br' === strtolower($next->tagName)) return true;
+                if (!$next instanceof \DOMText || '' !== trim($next->data, ' ')) return false;
+            }
+            if (!$node->parentNode instanceof DOMElement) return true;
+            $node = $node->parentNode;
+        }
+        return true;
     }
 
     /**
@@ -2016,15 +2046,24 @@ final class StyleResolver implements ElementPresentationResolver
     {
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
-        $declarations = array();
-        foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
-            if ( ! $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
-                continue;
+        // Kept exactly as long as the matches it merges.
+        if ( $selectorCache !== $this->authorStructuralMatches || $selectorCache->revision() !== $this->authorStructuralRevision ) {
+            $this->authorStructuralMatches = $selectorCache;
+            $this->authorStructuralRevision = $selectorCache->revision();
+            $this->authorStructuralRules = array();
+        }
+        $key = $selectorCache->elementKey($element);
+        if ( ! isset($this->authorStructuralRules[$key]) ) {
+            $declarations = array();
+            foreach ( $selectorCache->styleRuleCandidates($element, 'author-structural', $authorStyles->styleRuleCandidateIndex()) as $rule ) {
+                if ( $selectorCache->matches($element, (string) ($rule['selector'] ?? ''), $rule['parsed'] ?? array(), true)['matches'] ) {
+                    $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
+                }
             }
-            $declarations = SourceDeclarations::merge($declarations, $rule['declarations'] ?? array());
+            $this->authorStructuralRules[$key] = $declarations;
         }
 
-        return SourceDeclarations::merge($declarations, SourceDeclarations::inline($element));
+        return SourceDeclarations::merge($this->authorStructuralRules[$key], SourceDeclarations::inline($element));
     }
 
     /**
@@ -2396,10 +2435,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function classRecipeOrigins(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        $inline = SourceDom::attr($element, 'style');
-        $resting = $this->cascadeWinners($state->matchingRules($element, 'static'), self::DESKTOP_REFERENCE_WIDTH, null, $inline, true);
-        return $resting + $this->cascadeWinners($state->matchingRules($element, 'static-conditional'), self::DESKTOP_REFERENCE_WIDTH, null, $inline, true);
+        return $this->recipeOrigins($element, 'static') + $this->recipeOrigins($element, 'static-conditional');
     }
 
     /**
@@ -2411,8 +2447,23 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function staticRecipeOrigins(DOMElement $element): array
     {
-        $state = $this->session->sourceStyleResolutionState();
-        return $this->cascadeWinners($state->matchingRules($element, 'static'), self::DESKTOP_REFERENCE_WIDTH, null, SourceDom::attr($element, 'style'), true);
+        return $this->recipeOrigins($element, 'static');
+    }
+
+    /**
+     * Remembered with the matched rules, which with the inline style decide it.
+     *
+     * @return array<string, string>
+     */
+    private function recipeOrigins(DOMElement $element, string $collection): array
+    {
+        $inline = SourceDom::attr($element, 'style');
+        return $this->session->sourceStyleResolutionState()->derivedFromMatchingRules(
+            $element,
+            $collection,
+            'recipe-origins' . "\0" . $inline,
+            fn (array $rules): array => $this->cascadeWinners($rules, self::DESKTOP_REFERENCE_WIDTH, null, $inline, true)
+        );
     }
 
     /** Whether an unconditional rule gated to one captured device's document sets the property on the element. */
