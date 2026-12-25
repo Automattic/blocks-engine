@@ -32,9 +32,10 @@ $measure = static function (string $rules, array $styles): string {
     }
     $page = '<!doctype html><style>' . $sheet . '</style>' . $result['serialized_blocks']
         . '<script>const b=document.querySelector("button.picker"),g=b.closest(".tools"),c=()=>getComputedStyle(b).color,r=[c()];g.classList.add("has-text-color");g.style.color="#0b1c10";r.push(c());document.body.innerHTML="<pre id=measurement>"+r.join(" / ")+"</pre>"</script>';
-    $file = HeadlessChrome::tempDirectory() . '/unfilled-button.html';
+    $file = HeadlessChrome::tempDirectory() . '/unfilled-button-' . getmypid() . '.html';
     file_put_contents($file, $page);
     $dom = (string) HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+    unlink($file);
     return 1 === preg_match('~<pre id="measurement">([^<]*)</pre>~', $dom, $match) ? $match[1] : $dom;
 };
 $source = 'rgb(51, 51, 51)';

@@ -36,10 +36,11 @@ $markup .= str_replace('class="wp-block-social-links', 'class="wp-block-social-l
 $css = '.wp-block-social-links{font-size:24px}.wp-block-social-links.has-large-icon-size{font-size:36px}.wp-block-social-links .wp-social-link svg{width:1em;height:1em}'
     . '.wp-block-social-links .wp-block-social-link.wp-social-link .wp-block-social-link-anchor{color:currentColor}'
     . implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
-$file = HeadlessChrome::tempDirectory() . '/icons.html';
+$file = HeadlessChrome::tempDirectory() . '/icons-' . getmypid() . '.html';
 file_put_contents($file, '<!doctype html><style>' . $css . '</style>' . $markup
     . '<script>document.body.innerHTML="<pre id=measurement>"+[...document.querySelectorAll("li>a>svg")].map(svg=>getComputedStyle(svg).color+" "+getComputedStyle(svg).width+(getComputedStyle(svg).maskImage.includes("svg+xml")?" own":"")).join(";")+"</pre>"</script>');
 $dom = HeadlessChrome::domWhenPresent(HeadlessChrome::find(true), 'file://' . $file, '#measurement');
+unlink($file);
 $expected = implode(';', array_map(static fn (string $size): string => 'rgb(219, 108, 16) ' . $size, array('20px own', '12px own', '18px', '24px own', '24px own', '24px', '36px own', '36px own', '36px')));
 if (!str_contains((string) $dom, '<pre id="measurement">' . $expected . '</pre>')) {
     throw new RuntimeException('Every icon must keep the image colour, drawing and size, and a chosen preset must apply: ' . strstr((string) $dom, '<pre'));
