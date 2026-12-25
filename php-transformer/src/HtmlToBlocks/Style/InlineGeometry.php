@@ -419,16 +419,6 @@ final class InlineGeometry
         // A caller that re-expresses a captured value (a viewport-fluid
         // offset in place of its capture-width pixels) replaces it here.
         $declarations = array_merge($declarations, array_intersect_key($declarationOverrides, $declarations));
-        // Entrance startup saves the transition shorthand, overwrites it with
-        // none, then restores/removes it. Isolated longhands are cleared by
-        // that reset; a persistent CSS carrier would incorrectly survive it.
-        $entrance = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
-        if (is_array($entrance) && isset($entrance['attributes'], $entrance['threshold'])
-            && ! isset($entrance['cssAnimations']) && ! isset($declarations['transition'])) {
-            foreach (array_keys($declarations) as $property) {
-                if (str_starts_with($property, 'transition-')) unset($declarations[$property]);
-            }
-        }
         $declarations = ($this->stripFrozenHiddenState)($element, $declarations);
         if (in_array('opacity', $forcedProperties, true)) {
             $inlineDeclarations = ($this->cssDeclarations)(SourceDom::attr($element, 'style'));
