@@ -199,7 +199,7 @@ final class PrevailingTextStyles
      */
     public static function owns(array $asset): bool
     {
-        return 'engine-support' === ($asset['source'] ?? null) && str_starts_with(basename((string) ($asset['target_path'] ?? '')), self::ASSET_PREFIX);
+        return 'engine-support' === ($asset['source'] ?? null) && str_contains((string) ($asset['target_path'] ?? ''), '/' . self::ASSET_PREFIX);
     }
 
     /**
