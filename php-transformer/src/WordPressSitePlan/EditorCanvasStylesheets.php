@@ -33,10 +33,21 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
  * Sheets whose delivery is shared with other rows (parts, replays), that
  * another sheet `@import`s, that `@import`s, scopes rules or opens an
  * anonymous layer stay whole.
+ *
+ * Source rules for `.entry-content` need the opposite: the front end keeps
+ * them as authored, and the editor loads a guarded copy (withContentCopies()).
  */
 final class EditorCanvasStylesheets
 {
     public const EDITOR_SUFFIX = '.editor-canvas.css';
+    /** On an editor-only copy: the target path of the sheet it stands in for. */
+    public const COPY_OF = 'editor_copy_of';
+    private const COPY_SUFFIX = '.editor-content.css';
+    /** Keeps a class predicate off the slot whose element the front end omits, at no specificity. */
+    private const FRAME_GUARD = ':where(:not(.' . WordPressSitePlan::FRAME_CONTENT_CLASS . '))';
+    /** Groupless alternatives are tokens where the class is not a selector. */
+    private const CONTENT_CLASS = '~/\*.*?\*/|"(?:[^"\\\\]++|\\\\.)*+"|\'(?:[^\'\\\\]++|\\\\.)*+\'|\burl\((?:[^)\\\\]++|\\\\.)*+\)|\blayer\([^)]*\)|@layer\b[^;{]*|\\\\.'
+        . '|((?-i:\.entry-content)(?![\w\\\\\x80-\xff-])|\[\s*class\s*\~=\s*(?:"entry-content"|\'entry-content\'|entry-content)\s*(?:[is]\s*)?\])~is';
     /** Below this, an extract saves visitors less than an editor request costs. */
     private const MIN_EXTRACT_BYTES = 200;
     private const EDITOR_ARM = '/(?<!\\\\)\.editor-styles-wrapper(?![\w\\\\-])/';
@@ -276,5 +287,94 @@ final class EditorCanvasStylesheets
             if (is_array($reference) && 'css-import' === ($reference['context'] ?? null)) return true;
         }
         return false;
+    }
+
+    /**
+     * WordPress puts `entry-content` on the Post Content element. A framed
+     * slot renders without that element on the front end and keeps it in the
+     * editor, where source rules for the class would reach the whole page. The
+     * editor therefore loads each such sheet as a copy whose `entry-content`
+     * predicates skip the framed slot. Elements the source gave the class, and
+     * slots that keep their element on the front end, still match.
+     *
+     * Copies are made from final written bytes, so front-end sheets are not
+     * touched. The bootstrap enqueues a copy wherever the editor would load
+     * its original; a sheet importing a copied one is copied to import it.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param list<array<string,mixed>> $writes Theme asset writes of $assets.
+     * @param array<int,array<string,mixed>> $templates
+     * @return array{assets:list<array<string,mixed>>,writes:list<array<string,mixed>>,copies:list<array<string,mixed>>}
+     */
+    public static function withContentCopies(array $assets, array $writes, array $templates): array
+    {
+        $unchanged = array('assets' => $assets, 'writes' => $writes, 'copies' => array());
+        if (!ThemeTemplates::frameContent($templates)) return $unchanged;
+        $writeIndex = $sheets = $guarded = array();
+        foreach ($writes as $index => $write) if ('utf8' === ($write['payload']['encoding'] ?? null)) $writeIndex[$write['target_path']] = $index;
+        foreach ($assets as $index => $asset) {
+            $write = $writeIndex[$asset['target_path'] ?? ''] ?? null;
+            if ('css' !== ($asset['kind'] ?? null) || 'frontend' === ($asset['stylesheet_target'] ?? 'both') || null === $write) continue;
+            $sheets[$index] = $writes[$write]['payload']['data'];
+            $css = self::withoutFramedContent($sheets[$index]);
+            if ($css !== $sheets[$index]) $guarded[$index] = $css;
+        }
+        if (array() === $guarded) return $unchanged;
+        $reference = static fn(string $token): string => WordPressSitePlan::TOKEN_PREFIX . $token . '}}';
+        $taken = array_fill_keys(array_map('strtolower', array_merge(array_column($assets, 'target_path'), array_column($assets, 'source_path'))), true);
+        $copies = $imports = array();
+        for ($queue = array_keys($guarded); array() !== $queue;) {
+            $index = array_shift($queue);
+            $asset = $assets[$index];
+            // An editor-only sheet is guarded in place.
+            if ('editor' === ($asset['stylesheet_target'] ?? 'both')) continue;
+            $target = $asset['target_path'];
+            $source = $asset['source_path'];
+            do {
+                $target = preg_replace('/\.css$/i', '', $target) . self::COPY_SUFFIX;
+                $source = preg_replace('/\.css$/i', '', $source) . self::COPY_SUFFIX;
+            } while (isset($taken[strtolower($target)]) || isset($taken[strtolower($source)]));
+            $taken[strtolower($target)] = $taken[strtolower($source)] = true;
+            // The original owns every occurrence, scope and reference.
+            $copy = array_diff_key($asset, array_flip(array('stylesheet_instances', 'stylesheet_parts', 'stylesheet_replays', 'stylesheet_parent', 'stylesheet_activation', 'frame_fallback', 'frame_fallback_handle', 'except_scopes', 'references', 'reference_origin', RouteStylesheetDeliveries::FIELD)));
+            $copies[$index] = array_replace($copy, array('source_path' => $source, 'target_path' => $target, 'token' => 'asset-' . substr(hash('sha256', $target), 0, 16), 'reconciliation_identity' => WordPressSitePlan::identity('asset', $source, $target), 'stylesheet_target' => 'editor', self::COPY_OF => $asset['target_path']));
+            if (isset($copy['path'])) $copies[$index]['path'] = $target;
+            $imports[$reference($asset['token'])] = $reference($copies[$index]['token']);
+            foreach ($sheets as $importer => $css) {
+                if (isset($guarded[$importer]) || false === stripos($css, '@import') || !str_contains($css, $reference($asset['token']))) continue;
+                $guarded[$importer] = $css;
+                $queue[] = $importer;
+            }
+        }
+        foreach ($guarded as $index => $css) {
+            $css = strtr($css, $imports);
+            $asset = CompiledAssets::withRewrittenTextContent($copies[$index] ?? $assets[$index], $css);
+            $write = PlanWrites::inline('theme_asset', $asset['target_path'], $css, $asset['source_path'], 'utf8');
+            if (isset($copies[$index])) {
+                $copies[$index] = $assets[] = $asset;
+                $writes[] = $write;
+            } else {
+                $assets[$index] = $asset;
+                $writes[$writeIndex[$asset['target_path']]] = $write;
+            }
+        }
+        return array('assets' => $assets, 'writes' => $writes, 'copies' => array_values($copies));
+    }
+
+    /**
+     * Editor copies by the target path of the sheet each stands in for.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<string,array<string,mixed>>
+     */
+    public static function copies(array $assets): array
+    {
+        return array_column(array_filter($assets, static fn(array $asset): bool => isset($asset[self::COPY_OF])), null, self::COPY_OF);
+    }
+
+    private static function withoutFramedContent(string $css): string
+    {
+        if (false === stripos($css, 'entry-content')) return $css;
+        return preg_replace_callback(self::CONTENT_CLASS, static fn(array $match): string => $match[0] . (isset($match[1]) ? self::FRAME_GUARD : ''), $css) ?? $css;
     }
 }
