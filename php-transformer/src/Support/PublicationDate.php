@@ -88,6 +88,30 @@ final class PublicationDate
         return $dayFirst ? $day . ' ' . $month . ' Y' : $month . ' ' . $day . ', Y';
     }
 
+    /**
+     * The English texts PHP prints for the day a localized visible date names,
+     * with its month in full and abbreviated: languages differ in which months
+     * they abbreviate. Empty for text already in English or naming no date.
+     *
+     * @return list<string>
+     */
+    public static function englishRenditions(string $value): array
+    {
+        [$parsed, $format] = self::visible($value) ?? array(null, null);
+        // The weekday follows from the date, so its localized name needs no vocabulary.
+        if (null === $parsed && preg_match('/^[\p{L}\p{M}-]+(,? )(.+)$/u', $value, $match)) {
+            [$parsed, $format] = self::visible($match[2]) ?? array(null, null);
+            if (null !== $format) $format = 'l' . $match[1] . $format;
+        } elseif (null !== $parsed && null !== $format && 'l' === $format[0] && 0 !== stripos($value, (new \DateTimeImmutable($parsed))->format('l'))) {
+            return array();
+        }
+        if (null === $parsed || null === $format) return array();
+        $date = new \DateTimeImmutable($parsed);
+        $full = strtr($format, array('M.' => 'F', 'M' => 'F'));
+        $renditions = array_map(static fn(string $month): string => $date->format(str_replace('F', $month, $full)), array('F', 'M', 'M.'));
+        return in_array($value, $renditions, true) ? array() : $renditions;
+    }
+
     /** Whether a visible date names May by the word that is both its full and its abbreviated name. */
     public static function monthFormIsAmbiguous(string $value): bool
     {

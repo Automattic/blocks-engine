@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
+
 /**
  * Proof that a site plan kept the text its compiled documents carried.
  *
@@ -95,6 +97,12 @@ final class ContentConservation
                 if (($page['route']['path'] ?? null) === ($diagnostic['parent_route'] ?? null)) $pages[$diagnostic['source_path']] = $pages[$page['source_path']];
             }
         }
+        // The dates expanded above are English and stand on lines of their own;
+        // WordPress prints them in the site language, as the capture does.
+        $rendersDate = static function (string $run, string $rendered): bool {
+            foreach (PublicationDate::englishRenditions($run) as $date) if (str_contains($rendered . "\n", "\n" . $date . "\n")) return true;
+            return false;
+        };
         $findings = array();
         foreach ($documents as $document) {
             if (!is_array($document) || !is_string($document['block_markup'] ?? null) || !is_string($document['source_path'] ?? null)) continue;
@@ -103,7 +111,8 @@ final class ContentConservation
             foreach (preg_split('/<[^>]*>/', $source) ?: array() as $run) {
                 $run = trim(preg_replace('/\s+/u', ' ', html_entity_decode($run, ENT_QUOTES | ENT_HTML5)) ?? '');
                 if (!preg_match('/[\p{L}\p{N}].*[\p{L}\p{N}]/u', $run) || isset($lost[$run])) continue;
-                if (!str_contains($pages[$document['source_path']] ?? '', $run) && !str_contains($shared, $run)) $lost[$run] = true;
+                $own = $pages[$document['source_path']] ?? '';
+                if (!str_contains($own, $run) && !str_contains($shared, $run) && !$rendersDate($run, $own) && !$rendersDate($run, $shared)) $lost[$run] = true;
             }
             if (array() === $lost) continue;
             $findings[] = array('code' => 'wordpress_site_plan_content_lost', 'severity' => 'error', 'loss_class' => 'content_loss', 'source_path' => $document['source_path'], 'lost_text_count' => count($lost), 'lost_text' => array_slice(array_keys($lost), 0, 5), 'message' => 'Compiled document text is missing from its page and from every shared surface in the plan.');
