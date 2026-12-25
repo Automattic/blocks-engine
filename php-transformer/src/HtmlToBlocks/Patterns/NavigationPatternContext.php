@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProj
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationDefaultLinkPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -34,6 +35,8 @@ use DOMElement;
 final class NavigationPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
+
+    private ?NavigationDefaultLinkPresentation $defaultLinkPresentation = null;
 
     /** @param (Closure(DOMElement): bool)|null $isHiddenPresentationScaffolding */
     public function __construct(
@@ -111,6 +114,7 @@ final class NavigationPatternContext
     public function navigationStyleProjector(): ?NavigationStyleProjector { return $this->navigationStyleProjector; }
     public function toggleSuppressor(): ?NavigationToggleSuppressor { return $this->navigationToggleSuppressor; }
     public function runtimeIslands(): ?RuntimeIslandAnalyzer { return $this->runtimeIslands; }
+    public function defaultLinkPresentation(): NavigationDefaultLinkPresentation { return $this->defaultLinkPresentation ??= new NavigationDefaultLinkPresentation($this->styleResolver, $this->session, $this->restingLabelColor(...)); }
     public function sourceTargetProjection(): ?SourceTargetProjectionState { return $this->sourceTargetProjection; }
     public function projectedNavigation(): ?ProjectedNavigationConverter { return $this->projectedNavigation; }
     public function underlineColorResolver(): NavigationUnderlineColorResolver { return $this->underlineColorResolver; }
@@ -280,12 +284,8 @@ final class NavigationPatternContext
     private function breakpointWinners(DOMElement $row, array $conditions, array $declared): array
     {
         $cascade = $this->styleResolver->cascade;
-        $widths = array(StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH, 320.0, 2560.0);
-        foreach ($this->styleResolver->authorViewport->widthBreakpoints() as $breakpoint) {
-            array_push($widths, $breakpoint - 0.5, $breakpoint, $breakpoint + 0.5);
-        }
-        foreach ($widths as $width) {
-            if ($width <= 0 || !$cascade->conditionsApplyAtViewport($conditions, $width)) continue;
+        foreach ($this->styleResolver->authorViewport->sampleWidths() as $width) {
+            if (!$cascade->conditionsApplyAtViewport($conditions, $width)) continue;
             $resolved = $this->styleResolver->authorViewport->atViewport($row, array_keys($declared), $width);
             $winning = array();
             foreach ($declared as $property => $value) {
@@ -2885,13 +2885,15 @@ final class NavigationPatternContext
             return;
         }
 
+        // A recovered colour would cover the browser's own on the links that show it.
+        $showsDefaultColor = array() !== array_filter($anchors, $this->defaultLinkPresentation()->showsDefaultColor(...));
         $declarations = $projected = array();
         // Every property below walks the same anchors and ancestors.
         $resolvedDeclarations = new \SplObjectStorage();
         // `font` first: builders commonly state menu type as the shorthand, and
         // a longhand found further out should not silently outrank it.
         foreach ( array( 'font', 'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-transform' ) as $property ) {
-            if (('color' === $property && $navigationOwnsColor) || $this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
+            if (('color' === $property && ($navigationOwnsColor || $showsDefaultColor)) || $this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
             $value = $this->sharedNavigationItemPresentationValue($anchors, $navigation, $property, $resolvedDeclarations);
             // The source component resolves this formula against its own width.
             // Replaying it on Core's replacement anchor changes that reference

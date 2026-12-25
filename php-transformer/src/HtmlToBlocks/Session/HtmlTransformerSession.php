@@ -51,6 +51,7 @@ final class HtmlTransformerSession
     private array $destinationBlockSupports = array();
     private string $sourcePath = '';
     private string $sourceRootTheme = '';
+    private bool $sourceIsPage = false;
     /** @var list<string> */
     private array $declaredDocumentHosts = array();
     /** @var \SplObjectStorage<DOMElement, string>|null Captured `data-blocks-engine-capture-glyph-color` values keyed by glyph element. */
@@ -262,11 +263,18 @@ final class HtmlTransformerSession
      *
      * @param string $rootTheme Theme class (`dark` or `light`) on the source `<html>`, or empty.
      * @param list<string> $declaredHosts Hosts the source document declares as its own.
+     * @param bool $isPage Whether the source is a page rather than a bare fragment, which cannot tell what styles its elements.
      */
-    public function installSourceDocument(string $rootTheme, array $declaredHosts): void
+    public function installSourceDocument(string $rootTheme, array $declaredHosts, bool $isPage): void
     {
+        $this->sourceIsPage = $isPage;
         $this->sourceRootTheme = $rootTheme;
         $this->declaredDocumentHosts = $declaredHosts;
+    }
+
+    public function sourceIsPage(): bool
+    {
+        return $this->sourceIsPage;
     }
 
     public function sourceRootTheme(): string

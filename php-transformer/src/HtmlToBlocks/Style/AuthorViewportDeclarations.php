@@ -322,6 +322,22 @@ final class AuthorViewportDeclarations
     }
 
     /**
+     * Widths on both sides of every breakpoint, with the reference widths and
+     * the extremes: each range the author's cascade can differ on is sampled.
+     *
+     * @return list<float>
+     */
+    public function sampleWidths(): array
+    {
+        $widths = array( StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH, 320.0, 2560.0 );
+        foreach ( $this->widthBreakpoints() as $breakpoint ) {
+            array_push($widths, $breakpoint - 0.5, $breakpoint, $breakpoint + 0.5);
+        }
+
+        return array_values(array_filter($widths, static fn (float $width): bool => 0 < $width));
+    }
+
+    /**
      * The author rules that apply at one viewport, in cascade order.
      *
      * Which rules apply depends only on the stylesheet and the viewport, never

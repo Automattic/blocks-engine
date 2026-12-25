@@ -90,8 +90,8 @@ if ('' !== $chrome) {
             $styles = json_decode(html_entity_decode($result[1] ?? '', ENT_QUOTES), true);
             $assert(3 === count($styles ?? array()), 'Browser measured each served route.');
             foreach ($styles as $current => $links) foreach ($links as $index => $style) {
-                $expected = $current === $index ? array($activeColor, 'underline') : array('rgb(18, 52, 86)', 'none');
-                $assert($expected === $style, 'Only the current nested link has computed colour and underline at ' . $width . ': ' . json_encode($styles));
+                $expected = array($current === $index ? $activeColor : 'rgb(18, 52, 86)', 'underline');
+                $assert($expected === $style, 'Only the current nested link has the active colour, and every link keeps its underline at ' . $width . ': ' . json_encode($styles));
             }
         }
     } finally { unlink($file); }
