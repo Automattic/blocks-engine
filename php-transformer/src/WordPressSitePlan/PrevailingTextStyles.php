@@ -21,7 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * Captured text may still measure from the source's base (an `em` line, a
  * strut). A stylesheet only captured documents load gives it back to them,
  * and one only the other routes load gives it to the captured chrome they
- * render.
+ * render. Each value yields once the owner changes it in Global Styles.
  *
  * @internal
  */
@@ -34,6 +34,16 @@ final class PrevailingTextStyles
     private const READABLE_CONTRAST = 4.5;
 
     private const FIELDS = array('font_family' => 'fontFamily', 'font_size' => 'fontSize', 'line_height' => 'lineHeight');
+
+    private const ASSET_PREFIX = 'engine-support-source-text-';
+
+    /** Where Global Styles holds the value that replaces each declaration. */
+    private const GLOBAL_STYLES = array(
+        'font-family' => array('typography', 'fontFamily'),
+        'font-size' => array('typography', 'fontSize'),
+        'line-height' => array('typography', 'lineHeight'),
+        'color' => array('elements', 'link', 'color', 'text'),
+    );
 
     /** Template parts of captured chrome; the generated title is a part too. */
     private const CHROME = '.wp-block-template-part:not(:has(>.wp-block-post-title))';
@@ -171,6 +181,41 @@ final class PrevailingTextStyles
         return $sheets;
     }
 
+    /**
+     * Theme code that drops a source value from these stylesheets once the
+     * owner's Global Styles state another one than the theme, so the text that
+     * inherits it follows the owner. The sheet then prints inline, in its own
+     * place, with the values the owner left alone; `inherit` already follows.
+     *
+     * Runs on the front end and for the editor canvas, after both enqueue.
+     *
+     * @param array<int,array<string,mixed>> $enqueues
+     */
+    public static function restyleRuntime(array $enqueues): string
+    {
+        $paths = array();
+        foreach ($enqueues as $enqueue) {
+            $path = (string) $enqueue['asset']['target_path'];
+            if (!str_contains($path, '/' . self::ASSET_PREFIX)) continue;
+            foreach (array('', 'blocks-engine-editor-') as $prefix) $paths[$prefix . $enqueue['handle']] = $path;
+        }
+        if (array() === $paths) return '';
+        return strtr(<<<'PHP'
+add_action( 'enqueue_block_assets', static function (): void {
+    $theme = wp_get_global_styles( array(), array( 'origin' => 'base' ) ); $current = wp_get_global_styles(); $restyled = array();
+    foreach ( __VALUES__ as $property => $path ) if ( _wp_array_get( $theme, $path ) !== _wp_array_get( $current, $path ) ) $restyled[] = $property;
+    if ( array() === $restyled ) return;
+    foreach ( __PATHS__ as $handle => $path ) {
+        // The editor's two passes share their registered styles.
+        if ( ! wp_style_is( $handle ) || false === wp_styles()->registered[ $handle ]->src ) continue;
+        $css = file_get_contents( get_theme_file_path( $path ) ); if ( false === $css ) continue;
+        wp_styles()->registered[ $handle ]->src = false;
+        wp_add_inline_style( $handle, preg_replace( '/(?<=[{;])\s*(?:' . implode( '|', $restyled ) . ')\s*:(?!\s*inherit\b)[^;}]*;?/', '', $css ) );
+    }
+}, 20 );
+PHP, array('__VALUES__' => BootstrapData::literal(self::GLOBAL_STYLES), '__PATHS__' => BootstrapData::literal($paths)));
+    }
+
     /** @param array<string,string> $values */
     private static function declarations(array $values): string
     {
@@ -183,7 +228,7 @@ final class PrevailingTextStyles
     private static function asset(string $css): array
     {
         $hash = hash('sha256', $css);
-        $path = 'assets/css/engine-support-source-text-' . substr($hash, 0, 16) . '.css';
+        $path = 'assets/css/' . self::ASSET_PREFIX . substr($hash, 0, 16) . '.css';
         return array('source' => 'engine-support', 'path' => $path, 'target_path' => $path, 'kind' => 'css', 'role' => 'stylesheet', 'stylesheet_placement' => 'after-author', 'stylesheet_target' => 'both', 'mime_type' => 'text/css', 'media_type' => 'text/css', 'bytes' => strlen($css), 'encoding' => 'utf-8', 'binary' => false, 'content' => $css, 'hash' => $hash, 'source_hash' => $hash);
     }
 
