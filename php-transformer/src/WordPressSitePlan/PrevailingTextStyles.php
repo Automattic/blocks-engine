@@ -33,10 +33,19 @@ final class PrevailingTextStyles
     /** The WCAG ratio body text needs. */
     private const READABLE_CONTRAST = 4.5;
 
+    private const FILE = 'engine-support-source-text-';
+
     private const FIELDS = array('font_family' => 'fontFamily', 'font_size' => 'fontSize', 'line_height' => 'lineHeight');
 
     /** Template parts of captured chrome; the generated title is a part too. */
     private const CHROME = '.wp-block-template-part:not(:has(>.wp-block-post-title))';
+
+    /**
+     * The outermost captured chrome of a shell frame: what stands beside the
+     * template's main content. The frontend renders those parts without
+     * their wrapper.
+     */
+    private const FRAME_CHROME = ':where(.wp-site-blocks :has(main))>:where(:not(main,:has(main),.wp-block-template-part))';
 
     /**
      * @param array<string,mixed> $theme theme.json with the prevailing values stated.
@@ -162,13 +171,27 @@ final class PrevailingTextStyles
             if ('' !== $css) $sources[$css][] = $document;
         }
         $other = self::CHROME . '{' . self::declarations($this->source) . "}\n";
-        if ($this->link) $other .= ':where(' . self::CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
+        // A layer yields to every size and family the chrome states itself.
+        $other .= '@layer blocks-engine-source-text{' . self::FRAME_CHROME . '{' . self::declarations($this->source) . "}}\n";
+        if ($this->link) $other .= ':where(' . self::CHROME . ',' . self::FRAME_CHROME . ") a:where(:not(.wp-element-button)):not(be-t-0){color:revert}\n";
         // The group that stands for a captured body restates its base, and
         // the generated templates wrap their content in it too.
         $other .= '[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . ']:where(:not(.wp-block-template-part *)){' . self::declarations(array_fill_keys(array_keys($this->source), 'inherit')) . "}\n";
         $sheets = array(array('asset' => self::asset($other), 'sources' => null));
         foreach ($sources as $css => $loaders) $sheets[] = array('asset' => self::asset($css), 'sources' => $loaders);
         return $sheets;
+    }
+
+    /**
+     * Whether an asset is one of these sheets. They read the theme's presets
+     * and differ from its defaults by design, so binding must leave them be:
+     * it would take the reads for the source's own and drop the restated font.
+     *
+     * @param array<string,mixed> $asset
+     */
+    public static function owns(array $asset): bool
+    {
+        return 'engine-support' === ($asset['source'] ?? null) && str_starts_with(basename((string) ($asset['target_path'] ?? '')), self::FILE);
     }
 
     /** @param array<string,string> $values */
@@ -183,7 +206,7 @@ final class PrevailingTextStyles
     private static function asset(string $css): array
     {
         $hash = hash('sha256', $css);
-        $path = 'assets/css/engine-support-source-text-' . substr($hash, 0, 16) . '.css';
+        $path = 'assets/css/' . self::FILE . substr($hash, 0, 16) . '.css';
         return array('source' => 'engine-support', 'path' => $path, 'target_path' => $path, 'kind' => 'css', 'role' => 'stylesheet', 'stylesheet_placement' => 'after-author', 'stylesheet_target' => 'both', 'mime_type' => 'text/css', 'media_type' => 'text/css', 'bytes' => strlen($css), 'encoding' => 'utf-8', 'binary' => false, 'content' => $css, 'hash' => $hash, 'source_hash' => $hash);
     }
 
