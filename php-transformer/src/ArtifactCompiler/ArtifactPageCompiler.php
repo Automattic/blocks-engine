@@ -598,9 +598,44 @@ final class ArtifactPageCompiler
             }
         }
         $shared = array_keys(array_filter($counts, static fn(int $count): bool => 2 * $count > count($members)));
+        // A stylesheet that changes no computed value of the landmark does not
+        // tell the routes loading it from those that do not.
+        $shared = array_values(array_filter($shared, fn(string $style): bool => $counts[$style] === count($members)
+            || !$this->stylesheetLeavesLandmark($style, array_filter($members, static fn(string $path): bool => isset($loaded[$path][$style]), ARRAY_FILTER_USE_KEY), $members, $area, $variant, $files)));
         $conforming = array_filter($members, static fn(string $path): bool => array() === array_diff_key(array_flip($shared), $loaded[$path]), ARRAY_FILTER_USE_KEY);
         $sharing = $conforming;
         return array($conforming, $sharing);
+    }
+
+    /**
+     * Whether a stylesheet tag changes nothing in the landmark of any member loading it.
+     *
+     * @param array<string,array<string,mixed>> $loading Members loading the stylesheet.
+     * @param array<string,array<string,mixed>> $members Every member of the group.
+     * @param array<int,array<string,mixed>> $files
+     */
+    private function stylesheetLeavesLandmark(string $style, array $loading, array $members, string $area, int|string $variant, array $files): bool
+    {
+        // One stylesheet is the same occurrence on two pages when its source and media are.
+        $key = static fn(array $sheet): string => hash('sha256', trim((string) $sheet['content']) . "\0" . ($sheet['media'] ?? ''));
+        $sheets = array();
+        foreach ($members as $path => $document) $sheets[$path] = $this->stylesheets->stylesheetAssetsForSource($document['content'], (string) $path, $files);
+        $common = array_intersect(...array_values(array_map(static fn(array $own): array => array_map($key, $own), $sheets)));
+        foreach ($loading as $path => $document) {
+            $judged = array_map($key, $this->stylesheets->stylesheetAssetsForSource($style, str_starts_with(strtolower($style), '<link') ? (string) $path : '', $files));
+            // Imports are expanded in place, so only the page's own stylesheets are read.
+            $page = array_slice($this->stylesheets->authorStylesheetAssetsWithImports($sheets[$path], $files), 0, count($sheets[$path]));
+            foreach ($page as $index => $sheet) $page[$index] += array('judged' => in_array($key($sheet), $judged, true), 'common' => in_array($key($sheet), $common, true));
+            $dom = HtmlSerialization::parseDocument($document['content']);
+            $found = false;
+            foreach ($dom->getElementsByTagName('*') as $element) {
+                if ($area !== ShellLandmarkPolicy::elementLandmarkKind($element) || $document['rows'][$area][$variant]['markup'] !== $dom->saveHTML($element)) continue;
+                $found = true;
+                if (!LandmarkStyleEffect::isNoOp($element, $page)) return false;
+            }
+            if (!$found) return false;
+        }
+        return true;
     }
 
     /**
