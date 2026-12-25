@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
@@ -202,9 +203,18 @@ final class ReadableFormControlBlockConverter
             $label = $this->runtime->escapeHtml(trim(preg_replace('/\s+/', ' ', $element->textContent ?? '') ?? ''));
         }
 
-        return '' !== $label
-            ? $this->createBlock->createBlock('core/paragraph', array_merge($this->presentation->presentationAttributes($element), array( 'content' => $label )), array(), $element)
-            : null;
+        if ( '' === $label ) {
+            return null;
+        }
+        $attrs = $this->presentation->presentationAttributes($element);
+        // A legend has no user-agent block margins; the emitted `<p>` would gain
+        // the paragraph's 1em on any side the author left unset. Inside a form
+        // the legend is a group label, marked where that label is built.
+        if ( 'legend' === strtolower($element->tagName) && ! FormControlClassifier::hasFormAncestor($element) ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+        }
+
+        return $this->createBlock->createBlock('core/paragraph', array_merge($attrs, array( 'content' => $label )), array(), $element);
     }
 
     private function controlText(DOMElement $control): string

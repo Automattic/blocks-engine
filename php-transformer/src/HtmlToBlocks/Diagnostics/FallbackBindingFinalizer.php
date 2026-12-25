@@ -50,7 +50,8 @@ final class FallbackBindingFinalizer
         foreach ( $fallbacks as &$fallback ) {
             $selectors = $fallback['binding']['_binding_control_run_selectors'] ?? null;
             $boxes = $fallback['binding']['_binding_purchase_box_selectors'] ?? array();
-            unset($fallback['binding']['_binding_control_run_selectors'], $fallback['binding']['_binding_purchase_box_selectors']);
+            $keepBox = true === ($fallback['binding']['_binding_keeps_box'] ?? null);
+            unset($fallback['binding']['_binding_control_run_selectors'], $fallback['binding']['_binding_purchase_box_selectors'], $fallback['binding']['_binding_keeps_box']);
             // A plain wrapper may have no block of its own, and a form cannot
             // replace one button of a shared buttons block. Without a usable
             // box the anchor stays as it was, on the whole row.
@@ -65,6 +66,11 @@ final class FallbackBindingFinalizer
             if ( in_array(null, $indexes, true) ) {
                 $fallback['binding'] = array();
                 continue;
+            }
+            // The form replaces what is inside a box that keeps its own space.
+            if ( $keepBox && array() === $boxes && 'core/group' === $this->blockNameAt($blocks, $indexes[0]) ) {
+                $inside = $this->childIndexesAt($blocks, $indexes[0]);
+                if ( count($inside) > 1 ) $indexes = $inside;
             }
             $selector = count($indexes) > 1 ? 'purchase-control-run:' . $selectors[0] : $selectors[0];
             $fallback['binding']['_binding_anchor_selector'] = $selector;
@@ -310,7 +316,7 @@ final class FallbackBindingFinalizer
                 }
                 $binding = array();
             }
-            unset($binding['_binding_provenance_id'], $binding['_binding_anchor_selector'], $binding['_binding_control_run_selectors'], $binding['_binding_purchase_box_selectors'], $binding['_binding_control_slot_paths']);
+            unset($binding['_binding_provenance_id'], $binding['_binding_anchor_selector'], $binding['_binding_control_run_selectors'], $binding['_binding_keeps_box'], $binding['_binding_purchase_box_selectors'], $binding['_binding_control_slot_paths']);
         };
         foreach ( $fallbacks as &$fallback ) {
             if (is_array($fallback['binding'] ?? null)) $finalize($fallback['binding']);
@@ -437,6 +443,28 @@ final class FallbackBindingFinalizer
             ++$index;
             $this->bindingProvenanceIndexes(ArrayField::array($block, 'innerBlocks'), $provenanceIndexes, $index);
         }
+    }
+
+    /**
+     * Block indexes of the direct children of the block at an index.
+     *
+     * @param array<int,array<string,mixed>> $blocks
+     * @return list<int>
+     */
+    private function childIndexesAt(array $blocks, int $target): array
+    {
+        $index = 0;
+        $found = array();
+        $walk = static function (array $siblings, bool $inside) use (&$walk, &$index, &$found, $target): void {
+            foreach ( $siblings as $block ) {
+                if ( ! is_array($block) ) continue;
+                $own = '' !== (string) ($block['blockName'] ?? '') ? $index++ : null;
+                if ( $inside && null !== $own ) $found[] = $own;
+                $walk(ArrayField::array($block, 'innerBlocks'), null !== $own && $target === $own);
+            }
+        };
+        $walk($blocks, false);
+        return $found;
     }
 
     /**

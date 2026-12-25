@@ -249,7 +249,7 @@ final class FormPresentationGraphBuilder
      * @param list<DOMElement> $scopeElements
      * @param CssSelectorMatchCache|null $selectorMatchCache A cache the caller owns and shares across one compile's passes; by default this builder owns one.
      * @param (Closure(int, DOMElement, array<string, string>, float, float): void)|null $carryLabelStrut
-     * @param array{control: DOMElement, caption: DOMElement}|null $controlCaption Visible text the caller recognized as a non-native control's label.
+     * @param array{control: DOMElement, caption: DOMElement}|null $controlCaption Visible text the caller recognized as the control's label.
      */
     public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null, private readonly ?array $controlCaption = null)
     {
@@ -703,7 +703,8 @@ final class FormPresentationGraphBuilder
             $row = array( 'index' => $index );
             $caption = null !== $this->controlCaption && $control->isSameNode($this->controlCaption['control']) ? $this->controlCaption['caption'] : null;
             $roles = array( 'control' => $control, 'label' => $caption ?? FormControlLabel::element($control) );
-            if ( null !== $caption && null !== ($labelRow = $this->labelRow($index, $caption, $control, $analysis['rules'], $customPropertyAnalysis['rules'], $variants)) ) {
+            // A legend is laid out above its fieldset's content, never as an item of its flex or grid row.
+            if ( null !== $caption && 'legend' !== strtolower($caption->tagName) && null !== ($labelRow = $this->labelRow($index, $caption, $control, $analysis['rules'], $customPropertyAnalysis['rules'], $variants)) ) {
                 $labelRows[] = $labelRow;
             }
             $labelGapFact = null;
