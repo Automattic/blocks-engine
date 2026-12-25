@@ -772,12 +772,16 @@ final class DesignUsageCollector
             if (!isset($lookDeclarations['font-family']) && is_string($context['family'])) $lookDeclarations['font-family'] = $context['family'];
             if (!isset($lookDeclarations['font-weight']) || in_array(strtolower($lookDeclarations['font-weight']), array('inherit', 'unset'), true)) $lookDeclarations['font-weight'] = (string) $context['weight'];
             $look = array();
+            // A control nothing shows until it is focused (a skip link) is
+            // no evidence of the colours the site's own buttons have.
+            $hidden = $this->resolver->hiddenState()->isVisuallyHiddenAtRest($element);
             foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'text-transform' => 'text_transform', 'letter-spacing' => 'letter_spacing', 'border-radius' => 'radius', 'padding' => 'padding', 'background-color' => 'background', 'color' => 'color') as $property => $field) {
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
                 $owner = $labelOwners[$property] ?? $element;
                 if ('font_size' === $field && !isset($lookDeclarations['font-size'])) continue;
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
+                if ($color && $hidden) continue;
                 $conditional = in_array($family, $textContext['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($owner, $family)
                     || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($owner, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
                 if (null !== $value && !$conditional && ($color || !$this->resolver->hasStateStyleFamily($owner, $family))) $look[$field] = 'font_size' === $field ? CssLength::format((float) $textContext['size']) : $value;

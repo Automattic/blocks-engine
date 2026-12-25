@@ -91,7 +91,7 @@ final class PresetThemeStyles
     /** Classes that are on another element than a link, or on a link with its own colour or role. @var array<string,true> */
     private array $otherThanLinkClasses = array();
 
-    /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool}> */
+    /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool,stated:bool}> */
     private array $fontRules = array();
     /** Fonts the author's bare heading rules state, null for one that is not a plain family. @var array<string,list<?string>> */
     private array $elementFonts = array();
@@ -203,7 +203,7 @@ final class PresetThemeStyles
                     if (!$inherits) $this->elementFonts[strtolower(trim($selector))][] = $value;
                     continue;
                 }
-                $this->fontRules[] = array('selector' => $selector, 'value' => $value, 'inherits' => $inherits, 'unconditional' => $unconditional);
+                $this->fontRules[] = array('selector' => $selector, 'value' => $value, 'inherits' => $inherits, 'unconditional' => $unconditional, 'stated' => !str_contains($body, '{'));
             }
         }
     }
@@ -1262,13 +1262,15 @@ final class PresetThemeStyles
     {
         $target = isset($this->fontDefaults[$tag]) ? $tag : 'body';
         foreach ($this->fontRules as $rule) {
-            if (null === $rule['value'] || $rule['inherits'] || !$this->rendersDefaultFont($target, $rule['value'])) continue;
+            $unread = $this->statesUnreadFont($rule);
+            if (!$unread && (null === $rule['value'] || $rule['inherits'] || !$this->rendersDefaultFont($target, $rule['value']))) continue;
             $matches = false;
             foreach (self::subjectArms(PresetCascade::subjectCompound($rule['selector'])) as $arm) {
                 $classes = self::requiredSubjectClasses($arm);
                 $matches = $matches || (array() !== $classes && array() === array_filter($classes, static fn(string $class): bool => !isset($tokens['class:' . $class])));
             }
             if (!$matches) continue;
+            if ($unread) return true;
             if ($this->mayYieldRootFont($rule['selector'], $rule['value']) && (!$this->hasInheritedFontCompetitor() || ($rule['unconditional'] && $this->selectsRootFontWrapper($rule['selector'])))) {
                 if (1 === preg_match('/^h[1-6]$/', $tag) && $this->headingKeepsRootFont($tag, $rule['value'])) return true;
                 continue;
@@ -1278,6 +1280,22 @@ final class PresetThemeStyles
             return true;
         }
         return false;
+    }
+
+    /**
+     * Whether a rule sets a resting font bindStylesheet() cannot read: a
+     * shorthand held whole in a custom property (`font:var(--title)`), or a
+     * family behind a property no root definition settles. Such a rule never
+     * yields, whatever font it renders.
+     *
+     * @param array{selector:string,value:?string,inherits:bool,unconditional:bool,stated:bool} $rule
+     */
+    private function statesUnreadFont(array $rule): bool
+    {
+        if (!$rule['stated'] || $rule['inherits'] || !$rule['unconditional']) return false;
+        if (null !== $rule['value'] && !str_contains($this->values->resolve($rule['value']), 'var(')) return false;
+        return !CssStylesheetTransformer::namesPseudoElement(PresetCascade::subjectCompound($rule['selector']))
+            && 1 !== preg_match(self::STATE_SELECTOR, (string) preg_replace('/"[^"]*"|\'[^\']*\'/', '', $rule['selector']));
     }
 
     /**
