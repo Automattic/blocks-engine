@@ -571,7 +571,10 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
 
     public function retainsEmptyRichTextInline(DOMElement $sourceInline): bool
     {
-        return $this->runtimeIslands->isRuntimeDomTarget($sourceInline)
+        $link = SourceDom::ancestorElement($sourceInline, 'a');
+
+        return ( null !== $link && SourceDom::isNamedIconLink($link) )
+            || $this->runtimeIslands->isRuntimeDomTarget($sourceInline)
             || $this->shouldPreserveEmptyVisualElement($sourceInline)
             || $this->hasStaticPseudoElementRule($sourceInline);
     }

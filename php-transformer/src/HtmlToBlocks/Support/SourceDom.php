@@ -1281,6 +1281,42 @@ final class SourceDom
     }
 
     /**
+     * Whether a link's only content is empty inline markup, the icon, and an
+     * `aria-label` on the link or on an exposed icon element names it. Such a
+     * link is a working control although it holds no text.
+     */
+    public static function isNamedIconLink(DOMElement $element): bool
+    {
+        if ( 'a' !== strtolower($element->tagName) || '' !== trim($element->textContent ?? '')
+            || ( ! self::hasBlankHref($element) && '' === self::safeNavigationUrl(self::attr($element, 'href'))) ) {
+            return false;
+        }
+
+        $icons = self::descendantElements($element);
+        $named = '' !== trim(self::attr($element, 'aria-label'));
+        foreach ( $icons as $icon ) {
+            if ( 'img' === strtolower($icon->tagName) || ! RichTextInlineTags::isAllowed($icon->tagName) ) {
+                return false;
+            }
+            $named = $named || ('' !== trim(self::attr($icon, 'aria-label')) && ! self::hasAriaHiddenAncestor($icon));
+        }
+
+        return $named && array() !== $icons;
+    }
+
+    /** Whether an element holds a {@see isNamedIconLink()} link, which must survive without visible text. */
+    public static function containsNamedIconLink(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('a') as $link ) {
+            if ( self::isNamedIconLink($link) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a text element's every `<img>` is an inline image that RichText
      * carries as its `core/image` object format: a real, safe source sitting
      * directly in the element or inside links and inline formatting. This also
