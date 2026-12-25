@@ -44,6 +44,8 @@ final class NavigationResponsiveProjection
      */
     private const LIST_NAVIGATION_CLASS = 'blocks-engine-list-navigation';
 
+    /** A menu whose links are inline boxes of its own line, as bare anchors in a block are. */
+    public const INLINE_LINKS_NAVIGATION_CLASS = 'blocks-engine-navigation-inline-links';
     /** Marks responsive navigation whose items are direct anchor children. */
     public const ANCHOR_ITEMS_NAVIGATION_CLASS = 'blocks-engine-anchor-items-navigation';
 
@@ -792,14 +794,8 @@ final class NavigationResponsiveProjection
         if ( 'center' !== strtolower($typography->authoredInheritedPropertyWinner($list, 'text-align')) ) {
             return false;
         }
-        // Only collapse a text run when the list itself would do so.
-        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($list)) as $conditions ) {
-            $whitespace = $typography->conditionedInheritedPropertyOrigin($list, 'white-space', $conditions)['value'];
-            $collapse = $typography->conditionedInheritedPropertyOrigin($list, 'white-space-collapse', $conditions)['value'];
-            if ( ! in_array(strtolower($whitespace), array( '', 'normal', 'nowrap' ), true)
-                || ! in_array(strtolower($collapse), array( '', 'collapse' ), true) ) {
-                return false;
-            }
+        if ( ! $this->collapsesSpaces($list, $context) ) {
+            return false;
         }
         $conditional = $styles->conditionalStyle();
         foreach ( $conditional->authorDeclaredValuesAtAnyViewport($list, array( 'display' ))['display'] ?? array() as $display ) {
@@ -823,11 +819,8 @@ final class NavigationResponsiveProjection
             if ( ! isset($items[$index + 1]) ) {
                 break;
             }
-            for ( $node = $item->nextSibling; null !== $node && ! $node->isSameNode($items[$index + 1]); $node = $node->nextSibling ) {
-                if ( XML_TEXT_NODE === $node->nodeType && 1 === preg_match('/^[\x09\x0a\x0c\x0d\x20]+$/D', $node->textContent ?? '') ) {
-                    $boundaries[] = $index;
-                    break;
-                }
+            if ( $this->hasSpaceBetween($item, $items[$index + 1]) ) {
+                $boundaries[] = $index;
             }
         }
         if ( array() === $boundaries ) {
@@ -841,6 +834,79 @@ final class NavigationResponsiveProjection
         $context->session()->authorSelectorProjectionState()->markInlineFlowNavigationList($list->getNodePath() ?? '');
         $context->inheritedListPackingAlignment($list, $attrs, true);
         return true;
+    }
+
+    /**
+     * A row of bare inline links has no item boxes: a link's vertical padding
+     * paints over the lines around it and a space in the source separates the
+     * links. Core's flex items would make room for that padding and drop the
+     * space, so keep the links in the menu's own line. A link the source
+     * makes a block at some width still stacks there.
+     *
+     * @param array<string, mixed> $attrs
+     * @param list<array<string, mixed>> $links
+     * @param list<DOMElement> $anchors
+     */
+    public function projectInlineLinkFlow(array &$attrs, array &$links, DOMElement $navigation, array $anchors, NavigationPatternContext $context): bool
+    {
+        if ( 'default' !== ($attrs['layout']['type'] ?? 'default') || count($anchors) < 2
+            || ! $this->displaysOnlyAs($navigation, array( 'block', 'flow-root' ), $context) || ! $this->collapsesSpaces($navigation, $context) ) {
+            return false;
+        }
+        $display = $context->styleResolver()->conditionalStyle()->authoredControlPresentation($anchors[0], array( 'display' ));
+        foreach ( $anchors as $index => $anchor ) {
+            if ( $display !== $context->styleResolver()->conditionalStyle()->authoredControlPresentation($anchor, array( 'display' )) ) {
+                return false;
+            }
+            if ( 'core/navigation-link' !== ($links[$index]['blockName'] ?? '') || ! in_array($context->cascadeDisplay($anchor, true), array( 'inline', 'inline-block' ), true)
+                || ! $this->displaysOnlyAs($anchor, array( 'inline', 'inline-block', 'block' ), $context)
+                || $context->isFloated($anchor) || $context->isOutOfFlow($anchor) ) {
+                return false;
+            }
+        }
+        foreach ( $anchors as $index => $anchor ) {
+            if ( isset($anchors[$index + 1]) && $this->hasSpaceBetween($anchor, $anchors[$index + 1]) ) {
+                $links[$index]['attrs'] = $this->withClassName($links[$index]['attrs'] ?? array(), 'blocks-engine-navigation-space-after');
+            }
+        }
+        $attrs = $this->withClassName($attrs, self::INLINE_LINKS_NAVIGATION_CLASS);
+        return true;
+    }
+
+    /** @param list<string> $displays */
+    private function displaysOnlyAs(DOMElement $element, array $displays, NavigationPatternContext $context): bool
+    {
+        $declared = $context->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array();
+        return in_array($context->cascadeDisplay($element, true), $displays, true)
+            && array() === array_diff(array_map(CssValueInspector::withoutImportant(...), $declared), array( ...$displays, 'none' ));
+    }
+
+    /** Whether the element collapses a text run to one space, at every viewport. */
+    private function collapsesSpaces(DOMElement $element, NavigationPatternContext $context): bool
+    {
+        $styles = $context->styleResolver();
+        $typography = $styles->typography();
+        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($element)) as $conditions ) {
+            $whitespace = $typography->conditionedInheritedPropertyOrigin($element, 'white-space', $conditions)['value'];
+            $collapse = $typography->conditionedInheritedPropertyOrigin($element, 'white-space-collapse', $conditions)['value'];
+            if ( ! in_array(strtolower($whitespace), array( '', 'normal', 'nowrap' ), true)
+                || ! in_array(strtolower($collapse), array( '', 'collapse' ), true) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function hasSpaceBetween(DOMElement $item, DOMElement $next): bool
+    {
+        for ( $node = $item->nextSibling; null !== $node && ! $node->isSameNode($next); $node = $node->nextSibling ) {
+            if ( XML_TEXT_NODE === $node->nodeType && 1 === preg_match('/^[\x09\x0a\x0c\x0d\x20]+$/D', $node->textContent ?? '') ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function listPackingJustification(string $style): string

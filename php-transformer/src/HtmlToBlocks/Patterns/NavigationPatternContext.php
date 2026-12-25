@@ -2771,6 +2771,21 @@ final class NavigationPatternContext
         );
     }
 
+    /**
+     * Core makes every menu link a block. State the display the author gives a
+     * row of bare inline links, with its conditions, over the inline default.
+     */
+    public function recordInlineLinkDisplay(DOMElement $navigation, DOMElement $anchor): void
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->authoredControlPresentation($anchor, array( 'display' )) as $condition => $declarations ) {
+            if ( ! isset($declarations['display']) ) {
+                continue;
+            }
+            $selector = SourceDom::elementSelector($navigation);
+            $this->pendingInheritedPresentations[] = array( 'path' => $navigation->getNodePath() ?? '', 'source' => $selector, 'classes' => array(), 'declarations' => '' === $condition ? 'display:' . $declarations['display'] : '', 'variants' => '' === $condition ? array() : array( array( 'conditions' => explode('{', $condition), 'declarations' => 'display:' . $declarations['display'] ) ) );
+        }
+    }
+
     /** Record unsupported source residue on the native element replacing it. */
     /**
      * Uniform `scale()` transforms between the anchor and its SVG enlarge the
