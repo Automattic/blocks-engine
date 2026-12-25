@@ -659,6 +659,11 @@ final class SitePlanRun
         // each sheet visitors load into an editor-only extract after it.
         $known = array_column($assets, 'target_path');
         $assets = EditorCanvasStylesheets::split($assets);
+        // Two devices' sheets are both downloaded on every view: the rules they
+        // state alike ship once, in a sheet each of them loads.
+        $assets = DeviceSharedRules::separate($assets);
+        // Nor does a view need a rule that a sheet after this one restates.
+        $assets = RestatedStylesheetRules::prune($assets);
         // A shared sheet each route links carries every route's gated arms:
         // each route's instance loads a copy holding only the arms it can match.
         // Each copy also leaves out arms requiring authored classes only

@@ -260,15 +260,19 @@ final class CssStylesheetTransformer
      * as a whole (vendor pseudos, `:has()`) stands in for nothing, and an
      * arm a browser could reject is never dropped, so no list changes
      * validity. Malformed input is returned unchanged.
+     *
+     * $later holds what stylesheets that always follow this one state
+     * ({@see statedArms()}): an arm they restate is as dead as one restated here.
+     *
+     * @param array<string, list<array<string, true>>> $later
      */
-    public function withoutRestatedArms(string $css): string
+    public function withoutRestatedArms(string $css, array $later = array()): string
     {
-        if ( ! str_contains($css, ',') || ! $this->isWellFormedStylesheet($css) ) {
+        if ( ( ! str_contains($css, ',') && array() === $later ) || ! $this->isWellFormedStylesheet($css) ) {
             return $css;
         }
         $units = array();
         $this->collectRuleUnits($css, array(), $units);
-        $later = array();
         $changed = false;
         for ( $index = count($units) - 1; $index >= 0; --$index ) {
             $rule = $this->restatableRule($units[ $index ]);
@@ -312,6 +316,33 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * The declaration sets a stylesheet states for each selector arm, by
+     * conditional groups and canonical arm. Empty for a stylesheet with
+     * layers, whose rules do not win by coming later, or malformed input.
+     *
+     * @return array<string, list<array<string, true>>>
+     */
+    public function statedArms(string $css): array
+    {
+        if ( 1 === preg_match('/@(?:layer|scope|namespace)\b/i', $css) || ! $this->isWellFormedStylesheet($css) ) {
+            return array();
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        $stated = array();
+        foreach ( $units as $unit ) {
+            $rule = $this->restatableRule($unit);
+            foreach ( null === $rule || ! $rule['safe'] ? array() : $rule['arms'] as $arm ) {
+                $canonical = CssSelectorListCompactor::coveringForms($arm)[0] ?? null;
+                if ( null !== $canonical ) {
+                    $stated[ $rule['context'] . "\0" . $canonical ][] = $rule['declarations'];
+                }
+            }
+        }
+        return $stated;
+    }
+
+    /**
      * A plain style rule's context key, leading comments, arms, declaration
      * block and declaration set, and whether a browser accepts its list
      * wherever it accepts each arm; null for anything else.
@@ -352,6 +383,236 @@ final class CssStylesheetTransformer
             'declarations' => $declarations,
             'safe' => 1 !== preg_match('/::?-|:has\(/i', implode(',', $arms)),
         );
+    }
+
+    /**
+     * The rules two stylesheets state alike, and what is left of each, such
+     * that the shared rules followed by either remainder give every element
+     * the values that whole stylesheet gave it. A rule is shared only when
+     * both state it in the same conditional groups and no rule it would move
+     * ahead of, in either stylesheet, competes with it by source order alone. Null when nothing is shared, or when a stylesheet's
+     * statements or layers tie its rules to their place.
+     *
+     * @return array{shared: string, first: string, second: string}|null
+     */
+    public function separateSharedRules(string $first, string $second): ?array
+    {
+        $sheets = array();
+        foreach ( array( $first, $second ) as $side => $css ) {
+            if ( 1 === preg_match('/@(?:charset|import|layer|namespace|scope)\b/i', $css) || ! $this->isWellFormedStylesheet($css) ) {
+                return null;
+            }
+            $sheets[ $side ] = array();
+            $this->collectRuleUnits($css, array(), $sheets[ $side ]);
+            foreach ( $sheets[ $side ] as $unit ) {
+                if ( ! $unit['dedupable'] ) {
+                    return null;
+                }
+            }
+        }
+        $sheets = $this->withSharedArmsApart($sheets[0], $sheets[1]);
+        $positions = array( array(), array() );
+        foreach ( $sheets as $side => $units ) {
+            $seen = array();
+            foreach ( $units as $index => $unit ) {
+                $key = self::statedRuleKey($unit);
+                $seen[ $key ] = ( $seen[ $key ] ?? 0 ) + 1;
+                $positions[ $side ][ $key . "\0" . $seen[ $key ] ] = $index;
+            }
+        }
+        $twins = array();
+        foreach ( $positions[0] as $key => $index ) {
+            if ( isset($positions[1][ $key ]) ) {
+                $twins[ $index ] = $positions[1][ $key ];
+            }
+        }
+        // A rule restated for another carrier in both stylesheets leaves its
+        // block behind in each: moving a short selector alone saves nothing.
+        $restated = array( array(), array() );
+        foreach ( $sheets as $side => $units ) {
+            foreach ( array_diff_key($units, 0 === $side ? $twins : array_flip($twins)) as $unit ) {
+                $restated[ $side ][ self::statedBlockKey($unit)[0] ] = true;
+            }
+        }
+        $twins = array_filter($twins, static function (int $index) use ($sheets, $restated): bool {
+            [$block, $longer] = self::statedBlockKey($sheets[0][ $index ]);
+            return ! $longer || ! isset($restated[0][ $block ], $restated[1][ $block ]);
+        }, ARRAY_FILTER_USE_KEY);
+        if ( array() === $twins ) {
+            return null;
+        }
+
+        // Where the second stylesheet weighs in on each cascade family.
+        $facts = array_map($this->placeFacts(...), $sheets[1]);
+        $unread = array_search(null, $facts, true);
+        $places = array();
+        foreach ( $facts as $index => $own ) {
+            foreach ( $own['weights'] ?? array() as $weight => $true ) {
+                foreach ( $own['declarations'] as $family => $values ) {
+                    $places[ $weight . "\0" . $family ][ $index ] = $values;
+                }
+            }
+        }
+        $shared = $left = $competing = array();
+        foreach ( $sheets[0] as $index => $unit ) {
+            $own = $this->placeFacts($unit);
+            if ( null === $own ) {
+                // Nothing moves ahead of a rule whose place is not read.
+                array_push($left, ...array_slice($sheets[0], $index));
+                break;
+            }
+            $twin = $twins[ $index ] ?? null;
+            $tied = null === $twin || ( false !== $unread && $unread < $twin );
+            $keys = array();
+            foreach ( $own['weights'] as $weight => $true ) {
+                foreach ( $own['declarations'] as $family => $values ) {
+                    $keys[ $weight . "\0" . $family ] = $values;
+                }
+            }
+            foreach ( $tied ? array() : $keys as $key => $values ) {
+                $tied = isset($competing[ $key ]) && self::valuesCompete($competing[ $key ], $values);
+                foreach ( $tied ? array() : $places[ $key ] as $place => $others ) {
+                    if ( $place >= $twin ) {
+                        break;
+                    }
+                    if ( self::valuesCompete($others, $values) ) {
+                        $tied = true;
+                        break;
+                    }
+                }
+                if ( $tied ) {
+                    break;
+                }
+            }
+            if ( $tied ) {
+                $left[] = $unit;
+                foreach ( $keys as $key => $values ) {
+                    $competing[ $key ] = ( $competing[ $key ] ?? array() ) + $values;
+                }
+                continue;
+            }
+            $shared[] = $unit;
+            unset($sheets[1][ $twin ]);
+            foreach ( $keys as $key => $values ) {
+                unset($places[ $key ][ $twin ]);
+            }
+        }
+        if ( array() === $shared ) {
+            return null;
+        }
+        return array( 'shared' => $this->serializeRuleUnits($shared), 'first' => $this->serializeRuleUnits($left), 'second' => $this->serializeRuleUnits(array_values($sheets[1])) );
+    }
+
+    /**
+     * Whether the order of two rules that weigh the same decides a value of
+     * one cascade family. One identical declaration each never does.
+     *
+     * @param array<string, true> $first
+     * @param array<string, true> $second
+     */
+    private static function valuesCompete(array $first, array $second): bool
+    {
+        return 1 !== count($first) || $first !== $second;
+    }
+
+    /** @param array{context: list<string>, text: string, dedupable: bool} $unit */
+    private static function statedRuleKey(array $unit): string
+    {
+        return implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($unit['text']);
+    }
+
+    /**
+     * A rule's block in its conditional groups, and whether the block is
+     * longer than the selector list ahead of it.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{0: string, 1: bool}
+     */
+    private static function statedBlockKey(array $unit): array
+    {
+        $rule = self::splitLeadingComments($unit['text'])[1];
+        $brace = (int) self::blockStart($rule);
+        return array( implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss(substr($rule, $brace)), strlen($rule) > 2 * $brace );
+    }
+
+    /**
+     * Both stylesheets' units with each pair of rules that share a block and
+     * part of their selector lists written as two neighbours each: the arms
+     * both list, then the others. Only lists every browser reads whole split.
+     *
+     * @param list<array{context: list<string>, text: string, dedupable: bool}> $first
+     * @param list<array{context: list<string>, text: string, dedupable: bool}> $second
+     * @return array{0: list<array{context: list<string>, text: string, dedupable: bool}>, 1: list<array{context: list<string>, text: string, dedupable: bool}>}
+     */
+    private function withSharedArmsApart(array $first, array $second): array
+    {
+        $stated = array_intersect_key(array_fill_keys(array_map(self::statedRuleKey(...), $first), true), array_fill_keys(array_map(self::statedRuleKey(...), $second), true));
+        $sheets = array( $first, $second );
+        $rules = array( array(), array() );
+        foreach ( $sheets as $side => $units ) {
+            foreach ( $units as $index => $unit ) {
+                $rule = isset($stated[ self::statedRuleKey($unit) ]) ? null : $this->restatableRule($unit);
+                if ( null !== $rule && $rule['safe'] && '' === trim($rule['lead']) ) {
+                    $rules[ $side ][ $rule['context'] . "\0" . self::normalizedCss($rule['block']) ][ $index ] = $rule;
+                }
+            }
+        }
+        $apart = array( array(), array() );
+        foreach ( $rules[0] as $block => $candidates ) {
+            foreach ( $candidates as $index => $rule ) {
+                $best = null;
+                $saved = 0;
+                foreach ( $rules[1][ $block ] ?? array() as $twin => $other ) {
+                    $arms = array_values(array_intersect($rule['arms'], $other['arms']));
+                    // A split writes the block, and separators, once more.
+                    $gain = strlen(implode(',', $arms)) - strlen($rule['block']);
+                    if ( $gain > $saved ) {
+                        [$best, $saved, $common] = array( $twin, $gain, $arms );
+                    }
+                }
+                if ( null === $best ) {
+                    continue;
+                }
+                foreach ( array( array( 0, $index, $rule ), array( 1, $best, $rules[1][ $block ][ $best ] ) ) as [$side, $position, $own] ) {
+                    foreach ( array( $common, array_values(array_diff($own['arms'], $common)) ) as $arms ) {
+                        if ( array() !== $arms ) {
+                            $apart[ $side ][ $position ][] = array( 'text' => implode(',', $arms) . $rule['block'] ) + $sheets[ $side ][ $position ];
+                        }
+                    }
+                }
+                unset($rules[1][ $block ][ $best ]);
+            }
+        }
+        foreach ( $sheets as $side => $units ) {
+            $sheets[ $side ] = array();
+            foreach ( $units as $index => $unit ) {
+                array_push($sheets[ $side ], ...( $apart[ $side ][ $index ] ?? array( $unit ) ));
+            }
+        }
+        return $sheets;
+    }
+
+    /**
+     * {@see orderFacts()}, and for an at-rule that defines a name (keyframes,
+     * a font face, a property) the definitions it competes with instead:
+     * those never compete with a style rule.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{weights: array<string, true>, declarations: array<string, array<string, true>>}|null
+     */
+    private function placeFacts(array $unit): ?array
+    {
+        $rule = self::splitLeadingComments($unit['text'])[1];
+        if ( ! $this->isAtRule($rule) ) {
+            return $this->orderFacts($unit);
+        }
+        $name = self::atRuleName($rule);
+        if ( ! self::onlyConditional($unit['context']) || 1 !== preg_match('/^(?:(?:-[a-z]+-)?keyframes|font-face|property)$/', $name) ) {
+            return null;
+        }
+        // Any two faces may describe one family.
+        $defined = 'font-face' === $name ? '' : trim(substr($rule, 0, (int) self::blockStart($rule)));
+        return array( 'weights' => array( '@' . $name => true ), 'declarations' => array( '@' . $name . $defined => array( self::normalizedCss($rule) => true ) ) );
     }
 
     /**
@@ -751,7 +1012,7 @@ final class CssStylesheetTransformer
             return false;
         }
         foreach ( array_intersect_key($first['declarations'], $second['declarations']) as $family => $own ) {
-            if ( 1 !== count($own) || $own !== $second['declarations'][ $family ] ) {
+            if ( self::valuesCompete($own, $second['declarations'][ $family ]) ) {
                 return true;
             }
         }
