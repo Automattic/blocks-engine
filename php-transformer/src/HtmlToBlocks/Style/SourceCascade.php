@@ -248,17 +248,19 @@ final class SourceCascade
      */
     private function computeCustomProperties(array $ancestors, bool $resting): array
     {
-        $sourceStyles = $this->state;
-        $customProperties = $sourceStyles->customProperties();
-        foreach ( array_reverse($ancestors) as $ancestor ) {
-            $declared = $sourceStyles->cascadedDeclarations($ancestor, $this->computeDeclarations(...))['custom'];
-            if ( ! $resting ) {
-                $declared += $this->desktopConditionedCustomProperties($ancestor);
-            }
-            $customProperties = self::withShadowedReferencesSubstituted($customProperties, $declared);
-            foreach ( $declared as $name => $propertyValue ) {
-                $customProperties[$name] = $propertyValue;
-            }
+        // The parent's remembered result is what this element inherits, so
+        // each element folds in only its own declarations, not the whole
+        // chain's again.
+        $customProperties = isset($ancestors[1])
+            ? $this->customProperties($ancestors[1], $resting)
+            : $this->state->customProperties();
+        $declared = $this->state->cascadedDeclarations($ancestors[0], $this->computeDeclarations(...))['custom'];
+        if ( ! $resting ) {
+            $declared += $this->desktopConditionedCustomProperties($ancestors[0]);
+        }
+        $customProperties = self::withShadowedReferencesSubstituted($customProperties, $declared);
+        foreach ( $declared as $name => $propertyValue ) {
+            $customProperties[$name] = $propertyValue;
         }
 
         return $customProperties;

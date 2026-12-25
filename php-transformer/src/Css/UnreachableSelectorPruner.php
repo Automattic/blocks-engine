@@ -88,7 +88,7 @@ final class UnreachableSelectorPruner
         // read by no element: framework utilities the site never uses would
         // otherwise keep every reset token (and its registration) alive.
         // Readers are judged with the most conservative arm pruning (IDs kept).
-        if (null !== $stylesheets) $this->propertyPruner = new UnusedCustomPropertyPruner(array_map(fn (string $css): string => $this->withoutUnreachableArms($css, true), $stylesheets), $texts);
+        if (null !== $stylesheets) $this->propertyPruner = new UnusedCustomPropertyPruner($this->reachableStylesheets($stylesheets), $texts);
     }
 
     /**
@@ -145,8 +145,7 @@ final class UnreachableSelectorPruner
     {
         $pruner = clone $this;
         if (array() !== $stylesheets) {
-            $reachable = array_map(fn (string $css): string => $pruner->withoutUnreachableArms($css, true), $stylesheets);
-            $pruner->propertyPruner = $this->propertyPruner?->withAdditionalStylesheets($reachable);
+            $pruner->propertyPruner = $this->propertyPruner?->withAdditionalStylesheets($pruner->reachableStylesheets($stylesheets));
         }
         $pruner->prunedStylesheets = array();
         return $pruner;
@@ -188,6 +187,19 @@ final class UnreachableSelectorPruner
         // universal subjects into native-block and richtext alternatives.
         $css = $this->propertyPruner?->prune($css) ?? $css;
         return $this->prunedStylesheets[$key] = $this->withoutUnreachableArms($css, $preserveIds);
+    }
+
+    /**
+     * Pages repeat their inline sheets exactly; each distinct text is pruned once.
+     *
+     * @param list<string> $stylesheets
+     * @return list<string>
+     */
+    private function reachableStylesheets(array $stylesheets): array
+    {
+        $reachable = array();
+        foreach (array_unique($stylesheets) as $css) $reachable[$css] = $this->withoutUnreachableArms($css, true);
+        return array_map(static fn (string $css): string => $reachable[$css], array_values($stylesheets));
     }
 
     private function withoutUnreachableArms(string $css, bool $preserveIds): string
