@@ -354,7 +354,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             $comment->parentNode?->removeChild($comment);
         }
 
-        return SourceDom::innerHtml($body);
+        return $this->innerHtml($element, $body);
     }
 
     /**
@@ -455,7 +455,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
         }
 
-        return $changed ? SourceDom::innerHtml($body) : $content;
+        return $changed ? SourceDom::innerHtmlPreservingWhitespace($body) : $content;
     }
 
     /** Inherited properties that change glyph advances, with their initial values. */
@@ -965,7 +965,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             $target->parentNode?->replaceChild($document->importNode($replacement, true), $target);
         }
 
-        return SourceDom::innerHtml($body);
+        return SourceDom::innerHtmlPreservingWhitespace($body);
     }
 
     /**
@@ -1018,7 +1018,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             $this->replaceInlineSafeButtonWithMark($sourceButton, $targetButton);
         }
 
-        return SourceDom::innerHtml($body);
+        return SourceDom::innerHtmlPreservingWhitespace($body);
     }
 
     private function hasOnlyInlineSafeButtons(DOMElement $element): bool
@@ -1145,7 +1145,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             $node->parentNode?->removeChild($node);
             $changed = true;
         }
-        return $changed ? SourceDom::innerHtml($body) : $content;
+        return $changed ? SourceDom::innerHtmlPreservingWhitespace($body) : $content;
     }
 
     /**

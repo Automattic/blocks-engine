@@ -631,7 +631,7 @@ final class StyleResolver implements ElementPresentationResolver
             }
             if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
                 if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) {
-                    self::keepPaintedSpaceRuns($targets[$index]);
+                    self::keepPaintedSpaceRuns($targets[$index], $clone, 'pre-wrap' === $collapse);
                     $paintsSpaces[$targets[$index]] = true;
                 }
                 continue;
@@ -722,20 +722,44 @@ final class StyleResolver implements ElementPresentationResolver
      * between two words), so the editor would show less space than the front
      * end. Alternate no-break spaces into each run, with one at an edge of the
      * text: both views then paint every space, and the run still wraps.
+     *
+     * A `pre-wrap` run that ends its line hangs when the line is full. No-break
+     * spaces there would wrap onto a line of their own, so it stays plain.
      */
-    private static function keepPaintedSpaceRuns(DOMElement $element): void
+    private static function keepPaintedSpaceRuns(DOMElement $element, DOMElement $root, bool $hangsAtLineEnd): void
     {
         foreach ($element->childNodes as $child) {
             $text = $child instanceof \DOMText ? (string) $child->nodeValue : '';
             if (!str_contains($text, '  ')) continue;
+            if ($hangsAtLineEnd && str_ends_with($text, '  ') && '' !== trim($root->textContent, ' ') && self::endsLine($child, $root)) {
+                $hanging = substr($text, strlen(rtrim($text, ' ')));
+                $text = rtrim($text, ' ');
+            } else {
+                $hanging = '';
+            }
             $child->nodeValue = (string) preg_replace_callback('/ {2,}/', static function (array $run) use ($text): string {
                 $length = strlen($run[0][0]);
                 $atEnd = $run[0][1] + $length === strlen($text);
                 $spaces = '';
                 for ($i = 0; $i < $length; $i++) $spaces .= 0 === $i % 2 || ($atEnd && $i === $length - 1) ? "\u{00A0}" : ' ';
                 return $spaces;
-            }, $text, -1, $count, PREG_OFFSET_CAPTURE);
+            }, $text, -1, $count, PREG_OFFSET_CAPTURE) . $hanging;
         }
+    }
+
+    /** Whether only spaces follow a text node before a line break or the end of the value. */
+    private static function endsLine(\DOMNode $node, DOMElement $root): bool
+    {
+        while (!$node->isSameNode($root)) {
+            for ($next = $node->nextSibling; null !== $next; $next = $next->nextSibling) {
+                if ($next instanceof \DOMComment) continue;
+                if ($next instanceof DOMElement && 'br' === strtolower($next->tagName)) return true;
+                if (!$next instanceof \DOMText || '' !== trim($next->data, ' ')) return false;
+            }
+            if (!$node->parentNode instanceof DOMElement) return true;
+            $node = $node->parentNode;
+        }
+        return true;
     }
 
     /**
