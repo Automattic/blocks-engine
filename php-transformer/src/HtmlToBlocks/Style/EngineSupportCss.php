@@ -21,6 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrail
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 
 /**
@@ -966,6 +967,12 @@ final class EngineSupportCss
     public function generatedMarkupRepairCss(string $serializedBlocks, bool $layeredProviderFormBoxMargin = false): array
     {
         $parts = array();
+        if (str_contains($serializedBlocks, AuthoredButtonBlockGenerator::SURROUNDING_TEXT_COLOR_CLASS)) {
+            // The source gave the button the colour of the text around it, so
+            // inheriting shows the same until an owner recolours the block. The
+            // author's rules keep the interaction states.
+            $parts[] = ':where([class~="has-text-color"]) ' . str_repeat('.' . AuthoredButtonBlockGenerator::SURROUNDING_TEXT_COLOR_CLASS, 5) . ':not(:hover,:focus,:active,:disabled){color:inherit}';
+        }
         if (str_contains($serializedBlocks, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPatternContext::CLIPPED_SUBMENU_CLASS)) {
             // Closed in core's own terms: not hovered, not holding focus, not
             // toggled open, not inside the open overlay. Open, the author's box returns.
