@@ -108,7 +108,7 @@ A radio or checkbox control role (and its `control` variants) may also report th
 
 A label or required-marker role (and its variants) may also report `visibility`. A source can keep a field's label in the layout but hide it (`height:0; visibility:hidden`) when the control is named by its placeholder or `aria-label`; the marker inside that label inherits the hidden paint unless it declares its own `visibility`. A provider that carries the fact keeps the label and its marker unpainted and out of the accessibility tree, as in the source, without changing the label's box. It may report `opacity` the same way; for a label, the `opacity` of the text carrier inside it wins, as its typography does. A label that wraps its control mutes the control as well, so its own `opacity` belongs to the field box and is not reported here.
 
-A formless purchase region can show its quantity as text between two stepper buttons. The text directly before that stepper is the readout's caption, and its own styles are the readout's `label` role. When the caption shares a row with the stepper, a v2 or later graph also carries the optional `label_rows`:
+A formless purchase region can show its quantity as text between two stepper buttons. The text directly before that stepper is the readout's caption, and its own styles are the readout's `label` role. So is the visible legend of a fieldset whose only field is a native quantity input: the control then reports the legend as its visible `label`, with the marker in `required_text`. When the caption shares a row with the stepper, a v2 or later graph also carries the optional `label_rows`:
 
 ```php
 label_rows?: list<array{index: int, source_selector: string, styles: array<string,string>, provenance: list<Provenance>, flow?: 'inline'}>
@@ -117,7 +117,7 @@ label_rows?: list<array{index: int, source_selector: string, styles: array<strin
 - `index` is the readout's control index. `styles` holds the shared row's `display`, `flex_direction`, `flex_wrap`, `gap`, `column_gap`, `grid_template_columns`, `align_items` and `justify_content`.
 - `flow: 'inline'` marks a plain block container whose caption and stepper share a text line, so it has no gap.
 - A row can be shared under one condition only. Its `label_row` variants carry the changes, and consumers evaluate them with the base styles before placing the caption.
-- The key is absent when the caption is above the stepper, is out of flow (visually hidden), or does not exist.
+- The key is absent when the caption is above the stepper (a legend always is), is out of flow (visually hidden), or does not exist.
 
 When such a choice input hides its own paint and its next element sibling is a text-free visual proxy with a size (`width`, `height`, `min-width` or `min-height`), the row also carries a `control_proxy` role. That role holds the resolved box the proxy draws in the input's place: size, border, radius, background, margin, `flex`, `box-sizing` and `color`, with provenance. A provider can draw its own native input as that box (for example with `appearance: none`) and needs no source CSS.
 

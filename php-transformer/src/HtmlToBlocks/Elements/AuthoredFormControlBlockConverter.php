@@ -613,7 +613,7 @@ final class AuthoredFormControlBlockConverter
             'id' => SourceDom::attr($button, 'id'),
             'name' => SourceDom::attr($button, 'name'),
             'ariaLabel' => SourceDom::attr($button, 'aria-label'),
-            'className' => SourceDom::mergeClassNames(SourceDom::attr($button, 'class')),
+            'className' => SourceDom::mergeClassNames(SourceDom::attr($button, 'class'), $this->surroundingTextColorClass($button)),
             'style' => SourceDom::attr($button, 'style'),
             'text' => '' === $text && array() !== $contentParts ? '' : $this->metadataBuilder->submitText($button, 'Submit'),
             'contentParts' => $contentParts,
@@ -699,6 +699,14 @@ final class AuthoredFormControlBlockConverter
         $markup = $generator->markup($attrs);
 
         return BlockFactory::leaf($registry->blockName(AuthoredButtonBlockGenerator::LOCAL_NAME), $attrs, $markup);
+    }
+
+    /** The label of a button with no fill sits on the block around it, so it follows that block's text colour control. */
+    private function surroundingTextColorClass(DOMElement $button): string
+    {
+        return '' !== trim($button->textContent) && $this->session->boxTreeWrapperEvidence()->showsSurroundingTextColor($button)
+            ? AuthoredButtonBlockGenerator::SURROUNDING_TEXT_COLOR_CLASS
+            : '';
     }
 
     private function hasPlainCoreButtonLabel(DOMElement $button): bool
@@ -915,7 +923,7 @@ final class AuthoredFormControlBlockConverter
             'id' => SourceDom::attr($button, 'id'),
             'name' => SourceDom::attr($button, 'name'),
             'ariaLabel' => $ariaLabel,
-            'className' => SourceDom::mergeClassNames(SourceDom::attr($button, 'class')),
+            'className' => SourceDom::mergeClassNames(SourceDom::attr($button, 'class'), $this->surroundingTextColorClass($button)),
             'style' => SourceDom::attr($button, 'style'),
             'text' => array() === $parts ? trim(preg_replace('/\s+/', ' ', $button->textContent ?? '') ?? '') : '',
             'labelWrappers' => AuthoredButtonBlockGenerator::labelWrappers($projected),
