@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopolog
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormLayoutGraphBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormStepTrackDetector;
+use Automattic\BlocksEngine\PhpTransformer\Path\SourceBasePath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 /**
@@ -68,14 +69,15 @@ final class RuntimeEntityCollector
         private readonly string $entryPath,
         \Closure $sourceHasPurchaseAffordance,
         public array $diagnostics,
-        private readonly ?\Closure $sourceStylesheets = null
+        private readonly ?\Closure $sourceStylesheets = null,
+        private readonly SourceBasePath $basePath = new SourceBasePath()
     ) {
         $this->slug = SchemaProductEvidence::productSlug(...);
         $this->price = SchemaProductEvidence::productPrice(...);
         $entryRoot = dirname($entryPath);
         $this->entryRoot = $entryRoot;
         $this->schemaProducts = $sourceHasPurchaseAffordance()
-            ? SchemaProductEvidence::rows($files, $this->slug, $this->price, $this->diagnostics, $this->productRoutes, $this->pageProducts, $this->detailPages, '.' === $entryRoot ? '' : $entryRoot, $this->pageEvidence)
+            ? SchemaProductEvidence::rows($files, $this->slug, $this->price, $this->diagnostics, $this->productRoutes, $this->pageProducts, $this->detailPages, '.' === $entryRoot ? '' : $entryRoot, $this->pageEvidence, $this->basePath)
             : array();
         // Match the plan's page route, including explicit routes and entry roots.
         foreach ($files as $file) {
@@ -262,7 +264,7 @@ final class RuntimeEntityCollector
         foreach ( ArrayField::array($fallback, 'products') as $product ) {
             if ( ! is_array($product) ) continue;
             if (is_string($product['url'] ?? null)) {
-                $route = ltrim(SchemaProductEvidence::pageRoute($product['url'], $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot), '/');
+                $route = ltrim(SchemaProductEvidence::pageRoute($this->basePath->localUrl($product['url']), $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot), '/');
                 if (isset($this->productRoutes[$route])) $product['slug'] = $this->productRoutes[$route];
             }
             if ( is_array($product['template_slots'] ?? null) && is_scalar($product['name'] ?? null) && '' !== trim((string) $product['name']) ) {
@@ -281,7 +283,7 @@ final class RuntimeEntityCollector
             // Count card claims before product identity merging: two cards
             // pointing at one page are not unique page ownership evidence.
             if (is_string($product['url'] ?? null)) {
-                $urlPath = parse_url(html_entity_decode($product['url'], ENT_QUOTES | ENT_HTML5, 'UTF-8'), PHP_URL_PATH);
+                $urlPath = parse_url($this->basePath->localUrl(html_entity_decode($product['url'], ENT_QUOTES | ENT_HTML5, 'UTF-8')), PHP_URL_PATH);
                 if (is_string($urlPath) && '' !== $urlPath) {
                     $target = SchemaProductEvidence::pageRoute(rawurldecode($urlPath), $sourcePath, '.' === $this->entryRoot ? '' : $this->entryRoot);
                     if ( ! empty($product['purchase_action_key']) ) {
@@ -596,7 +598,7 @@ final class RuntimeEntityCollector
                 }
             }
             if (isset($this->detailPages[$sourcePath]) && $this->detailPages[$sourcePath] === ($this->pageRoutes[$sourcePath] ?? null)) {
-                ProductDetailPageEvidence::fill($purchaseProduct, $this->pageEvidence[$sourcePath] ?? array(), $fallback, $this->files, $this->pageRoutes, '.' === $this->entryRoot ? '' : $this->entryRoot, $this->diagnostics, $this->sourceStylesheets);
+                ProductDetailPageEvidence::fill($purchaseProduct, $this->pageEvidence[$sourcePath] ?? array(), $fallback, $this->files, $this->pageRoutes, '.' === $this->entryRoot ? '' : $this->entryRoot, $this->diagnostics, $this->sourceStylesheets, $this->basePath);
             }
             unset($purchaseProduct);
             // A purchase form belongs to shop, not a competing form provider.

@@ -229,6 +229,7 @@ final class ArtifactCompiler
         $timer->start('compose.artifact_assembly');
         $startedAt = hrtime(true);
         $this->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
+        $this->pages->sourceUrl = RouteLinks::sourceUrl(array($artifact['provenance'] ?? null));
         $normalized = $reduction['normalized'];
         $routeIdentities = array();
         foreach ($normalized['files'] as $file) {
@@ -313,7 +314,7 @@ final class ArtifactCompiler
         $runtimeDeclarationDiagnostics = array();
         $runtimeEntityRecords = array();
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->cartLinkRuntimeDeclarations($normalized['runtime_declarations'], $allDiagnostics, $entryPath);
-        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords, fn (string $html, string $source): array => $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $source, $normalized['files']), $normalized['files']), $allFallbacks);
+        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords, fn (string $html, string $source): array => $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $source, $normalized['files']), $normalized['files']), $allFallbacks, $this->pages->sourceUrl);
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->withoutCartLinksInsideCartScopes($normalized['runtime_declarations'], $runtimeEntityRecords, $runtimeDeclarationDiagnostics);
         // Internal fallback markers are consumed above and never part of the
         // published contract. Ambiguous description candidates were used to

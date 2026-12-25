@@ -67,6 +67,9 @@ final class ArtifactPageCompiler
     /** @var array<string, list<string>> {@see TransformOptions::destinationBlockSupports()} of the artifact being compiled. */
     public array $destinationBlockSupports = array();
 
+    /** The captured site's URL, or an empty string. */
+    public string $sourceUrl = '';
+
     public ?ChromeJournalStore $chromeJournals = null;
 
     /** Counts shared inline shell conversions, not page conversions. */
@@ -245,7 +248,7 @@ final class ArtifactPageCompiler
             'site_selector_pruner'      => preg_match('/<html\b/i', $html) ? $this->stylesheets->siteSelectorPruner($files) : null,
             'source_has_purchase_affordance' => $this->sourceHasPurchaseAffordance($files),
             // Product evidence for card recognition: the caller's declared catalog.
-            'catalog_products'          => CatalogProductEvidence::optionFromRuntimeDeclarations($runtimeDeclarations),
+            'catalog_products'          => CatalogProductEvidence::optionFromRuntimeDeclarations($runtimeDeclarations, $this->sourceUrl),
             // Only the artifact sees the product cards that link to this page.
             'defer_card_products'       => true,
             'declarative_state_html'    => $html,

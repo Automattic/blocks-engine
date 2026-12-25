@@ -16,7 +16,7 @@ $purchase = '<form method="post"><input type="hidden" name="variant_id" value="1
 $product = static fn (string $path, string $sku = 'lamp'): array => array('@context' => 'https://schema.org', '@type' => 'Product', 'name' => 'Desk Lamp', 'sku' => $sku, 'url' => 'https://example.test' . $path, 'offers' => array('@type' => 'Offer', 'price' => '40.00'));
 $page = static fn (array $schema, string $body = ''): string => '<html><head><title>Shop</title><script type="application/ld+json">' . json_encode($schema) . '</script></head><body><main><h1>Shop</h1>' . $body . '</main></body></html>';
 $files = array('index.html' => '<main><h1>Shop</h1></main>', 'products/lamp.html' => $page($product('/products/lamp'), $purchase), 'catalog.html' => $page(array('@type' => 'ItemList', 'itemListElement' => array(array('@type' => 'ListItem', 'item' => $product('/products/lamp'))))));
-$compile = static fn (array $files): array => (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
+$compile = static fn (array $files, string $source = ''): array => (new ArtifactCompiler())->compile(array('entrypoint' => isset($files['website/index.html']) ? 'website/index.html' : 'index.html', 'files' => $files) + ('' === $source ? array() : array('provenance' => array('source_url' => $source))))->toArray();
 $planOf = static function (array $result): array {
     return $result['source_reports']['wordpress_site_plan'] ?? throw new RuntimeException(json_encode($result['diagnostics']));
 };
@@ -71,6 +71,26 @@ $assert(array() === $candidates($planOf($compile($noBinding))), 'Schema alone ca
 $wrongRoute = $files;
 $wrongRoute['products/lamp.html'] = $page($product('/elsewhere'), $purchase);
 $assert(array() === $candidates($planOf($compile($wrongRoute))), 'A product URL for another page cannot claim this page.');
+// Declared URLs carry the path the source is deployed under; page routes do not.
+$deployedAt = static function (string $source, string $url, string $path = 'products/caf%C3%A9-lamp/index.html') use ($compile, $planOf, $candidates, $product, $page, $purchase): array {
+    $schema = array('url' => $url) + $product('/');
+    return array_keys($candidates($planOf($compile(array('website/index.html' => '<main><h1>Shop</h1></main>', 'website/' . $path => $page($schema, $purchase)), $source))));
+};
+$lampPage = array('website/products/caf%C3%A9-lamp/index.html');
+foreach (array(
+    'domain root' => array('https://example.test/', 'https://example.test/products/café-lamp', true),
+    'base path' => array('https://example.test/studio/', 'https://example.test/studio/products/café-lamp', true),
+    'encoded, trailing slashes' => array('https://example.test/studio', 'https://example.test/studio/products/caf%C3%A9-lamp/', true),
+    'encoded base path' => array('https://example.test/caf%C3%A9/', 'https://example.test/café/products/café-lamp', true),
+    'root-relative' => array('https://example.test/studio/', '/studio/products/café-lamp', true),
+    'longer segment' => array('https://example.test/stu/', 'https://example.test/studio/products/café-lamp', false),
+    'outside the base path' => array('https://example.test/studio/', 'https://example.test/products/café-lamp', false),
+    'another origin' => array('https://example.test/studio/', 'https://other.test/studio/products/café-lamp', false),
+    'another origin, local path' => array('https://example.test/studio/', 'https://other.test/products/café-lamp', false),
+) as $case => [$source, $url, $isClaimed]) {
+    $assert(($isClaimed ? $lampPage : array()) === $deployedAt($source, $url), 'Product URL against its page route: ' . $case . '.');
+}
+$assert(array('website/studio/lamp/index.html') === $deployedAt('https://example.test/studio/', 'https://example.test/studio/lamp', 'studio/lamp/index.html'), 'A page captured below the base path keeps its full route.');
 $singleListing = $files;
 $singleListing['products/lamp.html'] = $page(array('@type' => 'ItemList', 'itemListElement' => array(array('@type' => 'ListItem', 'item' => $product('/products/lamp')))), $purchase);
 $assert(array() === $candidates($planOf($compile($singleListing))), 'Even a single-item listing with a matching route stays page-owned.');
