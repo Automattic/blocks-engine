@@ -154,9 +154,11 @@ final class SharedChromeStylesheets
      * @param array<int,string> $roots
      * @param array<string,array<string,true>> $stateRoutes Stamped route classes by route-state ancestor class.
      * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Roots of the detached parts carrying an element the subject selects (every root when null), within the named device documents.
+     * @param array{gate:string,ancestor:string,state:string,scope:string,hooks:list<string>}|null $inheritedParts Receives an inherited subject's pieces, so subjects sharing an ancestor can name every wrapper in one arm.
      */
-    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array(), ?callable $subjectRoots = null): string
+    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array(), ?callable $subjectRoots = null, ?array &$inheritedParts = null): string
     {
+        $inheritedParts = null;
         if (array() === $roots) return $selector;
         // Reuse the ancestor-run rewrite for declarations on the ancestor
         // itself. The synthetic leaf is removed below; only its wrapper inherits.
@@ -256,7 +258,14 @@ final class SharedChromeStylesheets
         }
         if ($inheritedSubject) {
             if ($run !== count($compounds) - 1) return '';
-            return $gate . ':is(' . implode(' ', array_slice($compounds, $gates, $run - $gates)) . ',' . $wrapperArm . ')';
+            $inheritedParts = array(
+                'gate' => $gate,
+                'ancestor' => implode(' ', array_slice($compounds, $gates, $run - $gates)),
+                'state' => null === $stateGate ? '' : ':where(:root:is(.' . implode(',.', array_keys($stateGate)) . '))',
+                'scope' => implode('', $scope),
+                'hooks' => array_values(array_unique(array_merge(...array_map(self::wrapperRoots(...), $roots)))),
+            );
+            return $gate . ':is(' . $inheritedParts['ancestor'] . ',' . $wrapperArm . ')';
         }
         return $gate . ':is(' . implode(' ', array_slice($compounds, $gates, $run - $gates)) . ',' . $wrapperArm . ') ' . implode(' ', array_slice($compounds, $run));
     }
@@ -1679,9 +1688,10 @@ final class SharedChromeStylesheets
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $parts
      * @param list<array<string,string>> $collisions Receives one row per projection given a suffixed target.
+     * @param list<string> $readers Other text that can read a custom property inside a part (theme.json, runtime records).
      * @return array<int,array<string,mixed>>
      */
-    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null, ?SharedNavigationRouteGates $navigationGates = null): array
+    public static function project(array $assets, array $parts, array $pages = array(), ?AssetReferenceCanonicalizer $references = null, array &$collisions = array(), ?array $liveElementMarkers = null, ?SharedNavigationRouteGates $navigationGates = null, array $readers = array()): array
     {
         $routeClasses = array();
         foreach ($pages as $page) {
@@ -1773,6 +1783,7 @@ final class SharedChromeStylesheets
         // roots each subject reaches, memoised: route stylesheets repeat the
         // same rules.
         $partElements = null;
+        $readProperties = null;
         $subjectRootsMemo = array();
         $subjectRoots = static function (?string $subject, array $devices) use ($detachedMarkup, &$partElements, &$subjectRootsMemo): array {
             $partElements ??= self::detachedPartElements($detachedMarkup);
@@ -1879,7 +1890,8 @@ final class SharedChromeStylesheets
             $inPlace = array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id']
                 ? array()
                 : self::inPlaceDetachedCopies($asset['content'], $liftsToChrome, $targetsChrome, $classMatcher);
-            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset), $subjectRoots, $inPlace);
+            $readProperties ??= self::readCustomProperties($assets, $parts, $readers) ?? false;
+            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset), $subjectRoots, $inPlace, false === $readProperties ? null : $readProperties);
             if (null === $shared && array() === $inPlace) {
                 $keep($asset);
                 continue;
@@ -2369,15 +2381,16 @@ final class SharedChromeStylesheets
      * @param array<string,mixed> $classMatcher
      * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Detached roots within the named device documents.
      * @param array<int,array<string,true>> $inPlace Arms re-anchored in the route slice instead.
+     * @param array<string,true>|null $readProperties Custom properties anything the site ships reads (every one when null).
      */
-    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated, ?callable $subjectRoots, array $inPlace): ?string
+    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated, ?callable $subjectRoots, array $inPlace, ?array $readProperties = null): ?string
     {
         $matched = false;
         $unparseable = false;
         $position = 0;
         $shared = (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, $subjectRoots, $inPlace, &$matched, &$unparseable, &$position): string {
+            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, $subjectRoots, $inPlace, $readProperties, &$matched, &$unparseable, &$position): string {
                 $stay = $inPlace[$position++] ?? array();
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $selectors) {
@@ -2400,14 +2413,19 @@ final class SharedChromeStylesheets
                     'line-height', 'tab-size', 'text-align', 'text-indent', 'text-shadow', 'text-transform',
                     'visibility', 'white-space', 'word-spacing', 'writing-mode',
                 ));
+                // A custom property nothing reads computes nothing on the
+                // part; the ancestor's own rule still carries it on the route.
+                if (null !== $readProperties) {
+                    $declarations = array_values(array_filter($declarations, static fn (array $declaration): bool => !str_starts_with($declaration['name'], '--') || isset($readProperties[$declaration['name']])));
+                }
                 if (array() !== $declarations) {
                     $subjects = array();
                     foreach ($inheritedContexts as [$ancestorHooks, $roots, $partStateRoutes]) foreach ($selectors as $selector) {
-                        $subject = self::reanchoredDetachedContextSelector(trim($selector), $ancestorHooks, $roots, true, $partStateRoutes, $subjectRoots);
-                        if ('' !== $subject) $subjects[$subject] = true;
+                        $subject = self::reanchoredDetachedContextSelector(trim($selector), $ancestorHooks, $roots, true, $partStateRoutes, $subjectRoots, $parts);
+                        if ('' !== $subject) $subjects[$subject] = $parts;
                     }
                     if (array() !== $subjects) {
-                        $inherited = implode(',', array_keys($subjects)) . '{' . implode(';', array_map(static fn(array $declaration): string => $declaration['name'] . ':' . $declaration['value'], $declarations)) . '}';
+                        $inherited = implode(',', self::mergedInheritedSubjects($subjects)) . '{' . implode(';', array_map(static fn(array $declaration): string => $declaration['name'] . ':' . $declaration['value'], $declarations)) . '}';
                         $matched = true;
                     }
                 }
@@ -2426,6 +2444,94 @@ final class SharedChromeStylesheets
             }
         );
         return $matched && !$unparseable ? $shared : null;
+    }
+
+    /**
+     * The custom properties anything inside a detached part can read: every
+     * `var()` name in the site's stylesheets (dead rules and fallbacks
+     * included), and every name the part markup, a script or another reader
+     * (theme.json, runtime records) spells out. Null when a stylesheet reads
+     * an escaped name this scan cannot spell.
+     *
+     * Only what is copied onto a part wrapper for inheritance is filtered by
+     * it, never an authored rule: the ancestor's own rule still declares every
+     * property where it remains, so a script that assembles names at run time
+     * still finds them there.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $parts
+     * @param list<string> $readers
+     * @return array<string,true>|null
+     */
+    private static function readCustomProperties(array $assets, array $parts, array $readers): ?array
+    {
+        $read = array();
+        $mentions = static function (string $text) use (&$read): void {
+            if (preg_match_all('/--[\w-]+/', $text, $names)) foreach ($names[0] as $name) $read[$name] = true;
+        };
+        foreach ($assets as $asset) {
+            $content = $asset['content'] ?? null;
+            if (!empty($asset['binary']) || !is_string($content) || '' === $content) continue;
+            if ('css' !== ($asset['kind'] ?? null)) {
+                $mentions($content);
+                continue;
+            }
+            if (preg_match('/(?:var|style)\(\s*--[\w-]*\\\\/', $content)) return null;
+            if (preg_match_all('/(?:var|style)\(\s*(--[\w-]+)/', $content, $names)) foreach ($names[1] as $name) $read[$name] = true;
+        }
+        foreach ($parts as $part) $mentions((string) ($part['canonical_block_markup'] ?? ''));
+        foreach ($readers as $text) $mentions($text);
+        return $read;
+    }
+
+    /**
+     * Inherited-declaration subjects with one arm per ancestor weight. Each
+     * subject is `:is(<ancestor>,:where(<wrappers>))`; the wrapper arm adds no
+     * weight, so subjects behind the same gate whose ancestors weigh the same
+     * match the same elements at the same specificity as one
+     * `:is(<ancestors>,:where(<every wrapper>))`. Each wrapper names its part
+     * roots' hooks in one `:has(> :is(…))` instead of one arm per hook, root
+     * and ancestor (a device-document capture names each root four ways).
+     *
+     * @param array<string,array{gate:string,ancestor:string,state:string,scope:string,hooks:list<string>}|null> $subjects
+     * @return list<string>
+     */
+    private static function mergedInheritedSubjects(array $subjects): array
+    {
+        $groups = array();
+        $result = array();
+        foreach ($subjects as $subject => $parts) {
+            if (null === $parts) {
+                $result[(string) $subject] = (string) $subject;
+                continue;
+            }
+            $parsed = CssSelectorMatcher::parse($parts['ancestor']);
+            $weight = ($parsed['supported'] ?? false) ? implode(',', CssSelectorMatcher::specificityCounts($parsed)) : "\1" . $parts['ancestor'];
+            $key = $parts['gate'] . "\0" . $weight;
+            if (!isset($groups[$key])) {
+                $groups[$key] = array('gate' => $parts['gate'], 'ancestors' => array(), 'wrappers' => array());
+                $result["\0" . $key] = $key;
+            }
+            $groups[$key]['ancestors'][$parts['ancestor']] = true;
+            $wrapper = $parts['state'] . "\0" . $parts['scope'];
+            $groups[$key]['wrappers'][$wrapper] ??= array('state' => $parts['state'], 'scope' => $parts['scope'], 'hooks' => array());
+            foreach ($parts['hooks'] as $hook) $groups[$key]['wrappers'][$wrapper]['hooks'][$hook] = true;
+        }
+        foreach ($result as $slot => $value) {
+            if (!str_starts_with((string) $slot, "\0")) continue;
+            $group = $groups[$value];
+            $arms = array();
+            foreach ($group['wrappers'] as $wrapper) {
+                $hooks = array_keys($wrapper['hooks']);
+                $has = ':has(> ' . (1 === count($hooks) ? $hooks[0] : ':is(' . implode(',', $hooks) . ')') . ')';
+                // The scope element itself or anything inside it, naming the
+                // hook list once: `:is(S,S *)` is `S` or `S *`.
+                $item = ('' === $wrapper['scope'] ? '' : ':is(' . $wrapper['scope'] . ',' . $wrapper['scope'] . ' *)') . $has;
+                $arms[] = '' === $wrapper['state'] ? $item : $wrapper['state'] . ' ' . $item;
+            }
+            $result[$slot] = $group['gate'] . ':is(' . implode(',', array_keys($group['ancestors'])) . ',:where(' . implode(',', $arms) . '))';
+        }
+        return array_values($result);
     }
 
     /**

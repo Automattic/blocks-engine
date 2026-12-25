@@ -32,7 +32,7 @@ final class AbsentClasses
     private array $sheetClasses = array();
     /** @var array<string,array<string,true>> Selector list => the classes it names. */
     private array $lists = array();
-    /** @var array<int,array<string,array{classes:array<string,true>,required:string}>> By compact mode, then selector. */
+    /** @var array<int,array<string,array{classes:array<string,true>,required:string}>> By pruning mode, then selector. */
     private array $selectors = array();
     /** @var array<string,array{ids:int,classes:int,types:int}|false> */
     private array $weights = array();
@@ -88,12 +88,13 @@ final class AbsentClasses
      * selector requires. Recording the tested texts, rather than reading the
      * selector's own, keeps what pruning makes of comments and quoted text,
      * and of the classes it joins from the pieces around an argument.
+     * Readings are kept per $mode, since what pruning tests depends on it.
      *
      * @param \Closure(\Closure(string):bool):string $read
      */
-    public function unchangedRequirement(string $selector, bool $compactGuards, \Closure $read): string|false|null
+    public function unchangedRequirement(string $selector, int $mode, \Closure $read): string|false|null
     {
-        $reading = $this->selectors[(int) $compactGuards][$selector] ?? null;
+        $reading = $this->selectors[$mode][$selector] ?? null;
         if (null === $reading) {
             if ($this->bytes >= self::MAX_BYTES) return null;
             $classes = array();
@@ -102,7 +103,7 @@ final class AbsentClasses
                 return false;
             });
             $reading = array('classes' => $classes, 'required' => $required);
-            if ($this->remember($selector . $required, count($classes))) $this->selectors[(int) $compactGuards][$selector] = $reading;
+            if ($this->remember($selector . $required, count($classes))) $this->selectors[$mode][$selector] = $reading;
         }
         if (!$this->names($reading['classes'])) return $reading['required'];
         return str_contains($selector, '(') ? null : false;

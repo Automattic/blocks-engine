@@ -52,14 +52,25 @@ final class EngineMarker
     /** Compact output alias for CaptureEvidence::DEVICE_DOCUMENT. */
     public const DEVICE_SCOPE_ATTRIBUTE = 'data-be-d';
 
-    /** Compact only the zero-weight document gate, never authored text or scripts. */
+    /**
+     * Compact only the zero-weight document gate, never authored text or
+     * scripts. A gate can list several documents
+     * (`:where([…="desktop"],[…="tablet"])`): each prints the alias, so each
+     * alternative takes it.
+     */
     public static function compactDeviceScope(string $css): string
     {
         $gate = ':where([' . CaptureEvidence::DEVICE_DOCUMENT;
         if (!str_contains($css, $gate)) return $css;
+        $name = preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/');
+        $listed = '/:where\(\[' . $name . '(?:="[^"]*"\](?:\s*,\s*\[' . $name . '(?==))?)*+/';
         return (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static fn (string $selector, string $body): string => str_replace($gate, ':where([' . self::DEVICE_SCOPE_ATTRIBUTE, $selector) . '{' . $body . '}'
+            static fn (string $selector, string $body): string => (preg_replace_callback(
+                $listed,
+                static fn (array $match): string => str_replace('[' . CaptureEvidence::DEVICE_DOCUMENT, '[' . self::DEVICE_SCOPE_ATTRIBUTE, $match[0]),
+                $selector
+            ) ?? $selector) . '{' . $body . '}'
         );
     }
 

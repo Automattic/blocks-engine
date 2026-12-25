@@ -479,7 +479,7 @@ final class SitePlanRun
         // pass reads which routes a rule reaches.
         $navigationGates = new SharedNavigationRouteGates($parts, $pages, $rootDocuments);
         $assets = $navigationGates->stylesheets($assets);
-        $assets = SharedChromeStylesheets::project($assets, array_merge($parts, $frameParts), $pages, $this->references, $assetTargetCollisions, $liveElementMarkers, $navigationGates);
+        $assets = SharedChromeStylesheets::project($assets, array_merge($parts, $frameParts), $pages, $this->references, $assetTargetCollisions, $liveElementMarkers, $navigationGates, array((string) json_encode(array($themeProjection['theme'], $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)));
         $pages = $navigationGates->documents($pages);
         $rootDocuments = $navigationGates->documents($rootDocuments);
         $assets = DeadElementMarkers::withoutDeadSelectors($assets, $liveElementMarkers);
@@ -665,6 +665,28 @@ final class SitePlanRun
             $factored = CssSelectorListCompactor::factorButtonLinkCarriersInStylesheet($asset['content']);
             if ($factored !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $factored);
         }
+        // A repair written once per subject repeats its guard and block for
+        // each of them: neighbours that differ only in the subject share both.
+        // Document rules (`:root`) stay standalone while Global Styles and the
+        // editor extract read them by their own selector. That is done, and a
+        // route's copy is only loaded whole, so there such a rule shares its
+        // block with the carrier that restates it: a design system's
+        // variables ship once per copy, not twice.
+        $compactor = new CssStylesheetTransformer();
+        $routeCopies = array();
+        foreach ($assets as $asset) $routeCopies += array_fill_keys(array_map('strval', $asset[RouteStylesheetDeliveries::FIELD] ?? array()), true);
+        foreach ($assets as $index => $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference'])) continue;
+            $folded = $asset['content'];
+            if (isset($routeCopies[$asset['target_path'] ?? '']) && !isset($asset[RouteStylesheetDeliveries::FIELD]) && in_array($asset['source'] ?? null, array('files', 'inline-style'), true)) $folded = $compactor->mergeRepeatedDeclarationRules($folded, true);
+            $folded = $compactor->foldGuardedSubjects($folded);
+            if ($folded !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $folded);
+        }
+        // Every marker is known and no later pass reads carriers in their
+        // compiled form: each is selected only as it is emitted. A product
+        // entity's live blocks can print a marker the markup spells otherwise.
+        $respelled = array() !== array_filter($runtimeDeclarations, static fn(array $declaration): bool => 'entity_collection' === ($declaration['kind'] ?? null) && 'products' === ($declaration['type'] ?? null));
+        $assets = RichTextCarrierSelectors::fold($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')) . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), $respelled);
         $tokens = array_merge($tokens, $this->tokens(array_values(array_filter($assets, static fn(array $asset): bool => !in_array($asset['target_path'] ?? null, $known, true)))));
         // Writing canonicalizes references and can still drop rules (a missing
         // font source drops its face). Emptiness is judged on the written bytes,
