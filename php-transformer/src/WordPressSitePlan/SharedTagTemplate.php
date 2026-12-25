@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /** Consolidate the most common proven tag design without flattening archive variants. */
 final class SharedTagTemplate
@@ -68,7 +69,11 @@ final class SharedTagTemplate
                 $members = $group;
             }
         }
-        if (count($members) < 2) return $templates;
+        // Captures of one design can differ only in the per-document seeds of
+        // engine markers. Each capture's stylesheets name its own markers, so
+        // one represents the design and the others keep their templates.
+        if (count($members) < 2) [$design, $members] = self::representative($groups);
+        if (array() === $members) return $templates;
         $first = array_key_first($members);
         $shared = $templates[$first];
         unset($shared['taxonomy_archive']);
@@ -84,6 +89,26 @@ final class SharedTagTemplate
             $records = $projection['records'];
         }
         return array_values(array_diff_key(array_replace($templates, array($first => $shared)), array_diff_key($members, array($first => true))));
+    }
+
+    /**
+     * One capture of the design most archives share apart from marker seeds,
+     * or none when no two archives share one.
+     *
+     * @param array<string,array<string,array<int,array<string,mixed>>>> $groups
+     * @return array{string,array<int,array<string,mixed>>} Its design, and the capture by template index.
+     */
+    private static function representative(array $groups): array
+    {
+        $families = array();
+        foreach ($groups as $design => $variants) foreach ($variants as $group) {
+            $family = hash('sha256', EngineMarker::withoutDocumentSeeds((string) $design));
+            foreach ($group as $index => $member) $families[$family][$index] = array((string) $design, array($index => $member));
+        }
+        $largest = array();
+        foreach ($families as $family) if (count($family) > max(1, count($largest))) $largest = $family;
+        ksort($largest, SORT_NUMERIC);
+        return reset($largest) ?: array('', array());
     }
 
     /** Index complete, disjoint claims by their byte offsets in the shared design. */
@@ -211,7 +236,12 @@ final class SharedTagTemplate
         return $title . '<!-- wp:query ' . BlockAttributes::encode($attrs) . ' -->' . $body;
     }
 
-    /** A plain heading, or a paragraph whose inline carrier isolates the label. */
+    /**
+     * A plain heading, or a paragraph whose inline carrier isolates the label.
+     * An archive that prints no such label has nothing to resolve: two terms'
+     * archives then agree only if neither names its term. Several candidates
+     * are ambiguous.
+     */
     private static function title(string $before, string $name): ?string
     {
         $matches = 0;
@@ -231,7 +261,7 @@ final class SharedTagTemplate
             $attrs['metadata']['blocksEngineArchiveTitleCarrier'] = array('<p' . $match[3] . '>' . $inline[1] . $inline[2], $inline[5] . $inline[6] . '</p>');
             return '<!-- wp:query-title ' . BlockAttributes::encode($attrs) . ' /-->';
         }, $before);
-        return 1 === $matches ? $result : null;
+        return 1 >= $matches ? $result : null;
     }
 
     public static function linksBootstrap(): string

@@ -125,14 +125,15 @@ final class ArchiveEntities
      * shared tag template. An archive with no captured presentation owns none.
      *
      * @param array<int,array<string,mixed>> $entities @param array<int,array<string,mixed>> $templates
+     * @param array<string,string> $publishedClasses ClassPublisher::MAP_KEY of a published plan.
      */
-    public static function assertArchiveTemplates(array $entities, array $templates): void
+    public static function assertArchiveTemplates(array $entities, array $templates, array $publishedClasses = array()): void
     {
         $shared = array();
         foreach ($templates as $template) {
             if (!array_key_exists('shared_tag_archives', $template)) continue;
             $members = $template['shared_tag_archives'];
-            if ('tag' !== $template['slug'] || 'templates/tag.html' !== $template['target_path'] || !is_array($members) || !array_is_list($members) || count($members) < 2 || ($members[0]['source_path'] ?? null) !== ($template['source_path'] ?? null) || 0 === ArchivePageSizes::capturedSize($template['canonical_block_markup'])) throw new InvalidArgumentException('WordPress site plan shared tag template is invalid.');
+            if ('tag' !== $template['slug'] || 'templates/tag.html' !== $template['target_path'] || !is_array($members) || !array_is_list($members) || array() === $members || ($members[0]['source_path'] ?? null) !== ($template['source_path'] ?? null) || 0 === ArchivePageSizes::capturedSize($template['canonical_block_markup'], $publishedClasses[WordPressSitePlan::LISTING_QUERY_CLASS] ?? WordPressSitePlan::LISTING_QUERY_CLASS)) throw new InvalidArgumentException('WordPress site plan shared tag template is invalid.');
             foreach ($members as $member) {
                 if (!is_array($member) || !is_string($member['slug'] ?? null) || !WordPressSitePlan::safePath($member['source_path'] ?? null) || !is_int($member['page_size'] ?? null) || $member['page_size'] < 1 || isset($shared[$member['slug']])) throw new InvalidArgumentException('WordPress site plan shared tag member is invalid.');
                 $shared[$member['slug']] = $member['source_path'];

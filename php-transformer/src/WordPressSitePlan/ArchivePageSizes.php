@@ -8,15 +8,16 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 /** Run a converted archive's main query with the captured page size. */
 final class ArchivePageSizes
 {
-    public static function capturedSize(string $markup): int
+    /** @param string $listingClass The listing marker, or its published name in a published plan. */
+    public static function capturedSize(string $markup, string $listingClass = WordPressSitePlan::LISTING_QUERY_CLASS): int
     {
-        if (!str_contains($markup, WordPressSitePlan::LISTING_QUERY_CLASS)) return 0;
+        if (!str_contains($markup, $listingClass)) return 0;
         foreach ((new BlockMarkupIndex($markup))->ranges() as $range) {
             if (0 !== substr_compare($markup, '<!-- wp:query ', $range['offset'], strlen('<!-- wp:query '))) continue;
             $attrs = PostBlocks::sourceAttributes(substr($markup, $range['offset'], $range['length']));
             $classes = explode(' ', (string) ($attrs['className'] ?? ''));
             $size = $attrs['query']['perPage'] ?? null;
-            if (in_array(WordPressSitePlan::LISTING_QUERY_CLASS, $classes, true) && true === ($attrs['query']['inherit'] ?? null) && is_int($size) && $size > 0) return $size;
+            if (in_array($listingClass, $classes, true) && true === ($attrs['query']['inherit'] ?? null) && is_int($size) && $size > 0) return $size;
         }
         return 0;
     }
