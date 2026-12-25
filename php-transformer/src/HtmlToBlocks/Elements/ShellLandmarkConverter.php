@@ -32,7 +32,7 @@ final class ShellLandmarkConverter implements ElementConverter
     {
         $documentLandmark = ! SourceDom::hasAncestorTag($element, array('main', 'section', 'aside', 'nav'));
         if ( $this->session->preservesShellLandmarks()
-            && in_array(ShellLandmarkPolicy::landmarkKind($tagName, SourceDom::attr($element, 'role')), array('header', 'footer'), true)
+            && in_array(ShellLandmarkPolicy::elementLandmarkKind($element), array('header', 'footer'), true)
             && ($documentLandmark || SourceDom::hasAncestorTag($element, array('article')) || (SourceDom::hasAncestorTag($element, array('main', 'section')) && ShellLandmarkPolicy::isDocumentEdgeLandmark($element)))
         ) {
             $children = $this->tree->children($element, $fallbacks, true);

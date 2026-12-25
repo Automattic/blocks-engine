@@ -140,6 +140,6 @@ final class HeaderOverlay
 
     private static function landmark(DOMElement $element): string
     {
-        return ShellLandmarkPolicy::landmarkKind($element->tagName, SourceDom::role($element));
+        return ShellLandmarkPolicy::elementLandmarkKind($element);
     }
 }

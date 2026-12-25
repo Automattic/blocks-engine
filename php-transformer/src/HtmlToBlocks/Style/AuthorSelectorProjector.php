@@ -1300,7 +1300,7 @@ final class AuthorSelectorProjector
                     return '';
                 }
                 $tag = strtolower($element->tagName);
-                $area = ShellLandmarkPolicy::landmarkKind($tag, $element->getAttribute('role'));
+                $area = ShellLandmarkPolicy::elementLandmarkKind($element);
                 return in_array($area, array( 'header', 'footer' ), true) ? $tag : '';
             },
             $matches

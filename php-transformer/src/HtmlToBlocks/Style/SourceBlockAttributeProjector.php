@@ -2201,7 +2201,7 @@ final class SourceBlockAttributeProjector
         if ( ShellLandmarkPolicy::isSemanticGroupTag($tag) ) {
             return $tag;
         }
-        $landmark = ShellLandmarkPolicy::landmarkKind($tag, $element->getAttribute('role'));
+        $landmark = ShellLandmarkPolicy::elementLandmarkKind($element);
         return in_array($landmark, array( 'header', 'footer' ), true) ? $landmark : null;
     }
 }

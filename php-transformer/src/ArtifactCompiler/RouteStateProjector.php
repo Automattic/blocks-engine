@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProj
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy;
@@ -395,7 +396,10 @@ final class RouteStateProjector
     {
         $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
         $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
-        $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::article)][1]', $navigation)?->item(0);
+        $chrome = null;
+        for ($node = $navigation->parentNode; null === $chrome && $node instanceof DOMElement; $node = $node->parentNode) {
+            if (self::isChromeLandmark($node) && !SourceDom::hasAncestorTag($node, array('article'))) $chrome = $node;
+        }
         return $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
     }
 
@@ -703,7 +707,7 @@ final class RouteStateProjector
             $document = HtmlSerialization::parseFragment($files[$index]['content']);
             $xpath = new DOMXPath($document);
             $changed = false;
-            foreach ($xpath->query(self::CHROME_LANDMARKS) ?: array() as $landmark) {
+            foreach (self::chromeLandmarks($xpath) as $landmark) {
                 if (!$landmark instanceof DOMElement) continue;
                 foreach ($xpath->query('descendant-or-self::*[contains(@class, "' . CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX . '")]', $landmark) ?: array() as $hooked) {
                     if (!$hooked instanceof DOMElement) continue;
@@ -748,7 +752,7 @@ final class RouteStateProjector
             ++$chrome;
             if (!str_contains($file['content'], CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX)) continue;
             $xpath = new DOMXPath(HtmlSerialization::parseFragment($file['content']));
-            foreach ($xpath->query(self::CHROME_LANDMARKS) ?: array() as $landmark) {
+            foreach (self::chromeLandmarks($xpath) as $landmark) {
                 foreach ($xpath->query('descendant-or-self::*[contains(@class, "' . CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX . '")]', $landmark) ?: array() as $hooked) {
                     if (!$hooked instanceof DOMElement) continue;
                     foreach (self::classes($hooked) as $class) if (preg_match($hook, $class)) $worn[$class] = true;
@@ -802,7 +806,12 @@ final class RouteStateProjector
             || ($element->hasAttribute('aria-current') && !in_array(strtolower(trim($element->getAttribute('aria-current'))), array('', 'false'), true));
     }
 
-    private const CHROME_LANDMARKS = '//header | //footer | //*[@role="banner"] | //*[@role="contentinfo"]';
+    /** @return list<DOMElement> */
+    private static function chromeLandmarks(DOMXPath $xpath): array
+    {
+        $landmarks = iterator_to_array($xpath->query('//header | //footer | //*[@role="banner"] | //*[@role="contentinfo"]') ?: array(), false);
+        return array_values(array_filter($landmarks, static fn(mixed $landmark): bool => $landmark instanceof DOMElement && self::isChromeLandmark($landmark)));
+    }
 
     /**
      * Only a site with several routes has chrome to share; a single document
@@ -828,8 +837,7 @@ final class RouteStateProjector
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
             $landmarks = array();
-            foreach ($xpath->query(self::CHROME_LANDMARKS) ?: array() as $landmark) {
-                if (!$landmark instanceof DOMElement) continue;
+            foreach (self::chromeLandmarks($xpath) as $landmark) {
                 $outer = $landmark;
                 for ($cursor = $landmark->parentNode; $cursor instanceof DOMElement; $cursor = $cursor->parentNode) if (self::isChromeLandmark($cursor)) $outer = $cursor;
                 if ($outer === $landmark) $landmarks[] = $landmark;
@@ -1179,7 +1187,7 @@ final class RouteStateProjector
 
     private static function isChromeLandmark(DOMElement $element): bool
     {
-        return in_array(strtolower($element->tagName), array('header', 'footer'), true) || in_array(SourceDom::role($element), array('banner', 'contentinfo'), true);
+        return in_array(strtolower($element->tagName), array('header', 'footer'), true) || (in_array(SourceDom::role($element), array('banner', 'contentinfo'), true) && '' !== ShellLandmarkPolicy::elementLandmarkKind($element));
     }
 
     /**

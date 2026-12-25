@@ -556,7 +556,7 @@ final class DesignUsageCollector
             $ancestors = array();
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 $tag = strtolower($ancestor->tagName);
-                if (in_array($tag, array('aside', 'form', 'a', 'button', 'label'), true) || in_array(ShellLandmarkPolicy::landmarkKind($tag, SourceDom::role($ancestor)), array('header', 'nav', 'footer'), true)) continue 2;
+                if (in_array($tag, array('aside', 'form', 'a', 'button', 'label'), true) || in_array(ShellLandmarkPolicy::elementLandmarkKind($ancestor), array('header', 'nav', 'footer'), true)) continue 2;
                 array_unshift($ancestors, $ancestor);
             }
             $wrappers = array();
@@ -924,7 +924,7 @@ final class DesignUsageCollector
         for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
             $tag = strtolower($ancestor->tagName);
             if ('main' === $tag || ShellLandmarkPolicy::isContentRegionTag($tag)) return false;
-            $chrome = $chrome || in_array(ShellLandmarkPolicy::landmarkKind($tag, SourceDom::role($ancestor)), array('header', 'nav', 'footer'), true);
+            $chrome = $chrome || in_array(ShellLandmarkPolicy::elementLandmarkKind($ancestor), array('header', 'nav', 'footer'), true);
         }
         return $chrome;
     }
