@@ -399,6 +399,7 @@ final class AuthorSelectorProjector
         $diagnostics = count($context->evidence->conversionDiagnostics());
         $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
+        $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
             $remembered[$key] = $arms;
         }
@@ -547,6 +548,55 @@ final class AuthorSelectorProjector
             }
         }
         return $guarded;
+    }
+
+    /**
+     * Keep `img:not(.loaded)` off the images that carried `loaded`.
+     *
+     * core/image saves an image's classes and id on its figure, so the `<img>`
+     * inside no longer has them and every image would match the negation: a
+     * gallery that hides photos until they load would hide all of them for good.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutNegatedImageLeaves(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $negation = '/:not\(\s*([.#][\w-]+(?:\s*,\s*[.#][\w-]+)*)\s*\)/';
+        if ( ! str_contains($selector, ':not(') || ! $context->emits('wp-block-image') ) {
+            return $arms;
+        }
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $spans = CssSelectorTokenizer::tokenize($target)['compound_spans'];
+                $span = $spans[count($spans) - 1] ?? array( 'start' => 0, 'end' => strlen($target) );
+                $subject = substr($target, (int) $span['start'], (int) $span['end'] - (int) $span['start']);
+                $leaves = array();
+                if ( 1 === preg_match('/^img(?![\w-])/i', $subject) && ! str_contains($subject, '::') && preg_match_all($negation, $subject, $negated) > 0 ) {
+                    foreach ( array_unique(preg_split('/\s*,\s*/', implode(',', $negated[1])) ?: array()) as $name ) {
+                        if ( $this->imageFigureTookName($name, $context) ) {
+                            $leaves[] = NativeImageLeafPresentation::selectors($name . '.wp-block-image');
+                        }
+                    }
+                }
+                $guarded[] = array() === $leaves ? $target
+                    : substr_replace($target, ':not(:where(' . implode(',', $leaves) . '))', (int) $span['end'], 0);
+            }
+        }
+        return $guarded;
+    }
+
+    /** Whether some source image's class (`.x`) or id (`#x`) now sits on its core/image figure. */
+    private function imageFigureTookName(string $name, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( $this->matchingSourceElements('img' . $name, $context->sourceStyles->parsedSelector('img' . $name), $context) as $image ) {
+            $figure = $context->selectorProjections->imageFigure($image->getNodePath() ?? '');
+            if ( null !== $figure && ( '#' === $name[0] ? substr($name, 1) === $figure['anchor'] : in_array(substr($name, 1), $figure['classes'], true) ) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
