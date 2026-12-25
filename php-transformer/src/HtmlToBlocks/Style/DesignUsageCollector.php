@@ -1270,7 +1270,10 @@ final class DesignUsageCollector
             // The colour beside the refusal: a rule that yields to a block's
             // own colour lets the block state it.
             $color = self::colorObservation(CssValueInspector::withoutImportant($declarations['color']));
-            if (!str_starts_with($color, '!') && $color === $this->withVariants($element, 'color', $color, $parentPx) && !$this->readsConditionalVariable($element, 'color')) $this->classStyles[$key]['important-color'][$color] = true;
+            // Only another important rule can change it at some width or in a state.
+            $varies = $this->resolver->hasStateStyleFamily($element, 'color') || $this->readsConditionalVariable($element, 'color')
+                || $this->resolver->conditionalStyle()->hasImportantConditionalDeclaration($element, 'color');
+            if (!str_starts_with($color, '!') && !$varies) $this->classStyles[$key]['important-color'][$color] = true;
             else $this->classStyles[$key]['important-color']['!'] = true;
         }
         foreach ($resting as $property => $observation) {

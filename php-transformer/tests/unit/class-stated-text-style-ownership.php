@@ -20,7 +20,7 @@ $css = '@font-face{font-family:Brand;src:url(brand.woff2) format("woff2")}@font-
     . '.stat-note{color:#8d99b6;font-size:14px}.step-title{color:#0c4a3f;font-size:20px}'
     . '.card-link{display:flex;gap:8px;padding:8px;font-family:Brand,sans-serif;color:#222;text-decoration:none}.card-link .side-note{font-family:Display,serif}'
     . '.cta{display:flex;justify-content:center;transition:all .3s;padding:12px 20px;background-color:#0c3b8f;color:#fff;border-radius:4px;text-decoration:none}.text-cta{display:flex;padding:0;background-color:transparent;color:#222;font-weight:600;text-decoration:none;transition:all .3s}.serif-box{font-family:Display,serif}'
-    . '.dim-note{color:#7d8590!important}.fade-note{color:#6f7f5f!important}@media (max-width:767px){.fade-note{color:#5f4f3f!important}}'
+    . '.dim-note{color:#7d8590!important}.fade-note{color:#6f7f5f!important}@media (max-width:767px){.dim-note{color:#333}.fade-note{color:#5f4f3f!important}}'
     . '.tab-note{color:#94a3b8}.tab.is-active .tab-note{color:#0152db}.tab:hover .tab-note{color:#0152db}';
 // More repeated colours than a palette names, so a rare one has no token.
 $swatches = '';
@@ -63,7 +63,7 @@ foreach (array('One', 'Two') as $text) {
 }
 
 // An `!important` class colour is stated too, and its rule yields to the block's
-// own colour. One that differs by width stays with its class.
+// own colour. A plain phone rule never beats it; an important one that does keeps the colour with its class.
 [$attributes, $tag] = $block('Twenty pack');
 $assert('#7d8590' === ($attributes['style']['color']['text'] ?? null) && str_contains($tag, 'has-text-color') && str_contains($tag, 'color:#7d8590'), 'An important class colour is stated on its block: ' . json_encode($attributes));
 $assert(1 === preg_match('/\.dim-note[^{}]*:not\(\.has-text-color\)[^{}]*\{[^{}]*color:[^{}]*!important/', $rules('dim-note')) || !str_contains($rules('dim-note'), '!important'), 'and its rule yields to that colour: ' . $rules('dim-note'));

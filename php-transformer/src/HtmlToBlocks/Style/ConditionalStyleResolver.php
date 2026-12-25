@@ -1347,6 +1347,19 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return $declared;
     }
 
+    /** Whether a conditional rule sets this property with `!important`. */
+    public function hasImportantConditionalDeclaration(DOMElement $element, string $property): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
+            foreach ( $rule['declarations'] as $name => $value ) {
+                if ( $property === strtolower((string) $name) && 1 === preg_match('/!\s*important\s*$/i', (string) $value) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * Every value the author stylesheet states for these properties on this
      * element in its resting state, at any viewport, in source order with the
