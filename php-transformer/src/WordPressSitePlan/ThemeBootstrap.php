@@ -1395,7 +1395,7 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
             if (isset($row['asset']['except_scopes'])) $row['condition'] = '! ( ' . self::compactStylesheetCondition(array_merge(...array_map(static fn(array $scope): array => $designScope($scope, null), $row['asset']['except_scopes']))) . ' )';
             $result[] = $row;
         }
-        return $result;
+        return DeviceStylesheetTwins::fold($result);
     }
 
     /**
