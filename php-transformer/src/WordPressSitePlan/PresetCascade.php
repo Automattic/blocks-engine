@@ -62,6 +62,13 @@ final class PresetCascade
 
     /** @var array<string,array<string,list<string>>> Unconditional single-class colour and font-size declarations. */
     private array $classColors = array();
+
+    /** @var array<string,array{parsed:array<string,mixed>,values:list<string>}> Resting rules that paint a button link's text, by selector. */
+    private array $buttonLinkTextRules = array();
+
+    /** @var array<string,list<string>> */
+    private array $buttonLinkTextValues = array();
+
     /** @var array<string,array<string,array<string,string>>> Text colour device stylesheets give a class, by class token, document and device. */
     private array $deviceClassColors = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
@@ -117,6 +124,34 @@ final class PresetCascade
         return $this->markRules;
     }
 
+    /**
+     * The text colours delivered resting rules paint on the link of a button
+     * block with these tokens. A class rule alone is no evidence: the link
+     * does not carry the author class, and a projected rule may name other
+     * controls only.
+     *
+     * @param array<string,true> $tokens
+     * @return list<string>
+     */
+    public function buttonLinkTextColors(array $tokens): array
+    {
+        $classes = array();
+        foreach ($tokens as $token => $_) if (str_starts_with($token, 'class:')) $classes[] = substr($token, 6);
+        $key = implode(' ', $classes);
+        if (isset($this->buttonLinkTextValues[$key])) return $this->buttonLinkTextValues[$key];
+        $document = new \DOMDocument();
+        $button = $document->createElement('div');
+        $button->setAttribute('class', $key);
+        $link = $document->createElement('a');
+        $link->setAttribute('class', 'wp-block-button__link');
+        $document->appendChild($button)->appendChild($link);
+        $values = array();
+        foreach ($this->buttonLinkTextRules as $rule) {
+            if (CssSelectorMatcher::matches($link, $rule['parsed'])['matches']) array_push($values, ...$rule['values']);
+        }
+        return $this->buttonLinkTextValues[$key] = $values;
+    }
+
     /** @param list<string> $ancestors */
     public function indexClassColors(string $prelude, string $body, array $ancestors): void
     {
@@ -127,6 +162,16 @@ final class PresetCascade
                 // Remove only that generated scope, not author contexts/states.
                 $routeScope = ':where\(:root:(?:is|not)\(\.be-r-[a-f0-9]+(?:,\.be-r-[a-f0-9]+)*\)\)';
                 $selector = preg_replace('/^' . $routeScope . ' +|' . $routeScope . '$/', '', trim($selector)) ?? $selector;
+                if (str_contains($selector, '.wp-block-button__link') && 1 !== preg_match('/::|:(?:hover|focus|active|visited|disabled|target)/', $selector)) {
+                    foreach (PresetValues::declarationPairs($body) as [$property, $value]) {
+                        if ('color' !== $property) continue;
+                        $parsed = $this->buttonLinkTextRules[$selector]['parsed'] ?? CssSelectorMatcher::parse($selector);
+                        if (!$parsed['supported']) break;
+                        $this->buttonLinkTextRules[$selector]['parsed'] = $parsed;
+                        $this->buttonLinkTextRules[$selector]['values'][] = $value;
+                        $this->buttonLinkTextValues = array();
+                    }
+                }
                 $control = false;
                 if (1 !== preg_match('/^\.([a-zA-Z_][a-zA-Z0-9_-]*)(?::not\(:where\(\.blocks-engine-role-control\)\))?$/', $selector, $match)) {
                     // A single author class projected onto a native

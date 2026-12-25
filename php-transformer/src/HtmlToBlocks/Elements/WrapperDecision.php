@@ -1078,7 +1078,9 @@ final class WrapperDecision
                 return true;
             }),
             array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($wrapper)),
-            array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($wrapper)),
+            // A motion word in a name says nothing by itself (a slider the page
+            // no longer runs): the element has to move, or a script to name it.
+            array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->runtimeIslands->isMotionSurface($wrapper)),
             array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($wrapper)),
             // Besides the class and the id, an inert attribute is dropped, a
             // read one moves, and one only author CSS reads is projected to
@@ -1124,7 +1126,7 @@ final class WrapperDecision
                 return false;
             }),
             array(self::STAGE_IDENTITY, 'child_runtime_dom_target', function () use (&$sourceChild): bool {
-                return $this->runtimeIslands->isRuntimeDomTarget($sourceChild) || $this->sourceElementClassifier->hasMotionStructureToken($sourceChild);
+                return $this->runtimeIslands->isRuntimeDomTarget($sourceChild) || $this->runtimeIslands->isMotionSurface($sourceChild);
             }, 'child_block_not_from_sole_child'),
             // A moved attribute lands only where the child does not already
             // carry a different value of it.
@@ -1328,11 +1330,13 @@ final class WrapperDecision
         // Once it has, the site plan lowers the ones it left in place
         // (DeviceVariantGroups). A variant inside a header or footer that is
         // a variant itself is placed with it, and pairs nothing of its own:
-        // it stays a shell only for what a Group would lose.
+        // it stays a shell only for what a Group would lose, as does one in a
+        // conversion with no shared chrome left to pair.
         $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
-            && !($signals->pairsLandmarkVariants() && self::holdsGlobalShellLandmark($element) && !self::isGroupInsideVariantLandmark($element));
+            && !(self::holdsGlobalShellLandmark($element)
+                && !(self::groupCarriesVariant($element) && (!$signals->pairsLandmarkVariants() || self::isInsideVariantLandmark($element))));
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));
@@ -1382,11 +1386,10 @@ final class WrapperDecision
     }
 
     /**
-     * Whether a header or footer that shared chrome pairs as a device variant
-     * already holds the element, and a Group carries all it states: a dialog's
-     * `role` or `aria-modal` would be lost, a nav's name is the Group's label.
+     * Whether a Group carries all the device variant states: a dialog's `role`
+     * or `aria-modal` would be lost, a nav's name is the Group's label.
      */
-    private static function isGroupInsideVariantLandmark(DOMElement $element): bool
+    private static function groupCarriesVariant(DOMElement $element): bool
     {
         foreach ($element->attributes ?? array() as $attribute) {
             $name = strtolower($attribute->nodeName);
@@ -1395,6 +1398,12 @@ final class WrapperDecision
                 && !('dir' === $name && strtolower(trim((string) $attribute->nodeValue)) === self::inheritedDirection($element))
                 && !('aria-label' === $name && 'nav' === strtolower($element->tagName))) return false;
         }
+        return true;
+    }
+
+    /** Whether a header or footer that shared chrome pairs as a device variant already holds the element. */
+    private static function isInsideVariantLandmark(DOMElement $element): bool
+    {
         for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
             if (in_array(strtolower($ancestor->tagName), array('header', 'footer'), true) && SourceDom::isDeviceVisibilityCarrier($ancestor)) return true;
         }
@@ -2291,12 +2300,14 @@ final class WrapperDecision
      *
      * @return array{disposition: WrapperDisposition, tagName: string}
      */
-    public static function layoutShellWrapper(DOMElement $element, bool $fieldBox): array
+    public static function layoutShellWrapper(DOMElement $element, bool $fieldBox, bool $formFrame = false): array
     {
         $sourceTagName = strtolower($element->tagName);
         $disposition = self::firstMatch(array(
             array(self::STAGE_RESTATEMENT, 'custom_element_restated_as_div', fn (): bool => str_contains($sourceTagName, '-')),
             array(self::STAGE_RESTATEMENT, 'field_box_label_restated_as_div', fn (): bool => $fieldBox && 'label' === $sourceTagName),
+            // A `<p>` cannot hold blocks: the browser closes it at the first one.
+            array(self::STAGE_RESTATEMENT, 'form_paragraph_restated_as_div', fn (): bool => ($fieldBox || $formFrame) && 'p' === $sourceTagName),
         ), WrapperDisposition::preserve(...))
             ?? WrapperDisposition::preserve('source_tag', self::STAGE_RESTATEMENT);
 
@@ -2461,6 +2472,7 @@ final class WrapperDecision
             'layout_shell_wrapper' => array(
                 'custom_element_restated_as_div' => self::STAGE_RESTATEMENT,
                 'field_box_label_restated_as_div' => self::STAGE_RESTATEMENT,
+                'form_paragraph_restated_as_div' => self::STAGE_RESTATEMENT,
                 'source_tag' => self::STAGE_RESTATEMENT,
                 'capture_device_visibility_carrier' => self::STAGE_IDENTITY,
                 'runtime_dom_selector_class' => self::STAGE_IDENTITY,

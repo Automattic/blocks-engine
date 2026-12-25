@@ -10,8 +10,8 @@ $n = 2;
 $html = require __DIR__ . '/repeated-listing-fixture.php';
 $output = (new HtmlTransformer())->transform($html, array())->toArray();
 // Baseline hashes from trunk for this two-card input.
-if ( '09643569be79a7a3f9f9c558ec498c23fb5688e544ebaf42f595637578afb163' !== hash('sha256', $output['serialized_blocks'])
-    || 'f3384650378f1b722c605e4f7a1807e6f1f0d7e2a7664d02329da36d0cce87f5' !== hash('sha256', serialize($output['fallbacks'])) ) {
+if ( '6551c3043a501ad80d4ca50f8de8cbee743852b9863d7b7cb9d07f7e2a1c0880' !== hash('sha256', $output['serialized_blocks'])
+    || '5d9188260efe150eaa5d50d62ba33ff1e37d590cd331974e2e595fd278f6d37f' !== hash('sha256', serialize($output['fallbacks'])) ) {
     throw new RuntimeException('Repeated listing markup and fallbacks must remain byte-identical.');
 }
 echo "Repeated listing output passed.\n";

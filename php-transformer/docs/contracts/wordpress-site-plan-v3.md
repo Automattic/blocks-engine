@@ -120,7 +120,12 @@ Each page row may add `content_decision` with schema
 `defaulted`; `provenance` identifies an explicit declaration; and bounded
 `evidence` records normalized source signals. `post_type` remains the
 consumer-facing materialization intent. Explicit frontmatter `page` and `post`
-values are declared decisions. Otherwise article semantics, publication dates,
+values are declared decisions. Next, the body classes WordPress prints on a singular
+view decide: `page` with `page-id-<digits>` is a page (`body-class:page-id` evidence)
+and `single-post` with `postid-<digits>` is a post (`body-class:postid`). Both tokens
+of a pair are required, and the entry document stays a page. A page identified this way
+keeps the publication date its metadata states, but is no evidence of a listing or a
+dated permalink structure. Otherwise article semantics, publication dates,
 and dated `/{YYYY}/{MM}/` routes infer `post`; unresolved documents default to
 `page`. Publication timestamps are RFC3339 UTC strings in
 `publication_timestamp` and evidence rows. Evidence accepts only complete
@@ -418,9 +423,12 @@ live in the route's template. The generic `page` template carries the frame most
 `post-content` in the gap, and the page keeps only the blocks between the header
 and the footer (`ShellExtraction::hoistInlineShellFrames`). The theme drops Core's
 post-content wrapper element for that marked block, so the rendered tree matches
-the source. A page that cannot be split safely (two references to one region, a
-`main` landmark in the frame, or a runtime binding in the frame) and every post
-keeps its references in the page content. `placement.source_paths` accounts for the participating routes.
+the source. A main landmark or page heading normally proves where the content
+starts. A page or post without either also splits when it leads, at the top
+level, with the same header opening that another route proves this way; all its
+later blocks stay content. A page that cannot be split safely (two references to one region, a
+`main` landmark in the frame, or a runtime binding in the frame) keeps its
+references in its content. `placement.source_paths` accounts for the participating routes.
 The shared part carries its authored landmark; the generated runtime unwraps
 Core's template-part transport wrapper. This preserves direct-child CSS, flex/grid
 participation, sibling order, and native disclosure containment without detached

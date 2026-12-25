@@ -118,6 +118,26 @@ final class FormControlLabel
         return self::labelledByElements($fieldset);
     }
 
+    /** The legend that captions a control as the only field of its fieldset; buttons beside it (a stepper's) are no fields. */
+    public static function soleFieldLegend(DOMElement $control): ?DOMElement
+    {
+        $fieldset = SourceDom::ancestorElement($control, 'fieldset');
+        if ( null === $fieldset ) {
+            return null;
+        }
+        foreach ( FormControlClassifier::controlElements($fieldset) as $field ) {
+            if ( ! $field->isSameNode($control) && 'button' !== strtolower($field->tagName) ) {
+                return null;
+            }
+        }
+        foreach ( $fieldset->childNodes as $child ) {
+            if ( $child instanceof DOMElement && 'legend' === strtolower($child->tagName) ) {
+                return array() === FormControlClassifier::controlElements($child) ? $child : null;
+            }
+        }
+        return null;
+    }
+
     /** A fieldset without a legend, a role of its own or attributes that change its controls. */
     public static function isPlainFieldset(DOMElement $element): bool
     {

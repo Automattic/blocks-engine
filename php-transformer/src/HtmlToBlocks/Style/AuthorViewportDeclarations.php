@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use DOMElement;
 
@@ -26,11 +28,13 @@ final class AuthorViewportDeclarations
     private ?array $breakpointSource = null;
     /** @var list<float> */
     private array $breakpoints = array();
+    private readonly DeviceDocumentCopies $deviceCopies;
 
     public function __construct(
         private readonly HtmlTransformerSession $session,
         private readonly SourceCascade $cascade
     ) {
+        $this->deviceCopies = new DeviceDocumentCopies();
     }
 
     /**
@@ -56,6 +60,62 @@ final class AuthorViewportDeclarations
     public function collapsed(DOMElement $element, array $properties, array $stateClasses = array()): array
     {
         return $this->atViewport($element, $properties, StyleResolver::MOBILE_REFERENCE_WIDTH, stateClasses: $stateClasses);
+    }
+
+    /**
+     * The class whose rules show an element that is hidden at rest at the
+     * collapsed viewport (`.panel{width:0} .panel.active{width:100%}`), so the
+     * state script puts it in can be read with {@see self::collapsed()}.
+     * Empty when the element shows at rest, or no single class shows it.
+     *
+     * @return list<string>
+     */
+    public function openingClasses(DOMElement $element): array
+    {
+        if ( ! self::hides($this->collapsed($element, self::HIDING_PROPERTIES)) ) {
+            return array();
+        }
+        $own = SourceDom::tokens(SourceDom::attr($element, 'class'));
+        $candidates = array();
+        foreach ( $this->session->authorStyleAnalysis()->stateStyleRules() as $rule ) {
+            if ( array() === array_intersect_key(ArrayField::array($rule, 'declarations'), array_flip(self::HIDING_PROPERTIES)) ) {
+                continue;
+            }
+            foreach ( ArrayField::array($rule, 'selectors') as $record ) {
+                $compounds = $record['parsed']['compounds'] ?? array();
+                $added = array_values(array_diff($compounds[count($compounds) - 1]['classes'] ?? array(), $own));
+                if ( 1 === count($added) ) {
+                    $candidates[$added[0]] = true;
+                }
+            }
+        }
+        foreach ( array_keys($candidates) as $class ) {
+            if ( ! self::hides($this->collapsed($element, self::HIDING_PROPERTIES, array( (string) $class ))) ) {
+                return array( (string) $class );
+            }
+        }
+
+        return array();
+    }
+
+    private const HIDING_PROPERTIES = array( 'display', 'visibility', 'opacity', 'width', 'height', 'max-width', 'max-height' );
+
+    /** @param array<string, string> $declarations */
+    private static function hides(array $declarations): bool
+    {
+        $opacity = CssValueInspector::declared($declarations, 'opacity');
+        if ( 'none' === CssValueInspector::declared($declarations, 'display')
+            || in_array(CssValueInspector::declared($declarations, 'visibility'), array( 'hidden', 'collapse' ), true)
+            || ( is_numeric($opacity) && 0.0 === (float) $opacity ) ) {
+            return true;
+        }
+        foreach ( array( 'width', 'height', 'max-width', 'max-height' ) as $property ) {
+            if ( CssValueInspector::isZeroLength(CssValueInspector::declared($declarations, $property)) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -85,13 +145,15 @@ final class AuthorViewportDeclarations
      *
      * @param list<string> $properties
      * @param list<string> $stateClasses
+     * @param ?callable(string): bool $excludeSelector Rules whose selector it accepts do not apply.
+     * @param bool $inline Whether the element's own style attribute applies.
      * @return array<string, string>
      */
-    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null): array
+    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null, ?callable $excludeSelector = null, bool $inline = true): array
     {
         $pseudoElement = strtolower($pseudoElement);
         $authorStyles = $this->session->authorStyleAnalysis();
-        $styleRules = $authorStyles->styleRules();
+        $styleRules = array() === $stateClasses ? $authorStyles->styleRules() : $authorStyles->stateStyleRules();
         if ( $excludeCaptureDisclosure ) {
             $styleRules = array_values(array_filter($styleRules, static fn (array $rule): bool => empty($rule['capture_only'])));
         }
@@ -105,13 +167,14 @@ final class AuthorViewportDeclarations
         // Only rules one of whose selectors' subject the element could match
         // are matched; every other rule is a supported non-match (#6752).
         $rules = $selectorCache->styleRuleCandidates($element, $declaring['collection'], $declaring['index']);
-        $matches = static function (string $selector) use ($element, $selectorCache, $parsedBySelector): bool {
+        $matches = static function (string $selector) use ($element, $selectorCache, $parsedBySelector, $excludeSelector): bool {
             $match = $selectorCache->matches($element, $selector, $parsedBySelector[ $selector ] ?? array());
 
-            return ( $match['supported'] ?? false ) && ( $match['matches'] ?? false );
+            return ( $match['supported'] ?? false ) && ( $match['matches'] ?? false )
+                && ( null === $excludeSelector || ! $excludeSelector($selector) );
         };
 
-        return $this->cascade->declarationsAtViewport($element, $properties, $rules, $matches, $viewportWidth, '' === $pseudoElement, $viewportHeight);
+        return $this->cascade->declarationsAtViewport($element, $properties, $rules, $matches, $viewportWidth, $inline && '' === $pseudoElement, $viewportHeight);
     }
 
     /**
@@ -138,11 +201,19 @@ final class AuthorViewportDeclarations
         if ( array() === $devices ) {
             return array();
         }
+        // A device the element is not shown on gives it no value at all.
+        $devices = DeviceDocumentCopies::devicesShowing($element, $devices);
+        [ $reference, $elsewhere ] = $this->deviceCopies->of($element, $devices);
+        if ( array() !== $devices && ! in_array($reference, $devices, true) ) {
+            $reference = $devices[0];
+        }
         $requested = array_flip($properties);
         $selectorCache = $authorStyles->selectorMatchCache();
         $rules = array();
         // Only a matching rule limited to a device or a condition can make devices differ.
         $candidates = array();
+        // A device sheet's rule that names no device document reaches every copy.
+        $ungated = array();
         foreach ( $authorStyles->subjectRuleCandidates($element) as $rule ) {
             $declarations = array_intersect_key($rule['declarations'], $requested);
             if ( array() === $declarations ) {
@@ -163,6 +234,11 @@ final class AuthorViewportDeclarations
             $conditions = $rule['conditions'] ?? array();
             if ( array() !== $ruleDevices || array() !== $conditions ) {
                 $candidates += $declarations;
+                foreach ( $selectors as $selector ) {
+                    if ( ! str_contains($selector, CaptureEvidence::DEVICE_DOCUMENT) ) {
+                        $ungated += $declarations;
+                    }
+                }
             }
             $rules[] = array(
                 'selectors' => $selectors,
@@ -183,13 +259,17 @@ final class AuthorViewportDeclarations
             static fn (string $selector): bool => true,
             'mobile' === $device ? StyleResolver::MOBILE_REFERENCE_WIDTH : StyleResolver::DESKTOP_REFERENCE_WIDTH
         );
-        $desktop = $values('desktop');
+        $resting = $values($reference);
         $differing = array();
         foreach ( $devices as $device ) {
-            $current = 'desktop' === $device ? $desktop : $values($device);
-            foreach ( $candidates as $property ) {
+            $compared = in_array($device, $elsewhere, true) ? array_intersect($candidates, array_keys($ungated)) : $candidates;
+            if ( $device === $reference || array() === $compared ) {
+                continue;
+            }
+            $current = $values($device);
+            foreach ( $compared as $property ) {
                 $unstated = self::unstatedValue($element, $property);
-                if ( CssValueInspector::comparable($desktop[ $property ] ?? $unstated) !== CssValueInspector::comparable($current[ $property ] ?? $unstated) ) {
+                if ( CssValueInspector::comparable($resting[ $property ] ?? $unstated) !== CssValueInspector::comparable($current[ $property ] ?? $unstated) ) {
                     $differing[ $property ] = true;
                 }
             }

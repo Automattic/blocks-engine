@@ -711,6 +711,7 @@ final class PresetBlockBinding
                 }
             }
         }
+        if ($throughClass && 'color' === $property && !$this->paintsLinkText($tokens, fn(string $value): bool => $this->values->matchValuePresetSlug('color', $this->values->resolve($value)) === $slug)) return false;
         if (!$throughClass) {
             if (!isset($element[$field]) || $this->system->colorSlug($element[$field]) !== $slug) return false;
             $stated = false;
@@ -743,6 +744,18 @@ final class PresetBlockBinding
     }
 
     /**
+     * Whether a delivered rule paints this text colour on the button's link.
+     *
+     * @param array<string,true> $tokens
+     * @param \Closure(string): bool $same
+     */
+    private function paintsLinkText(array $tokens, \Closure $same): bool
+    {
+        foreach ($this->cascade->buttonLinkTextColors($tokens) as $value) if ($same($value)) return true;
+        return false;
+    }
+
+    /**
      * Whether the block's own author class paints exactly this literal, so
      * the literal only duplicates it. A button's colours sit on its link,
      * which carries the author class or its subject class. Other blocks
@@ -771,6 +784,7 @@ final class PresetBlockBinding
                 }
             }
         }
+        if ($button && 'color' === $property && !$this->paintsLinkText($tokens, fn(string $value): bool => CssColor::parse($this->values->resolve($value)) === $color)) return false;
         return $found && $this->cascade->safe($property, $tokens, array(), false, false, $reason, true);
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
@@ -48,7 +49,7 @@ final class MissingFontSourceRecovery
     {
         $family = '';
         foreach (CssRuleAnalyzer::declarations($body, array('font-family')) as $declaration) {
-            $family = trim($declaration['value'], " \t\r\n\"'");
+            $family = CssFontFamily::name($declaration['value']);
         }
         $changed = false;
         $hasSource = false;

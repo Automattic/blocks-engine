@@ -28,10 +28,16 @@ $rows = array(
     'header pair on one route' => array($pair('header'), false, '', '', 'header'),
     'menu wrapper pair on one route' => array($pair('div'), false, '', '', 'div'),
     'header wrapper pair on one route' => array($pair('div', '', 'header'), false, '', '', 'div'),
+    'menu wrapper pair a tag selector marks' => array($pair('div', ''), false, 'body > div:not(.quiet) > p{margin-top:1px}div:not(.quiet) > nav{margin-top:2px}', '', 'div'),
     'empty header pair on one route' => array((string) preg_replace('~<p>.*?</nav>~', '', $pair('header')), false, '', '', 'header'),
     'header wrapper pair on every route' => array($pair('div', '', 'header'), true, '', '', 'div'),
     'stylesheet selects the attribute' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="open"]{color:red}', '', null),
     'stylesheet selects another value' => array($pair('header', 'data-state="open"'), false, '.bar[data-state="shut"]{color:red}', '', 'header'),
+    'focus style excludes the header' => array($pair('header'), false, 'body :not(.quiet):not([tabindex="-1"]):focus{outline:2px solid}body :is(button,header):not(:where(.bar) > :where(.link)):not([tabindex="-1"]):focus-visible:not(:is(#phone,#other) *){outline:2px solid}', '', 'header'),
+    'focus style selects the header' => array($pair('header'), false, '.bar[tabindex="-1"]:focus{outline:2px solid}', '', null),
+    'focus style excludes another tabindex' => array($pair('header'), false, '.bar:not([tabindex="0"]):not([tabindex="-1"] *):focus-visible{outline:2px solid}', '', null),
+    'resting style excludes the header' => array($pair('header'), false, '.bar:not([tabindex="-1"]){color:red}', '', null),
+    'escaped focus class excludes the header' => array($pair('header'), false, '.bar:not(.a\\:focus):not([tabindex="-1"]){color:red}', '', null),
     'script focuses the header' => array($pair('header'), false, '', 'document.getElementById("phone").focus();document.getElementById("desk").focus();', null),
     'open dialog' => array($pair('div', 'role="dialog" aria-modal="true" tabindex="-1"'), false, '', '', null),
 );
@@ -64,6 +70,7 @@ foreach ($rows as $name => [$chrome, $everywhere, $authorCss, $script, $tag]) {
     foreach (array('phone' => array('blocks-engine-device-only-mobile', 'html:not([data-blocks-engine-capture-selected-document]) .'), 'desk' => array('blocks-engine-device-hide-mobile', 'html[data-blocks-engine-capture-selected-document="mobile"] .')) as $id => [$class, $gate]) {
         $opening = 1 === preg_match('/<!-- wp:group \{[^\n]*?\} -->\s*(<' . $tag . '\b[^>]*\bid="' . $id . '"[^>]*>)/', $markup, $match) ? $match[1] : '';
         $check(1 === preg_match('/class="(?=[^"]*\bwp-block-group\b)(?=[^"]*\bbar\b)[^"]*\b' . $class . '\b/', $opening), "#{$id} is not a {$tag} group with its own class and {$class}.");
+        if (str_contains($authorCss, 'margin-top:1px')) $check(1 === preg_match('/\bblocks-engine-(?:source-div|attribute)-[a-f0-9]{12}-\d+/', $opening, $marker) && str_contains($css, $marker[0]), "#{$id} lost the class its author rule selects by.");
         $check(1 === preg_match('/style="[^"]*padding-top:/', $opening), "#{$id} lost its inline style.");
         $check(1 === preg_match('/' . preg_quote($gate . $class, '/') . '[^{}]*\{\s*display\s*:\s*none/', $css), "no visibility rule reaches .{$class}.");
     }

@@ -37,7 +37,8 @@ final class CommerceStructureRecognizer
         'buy' => array( 'buy', 'purchase', 'comprar', 'compra', 'compre', 'acheter', 'achetez', 'kaufen', 'kaufe', 'acquista', 'acquistare', 'kopen', 'koop' ),
         'checkout' => array( 'checkout' ),
         'order' => array( 'order' ),
-        'compact' => array( 'addtocart', 'add-to-cart' ),
+        // "In den Warenkorb" and "In winkelwagen" name the action without a verb.
+        'compact' => array( 'addtocart', 'add-to-cart', 'in den warenkorb', 'in winkelwagen' ),
         'empty' => array( 'empty', 'vacío', 'vacio', 'vacía', 'vacia', 'vazio', 'vazia', 'vide', 'leer', 'vuoto', 'leeg' ),
         'close' => MenuVocabulary::CLOSE_WORDS,
     );
@@ -902,8 +903,8 @@ final class CommerceStructureRecognizer
             if ( '' === $label || mb_strlen($label) > 80 ) {
                 continue;
             }
-            if ( self::hasCommerceWord($label, array( 'buy', 'checkout', 'compact' ))
-                || ( self::hasCommerceWord($label, array( 'add' )) && self::hasCommerceWord($label, array( 'cart', 'container' )) )
+            if ( self::hasCommerceWord($label, array( 'buy', 'checkout' ))
+                || self::namesAddToCart($label)
                 || 1 === preg_match('/^(?:order\b|place\s+(?:your\s+|an?\s+)?order\b)/i', $label) ) {
                 return true;
             }
@@ -955,6 +956,13 @@ final class CommerceStructureRecognizer
     {
         $words = array_merge(...array_map(static fn (string $group): array => self::COMMERCE_WORDS[$group], $groups));
         return 1 === preg_match('/(?<![\p{L}\p{N}])(?:' . implode('|', array_map(static fn (string $word): string => preg_quote($word, '/'), $words)) . ')(?![\p{L}\p{N}])/iu', $text);
+    }
+
+    /** Whether a control's label names adding to the cart, not viewing the cart or buying at once. */
+    public static function namesAddToCart(string $label): bool
+    {
+        return self::hasCommerceWord($label, array( 'compact' ))
+            || ( self::hasCommerceWord($label, array( 'add' )) && self::hasCommerceWord($label, array( 'cart', 'container' )) );
     }
 
     /** Identity attributes only: do not mistake product prose for a control. */

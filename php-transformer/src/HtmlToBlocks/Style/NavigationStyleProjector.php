@@ -26,6 +26,14 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  */
 final class NavigationStyleProjector
 {
+    /** Marks an item with the background it restates in the open overlay, completed by a hash of it. */
+    public const ROW_BACKGROUND_CLASS_PREFIX = 'blocks-engine-navigation-row-background-';
+
+    /** Marks an item its source sizes to its content, in a menu with full rows. */
+    public const CONTENT_ROW_CLASS = 'blocks-engine-navigation-content-row';
+
+    /** Parent-link padding marker, completed by a hash of the padding it restates. */
+    public const PARENT_LINK_PADDING_CLASS_PREFIX = 'blocks-engine-navigation-parent-link-padding-';
 
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
@@ -210,6 +218,16 @@ final class NavigationStyleProjector
                 $image
             ) as $boxRule ) {
                 $engineRules[] = $boxRule;
+            }
+        }
+        // A control the source clips away until it takes focus or hover has a box,
+        // but its image paints nothing and the block beneath takes every click.
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
+            foreach ( self::clippedImageCarrierRules(
+                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $this->editorAnchorProjectionCss($projectedAuthorCss) ),
+                'figure.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '.wp-block-image'
+            ) as $clipRule ) {
+                $rules[] = $clipRule;
             }
         }
         // A boxless RichText root cannot take focus. Hover reaches the carrier
@@ -415,17 +433,49 @@ final class NavigationStyleProjector
      */
     private static function hiddenImageCarrierBoxRules(array $stylesheets, string $image): array
     {
+        return self::restoredCarrierRules(
+            array_filter($stylesheets, static fn (string $stylesheet): bool => 1 === preg_match('/display\s*:\s*none/i', $stylesheet)),
+            static fn (array $declarations): bool => 'none' === CssValueInspector::declared($declarations, 'display'),
+            '.wp-block-group:has(>' . $image . ')',
+            'display:block!important'
+        );
+    }
+
+    /**
+     * Unclip an image in the editor only where an author rule clips it, or a
+     * box holding nothing but images, entirely away. A clipped box with other
+     * content is a closed panel or drawer and stays closed; the 1px
+     * screen-reader box has no room for an image, clipped or not.
+     *
+     * @param list<string> $stylesheets
+     * @return list<string>
+     */
+    private static function clippedImageCarrierRules(array $stylesheets, string $image): array
+    {
+        return self::restoredCarrierRules(
+            array_filter($stylesheets, static fn (string $stylesheet): bool => 1 === preg_match('/\bclip(?:-path)?\s*:/i', $stylesheet)),
+            static fn (array $declarations): bool => CssValueInspector::clipsAwayBox($declarations) && ! CssValueInspector::isVisuallyClippedBox($declarations),
+            ':is(' . $image . ',' . $image . ' img,.wp-block-group:has(' . $image . '):not(:has(.block-editor-block-list__block:not(.wp-block-group,.wp-block-image))))',
+            'clip:auto!important;clip-path:none!important'
+        );
+    }
+
+    /**
+     * Restate `$restored` in the canvas for each `$carrier` an author rule
+     * hides, under that rule's own selectors and conditions.
+     *
+     * @param array<string> $stylesheets
+     * @param callable(array<string, string>): bool $hides
+     * @return list<string>
+     */
+    private static function restoredCarrierRules(array $stylesheets, callable $hides, string $carrier, string $restored): array
+    {
         $selectorsByConditions = array();
         foreach ( $stylesheets as $stylesheet ) {
-            if ( ! preg_match('/display\s*:\s*none/i', $stylesheet) ) {
-                continue;
-            }
             ( new CssStylesheetTransformer() )->visitStyleRules(
                 $stylesheet,
-                static function (string $prelude, string $body, array $ancestors) use (&$selectorsByConditions): void {
-                    $display = strtolower(trim((string) ( SourceDeclarations::parse($body)['display'] ?? '' )));
-                    if ( 'none' !== trim((string) preg_replace('/\s*!\s*important$/', '', $display))
-                        || array() !== preg_grep('/^\s*@media\b.*\bwidth\b/is', $ancestors) ) {
+                static function (string $prelude, string $body, array $ancestors) use (&$selectorsByConditions, $hides): void {
+                    if ( ! $hides(SourceDeclarations::parse($body)) || array() !== preg_grep('/^\s*@media\b.*\bwidth\b/is', $ancestors) ) {
                         return;
                     }
                     $key = implode('{', $ancestors);
@@ -443,8 +493,8 @@ final class NavigationStyleProjector
 
         $rules = array();
         foreach ( $selectorsByConditions as $entry ) {
-            $rule = ':root .editor-styles-wrapper .wp-block-group:has(>' . $image . '):is('
-                . implode(',', array_keys($entry['selectors'])) . '){display:block!important}';
+            $rule = ':root .editor-styles-wrapper ' . $carrier . ':is('
+                . implode(',', array_keys($entry['selectors'])) . '){' . $restored . '}';
             foreach ( array_reverse($entry['ancestors']) as $ancestor ) {
                 $rule = $ancestor . '{' . $rule . '}';
             }
@@ -1951,6 +2001,38 @@ final class NavigationStyleProjector
         );
     }
 
+    /**
+     * Restore the source padding core resets on a submenu's parent link in the
+     * open overlay. The rule names the open container, so the closed row keeps
+     * the author's own cascade, and the item's direct content, so the links in
+     * its submenu are not reached.
+     *
+     * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
+     *
+     * @return list<CascadeRule>
+     */
+    public function navigationParentLinkPaddingRules(string $serializedBlocks): array
+    {
+        if ( ! preg_match_all('/\b' . self::PARENT_LINK_PADDING_CLASS_PREFIX . '[a-f0-9]{64}\b/', $serializedBlocks, $matches) ) {
+            return array();
+        }
+
+        $rules = array();
+        foreach ( array_unique($matches[0]) as $class ) {
+            $selector = '.wp-block-navigation__responsive-container.is-menu-open .wp-block-navigation-item.' . $class . '>.wp-block-navigation-item__content';
+            $css = '';
+            foreach ( $this->session->generatedSupportStylesheetState()->navigationParentLinkPadding($class) as $padding ) {
+                $declarations = array();
+                foreach ( $padding['declarations'] as $property => $value ) $declarations[] = $property . ':' . $value;
+                $rule = $selector . '{' . implode(';', $declarations) . '}';
+                $css .= '' === $padding['condition'] ? $rule : $padding['condition'] . '{' . $rule . str_repeat('}', substr_count($padding['condition'], '{') + 1);
+            }
+            if ( '' !== $css ) $rules[] = new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css);
+        }
+
+        return $rules;
+    }
+
     /** Restate an authored anchor's relative line-height on Core's rendered anchor. */
     public function navigationAnchorLineHeightRules(string $serializedBlocks): array
     {
@@ -1978,6 +2060,36 @@ final class NavigationStyleProjector
             static fn (string $css): CascadeRule => new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css),
             array_values($rules)
         );
+    }
+
+    /**
+     * Restate the source background core clears on every item of the open
+     * overlay, with the importance core clears it with. The rule names the open
+     * container, so the closed row keeps the author's own cascade.
+     *
+     * Tagged {@see CascadeLayer::SOURCE_STYLE_PROJECTION}.
+     *
+     * @return list<CascadeRule>
+     */
+    public function navigationRowBackgroundRules(string $serializedBlocks): array
+    {
+        if ( ! preg_match_all('/\b' . self::ROW_BACKGROUND_CLASS_PREFIX . '[a-f0-9]{64}\b/', $serializedBlocks, $matches) ) {
+            return array();
+        }
+
+        $rules = array();
+        foreach ( array_unique($matches[0]) as $class ) {
+            $css = '';
+            foreach ( $this->session->generatedSupportStylesheetState()->navigationRowBackground($class) as [ 'condition' => $condition, 'value' => $value ] ) {
+                $rule = '.wp-block-navigation__responsive-container.is-menu-open .wp-block-navigation-item.' . $class . '{background-color:' . $value . '!important}';
+                $css .= '' === $condition ? $rule : $condition . '{' . $rule . str_repeat('}', substr_count($condition, '{') + 1);
+            }
+            if ( '' !== $css ) {
+                $rules[] = new CascadeRule(CascadeLayer::SOURCE_STYLE_PROJECTION, $css);
+            }
+        }
+
+        return $rules;
     }
 
     /**

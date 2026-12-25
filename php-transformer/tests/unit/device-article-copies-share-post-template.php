@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 // A document can print its whole article once per device: a copy only phones
-// show, beside the one phones hide. Each copy has its own title and body, so
-// the template needs a title and a body slot in each of them. Taking the title
+// show, beside the one phones hide. Each copy has its own title, date and
+// body, so the template needs their slots in each of them. Taking the title
 // from one copy and the body from the other left a new post without a visible
 // title on desktop, in the page's width instead of the article's column.
 
@@ -13,7 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 
 $assert = static function (bool $condition, string $message, mixed $context = null): void { if (!$condition) { fwrite(STDERR, "FAIL: {$message}\n" . (null === $context ? '' : json_encode($context, JSON_UNESCAPED_SLASHES) . "\n")); exit(1); } };
 
-$article = static fn(string $title, string $body, string $column): string => '<article class="' . $column . '"><header><h1 class="headline">' . $title . '</h1></header><section class="story">' . $body . '</section></article>';
+$article = static fn(string $title, string $body, string $column): string => '<article class="' . $column . '"><header><h1 class="headline">' . $title . '</h1><p class="when">April 10, 2026</p></header><section class="story">' . $body . '</section></article>';
 $post = static function (string $slug, string $title, string $extra, string $phoneExtra, ?string $tabletExtra = null) use ($article): array {
     $body = static fn(string $last): string => '<p>Opening of ' . $slug . '.</p><p>Middle of ' . $slug . '.</p><p>' . $last . '</p>';
     $wide = $article($title, $body($extra), 'wide');
@@ -38,24 +38,24 @@ $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug')
 $rendered = array_map(static fn(string $markup): string => preg_replace_callback('/<!-- wp:template-part (\{.*?\}) \/-->/', static fn(array $match): string => $parts[json_decode($match[1], true)['slug'] ?? ''] ?? '', $markup), array_column($plan['templates'], 'canonical_block_markup', 'slug'));
 $pages = array_column($plan['pages'], null, 'source_path');
 
-/** The markup of the device copy: the outermost block that carries the attribute. */
-$copy = static function (string $markup, string $attribute): string {
+/** The markup of the block with an anchor. */
+$anchored = static function (string $markup, string $anchor): string {
     $index = new BlockMarkupIndex($markup);
     foreach ($index->ranges() as $range) {
         $slice = substr($markup, $range['offset'], $range['length']);
-        if (str_contains(substr($slice, 0, (int) strpos($slice, '-->')), $attribute)) return $slice;
+        if (preg_match('/^<!-- wp:\S+ (\{.*?\}) -->/', $slice, $match) && $anchor === (json_decode($match[1], true)['anchor'] ?? null)) return $slice;
     }
     return '';
 };
 
 $single = $rendered['single'] ?? '';
-foreach (array('data-blocks-engine-capture-device-only' => 'phone', 'data-blocks-engine-capture-device-hide' => 'desktop') as $attribute => $device) {
-    $slice = $copy($single, $attribute);
-    foreach (array('title', 'content') as $slot) $assert(1 === substr_count($slice, '<!-- wp:post-' . $slot), "a new post's {$device} copy has one post-{$slot}", $single);
+foreach (array('feed--data-blocks-engine-capture-mobile' => 'phone', 'feed' => 'desktop') as $anchor => $device) {
+    $slice = $anchored($single, $anchor);
+    foreach (array('title', 'date', 'content') as $slot) $assert(1 === substr_count($slice, '<!-- wp:post-' . $slot), "a new post's {$device} copy has one post-{$slot}", $single);
 }
 // Block comments carry the editor's label for the source article.
 $shown = preg_replace('/<!--.*?-->/s', '', $single);
-foreach (array('Alpha', 'Beta', 'Gamma', 'Opening of', 'End of', 'end of') as $own) $assert(!str_contains($shown, $own), 'single.html holds nothing of one post: ' . $own, $single);
+foreach (array('Alpha', 'Beta', 'Gamma', 'April 10', 'Opening of', 'End of', 'end of') as $own) $assert(!str_contains($shown, $own), 'single.html holds nothing of one post: ' . $own, $single);
 
 foreach (array('alpha', 'beta', 'gamma') as $slug) {
     $page = $pages[$slug . '.html'];

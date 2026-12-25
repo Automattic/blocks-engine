@@ -1936,7 +1936,9 @@ final class ShellExtraction
      *
      * A page is left alone when the split is not clearly safe: no main content
      * between the shells, a main landmark inside the frame, a second reference,
-     * or a runtime binding anchored in the frame.
+     * or a runtime binding anchored in the frame. A page with no heading or
+     * main landmark still splits when it leads, at the top level, with the
+     * exact header opening that another route's heading or main proves.
      *
      * A native archive is left alone too: its captured markup becomes its own
      * template, with no post-content slot to frame, so a hoisted wrapper would
@@ -1975,7 +1977,7 @@ final class ShellExtraction
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic'])) continue;
             $candidate = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, true);
-            if (null !== $candidate) $invariant[$index] = $candidate;
+            if (null !== $candidate) $invariant[$index] = self::withContentDialogs($candidate);
         }
         $capturedCount = count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])));
         $invariant = $capturedCount >= 2 && count($invariant) === $capturedCount && 1 === count(array_unique(array_map(RouteShellVariants::frameIdentity(...), $invariant))) ? $invariant : array();
@@ -1994,25 +1996,42 @@ final class ShellExtraction
         $archives = array_fill_keys($archiveSources, true);
         $frames = array();
         $split = array();
+        $provenOpenings = array();
+        $unproven = array();
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic']) || isset($archives[$page['source_path'] ?? ''])) continue;
             $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
-            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader) ?? ($invariant[$index] ?? null);
-            if (null === $frame) continue;
-            $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
-            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
+            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader);
+            $frame = null === $frame ? ($invariant[$index] ?? null) : self::withContentDialogs($frame);
+            if (null === $frame) {
+                $unproven[$index] = $page;
+                continue;
+            }
+            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $frame['ranges']);
             // A route-owned footer with a runtime binding stays page content;
             // the header frame can still move without it.
             if (($found['blocked'] || array() !== $found['refs']) && !empty($frame['route_footer'])) {
                 $frame = $this->shellFrame((string) $page['canonical_block_markup'], $areas, false, false, $leadingHeader);
                 if (null === $frame) continue;
-                $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
-                $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
+                $frame = self::withContentDialogs($frame);
+                $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $frame['ranges']);
             }
             if ($found['blocked'] || array() !== $found['refs']) continue;
-            unset($frame['route_footer']);
+            if (1 === preg_match('/<h1\b/i', $frame['content']) || ShellCandidateDiscovery::containsMainLandmark($frame['content'])) $provenOpenings[$frame['opening']] = true;
+            unset($frame['route_footer'], $frame['ranges']);
             $split[$index] = self::withSharedDialogId($frame, $parts);
         }
+        // A page with neither landmark nor heading that leads, at the top
+        // level, with the exact opening another route's heading or main proved
+        // has the same content boundary. Its later blocks all stay content.
+        foreach ($unproven as $index => $page) {
+            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, true);
+            if (null === $frame || '' !== trim($frame['closing']) || !isset($provenOpenings[$frame['opening']])) continue;
+            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => 0, 'length' => strlen($frame['opening']))));
+            if ($found['blocked'] || array() !== $found['refs']) continue;
+            $split[$index] = self::withSharedDialogId($frame, $parts);
+        }
+        ksort($split);
         $split = $this->discovery->closedDialogTails->withRouteDialogsInContent($split);
         $split = RouteShellVariants::withoutRouteListViewNames($split);
         // Frames that differ only by each route's own container identity are
@@ -2538,6 +2557,43 @@ final class ShellExtraction
             }
         }
         return $lastBound;
+    }
+
+    /**
+     * Move the modal dialogs that the content opens from the frame closing to
+     * the end of the content. A projected dialog mounts at the end of its
+     * document, so it lands after the footer, but it belongs to the route that
+     * holds its trigger: in the frame, its form binding would keep the whole
+     * shell in the page, and its markup would give the route its own template.
+     * It renders in the top layer, so its place does not change what it shows.
+     *
+     * `ranges` are the parts of the page markup that remain the frame.
+     *
+     * @param array{opening:string,closing:string,content:string,route_footer?:true} $frame
+     * @return array{opening:string,closing:string,content:string,route_footer?:true,ranges:list<array{offset:int,length:int}>}
+     */
+    private static function withContentDialogs(array $frame): array
+    {
+        $closing = $frame['closing'];
+        $base = strlen($frame['opening']) + strlen($frame['content']);
+        $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])));
+        $kept = '';
+        $position = 0;
+        // The closing also holds the ends of wrappers the opening starts, which
+        // the index leaves out: only blocks that start in the closing are ranges.
+        foreach ((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($closing))->ranges() as $range) {
+            if ($range['offset'] < $position) continue;
+            $dialog = substr($closing, $range['offset'], $range['length']);
+            $triggers = ShellCandidateDiscovery::isCapturedModalDialogBlock($dialog) ? ShellCandidateDiscovery::dialogTriggerIds($dialog) : array();
+            if (array() === $triggers || str_contains($dialog, 'wp:template-part')) continue;
+            foreach ($triggers as $id) if (!str_contains($frame['content'], '"' . $id . '"')) continue 2;
+            $frame['content'] .= $dialog;
+            $kept .= substr($closing, $position, $range['offset'] - $position);
+            $ranges[] = array('offset' => $base + $position, 'length' => $range['offset'] - $position);
+            $position = $range['offset'] + $range['length'];
+        }
+        $ranges[] = array('offset' => $base + $position, 'length' => strlen($closing) - $position);
+        return array('closing' => $kept . substr($closing, $position), 'ranges' => $ranges) + $frame;
     }
 
     /**

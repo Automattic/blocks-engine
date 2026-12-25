@@ -52,6 +52,9 @@ final class ArtifactPageCompiler
 
     private ?BoxTreeIndex $localBoxTrees = null;
 
+    /** Opens page sidecars that shared preparation left behind their references. */
+    public ?PayloadReader $sidecarReader = null;
+
     /** @var array<string,mixed> Optional normalized proof for the current artifact. */
     public array $layoutGeometryProof = array();
 
@@ -128,7 +131,7 @@ final class ArtifactPageCompiler
     {
         if (null !== $this->purchaseAffordance) return $this->purchaseAffordance;
         if (null !== $this->preparedPurchaseAffordance) return $this->purchaseAffordance = ($this->preparedPurchaseAffordance)();
-        $index = $this->sharedBoxTrees ??= new BoxTreeIndex($files);
+        $index = $this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader);
         return $this->purchaseAffordance = CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, fn (string $path): array => $index->forSource($files, $path, $this->localBoxTrees));
     }
 
@@ -234,7 +237,7 @@ final class ArtifactPageCompiler
         if (null !== $this->beforeDocumentTransform) {
             ($this->beforeDocumentTransform)($sourcePath, $sourceScope);
         }
-        $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files);
+        $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files, $this->sidecarReader);
         $result = (new HtmlTransformer(analysisCache: $analysisCache))->transform($this->safeHtmlDocumentHtml($html, $sourcePath, $files), array(
             'source'                    => $sourcePath,
             'source_scope'              => $sourceScope,
@@ -260,6 +263,7 @@ final class ArtifactPageCompiler
             'runtime_dom_selectors'     => $runtimeDomSelectors,
             'runtime_behavioral_selectors' => $runtimeDomSelectors,
             'runtime_projection_selectors' => $runtimeProjectionSelectors,
+            'runtime_motion_names'      => $this->runtimeSelectors->runtimeMotionNames($html, $sourcePath, $files),
             'runtime_projection_script_assets' => $runtimeProjectionScriptAssets,
             'theme_preference_ownership' => $themePreferenceOwnership,
             'runtime_canvas_selectors'  => $this->runtimeSelectors->runtimeCanvasSelectors($html, $sourcePath, $files),
@@ -661,6 +665,7 @@ final class ArtifactPageCompiler
      */
     public function compileSharedInlineShells(array $files, string $entryPath, string $generatedBlockNamespace): array
     {
+        $stylesheets = array_values(array_filter(array_map(static fn(array $file): ?string => 'css' === ($file['kind'] ?? null) && is_string($file['content'] ?? null) ? $file['content'] : null, $files)));
         $documents = array();
         foreach ($files as $file) {
             if ('html' !== ($file['kind'] ?? null) || HtmlFragmentIncludes::isTemplatePartFile($file) || !is_string($file['content'] ?? null) || '' === trim($file['content'])) continue;
@@ -683,6 +688,7 @@ final class ArtifactPageCompiler
             };
             $walk($body);
             foreach ($rows as &$areaRows) foreach ($areaRows as &$row) {
+                $row['identity'] = SourceShells::withoutCountedFormIds($row['identity'], (string) $file['content'], $stylesheets);
                 $row['source_identity'] = 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($row['identity']));
                 $row['resting_identities'] = \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::memo('resting-dialog-identities', $row['markup'], static function () use ($row): array {
                     $resting = array();

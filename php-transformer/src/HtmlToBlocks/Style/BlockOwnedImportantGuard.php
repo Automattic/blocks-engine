@@ -32,8 +32,8 @@ use DOMXPath;
  * The imported page must render as before, so an arm stays unguarded when an
  * emitted element that already sets the property matches it: the source rule
  * overrode that imported value (often at one breakpoint only) and still must.
- * A button's imported padding does not count when every important rule reaching
- * the button gives that same value: whichever of them yields, it renders alike.
+ * The imported value of a button, or padding of a group, does not count when every important
+ * rule reaching it gives that same value: whichever of them yields, it renders alike.
  *
  * Padding is guarded per side, on paragraphs, headings, button links and
  * groups. A group's guard names the group itself, so everything else the rule
@@ -79,23 +79,27 @@ final class BlockOwnedImportantGuard
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
 
-    /** @param Closure(DOMElement, string): bool $restatesSource */
-    private function __construct(private readonly DOMDocument $document, private readonly Closure $restatesSource)
+    /**
+     * @param Closure(DOMElement, string): bool $restatesSource
+     * @param bool $fragment Whether `$document` is a part its pages share. They load its
+     *     stylesheet too, so important padding also yields to the blocks only they hold.
+     */
+    private function __construct(private readonly DOMDocument $document, private readonly Closure $restatesSource, private readonly bool $fragment)
     {
     }
 
     /**
      * `$css` with its important block-controlled declarations guarded, checked against the emitted markup's `$document`.
      *
-     * @param Closure(DOMElement, string): bool $restatesSource Whether the padding side an emitted
-     *     button link carries is the value of every important source rule for it.
+     * @param Closure(DOMElement, string): bool $restatesSource Whether the value an emitted
+     *     button link or group carries is that of every important source rule for it.
      */
-    public static function stylesheet(string $css, DOMDocument $document, Closure $restatesSource): string
+    public static function stylesheet(string $css, DOMDocument $document, Closure $restatesSource, bool $fragment = false): string
     {
         if ( ! str_contains($css, 'important') ) {
             return $css;
         }
-        $guard = new self($document, $restatesSource);
+        $guard = new self($document, $restatesSource, $fragment);
         return ( new CssStylesheetTransformer() )->transformStyleRules($css, static fn (string $prelude, string $body): string => $guard->rule($prelude, $body));
     }
 
@@ -227,9 +231,12 @@ final class BlockOwnedImportantGuard
             // A guard on a subject that names nothing (`.card>:first-child`) could
             // read any group, which would stop them all taking that side as a setting.
             $named = 1 === preg_match('/^[a-z.#]/i', $subject);
-            $free = array_filter(array_keys($sides), fn (string $side): bool => $named && ! $this->reachesOwner($arm, $side, true));
-            if ( array() !== $free && $this->reachesOwner($arm, self::GROUP) ) {
-                $groups[] = array( $rest, $free );
+            $free = array_filter(array_keys($sides), fn (string $side): bool => $named && ! $this->reachesOwner($arm, $side, ! $this->fragment));
+            $yields = $this->fragment
+                ? array_diff(null === $tag ? array( self::TEXT_TAGS, self::BUTTON_LINK, self::GROUP ) : array( self::BUTTON_LINK, self::GROUP ), $reached)
+                : ( $this->reachesOwner($arm, self::GROUP) ? array( self::GROUP ) : array() );
+            if ( array() !== $free && array() !== $yields ) {
+                $groups[] = array( $rest, $free, implode(',', $yields) );
             } else {
                 $other[] = $rest;
             }
@@ -240,9 +247,9 @@ final class BlockOwnedImportantGuard
         $css = array() === $other ? '' : implode(',', $other) . '{' . implode(';', array_map(static fn (array $declaration): string => implode(':', $declaration), $declarations)) . '}';
         foreach ( $sides as $side => $values ) {
             $arms = array() === $owned ? array() : array( self::prelude(implode(',', $owned), $side, fn (string $arm): bool => $this->reachesOwner($arm, $side)) );
-            foreach ( $groups as [ $arm, $free ] ) {
+            foreach ( $groups as [ $arm, $free, $blocks ] ) {
                 $end = (int) ( self::restingSubject($arm)['end'] ?? strlen($arm) );
-                $arms[] = in_array($side, $free, true) ? substr($arm, 0, $end) . ':where(:not(' . self::GROUP . '[style*="' . $side . '"]))' . substr($arm, $end) : $arm;
+                $arms[] = in_array($side, $free, true) ? substr($arm, 0, $end) . ( self::GROUP === $blocks ? ':where(:not(' . $blocks . '[style*="' . $side . '"]))' : ':where(:not([style*="' . $side . '"]:is(' . $blocks . ')))' ) . substr($arm, $end) : $arm;
             }
             $css .= implode(',', $arms) . '{' . implode(';', array_map(static fn (string $value): string => $side . ':' . $value, $values)) . '}';
         }
@@ -273,7 +280,7 @@ final class BlockOwnedImportantGuard
                 $nodes = $xpath->query($query);
                 $this->owners[$name] = array();
                 foreach ( false === $nodes ? array() : $nodes as $node ) {
-                    if ( $node instanceof DOMElement && ! ( str_starts_with($name, 'padding-') && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
+                    if ( $node instanceof DOMElement && ! ( isset(self::OWNED_BY[$name]) && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
                 }
             }
         }

@@ -177,7 +177,9 @@ final class AuthorStylesheetMaterialization
         $afterAuthorCss->absorb($engineSupportCss->generatedMarkupRepairCss($serializedBlocks, $this->providerFormBoxMarginIsLayered()));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkTextColorRules($serializedBlocks));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkBoxRules($serializedBlocks));
+        $afterAuthorCss->absorb($this->navigationStyleProjector->navigationParentLinkPaddingRules($serializedBlocks));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationAnchorLineHeightRules($serializedBlocks));
+        $afterAuthorCss->absorb($this->navigationStyleProjector->navigationRowBackgroundRules($serializedBlocks));
         $afterAuthorCss->addAll(CascadeLayer::SOURCE_STYLE_PROJECTION, $this->session->sourceTargetProjectionState()->rules());
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkIconRules($serializedBlocks));
         $afterAuthorCss->absorb($this->navigationStyleProjector->navigationLinkLeadingIconRules($serializedBlocks));
@@ -259,7 +261,7 @@ final class AuthorStylesheetMaterialization
                 // layers when they declare this margin (or position, or image
                 // max-width). The engine layer is the fallback only when no
                 // author layer owns the property.
-                $bridge = preg_replace('/(?<=[{:;])(?:0|static|none)(?=[;}])/', 'revert-layer', $part);
+                $bridge = preg_replace('/(?<=[{:;])(?:0|1em|static|none)(?=[;}])/', 'revert-layer', $part);
                 $beforeAuthorCssParts[$coreDefaultResetStart + $offset] = '@layer ' . self::ENGINE_RESET_LAYER . '{' . $part . '}' . $bridge;
             }
             $authorLayerOrder = '@layer ' . self::ENGINE_RESET_LAYER . ',' . substr($authorLayerOrder, strlen('@layer '));

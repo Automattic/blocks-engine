@@ -93,6 +93,9 @@ final class WrapperCoalescer
 
     private bool $wrapperBudgetExceeded = false;
 
+    /** The document's depth with every run folded: folding below it buys nothing. */
+    private int $documentFloor = 0;
+
     /** @var ?\SplObjectStorage<DOMElement, null> */
     private ?\SplObjectStorage $sharedPageFrame = null;
 
@@ -116,7 +119,14 @@ final class WrapperCoalescer
     }
 
     /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
-    public function compressProjectedGroupChains(array $blocks, int $depth = 1): array
+    public function compressProjectedGroupChains(array $blocks): array
+    {
+        $this->documentFloor = max(array( 0, ...array_map(fn (array $block): int => $this->compressedBlockHeight($block), array_values($blocks)) ));
+        return $this->compressGroupChains($blocks, 1);
+    }
+
+    /** @param array<int, array<string, mixed>> $blocks @return array<int, array<string, mixed>> */
+    private function compressGroupChains(array $blocks, int $depth): array
     {
         if (1 === $depth) {
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
@@ -163,69 +173,50 @@ final class WrapperCoalescer
         $semanticRegion = 2 <= count($ancestorChain)
             && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true));
         $wrapperHeight = ($semanticRegion ? 0 : $depth - 1) + $this->nativeBlockHeight($block);
-        // Mixed container/semantic runs retain their established compression
-        // budget: it folds the containers above a region and keeps the region
-        // a native child. Plain div chains can use the full document depth
-        // budget, and so can a run led by its region (a section band around
-        // its containers): compressing that run would fold the region itself.
-        $semanticTags = array('main', 'section', 'article', 'aside');
-        $hasSemanticRegion = in_array($cursor['attrs']['tagName'] ?? null, $semanticTags, true)
-            || array() !== array_filter($ancestorChain, static fn (array $entry): bool => in_array($entry['descriptor']['tagName'], $semanticTags, true));
-        $regionLeads = in_array($ancestorChain[0]['descriptor']['tagName'] ?? null, $semanticTags, true);
-        $depthBudget = $hasSemanticRegion && ! $semanticRegion && ! $regionLeads ? 8 : self::MAX_NATIVE_WRAPPER_DEPTH;
         // A shell is only worth its non-core block when folding every chain
-        // below could bring this branch within the budget it exceeds: the
-        // run's own, or the document's. A mixed run that stays over its own
-        // budget fully compressed keeps its Groups while the document allows.
+        // below could bring this branch within the budget it exceeds.
+        // Depth is measured over the document, so a branch no deeper than
+        // the deepest one stays with everything folded needs no fold.
         $fewestLevels = $depth - 1 + $compressedHeight;
-        $foldMeets = static fn (int $budget): bool => $wrapperHeight > $budget && $fewestLevels <= $budget;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $foldMeets($depthBudget)
-                || $foldMeets(self::MAX_NATIVE_WRAPPER_DEPTH)
-                || (count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH && $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+                && $wrapperHeight > $this->documentFloor
+                && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
 
         $candidate = $this->collectWrapperChain($block, $depth);
         $chain = $candidate['chain'];
         $terminal = $candidate['terminal'];
-        // A group chain around a core block already has a native representation:
-        // nested core/group wrappers keep every id and class, editable with
-        // core tools. Fold it into a generated companion only when native
-        // nesting would breach an editability budget, or around
-        // non-core terminals that need shell transport.
+        // A group chain already has a native representation: nested core/group
+        // wrappers keep every tag, id and class, editable with core tools. Fold
+        // it into a generated companion only when native nesting would breach
+        // an editability budget, or around an element core/group cannot save.
         $terminalName = (string) ($terminal['blockName'] ?? '');
-        // A branch that stays over budget once every chain in it folds gains
-        // nothing from a shell: native nesting is within budget for it.
-        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']
+        // A branch that stays over budget once every chain in it folds, or is
+        // no deeper than the document then stays, gains nothing from a shell.
+        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
             || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
-        $nativeGroupTree = (('core/freeform' === $terminalName
-                && (array() === ($terminal['innerBlocks'] ?? array())
-                    || array() !== array_filter($terminal['innerBlocks'] ?? array(), static fn (array $child): bool => 'core/group' === ($child['blockName'] ?? null))))
-            || (str_starts_with($terminalName, 'core/') && ! in_array($terminalName, array( 'core/freeform', 'core/html' ), true)))
-            && ('core/freeform' === $terminalName
-                || ('core/group' === $terminalName && array() === ($terminal['innerBlocks'] ?? array()))
-                || array() === array_filter($chain, fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, (('div' === ($chain[0]['descriptor']['tagName'] ?? null) || ('nav' === ($chain[0]['descriptor']['tagName'] ?? null) && $this->isCapturedControlBox($terminal))) ? array('div', 'nav') : array('div')), true)))
-            && $withinDepthBudget;
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
         // transporting its native parent boxes in a generated shell too.
         // A captured control owns its own runtime boundary. Keep its native
         // landmark ancestry, without changing transport for unrelated icons.
-        $nativeTags = ('div' === ($chain[0]['descriptor']['tagName'] ?? null)
-            || ('nav' === ($chain[0]['descriptor']['tagName'] ?? null) && $this->isCapturedControlBox($terminal))) ? array('div', 'nav') : array('div');
-        // Extend native transport to semantic-only region chains, and to mixed
-        // chains around inline-only text. Mixed chains around authored blocks
-        // keep their established lowering to one labeled shell.
-        if ($this->isInlineOnlyTerminal($terminal)
-            || (2 <= count($chain) && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true)))) {
-            $nativeTags = array_merge($nativeTags, self::NATIVE_GROUP_TAGS);
-        }
-        $nativeGroupTree = $nativeGroupTree || (array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, $nativeTags, true))
-            && $withinDepthBudget);
+        $leadingTag = $chain[0]['descriptor']['tagName'] ?? null;
+        $nativeTags = 'div' === $leadingTag || ('nav' === $leadingTag && $this->isCapturedControlBox($terminal))
+            ? array_merge(self::NATIVE_GROUP_TAGS, array('nav'))
+            : self::NATIVE_GROUP_TAGS;
+        // Boxes that branch into Groups, or hold nothing, are native whatever
+        // element they are.
+        $terminalBlocks = ArrayField::array($terminal, 'innerBlocks');
+        $branchesOrIsEmpty = ('core/group' === $terminalName && array() === $terminalBlocks)
+            || ('core/freeform' === $terminalName && (array() === $terminalBlocks
+                || array() !== array_filter($terminalBlocks, static fn (array $child): bool => 'core/group' === ($child['blockName'] ?? null))));
+        $nativeGroupTree = $withinDepthBudget && ($branchesOrIsEmpty
+            || array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], $nativeTags, true)));
         // The ratio budget belongs to the document, not each component. An
         // empty visual branch can have no content leaves while the complete
         // document is comfortably within budget; folding it buys no policy gain.
-        if ($nativeGroupTree && $this->wrapperBudgetExceeded && 'core/freeform' === $terminalName && array() !== ($terminal['innerBlocks'] ?? array()) && 2 <= count($chain)) {
+        if ($nativeGroupTree && $this->wrapperBudgetExceeded && 'core/freeform' === $terminalName && array() !== $terminalBlocks && 2 <= count($chain)) {
             $nativeMetrics = (new EditabilityReport())->fromBlocks(array($block))['metrics'];
             $nativeGroupTree = $nativeMetrics['wrapper_to_content_ratio'] <= EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
         }
@@ -235,7 +226,7 @@ final class WrapperCoalescer
             // The chain becomes one level; using its old depth can needlessly
             // turn otherwise native descendants into generated shells.
             $folded = $this->foldWrapperChain($chain, $terminal);
-            $folded['innerBlocks'] = $this->compressProjectedGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
+            $folded['innerBlocks'] = $this->compressGroupChains($folded['innerBlocks'] ?? array(), $depth + 1);
             return $folded;
         }
 
@@ -246,23 +237,8 @@ final class WrapperCoalescer
         }
         // Freeform is a conversion fragment, not a saved block level. Its
         // children serialize in place, just as nativeBlockHeight accounts for.
-        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressProjectedGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
+        if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
         return $block;
-    }
-
-    /**
-     * Whether a chain holds only paragraphs the engine made from inline source
-     * content, none of which stands for a source box of its own.
-     *
-     * @param array<string,mixed> $terminal
-     */
-    private function isInlineOnlyTerminal(array $terminal): bool
-    {
-        $blocks = 'core/freeform' === ($terminal['blockName'] ?? null) ? ArrayField::array($terminal, 'innerBlocks') : array($terminal);
-        return array() !== $blocks && array() === array_filter($blocks, static function (array $block): bool {
-            $className = (string) ($block['attrs']['className'] ?? '');
-            return ! str_contains($className, 'blocks-engine-synthetic-paragraph') || str_contains($className, 'blocks-engine-source-box-paragraph');
-        });
     }
 
     /** @param array<string,mixed> $block */
@@ -1376,12 +1352,15 @@ final class WrapperCoalescer
         return $this->session->transformationProvenanceState()->isBindingAnchor($block['_source_provenance_id'] ?? null);
     }
 
-    /** @param array<string, mixed> $childBlock */
-    public function matchingSourceChild(DOMElement $element, array $childBlock): ?DOMElement
+    /**
+     * @param array<string, mixed> $childBlock
+     * @param \WeakMap<DOMElement, string>|null $digests Receives the source digest of each element read, for a caller that reads them again.
+     */
+    public function matchingSourceChild(DOMElement $element, array $childBlock, ?\WeakMap $digests = null): ?DOMElement
     {
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $sourceChild = is_int($provenanceId)
-            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''))
+            ? $this->sameSourceGroupChainLeaf($element, (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? ''), $digests)
             : null;
         if ( ! $sourceChild instanceof DOMElement && 'core/image' === ($childBlock['blockName'] ?? null) ) {
             $sourceChild = $this->imageLeafInGroupChain($element);
@@ -1402,14 +1381,16 @@ final class WrapperCoalescer
      */
     public function foldedChainSourceChild(DOMElement $element, array $childBlock): ?array
     {
-        $target = $this->matchingSourceChild($element, $childBlock);
+        /** @var \WeakMap<DOMElement, string> $digests */
+        $digests = new \WeakMap();
+        $target = $this->matchingSourceChild($element, $childBlock, $digests);
         $provenanceId = $childBlock['_source_provenance_id'] ?? null;
         $digest = is_int($provenanceId) ? (string) ($this->session->transformationProvenanceState()->source($provenanceId)['source_digest'] ?? '') : '';
         if (! $target instanceof DOMElement && '' === $digest) return null;
         $folded = array();
         for ($node = ($this->soleElementChild)($element), $depth = 0; $node instanceof DOMElement && $depth < 32; $node = ($this->soleElementChild)($node), ++$depth) {
             if ($node === $target) return array($node, $folded);
-            if (! $target instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($node, $this->session->authorSelectorProjectionState()->tagMarkers())) === $digest) {
+            if (! $target instanceof DOMElement && ($digests[$node] ?? $this->sourceDigest($node)) === $digest) {
                 return array($node, $folded);
             }
             $folded[] = $node;
@@ -2159,14 +2140,23 @@ final class WrapperCoalescer
         return $className;
     }
 
-    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest): ?DOMElement
+    private function sourceDigest(DOMElement $element): string
+    {
+        return hash('sha256', SourceDom::safeFallbackHtml($element, $this->session->authorSelectorProjectionState()->tagMarkers()));
+    }
+
+    /** @param \WeakMap<DOMElement, string>|null $digests Receives the digest of each element read. */
+    private function sameSourceGroupChainLeaf(DOMElement $element, string $sourceDigest, ?\WeakMap $digests): ?DOMElement
     {
         if ( '' === $sourceDigest ) {
             return null;
         }
 
         $child = ($this->soleElementChild)($element);
-        while ( $child instanceof DOMElement && hash('sha256', SourceDom::safeFallbackHtml($child, $this->session->authorSelectorProjectionState()->tagMarkers())) !== $sourceDigest ) {
+        while ( $child instanceof DOMElement ) {
+            $childDigest = $this->sourceDigest($child);
+            if ( null !== $digests ) $digests[$child] = $childDigest;
+            if ( $childDigest === $sourceDigest ) break;
             // A native image block may take its source provenance from the img
             // while retaining an image-only anchor as block attributes.
             $anchorChild = 'a' === strtolower($child->tagName) ? ($this->soleElementChild)($child) : null;

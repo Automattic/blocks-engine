@@ -439,7 +439,13 @@ final class SitePlanRun
         $projector = new ThemeJsonProjection();
         $themeProjection = $projector->project($assets, array_column($pages, 'source_path'), $this->designSystem, array(), array_column(array_filter($pages, static fn(array $page): bool => true === ($page['synthetic'] ?? false)), 'source_path'), null === $this->designSystem ? array() : $this->unstyledSources);
         $assets = $themeProjection['assets'];
-        if (null !== $this->designSystem) $this->headingStyles = HeadingElementStyles::decide($themeProjection['theme'], array_diff_key(DesignSystem::usageBySource($this->initialDocuments), array_fill_keys($this->unstyledSources, true)), array_column($pages, 'canonical_block_markup', 'source_path'), $this->initialDocuments, $this->initialAssets, $this->designSystem);
+        $prevailingText = null;
+        if (null !== $this->designSystem) {
+            $usageBySource = array_diff_key(DesignSystem::usageBySource($this->initialDocuments), array_fill_keys($this->unstyledSources, true));
+            $prevailingText = PrevailingTextStyles::decide($themeProjection['theme'], $usageBySource, $this->initialDocuments, $this->initialAssets, $this->designSystem);
+            if (null !== $prevailingText) $themeProjection['theme'] = $prevailingText->theme;
+            $this->headingStyles = HeadingElementStyles::decide($themeProjection['theme'], $usageBySource, array_column($pages, 'canonical_block_markup', 'source_path'), $this->initialDocuments, $this->initialAssets, $this->designSystem, null !== $prevailingText);
+        }
         if (null !== $this->headingStyles) $themeProjection['theme'] = $this->headingStyles->theme;
         // Global Styles reaches the documents that author no styles too; their
         // routes alone load the browser defaults they were rendered with.
@@ -448,7 +454,7 @@ final class SitePlanRun
         if (null !== $restoring) foreach (CompiledAssets::rows(array($restoring), $this->unitFindings->record(...)) as $row) {
             $assets[] = array_replace($row, array('scopes' => array_values(array_map(PageStylesheets::documentScope(...), $unstyledDocuments))));
         }
-        $this->presetBinding?->useThemeDefaults($themeProjection['theme']);
+        $this->presetBinding?->useThemeDefaults($prevailingText?->captured($themeProjection['theme']) ?? $themeProjection['theme']);
         $pages = $this->presetBoundPages($pages, $documents);
         // A form provider renders a fallback's readable blocks in place of the
         // page's form, so they bind as the page markup they replace does.
@@ -495,7 +501,7 @@ final class SitePlanRun
         // pass reads which routes a rule reaches.
         $navigationGates = new SharedNavigationRouteGates($parts, $pages, $rootDocuments);
         $assets = $navigationGates->stylesheets($assets);
-        $assets = SharedChromeStylesheets::project($assets, array_merge($parts, $frameParts), $pages, $this->references, $assetTargetCollisions, $liveElementMarkers, $navigationGates);
+        $assets = SharedChromeStylesheets::project($assets, array_merge($parts, $frameParts), $pages, $this->references, $assetTargetCollisions, $liveElementMarkers, $navigationGates, array((string) json_encode(array($themeProjection['theme'], $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)));
         $pages = $navigationGates->documents($pages);
         $rootDocuments = $navigationGates->documents($rootDocuments);
         $assets = DeadElementMarkers::withoutDeadSelectors($assets, $liveElementMarkers);
@@ -522,6 +528,17 @@ final class SitePlanRun
         $assets = PageStylesheets::place($assets, $pages, array_merge($pages, $parts, $frameParts));
         $assets = EditorStaticStateAssets::share($assets, $this->references);
         $assets = StylesheetScopes::foldSupport($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments), StylesheetScopes::canonicalDocuments(StylesheetScopes::documentsBySource($assetPages, $rootDocuments)), implode("\n", array_column(array_merge($parts, $frameParts), 'canonical_block_markup')));
+        // After the passes that lend a document's support sheets to new pages:
+        // the source's base is for captured documents alone.
+        if (null !== $prevailingText) {
+            $documentsBySource = array_filter(StylesheetScopes::documentsBySource($pages, $rootDocuments), static fn(array $page): bool => empty($page['synthetic']));
+            $scopes = array_map(PageStylesheets::documentScope(...), $documentsBySource);
+            $styled = array_map('strval', array_keys(array_diff_key($scopes, array_fill_keys($this->unstyledSources, true))));
+            foreach ($prevailingText->stylesheets($styled, ArrayField::array($this->designSystem->root, 'raised')) as $sheet) {
+                $delivery = null === $sheet['sources'] ? array('scopes' => array(array('kind' => 'global')), 'except_scopes' => array_values($scopes)) : array('scopes' => array_values(array_intersect_key($scopes, array_fill_keys($sheet['sources'], true))));
+                foreach (CompiledAssets::rows(array($sheet['asset']), $this->unitFindings->record(...)) as $row) $assets[] = array_replace($row, $delivery);
+            }
+        }
         $tokens = $this->tokens($assets);
         $runtimeDeclarations = $shellDeclarations;
         $this->timer?->start('compose.site_plan.templates');
@@ -657,6 +674,8 @@ final class SitePlanRun
         // Copies no route needs for its CSS weight, and that cost the theme
         // more than they save, give way to the one shared sheet.
         $assets = RouteStylesheetDeliveries::withoutUnneededCopies($assets, $pages, $rootDocuments, RuntimeEntityStyleWeight::byDocument($runtimeDeclarations, $runtimeEntityRecords, array_map('strval', array_keys($documentsBySource))));
+        // What is left of a copied sheet dresses views no document owns.
+        $assets = RouteStylesheetDeliveries::withoutDeliveredArms($assets, $pages, $rootDocuments);
         // Delivery has finished reading individual route gates. Adjacent copies
         // of the same shared control can now use one selector per rule.
         foreach ($assets as $index => $asset) {
@@ -671,6 +690,28 @@ final class SitePlanRun
             $factored = CssSelectorListCompactor::factorButtonLinkCarriersInStylesheet($asset['content']);
             if ($factored !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $factored);
         }
+        // A repair written once per subject repeats its guard and block for
+        // each of them: neighbours that differ only in the subject share both.
+        // Document rules (`:root`) stay standalone while Global Styles and the
+        // editor extract read them by their own selector. That is done, and a
+        // route's copy is only loaded whole, so there such a rule shares its
+        // block with the carrier that restates it: a design system's
+        // variables ship once per copy, not twice.
+        $compactor = new CssStylesheetTransformer();
+        $routeCopies = array();
+        foreach ($assets as $asset) $routeCopies += array_fill_keys(array_map('strval', $asset[RouteStylesheetDeliveries::FIELD] ?? array()), true);
+        foreach ($assets as $index => $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference'])) continue;
+            $folded = $asset['content'];
+            if (isset($routeCopies[$asset['target_path'] ?? '']) && !isset($asset[RouteStylesheetDeliveries::FIELD]) && in_array($asset['source'] ?? null, array('files', 'inline-style'), true)) $folded = $compactor->mergeRepeatedDeclarationRules($folded, true);
+            $folded = $compactor->foldGuardedSubjects($folded);
+            if ($folded !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $folded);
+        }
+        // Every marker is known and no later pass reads carriers in their
+        // compiled form: each is selected only as it is emitted. A product
+        // entity's live blocks can print a marker the markup spells otherwise.
+        $respelled = array() !== array_filter($runtimeDeclarations, static fn(array $declaration): bool => 'entity_collection' === ($declaration['kind'] ?? null) && 'products' === ($declaration['type'] ?? null));
+        $assets = RichTextCarrierSelectors::fold($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')) . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), $respelled);
         $tokens = array_merge($tokens, $this->tokens(array_values(array_filter($assets, static fn(array $asset): bool => !in_array($asset['target_path'] ?? null, $known, true)))));
         // Writing canonicalizes references and can still drop rules (a missing
         // font source drops its face). Emptiness is judged on the written bytes,
@@ -719,6 +760,10 @@ final class SitePlanRun
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
+        // Templates and written bytes are final: the editor keeps the Post
+        // Content element a framed slot omits, so it loads guarded copies.
+        ['assets' => $assets, 'writes' => $assetWrites, 'copies' => $editorCopies] = EditorCanvasStylesheets::withContentCopies($assets, $assetWrites, $templates);
+        $tokens = array_merge($tokens, $this->tokens($editorCopies));
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));
         if (array() !== $placeholderAssets) {
             $assets = array_merge($assets, $placeholderAssets);
@@ -891,7 +936,7 @@ final class SitePlanRun
         // Stylesheet values equal to a token follow it too: links inside
         // text, navigation items and states have no block attribute to bind.
         if (null !== $this->presetBinding) foreach ($assets as &$asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference'])) continue;
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference']) || PrevailingTextStyles::owns($asset)) continue;
             $content = $this->presetBinding->bindStylesheet($asset['content'], array_values(array_unique(array_map('strval', array_column($asset['stylesheet_instances'] ?? array(), 'source_path')))));
             if ($content === $asset['content']) continue;
             $asset = CompiledAssets::withRewrittenTextContent($asset, $content);

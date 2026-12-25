@@ -379,7 +379,8 @@ final class AuthorSelectorProjector
     }
 
     /**
-     * {@see projectSelectorArms()}, once per context, selector and flags. The
+     * {@see projectSelectorArms()}, once per context, selector and flags,
+     * with a colour-only rule apart where its arms differ. The
      * projection reads only the context's settled source analysis, so a
      * repeat yields the same arms. One that recorded a conversion diagnostic
      * is not reused: its repeat records the diagnostic again.
@@ -388,8 +389,8 @@ final class AuthorSelectorProjector
      */
     private function rememberedSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
-        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . $selector;
-        $remembered = $this->projectedArms[$context] ?? array();
+        $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . ($context->selectorProjections->sparesInnerLinkColors() ? '1' : '0') . $selector;
+        $remembered = $this->projectedArms[$context] ??= new \ArrayObject();
         if ( isset($remembered[$key]) ) {
             ++$this->selectorArmProjectionHits;
             return $remembered[$key];
@@ -398,10 +399,9 @@ final class AuthorSelectorProjector
         $diagnostics = count($context->evidence->conversionDiagnostics());
         $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
+        $arms = $this->withoutNegatedImageLeaves($selector, $arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
-            $remembered = $this->projectedArms[$context] ?? array();
             $remembered[$key] = $arms;
-            $this->projectedArms[$context] = $remembered;
         }
 
         return $arms;
@@ -450,7 +450,7 @@ final class AuthorSelectorProjector
      */
     private function reachesGeneratedCardLink(string $selector, AuthorStylesheetProjectionContext $context): bool
     {
-        if ( ! str_contains($context->emittedMarkup, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
+        if ( ! $context->emits(LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
             return false;
         }
         $tokens = CssSelectorTokenizer::tokenize($selector);
@@ -501,7 +501,7 @@ final class AuthorSelectorProjector
     private function withoutImageFigurePseudoElements(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
     {
         $pseudoElement = '/:{1,2}(?:before|after)\s*$/i';
-        if ( ! str_contains($context->emittedMarkup, 'wp-block-image') || 1 !== preg_match($pseudoElement, $selector) ) {
+        if ( ! $context->emits('wp-block-image') || 1 !== preg_match($pseudoElement, $selector) ) {
             return $arms;
         }
         $origin = (string) preg_replace(array( $pseudoElement, self::STATE_PSEUDO_CLASS_PATTERN ), '', $selector);
@@ -548,6 +548,55 @@ final class AuthorSelectorProjector
             }
         }
         return $guarded;
+    }
+
+    /**
+     * Keep `img:not(.loaded)` off the images that carried `loaded`.
+     *
+     * core/image saves an image's classes and id on its figure, so the `<img>`
+     * inside no longer has them and every image would match the negation: a
+     * gallery that hides photos until they load would hide all of them for good.
+     *
+     * @param array<int, string> $arms
+     * @return array<int, string>
+     */
+    private function withoutNegatedImageLeaves(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
+    {
+        $negation = '/:not\(\s*([.#][\w-]+(?:\s*,\s*[.#][\w-]+)*)\s*\)/';
+        if ( ! str_contains($selector, ':not(') || ! $context->emits('wp-block-image') ) {
+            return $arms;
+        }
+        $guarded = array();
+        foreach ( $arms as $arm ) {
+            foreach ( CssStylesheetTransformer::splitSelectorList($arm) ?? array( $arm ) as $target ) {
+                $spans = CssSelectorTokenizer::tokenize($target)['compound_spans'];
+                $span = $spans[count($spans) - 1] ?? array( 'start' => 0, 'end' => strlen($target) );
+                $subject = substr($target, (int) $span['start'], (int) $span['end'] - (int) $span['start']);
+                $leaves = array();
+                if ( 1 === preg_match('/^img(?![\w-])/i', $subject) && ! str_contains($subject, '::') && preg_match_all($negation, $subject, $negated) > 0 ) {
+                    foreach ( array_unique(preg_split('/\s*,\s*/', implode(',', $negated[1])) ?: array()) as $name ) {
+                        if ( $this->imageFigureTookName($name, $context) ) {
+                            $leaves[] = NativeImageLeafPresentation::selectors($name . '.wp-block-image');
+                        }
+                    }
+                }
+                $guarded[] = array() === $leaves ? $target
+                    : substr_replace($target, ':not(:where(' . implode(',', $leaves) . '))', (int) $span['end'], 0);
+            }
+        }
+        return $guarded;
+    }
+
+    /** Whether some source image's class (`.x`) or id (`#x`) now sits on its core/image figure. */
+    private function imageFigureTookName(string $name, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( $this->matchingSourceElements('img' . $name, $context->sourceStyles->parsedSelector('img' . $name), $context) as $image ) {
+            $figure = $context->selectorProjections->imageFigure($image->getNodePath() ?? '');
+            if ( null !== $figure && ( '#' === $name[0] ? substr($name, 1) === $figure['anchor'] : in_array(substr($name, 1), $figure['classes'], true) ) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -724,7 +773,7 @@ final class AuthorSelectorProjector
             return $arms;
         }
 
-        [$figureArms, $matches] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
+        [$figureArms, $matches, $movedToFigure] = $this->projectImageFigureSubjects($selector, $parsed, $matches, $context);
         array_push($arms, ...$figureArms);
         if ( array() === $matches ) {
             return $arms;
@@ -733,7 +782,9 @@ final class AuthorSelectorProjector
         // figure. The authored arm kept for the other matches (an image left
         // in a responsive-media block) must not also reach the figure's own
         // <img>: a positioned leaf would collapse its figure to no height.
-        $figureLeafExclusion = array() === $figureArms
+        // An arm that kept the declarations on its own leaf moved no box, and
+        // the other images still need the authored arm.
+        $figureLeafExclusion = ! $movedToFigure
             ? ''
             : ':not(:where(' . implode(',', array_map(static fn (string $path): string => '.wp-block-image' . $path, NativeImageLeafPresentation::LEAF_PATHS)) . '))';
 
@@ -1203,7 +1254,16 @@ final class AuthorSelectorProjector
             $baseline = $inner['author_precedence']
                 ? str_repeat(':not(.' . $context->authorStyles->classSpecificityShim() . ')', 4)
                 : '';
-            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $suffix . $inner['pseudo_element'];
+            // The part's own selector outranks core's link control even when
+            // the source rule does not (`a{color}`), and drops a spare the
+            // source selector carries.
+            $spare = match ( true ) {
+                '' !== $suffix || '' !== $inner['pseudo_element'] => '',
+                $context->selectorProjections->sparesInnerLinkColor($element->getNodePath() ?? '') => AuthorStylesheetProjector::BLOCK_LINK_COLOR_SPARE,
+                $context->selectorProjections->sparesInnerTextColor($element->getNodePath() ?? '') && ! $context->colorsTrailAtImport() => AuthorStylesheetProjector::BLOCK_TEXT_COLOR_SPARE,
+                default => '',
+            };
+            $innerArms[] = $inner['selector'] . $baseline . $this->selectorSpecificityShims($parsed, $context) . $spare . $suffix . $inner['pseudo_element'];
         }
         return array($innerArms, $remainingSubjects);
     }
@@ -1314,6 +1374,7 @@ final class AuthorSelectorProjector
     private function projectImageFigureSubjects(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context): array
     {
         $figureSubjects = array();
+        $movedToFigure = false;
         $otherMatches = array();
         $namesOnlyPositionedImages = array() === array_filter($matches, fn (DOMElement $element): bool => ! $this->isPositionedImage($element));
         $leafFigureClasses = array();
@@ -1336,9 +1397,11 @@ final class AuthorSelectorProjector
                 $otherMatches[] = $element;
             } else {
                 $figureSubjects[] = $figureSubject;
+                $movedToFigure = $movedToFigure
+                    || '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '');
             }
         }
-        return array(array_values(array_unique($figureSubjects)), $otherMatches);
+        return array(array_values(array_unique($figureSubjects)), $otherMatches, $movedToFigure);
     }
 
     /**
@@ -1408,7 +1471,7 @@ final class AuthorSelectorProjector
      */
     private function matchesOnlyMergedNavigationListWrappers(array $matches, AuthorStylesheetProjectionContext $context): bool
     {
-        if ( array() === $matches || ! str_contains($context->emittedMarkup, 'wp:navigation ') ) {
+        if ( array() === $matches || ! $context->emits('wp:navigation ') ) {
             return false;
         }
         foreach ( $matches as $element ) {
@@ -1451,7 +1514,7 @@ final class AuthorSelectorProjector
         $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
         if ( array() === $matches || 2 > count($parsed['compounds'])
             || ! in_array(strtolower((string) ($subject['type'] ?? '')), array( 'ul', 'ol' ), true)
-            || ! str_contains($context->emittedMarkup, 'wp:navigation ') ) {
+            || ! $context->emits('wp:navigation ') ) {
             return false;
         }
         foreach ( $matches as $element ) {
@@ -1926,7 +1989,7 @@ final class AuthorSelectorProjector
      */
     private function projectRetainedControlRootSelector(string $selector, AuthorStylesheetProjectionContext $context): array
     {
-        $materializedSvg = str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') && 1 === preg_match('/\bsvg\b/i', $selector);
+        $materializedSvg = $context->emits('assets/materialized-svg/inline-svg-') && 1 === preg_match('/\bsvg\b/i', $selector);
         if ( ! $materializedSvg && ! $context->selectorProjections->hasRetainedSourcePaths() ) {
             return array();
         }
@@ -2009,7 +2072,7 @@ final class AuthorSelectorProjector
                 // not the figure leaf used by block images. Retarget source
                 // types in the descendant suffix without changing ancestry or
                 // specificity, and without admitting ordinary author images.
-                if ( str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') ) {
+                if ( $context->emits('assets/materialized-svg/inline-svg-') ) {
                     $parsed = $context->sourceStyles->parsedSelector($selector);
                     foreach ( array_merge($parsed['type_spans'], CssSelectorMatcher::functionalTypeSpans($selector)) as $typeSpan ) {
                         if ( 'svg' === strtolower((string) $typeSpan['name']) && (int) $typeSpan['start'] >= (int) $span['end'] ) {
@@ -2400,7 +2463,7 @@ final class AuthorSelectorProjector
     {
         $typeSpans = $parsed['type_spans'];
         $bridgeAnchors = $this->hasLoweredAnchorCarrier($context->emittedMarkup);
-        $bridgeSpans = str_contains($context->emittedMarkup, EngineMarker::subjectTagClass('span'));
+        $bridgeSpans = $context->emits(EngineMarker::subjectTagClass('span'));
         if (($bridgeAnchors || $bridgeSpans) && ! $parsed['supported']) {
             // Ancestor states are outside the matcher's static subset, but
             // tokenization still identifies each compound's leading type.
@@ -2451,7 +2514,7 @@ final class AuthorSelectorProjector
                     'value' => ':is(a,:where(.' . EngineMarker::subjectTagClass('a') . ':not(.blocks-engine-role-control)))',
                 );
             } elseif ( 'img' === strtolower((string) $typeSpan['name'])
-                && str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-')
+                && $context->emits('assets/materialized-svg/inline-svg-')
             ) {
                 // SVG materialization must not create new author img subjects,
                 // even for !important rules or types inside :where/:is/:not.
@@ -2470,12 +2533,12 @@ final class AuthorSelectorProjector
                 // not one (a summary turned accordion heading). The author's
                 // rules for that tag never matched the control and must not
                 // start now; real source headings keep them, at the same weight.
-                if ( str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS) ) {
+                if ( $context->emits(SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS) ) {
                     $value .= ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))';
                 }
                 // A heading holding block content lowers to a group, which the
                 // tag no longer matches. :is() keeps the type weight.
-                if ( str_contains($context->emittedMarkup, EngineMarker::subjectTagClass($heading)) ) {
+                if ( $context->emits(EngineMarker::subjectTagClass($heading)) ) {
                     $value = ':is(' . $value . ',:where(.' . EngineMarker::subjectTagClass($heading) . '))';
                 }
                 if ( $value !== $heading ) {
@@ -2850,7 +2913,7 @@ final class AuthorSelectorProjector
     {
         $combinators = array_map(static fn (mixed $combinator): string => trim((string) $combinator), $parsed['combinators'] ?? array());
         if ( array() === array_intersect($combinators, array( '+', '~' ))
-            || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
+            || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
             return array();
         }
         $spans = CssSelectorTokenizer::tokenize($selector)['compound_spans'];
@@ -3225,7 +3288,7 @@ final class AuthorSelectorProjector
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
     public function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
-        if ( ! str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') ) {
+        if ( ! $context->emits('assets/materialized-svg/inline-svg-') ) {
             return '';
         }
         $asset = '[src*="' . AssetMaterializationState::INLINE_SVG_FILE_PREFIX . '"]';

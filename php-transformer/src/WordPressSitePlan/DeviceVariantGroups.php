@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeviceVariantLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
@@ -24,7 +25,8 @@ use DOMElement;
  *
  * The shell stays where a group would lose something: `role`, `aria-*` and
  * other attributes a group does not save, or a `tabindex` or data attribute
- * that a stylesheet selects or a script reads. Captured document roots belong
+ * that a stylesheet selects or a script reads. A focus style that excludes
+ * `tabindex="-1"` does not select it. Captured document roots belong
  * to {@see DeviceDocumentGroups}.
  */
 final class DeviceVariantGroups
@@ -153,7 +155,9 @@ final class DeviceVariantGroups
     {
         if (!str_ends_with($token['name'], '/layout-shell') || !self::mayHoldVariant($token['token'])) return null;
         $attrs = json_decode($token['attributes'], true);
-        if (!is_array($attrs) || array() !== array_diff(array_keys($attrs), array('wrappers', 'metadata')) || !is_array($attrs['wrappers'] ?? null)) return null;
+        if (!is_array($attrs) || array() !== array_diff(array_keys($attrs), array('wrappers', 'metadata', 'className')) || !is_array($attrs['wrappers'] ?? null)) return null;
+        // The outer wrapper restates the shell's own classes; one it lacks would be lost.
+        if (array() !== array_diff(self::classes($attrs['className'] ?? ''), self::classes($attrs['wrappers'][0]['attributes']['class'] ?? ''))) return null;
         $variant = false;
         $wrappers = array();
         $openings = '';
@@ -169,6 +173,12 @@ final class DeviceVariantGroups
         // The shell's wrapper openings follow its comment verbatim.
         if (!$variant || 1 !== preg_match('/\G' . $openings . '/', $markup, $opening, 0, $token['offset'] + strlen($token['token']))) return null;
         return array('wrappers' => $wrappers, 'metadata' => is_array($attrs['metadata'] ?? null) ? $attrs['metadata'] : array(), 'length' => strlen($token['token']) + strlen($opening[0]));
+    }
+
+    /** @return list<string> */
+    private static function classes(mixed $value): array
+    {
+        return is_string($value) ? (preg_split('/\s+/', trim($value), -1, PREG_SPLIT_NO_EMPTY) ?: array()) : array();
     }
 
     /**
@@ -222,13 +232,23 @@ final class DeviceVariantGroups
         $end = $tokens[array_key_last($tokens)];
         $closing = '</' . $wrapper['tagName'] . '>';
         $openingEnd = $tokens[1]['closing'] ? $tokens[1]['offset'] - strlen($closing) : $tokens[1]['offset'];
-        $opening = '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . substr($markup, strlen($tokens[0]['token']), $openingEnd - strlen($tokens[0]['token']));
+        $element = substr($markup, strlen($tokens[0]['token']), $openingEnd - strlen($tokens[0]['token']));
+        $className = (string) ($attrs['className'] ?? '');
+        // Converting the wrapper drops the marker classes its author rules were
+        // rewritten to select by.
+        $dropped = array_diff(self::classes($wrapper['attributes']['class'] ?? ''), self::classes($className));
+        if (array() !== $dropped) {
+            $attrs['className'] = trim($className . ' ' . implode(' ', $dropped));
+            $added = htmlspecialchars(implode(' ', $dropped), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $element = (string) preg_replace_callback('/ class="[^"]*(?=")/', static fn(array $match): string => $match[0] . ' ' . $added, $element, 1);
+        }
+        $opening = '<!-- wp:group ' . BlockAttributes::encode($attrs) . ' -->' . $element;
         $bound = ($this->bindPresets)($opening . $closing . $end['token'], $source);
         if (!str_ends_with($bound, $closing . $end['token'])) return null;
         return array(
             'opening' => substr($bound, 0, -strlen($closing . $end['token'])),
             'closing' => $closing . $end['token'],
-            'css' => $this->supportRules($assets, (string) ($attrs['className'] ?? '')),
+            'css' => $this->supportRules($assets, $className),
         );
     }
 
@@ -299,6 +319,7 @@ final class DeviceVariantGroups
         $without = self::element($wrapper);
         $without->removeAttribute($attribute);
         foreach ($this->attributeSelectors[$key] as $selector) {
+            if ('tabindex' === $attribute && self::focusExcludes($selector, $with)) continue;
             $parsed = CssSelectorMatcher::parse($selector);
             // Position and nested relations need the live tree: assume a match.
             if (!$parsed['supported'] || 1 === preg_match('/:[\w-]*(?:child|of-type)\b|\((?:[^()]*[\s>+~])[^()]*\[/i', $selector)) return true;
@@ -308,6 +329,39 @@ final class DeviceVariantGroups
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a selector reads `tabindex` only to keep a focus style off the
+     * wrapper: `:focus:not([tabindex="-1"])`. The `:not()` excludes the shell,
+     * and the group cannot take focus, so the rule reaches neither.
+     */
+    private static function focusExcludes(string $selector, DOMElement $wrapper): bool
+    {
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        if (!$tokens['supported']) return false;
+        $reads = static fn(string $css): bool => 1 === preg_match('/\[\s*tabindex(?![\w-])/i', $css);
+        $excluded = false;
+        foreach ($tokens['compounds'] as $compound) {
+            if (!$reads($compound)) continue;
+            $excludes = false;
+            // Escapes and strings are skipped, functional pseudo-classes read whole.
+            $rest = (string) preg_replace_callback(
+                '/(?<inert>\\\\.|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\')|(?<name>:[\w-]+)?(?<argument>\((?:[^()"\'\\\\]|(?&inert)|(?&argument))*+\))/s',
+                static function (array $part) use ($wrapper, $reads, &$excludes): string {
+                    if ('' !== $part['inert'] || !$reads($part['argument'])) return '';
+                    if (':not' !== strtolower($part['name']) || 1 !== preg_match('/^\(\s*(\[[^\[\]]*\])\s*\)$/', $part['argument'], $condition)) return $part[0];
+                    $match = CssSelectorMatcher::matches($wrapper, CssSelectorMatcher::parse($condition[1]));
+                    if (!$match['supported'] || !$match['matches']) return $part[0];
+                    $excludes = true;
+                    return '';
+                },
+                $compound
+            );
+            if (!$excludes || $reads($rest) || 1 !== preg_match('/(?<!:):focus(?:-visible)?(?![\w-])/i', $rest)) return false;
+            $excluded = true;
+        }
+        return $excluded;
     }
 
     /** @param array{tagName:string,attributes:array<string,mixed>} $wrapper */

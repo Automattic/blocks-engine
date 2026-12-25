@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationLinkDeviceCopies;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutGeometryState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -38,9 +39,13 @@ final class AuthorDeviceCopyLowering
 {
     private readonly NavigationLinkDeviceCopies $navigationLinks;
 
+    /** @var list<array{0: DOMElement, 1: string}> Every element with its node path from before the first fold. */
+    private array $sourcePaths = array();
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
-        private readonly LayoutGeometryState $geometry
+        private readonly LayoutGeometryState $geometry,
+        private readonly AuthorSelectorProjectionState $projections
     ) {
         $this->navigationLinks = new NavigationLinkDeviceCopies($styleResolver->conditionalStyle());
     }
@@ -51,6 +56,7 @@ final class AuthorDeviceCopyLowering
         // Without a media query no copy can be hidden at some width only.
         if (false === stripos($authorCss, '@media')) return false;
         $folded = false;
+        $this->sourcePaths = array();
         $parents = array();
         foreach ($root->getElementsByTagName('*') as $element) {
             if ($element instanceof DOMElement && $element->childElementCount > 1) $parents[] = $element;
@@ -84,7 +90,22 @@ final class AuthorDeviceCopyLowering
             }
         }
 
+        // Selector markers are recorded by node path, and dropping a copy
+        // renumbers the elements after it.
+        if ($folded) {
+            $moves = array();
+            foreach ($this->sourcePaths as [$element, $path]) $moves[$path] = $element->isConnected ? $element->getNodePath() : null;
+            $this->projections->moveSourcePaths($moves);
+            $this->sourcePaths = array();
+        }
+
         return $folded;
+    }
+
+    private function rememberSourcePaths(DOMElement $element): void
+    {
+        if (array() !== $this->sourcePaths) return;
+        foreach ($element->ownerDocument->getElementsByTagName('*') as $node) $this->sourcePaths[] = array($node, $node->getNodePath() ?? '');
     }
 
     /**
@@ -205,6 +226,7 @@ final class AuthorDeviceCopyLowering
         if (!$keptShows || !$copyShows) return false;
         if ($isLink && !$this->restatesSafely($pairs, $restated)) return false;
 
+        $this->rememberSourcePaths($kept);
         foreach ($broken as [$keptElement, $copyElement]) {
             $keptElement->textContent = '';
             foreach (iterator_to_array($copyElement->childNodes) as $child) $keptElement->appendChild($child->cloneNode(true));

@@ -60,3 +60,14 @@ if (array('cap', 'blocks-engine-lowered-paragraph') !== $classes || ! str_contai
     fwrite(STDERR, 'Expected the legend caption without paragraph margins; got ' . json_encode($group['form_field'] ?? $group) . "\n");
     exit(1);
 }
+
+// The same holds for a legend that captions a stepper outside any form.
+$result = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html><head><style>p{margin:0 0 1em}</style></head><body><main><fieldset><legend class="cap">Amount</legend>'
+        . '<button type="button">-</button><input type="number" value="1" aria-label="Amount"><button type="button">+</button></fieldset></main></body></html>'),
+))->toArray();
+if (!str_contains($result['serialized_blocks'], '<p class="cap blocks-engine-lowered-paragraph">Amount</p>')) {
+    fwrite(STDERR, 'Expected the standalone legend caption without paragraph margins; got ' . $result['serialized_blocks'] . "\n");
+    exit(1);
+}

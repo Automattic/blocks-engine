@@ -102,6 +102,33 @@ $evictionStart = CssRuleAnalyzer::stylesheetWalks();
 $analyzeProbe();
 $assert(1 === CssRuleAnalyzer::stylesheetWalks() - $evictionStart, 'large parsed selector lists evict an older stream instead of all staying cached');
 
+// Every pass over a page reads its stylesheets in the same order. When they
+// hold slightly more than a cache keeps, dropping the oldest entry for the
+// newest drops each one just before it is read again, so every pass would
+// redo all of them. A later pass may only redo what did not fit.
+$pageSheets = array();
+$pageSelectors = array();
+for ( $i = 0; $i < 25; ++$i ) {
+    $selector = '.page-' . $i . ':is(' . $arms . ')';
+    $pageSelectors[] = $selector;
+    $css = $selector . '{color:red}';
+    $pageSheets[] = array( 'content' => $css, 'source_path' => "page-{$i}.css", 'source_hash' => hash('sha256', $css) );
+}
+$readPage = static fn(): array => (new CssRuleAnalyzer())->analyze($pageSheets, '', array( 'color' ), 2097152, 1000, 1000, 4);
+$firstRead = $readPage();
+$repeatStart = CssRuleAnalyzer::stylesheetWalks();
+$repeats = array( $readPage(), $readPage(), $readPage() );
+$repeatWalks = CssRuleAnalyzer::stylesheetWalks() - $repeatStart;
+$assert($repeats === array( $firstRead, $firstRead, $firstRead ), 'repeated passes over the page answer as the first did');
+$assert($repeatWalks > 0 && $repeatWalks <= 3 * 5, 'three more passes over 25 stylesheets walk only those past the byte budget; walked ' . $repeatWalks);
+
+$pageSelectors = array_slice($pageSelectors, 0, 10);
+$firstParses = array_map(static fn(string $selector): array => CssSelectorMatcher::parse($selector), $pageSelectors);
+$parseStart = CssSelectorMatcher::parseCount();
+$repeatParses = array_map(static fn(string $selector): array => CssSelectorMatcher::parse($selector), $pageSelectors);
+$assert($firstParses === $repeatParses, 'a selector read again answers as its first parse did');
+$assert(0 === CssSelectorMatcher::parseCount() - $parseStart, 'a second pass over 10 selectors larger than the parsed bound parses none again; parsed ' . (CssSelectorMatcher::parseCount() - $parseStart));
+
 $selectors = static fn(array $analysis): array => array_column($analysis['rules'], 'selector');
 $limited = (new CssRuleAnalyzer())->analyze($sheet, '', array( 'color' ), 100000, 2, 10, 4, $keepAll, 10);
 $assert(array( '.a', '.b' ) === $selectors($limited) && $limited['truncated'] && in_array('css_rule_or_selector_limit', $limited['diagnostics'], true), 'rule limit keeps source order and reports truncation');

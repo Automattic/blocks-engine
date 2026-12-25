@@ -46,13 +46,16 @@ final class PostBlocks
         // only the date (including its link), never discard the surrounding copy.
         $labelled = self::labelledDate($slice, $listingCard, $format, $post);
         if (null !== $labelled) return $labelled;
+        // The post's own date can be written without a year, which only its
+        // publication day settles.
+        $format ??= PublicationDate::ownFormat(ListingExcerptProjection::text($slice), $post);
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
         if ($linkToPost || true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
         if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
         $text = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
-        $format ??= PublicationDate::visibleFormat($text) ?? PublicationDate::ownFormat($text, $post);
+        $format ??= PublicationDate::visibleFormat($text);
         if (null !== $format) {
             $attrs['format'] = $format;
         }
@@ -65,6 +68,11 @@ final class PostBlocks
         } else {
             $className = self::preservedClassName($slice, array('wp-block-paragraph'));
             if (null !== $className) $attrs['className'] = $className;
+        }
+        // Some languages of WordPress capitalize an abbreviated month
+        // (French `Déc`) that the source writes in lower case.
+        if (null !== $format && 1 === preg_match('~^(?:\\\\.|[^\\\\M])*+M~', $format) && mb_strtolower($text, 'UTF-8') === $text) {
+            $attrs['metadata'][ListingReadMoreProjection::LOWERCASE_DATE] = true;
         }
         self::keepBlockVisibility($attrs, $blockAttrs);
         $encoded = array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs);

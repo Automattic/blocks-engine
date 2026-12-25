@@ -7,9 +7,12 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EditorShellBoundary;
 
+// Past the nesting budget, so native Groups cannot hold the chain.
+$open = '';
+for ($i = 0; $i < 20; ++$i) $open .= '<div id="outer-' . $i . '">';
 $files = array();
 foreach (array('index', 'about') as $page) {
-    $files[] = array('path' => "website/$page.html", 'content' => '<html><head><title>' . $page . '</title><style>.a > .b{color:red}</style></head><body><main><div class="outer"><section class="middle"><div class="a"><p class="b">Copy</p><p>Second</p></div></section></div></main></body></html>');
+    $files[] = array('path' => "website/$page.html", 'content' => '<html><head><title>' . $page . '</title><style>.a > .b{color:red}</style></head><body><main>' . $open . '<section class="middle"><div class="a"><p class="b">Copy</p><p>Second</p></div></section>' . str_repeat('</div>', 20) . '</main></body></html>');
 }
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/index.html', 'files' => $files))->toWordPressSitePlanView();
 $plan = $result['wordpress_site_plan'];

@@ -30,6 +30,22 @@ try {
     assert.equal(await image.evaluate(node => getComputedStyle(node).visibility), 'visible', 'editor image must not inherit an unadvanced runtime state');
     assert.equal(await image.evaluate(node => node.getBoundingClientRect().width > 0), true, 'editor restores the hidden image carrier box');
     await image.click({ timeout: 2000 });
+
+    // A focus-only control over a photo clips its icon away several boxes up;
+    // a clipped panel holding text beside its image is a closed state.
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M0 8h24"/></svg>';
+    const clippedHtml = `<style>.stage{position:relative;width:300px;height:200px}.stage img{display:block;width:300px;height:200px}.zoom,.panel{position:absolute;left:20px;clip-path:inset(100% 100% 100% 100%)}.zoom{top:20px}.panel{top:90px}.zoom:focus,.panel:focus{clip-path:none}.icon svg{display:block;width:24px;height:24px}</style><main><div class="stage"><img src="photo.svg" alt="Photo"><div class="zoom" tabindex="0"><div class="skin"><div class="icon">${svg}</div></div></div><div class="panel" tabindex="0"><p>Panel text</p><div class="icon">${svg}</div></div></div></main>`;
+    const clipped = JSON.parse(execFileSync('php', ['-r', code, root], { input: clippedHtml, encoding: 'utf8' }));
+    const sheets = target => clipped.assets.filter(asset => asset.kind === 'css' && (target === 'editor' || asset.stylesheet_target !== 'editor')).map(asset => asset.content).join('\n');
+    const clippedMarkup = clipped.serialized_blocks.replaceAll('src="', 'src="https://fixture.test/');
+    const clip = selector => page.locator(selector).evaluate(node => getComputedStyle(node).clipPath);
+    await page.setContent(`<style>${sheets('front')}</style>${clippedMarkup}`);
+    assert.equal(await clip('.zoom'), 'inset(100%)', 'the front end keeps the control clipped until focus');
+    await page.setContent(`<style>${sheets('editor')}</style><div class="editor-styles-wrapper">${clippedMarkup}</div>`);
+    // Gutenberg marks every block wrapper in the canvas.
+    await page.evaluate(() => document.querySelectorAll('.editor-styles-wrapper [class*="wp-block-"], .editor-styles-wrapper p').forEach(node => node.classList.add('block-editor-block-list__block')));
+    await page.locator('.zoom figure.wp-block-image').click({ timeout: 2000 });
+    assert.equal(await clip('.panel'), 'inset(100%)', 'a clipped panel with other content stays closed in the editor');
     console.log('hidden source image editor selection passed');
 } finally {
     await browser.close();

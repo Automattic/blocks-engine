@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\Support\RequestToken;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 
 /**
@@ -314,6 +315,10 @@ final class SourceShells
                         continue;
                     }
                     $value = json_decode($attribute->value, true);
+                    // The observed state restates a hidden token's value.
+                    if (CaptureEvidence::NATIVE_CONTROL_STATE === $attribute->name && is_array($value)) {
+                        $value = RequestToken::withoutControlValue(array('type' => $node->getAttribute('type'), 'name' => $node->getAttribute('name'), 'value' => $node->getAttribute('value'), 'native_state' => $value))['native_state'];
+                    }
                     if (is_array($value)) $node->setAttribute($attribute->name, (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
                 }
             }
@@ -495,6 +500,25 @@ final class SourceShells
         $root = $body instanceof \DOMElement ? $body->firstElementChild : null;
         $identity = $root instanceof \DOMElement ? ($dom->saveHTML($root) ?: $markup) : $markup;
         return ShellLandmarkPolicy::withoutResponsiveCorrespondenceMarkup($identity);
+    }
+
+    /**
+     * The identity with each form id a server only counted (`form1` on one
+     * route, `form3` on a route with more forms above it) read as its stem.
+     * The number says how many forms the page holds, not what this form is.
+     * An id that the document or a stylesheet names keeps its number.
+     *
+     * @param list<string> $stylesheets
+     */
+    public static function withoutCountedFormIds(string $identity, string $document, array $stylesheets): string
+    {
+        return preg_replace_callback('/(<form\b[^>]*?\sid=")([a-z_-]+)[0-9]+(?=")/i', static function (array $match) use ($document, $stylesheets): string {
+            $id = substr($match[0], strlen($match[1]));
+            $named = '/(?<![\w-])' . preg_quote($id, '/') . '(?![\w-])/';
+            if (1 !== preg_match_all($named, $document)) return $match[0];
+            foreach ($stylesheets as $stylesheet) if (1 === preg_match($named, $stylesheet)) return $match[0];
+            return $match[1] . $match[2];
+        }, $identity) ?? $identity;
     }
 
     /**

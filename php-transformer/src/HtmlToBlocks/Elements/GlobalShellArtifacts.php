@@ -75,7 +75,15 @@ final class GlobalShellArtifacts
             // every route whether or not an app frame wraps it. That group is
             // the landmark box: the template part renders exactly it.
             $shellFallbacks = array();
-            $converted = $this->tree->element($child, $shellFallbacks, true);
+            $convert = function () use ($child, &$shellFallbacks): mixed {
+                return $this->tree->element($child, $shellFallbacks, true);
+            };
+            // The page converts a landmark it keeps a second time. A control
+            // the first pass marked retained would lose its subject classes
+            // in the page copy, and a binding on that copy its anchor.
+            $converted = $removeFromContent
+                ? $convert()
+                : $this->session->authorSelectorProjectionState()->withoutRetainingSourcePaths($convert);
             $converted = null === $converted ? array() : (isset($converted['blockName']) ? array($converted) : $converted);
             $converted = $this->navigationBlockNormalizer->normalize($converted, $this->session->transformationProvenanceState()->sources(), $this->session->transformationProvenanceState()->sourceBaseHiddenStates(), $this->session->transformationProvenanceState()->sourceCollapsedWrapperHiddenStates());
             if ( 1 === count($converted) && (

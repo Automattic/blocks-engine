@@ -52,19 +52,17 @@ final class PostDeviceDocuments
      */
     public static function articleCopies(BlockMarkupIndex $index, callable $holds): array
     {
-        if (!str_contains($index->markup, CaptureEvidence::DEVICE_ONLY) || !str_contains($index->markup, CaptureEvidence::DEVICE_HIDE)) return array();
         $landmarks = array();
         foreach ($index->ranges() as $range) if ($holds(substr($index->markup, $range['offset'], $range['length']))) $landmarks[] = $range['offset'];
+        if (count($landmarks) < 2) return array();
         $siblings = array();
         foreach ($index->ranges() as $range) {
             $end = $range['offset'] + $range['length'];
             if (array() === array_filter($landmarks, static fn(int $offset): bool => $offset > $range['offset'] && $offset < $end)) continue;
-            $attrs = PostBlocks::sourceAttributes(substr($index->markup, $range['offset'], $range['length']));
-            $attributes = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
-            foreach ($attrs['wrappers'] ?? array() as $wrapper) $attributes += $wrapper['attributes'] ?? array();
+            ['only' => $only, 'hide' => $hidden] = self::deviceVisibility(PostBlocks::sourceAttributes(substr($index->markup, $range['offset'], $range['length'])));
             $parent = $index->parent($range)['offset'] ?? -1;
-            if (is_string($attributes[CaptureEvidence::DEVICE_ONLY] ?? null)) $siblings[$parent]['only'][] = $range + array('device' => $attributes[CaptureEvidence::DEVICE_ONLY]);
-            elseif (is_string($attributes[CaptureEvidence::DEVICE_HIDE] ?? null)) $siblings[$parent]['hide'][] = array($range, preg_split('/\s+/', $attributes[CaptureEvidence::DEVICE_HIDE], -1, PREG_SPLIT_NO_EMPTY) ?: array());
+            if (null !== $only) $siblings[$parent]['only'][] = $range + array('device' => $only);
+            elseif (array() !== $hidden) $siblings[$parent]['hide'][] = array($range, $hidden);
         }
         $groups = array();
         foreach ($siblings as $copies) {
@@ -83,6 +81,32 @@ final class PostDeviceDocuments
             $copies = array_merge(array_slice($copies, 0, -1), $group);
         }
         return count($copies) === count(array_unique(array_column($copies, 'device'))) ? $copies : array();
+    }
+
+    /**
+     * The device a block is shown on alone, or the devices it is hidden on. A
+     * layout shell carries the capture's own attributes. The group it becomes
+     * ({@see DeviceVariantGroups}) carries core's viewport visibility, or a
+     * class for a device the document selects.
+     *
+     * @param array<string,mixed> $attrs
+     * @return array{only:?string,hide:list<string>}
+     */
+    private static function deviceVisibility(array $attrs): array
+    {
+        $attributes = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+        foreach ($attrs['wrappers'] ?? array() as $wrapper) $attributes += $wrapper['attributes'] ?? array();
+        $only = $attributes[CaptureEvidence::DEVICE_ONLY] ?? null;
+        $hidden = preg_split('/\s+/', (string) ($attributes[CaptureEvidence::DEVICE_HIDE] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+        foreach (preg_split('/\s+/', (string) ($attrs['className'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+            if (str_starts_with($class, EngineMarker::DEVICE_ONLY_CLASS_PREFIX)) $only ??= substr($class, strlen(EngineMarker::DEVICE_ONLY_CLASS_PREFIX));
+            elseif (str_starts_with($class, EngineMarker::DEVICE_HIDE_CLASS_PREFIX)) $hidden[] = substr($class, strlen(EngineMarker::DEVICE_HIDE_CLASS_PREFIX));
+        }
+        $viewports = array_keys(array_filter((array) ($attrs['metadata']['blockVisibility']['viewport'] ?? array()), static fn(mixed $visible): bool => false === $visible));
+        // Hidden on desktop and one more viewport, it shows on the third alone.
+        $shown = array_values(array_diff(array('mobile', 'tablet', 'desktop'), $viewports));
+        if (1 === count($shown) && 'desktop' !== $shown[0]) $only ??= $shown[0];
+        return array('only' => is_string($only) ? $only : null, 'hide' => array_values(array_unique(array_merge($hidden, $viewports))));
     }
 
     /** Compare only the capture's variant IDs, not arbitrary differences in body markup. */

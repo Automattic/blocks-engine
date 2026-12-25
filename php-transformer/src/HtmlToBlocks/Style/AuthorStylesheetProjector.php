@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -27,7 +28,10 @@ use DOMElement;
 final class AuthorStylesheetProjector
 {
     /** Leaves out links of a block with its own link colour, at no specificity. */
-    private const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
+    public const BLOCK_LINK_COLOR_SPARE = ':where(:not([class~=has-link-color] *))';
+
+    /** Leaves out text of a block with its own text colour, at no specificity. */
+    public const BLOCK_TEXT_COLOR_SPARE = ':where(:not([class~=has-text-color] *))';
 
     public const INLINE_LAYOUT_CARRIER_CLASS = 'blocks-engine-inline-layout-carrier';
 
@@ -80,6 +84,9 @@ final class AuthorStylesheetProjector
     /** @var \WeakMap<DOMElement, LayoutParticipation>|null */
     private ?\WeakMap $passParticipation = null;
 
+    /** @var \WeakMap<DOMElement, bool>|null Form => whether a provider materializes it. */
+    private ?\WeakMap $passProviderForms = null;
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly AuthorSelectorSemanticPreparer $semanticPreparer,
@@ -101,13 +108,16 @@ final class AuthorStylesheetProjector
     {
         $layering = $this->passLayering;
         $participation = $this->passParticipation;
+        $providerForms = $this->passProviderForms;
         $this->passLayering = new \WeakMap();
         $this->passParticipation = new \WeakMap();
+        $this->passProviderForms = new \WeakMap();
         try {
             return $this->projectPass($stylesheet, $context, $outerConditions);
         } finally {
             $this->passLayering = $layering;
             $this->passParticipation = $participation;
+            $this->passProviderForms = $providerForms;
         }
     }
 
@@ -149,7 +159,7 @@ final class AuthorStylesheetProjector
                 return (null === $arms ? $prelude : implode(',', NativeImageLeafPresentation::withReplayedPictureLeaves($arms))) . '{' . $body . '}';
             });
         }
-        if ( str_contains($context->emittedMarkup, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
+        if ( $context->emits(ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // A materialized background is paint, not another author subject.
             // Exclude both its synthetic wrapper and leaf without changing the
             // author's specificity or resetting legitimate inherited values.
@@ -177,7 +187,8 @@ final class AuthorStylesheetProjector
         $projected = BlockOwnedImportantGuard::stylesheet(
             $projected,
             $emittedDocument,
-            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context)
+            fn (DOMElement $link, string $property): bool => $this->restatesImportantSource($link, $property, $context),
+            $context->onlyMatchedRules
         );
         $projected = ButtonLabelColorGuard::stylesheet($projected, $emittedDocument);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
@@ -243,7 +254,7 @@ final class AuthorStylesheetProjector
             if ( str_contains($selector, '::') ) return $css;
             foreach ( $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context) as $element ) {
                 $form = SourceDom::ancestorElement($element, 'form');
-                if ( null === $form || ! FormControlClassifier::isDataEntryControl($element) || array() === FormDispatcher::hostRenderedClasses($form) || self::isInOwnControlFrame($element) ) return $css;
+                if ( null === $form || ! FormControlClassifier::isDataEntryControl($element) || ! $this->isProviderForm($form) || self::isInOwnControlFrame($element) ) return $css;
                 ++$controls;
             }
         }
@@ -273,6 +284,15 @@ final class AuthorStylesheetProjector
 
             return $selector . '{' . implode(';', $kept) . ( array() === $kept ? '' : ';' ) . $nested . '}';
         });
+    }
+
+    private function isProviderForm(DOMElement $form): bool
+    {
+        $known = $this->passProviderForms[$form] ?? null;
+        if ( null !== $known ) return $known;
+        $provider = array() !== FormDispatcher::hostRenderedClasses($form);
+        if ( null !== $this->passProviderForms ) $this->passProviderForms[$form] = $provider;
+        return $provider;
     }
 
     /**
@@ -643,7 +663,8 @@ final class AuthorStylesheetProjector
         $this->contentBoxRestated = false;
         $this->contentBoxOrder = null;
         $this->contentBoxOverrides = array();
-        $css = $this->emitProjectedStyleRule($lifted['prelude'], $body, $context, $inConditional, array( ...$outerConditions, ...$ancestors ));
+        $emit = fn (): string => $this->emitProjectedStyleRule($lifted['prelude'], $body, $context, $inConditional, array( ...$outerConditions, ...$ancestors ));
+        $css = self::declaresOnlyRestingColor($body) ? $context->selectorProjections->projectingRestingColor($emit) : $emit();
         $css = ColorSchemeVariant::wrap($css, $lifted['scheme'], $ancestors);
         if ( ! $this->contentBoxRestated ) {
             return $css;
@@ -795,7 +816,10 @@ final class AuthorStylesheetProjector
      * shows whatever the author selector's specificity. The spare adds none
      * itself. Only a selector that would outrank core's link control needs it,
      * and only one whose every subject is a text link: a button, menu or social
-     * link takes its colour from another control. Null when no selector needs it.
+     * link takes its colour from another control. Text and text links the block
+     * renders afresh, such as breadcrumbs, get their spare on their own arm
+     * ({@see AuthorSelectorProjectionState::sparesInnerLinkColor()}), so its
+     * colour only has to stand in a rule of its own. Null when nothing splits.
      *
      * @return list<array{0: string, 1: string}>|null
      */
@@ -807,10 +831,10 @@ final class AuthorStylesheetProjector
         }
         $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array();
         $arms = array_map(fn (string $selector): string => $this->outranksLinkControl($selector, $context) ? rtrim($selector) . self::BLOCK_LINK_COLOR_SPARE : $selector, $selectors);
-        if ( $arms === $selectors ) {
+        list( $kept, $colors ) = self::withoutColor($body);
+        if ( $arms === $selectors && ( '' === $kept || ! $this->paintsInnerColorSubject($selectors, $context) ) ) {
             return null;
         }
-        list( $kept, $colors ) = self::withoutColor($body);
         $rules = '' === $kept ? array() : array( array( $prelude, $kept ) );
         $rules[] = array( implode(',', $arms), $colors );
 
@@ -834,12 +858,36 @@ final class AuthorStylesheetProjector
         $subjects = $this->selectors->matchingSourceElements($selector, $parsed, $context);
         foreach ( $subjects as $element ) {
             $path = $element->getNodePath() ?? '';
+            if ( $context->selectorProjections->isInnerTextLink($path) ) {
+                continue;
+            }
             if ( 'a' !== strtolower($element->tagName) || str_contains($path, '/nav') || $context->selectorProjections->isButtonPresentationPath($path) || '' !== $context->selectorProjections->socialAnchorMarker($path) ) {
                 return false;
             }
         }
 
         return array() !== $subjects;
+    }
+
+    /** @param array<int, string> $selectors */
+    private function paintsInnerColorSubject(array $selectors, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( $selectors as $selector ) {
+            foreach ( $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context) as $element ) {
+                if ( $context->selectorProjections->isInnerColorSubject($element->getNodePath() ?? '') ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static function declaresOnlyRestingColor(string $body): bool
+    {
+        $declarations = str_contains($body, '{') ? array() : SourceDeclarations::verbatim($body);
+
+        return array( 'color' ) === array_keys($declarations) && ! CssValueInspector::isImportant((string) $declarations['color']);
     }
 
     /** @return array{0: string, 1: string} The body's other declarations, and its colour. */
@@ -1050,8 +1098,8 @@ final class AuthorStylesheetProjector
             // Carry authored leaf declarations at their original rule position.
             // Like the other synthetic-figure repairs, these arms only reach
             // markup that carries their classes: skip them when it does not.
-            $inlineFigures = str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS);
-            if ( $inlineFigures && str_contains($context->emittedMarkup, LayoutTableLowering::LAYOUT_TABLE_CELL_CLASS) ) {
+            $inlineFigures = $context->emits(SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS);
+            if ( $inlineFigures && $context->emits(LayoutTableLowering::LAYOUT_TABLE_CELL_CLASS) ) {
                 $inlineSelectors = array_map(
                     static fn (string $selector): string => ':where(.' . LayoutTableLowering::LAYOUT_TABLE_CELL_CLASS . ') ' . str_replace('.wp-block-image', '.wp-block-image:where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ')', $selector),
                     CssValueSplitter::splitTopLevel($imagePrelude, array(','))
@@ -1064,7 +1112,7 @@ final class AuthorStylesheetProjector
             // not at the bottom where core's Image rule would put it.
             $lineFigures = array_filter(
                 array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
-                static fn (string $class): bool => str_contains($context->emittedMarkup, $class)
+                static fn (string $class): bool => $context->emits($class)
             );
             if ( array() !== $lineFigures && isset($declarations['vertical-align']) ) {
                 $imageRule .= str_replace('.wp-block-image', '.wp-block-image:where(.' . implode(',.', $lineFigures) . ')', $imagePrelude)
@@ -1747,8 +1795,8 @@ final class AuthorStylesheetProjector
         // A shared utility can size padding-free wrappers for one control but
         // the padded link for another. Partition only those declarations, and
         // send each group through the same projection and inner-fill APIs.
-        if ( null === $controls ) {
-            $subjects = null;
+        if ( array() !== $controls ) {
+            $subjects = $controls;
             $rest = array();
             $partitioned = '';
             foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
@@ -1775,13 +1823,13 @@ final class AuthorStylesheetProjector
                     // Keep non-controls in the original rule's variable scope.
                     if ( array() !== array_diff(array_keys($resolvedGroups), array( $value )) ) {
                         if ( array() !== $rest ) {
-                            $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional);
+                            $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional, $controls);
                             $rest = array();
                         }
                         foreach ( $resolvedGroups as $resolved => $group ) {
                             $partitioned .= $this->rewriteStyleRule($prelude, $name . ':' . $resolved, $context, $inConditional, $group);
                         }
-                        $projected = $this->rewriteSelectorPrelude($prelude, $context, false, false, true);
+                        $projected = null === $controls ? $this->rewriteSelectorPrelude($prelude, $context, false, false, true) : '';
                         $nonControls = $this->withoutButtonPresentationProjectionSelectors($projected, implode(',', array_map(
                             static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
                             $subjects
@@ -1804,13 +1852,13 @@ final class AuthorStylesheetProjector
                     continue;
                 }
                 if ( array() !== $rest ) {
-                    $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional);
+                    $partitioned .= $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional, $controls);
                     $rest = array();
                 }
                 foreach ( $groups as $group ) {
                     $partitioned .= $this->rewriteStyleRule($prelude, $declaration, $context, $inConditional, $group);
                 }
-                $projected = $this->rewriteSelectorPrelude($prelude, $context, false, false, true);
+                $projected = null === $controls ? $this->rewriteSelectorPrelude($prelude, $context, false, false, true) : '';
                 $nonControls = $this->withoutButtonPresentationProjectionSelectors($projected, implode(',', array_map(
                     static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
                     $subjects
@@ -1820,7 +1868,7 @@ final class AuthorStylesheetProjector
                 }
             }
             if ( '' !== $partitioned ) {
-                return $partitioned . ( array() === $rest ? '' : $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional) );
+                return $partitioned . ( array() === $rest ? '' : $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional, $controls) );
             }
         }
         $markers = null === $controls ? null : array_map(static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')', $controls);
@@ -1842,7 +1890,7 @@ final class AuthorStylesheetProjector
         // capture rules. Partition mixed rules so static geometry still reaches
         // the track and shared utilities still animate other source elements.
         $motion = array_intersect_key(SourceDeclarations::parse($body), array_fill_keys(array('transform', 'translate', 'rotate', 'scale'), true));
-        if (array() !== $motion && str_contains($context->emittedMarkup, 'blocks-engine-authored-carousel__track')) {
+        if (array() !== $motion && $context->emits('blocks-engine-authored-carousel__track')) {
             $static = array_diff_key(SourceDeclarations::parse($body), $motion);
             // Trim first: a prelude written as `.slide {` ends in whitespace, and
             // a guard after it would be a descendant combinator, not the slide.
@@ -2433,19 +2481,27 @@ final class AuthorStylesheetProjector
     }
 
     /**
-     * Whether an emitted button link's inline value for `$property` is what
-     * every important author rule gives its source control, at any width and
-     * in any interaction state. The link then renders that value whichever of
-     * those rules applies, so none of them has to override it.
+     * Whether an emitted button link's inline value, or a group's inline padding, for `$property`
+     * is what every important author rule gives its source element, at any width
+     * and in any interaction state. The block then renders that value whichever
+     * of those rules applies, so none of them has to override it.
      */
-    private function restatesImportantSource(DOMElement $link, string $property, AuthorStylesheetProjectionContext $context): bool
+    private function restatesImportantSource(DOMElement $block, string $property, AuthorStylesheetProjectionContext $context): bool
     {
-        $carrier = $link->parentNode;
-        $value = SourceDeclarations::inline($link)[$property] ?? '';
-        if ( '' === $value || ! $carrier instanceof DOMElement || ! SourceDom::hasClass($link, 'wp-block-button__link') ) {
+        $value = SourceDeclarations::inline($block)[$property] ?? '';
+        // A group's colour keeps the preset its important rules read, so only
+        // its padding is answered here.
+        if ( '' === $value || ( SourceDom::hasClass($block, 'wp-block-group') && ! str_starts_with($property, 'padding-') ) ) {
             return false;
         }
-        $sources = $context->selectorProjections->controlSourceElements(SourceDom::tokens(SourceDom::attr($carrier, 'class')));
+        $sources = $this->importantSourceElements($block, $context);
+        // The shorthands that state the property without naming its value.
+        $shorthands = array_flip(array_merge(array( 'all' ), match ( $property ) {
+            'color' => array(),
+            'background-color' => array( 'background' ),
+            'font-size' => array( 'font' ),
+            default => array( 'padding', 'padding-block', 'padding-inline' ),
+        }));
         foreach ( $sources as $source ) {
             $comparable = fn (string $declared): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($declared), $source));
             $rules = $context->sourceStyles->matchingRules($source, 'static-conditional');
@@ -2463,7 +2519,7 @@ final class AuthorStylesheetProjector
                         $given = array_combine(array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ), $values);
                     }
                     // A shorthand that does not split (`padding:var(--p)`) gives no comparable side.
-                    if ( array() !== array_intersect_key($given, array_flip(array( 'all', 'padding', 'padding-block', 'padding-inline' )))
+                    if ( array() !== array_intersect_key($given, $shorthands)
                         || ( isset($given[$property]) && $comparable($given[$property]) !== $comparable($value) ) ) {
                         return false;
                     }
@@ -2471,6 +2527,34 @@ final class AuthorStylesheetProjector
             }
         }
         return array() !== $sources;
+    }
+
+    /**
+     * The source elements an emitted button link or group can stand for. A
+     * group names no single source element, so it answers with every one that
+     * carries all the authored classes the group carries; none when it has no
+     * such class or gathered them from several elements.
+     *
+     * @return list<DOMElement>
+     */
+    private function importantSourceElements(DOMElement $block, AuthorStylesheetProjectionContext $context): array
+    {
+        $carrier = $block->parentNode;
+        if ( $carrier instanceof DOMElement && SourceDom::hasClass($block, 'wp-block-button__link') ) {
+            return $context->selectorProjections->controlSourceElements(SourceDom::tokens(SourceDom::attr($carrier, 'class')));
+        }
+        if ( ! SourceDom::hasClass($block, 'wp-block-group') ) {
+            return array();
+        }
+        $sources = null;
+        foreach ( SourceDom::tokens(SourceDom::attr($block, 'class')) as $class ) {
+            $carriers = ($this->sourceElementMatcher($context))('.' . CssIdent::escape($class));
+            if ( array() === $carriers ) {
+                continue;
+            }
+            $sources = null === $sources ? $carriers : array_values(array_filter($sources, static fn (DOMElement $source): bool => SourceDom::hasClass($source, $class)));
+        }
+        return $sources ?? array();
     }
 
     /**
@@ -2494,7 +2578,10 @@ final class AuthorStylesheetProjector
             return ':not([style*="font"]):not([style*="line-height"]):not([style*="letter-spacing"]):not([style*="text-transform"])';
         }
         if ( 'color' === $property ) {
-            return ':not(.has-text-color):not([style*="color:"])';
+            // The declaration must be `color` itself: `border-top-color:` and
+            // `background-color:` contain the same text but state no text
+            // colour. One list keeps the weight of a single attribute.
+            return ':not(.has-text-color):not([style^="color:"],[style*=";color:"],[style*="; color:"])';
         }
         return ':not([style*="text-decoration"])';
     }
@@ -2518,7 +2605,7 @@ final class AuthorStylesheetProjector
     private function withoutMergedDeviceNavigationHide(string $prelude, string $projectedPrelude, string $body, AuthorStylesheetProjectionContext $context): string
     {
         if ( '' === $projectedPrelude
-            || ! str_contains($context->emittedMarkup, AuthorSelectorProjectionState::MERGED_DEVICE_NAVIGATION_CLASS)
+            || ! $context->emits(AuthorSelectorProjectionState::MERGED_DEVICE_NAVIGATION_CLASS)
             || ! self::anyDeclaredAs($body, array( 'display' ), array( 'none' )) ) {
             return $projectedPrelude;
         }
@@ -2994,7 +3081,7 @@ final class AuthorStylesheetProjector
         }
         $figures = array_values(array_filter(
             array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
-            static fn (string $class): bool => str_contains($context->emittedMarkup, $class)
+            static fn (string $class): bool => $context->emits($class)
         ));
         if ( array() === $figures ) {
             return array( 'body' => $body, 'rules' => '', 'owned' => array() );
@@ -3074,7 +3161,7 @@ final class AuthorStylesheetProjector
      */
     private function hiddenImageFigureDisplayRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
     {
-        if ( ! isset($declarations['display']) || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
+        if ( ! isset($declarations['display']) || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             return '';
         }
         $boxed = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ',.' . SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS . ')'
@@ -3543,7 +3630,7 @@ final class AuthorStylesheetProjector
      */
     private function syntheticSvgParagraphImageRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
     {
-        if ( ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS) ) {
+        if ( ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS) ) {
             return '';
         }
         $leaf = array_filter(
@@ -3676,10 +3763,26 @@ final class AuthorStylesheetProjector
             return $unchanged;
         }
 
+        $rules = '';
+        if ( array() !== $guarded ) {
+            $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($guarded);
+            // A button the same rule sizes is never the figure. Its height can
+            // belong on the button's wrapper, so it takes the usual projection.
+            $controls = $this->buttonDeclarationRouting->buttonSizeSubjects($prelude, $context);
+            if ( array() !== $controls ) {
+                $original = array_filter(array( $this->withoutButtonPresentationProjectionSelectors(implode(',', $original), implode(',', array_map(
+                    static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
+                    $controls
+                ))) ));
+                $rules = $this->rewriteStyleRule($prelude, $css, $context, false, $controls);
+            }
+            $rules = ( array() === $original ? '' : implode(',', $original) . '{' . $css . '}' ) . $rules;
+        }
+
         return array(
             'body' => implode(';', $retained),
             'owned' => $owned,
-            'rules' => array() === $guarded ? '' : implode(',', $original) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($guarded) . '}',
+            'rules' => $rules,
         );
     }
 
@@ -3749,7 +3852,7 @@ final class AuthorStylesheetProjector
     private function flexItemImageBoxRule(string $prelude, string $imagePrelude, array $declarations, AuthorStylesheetProjectionContext $context): string
     {
         if ( '' === $imagePrelude
-            || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
+            || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
             return '';
         }
         $imageItem = $this->selectsFlexItemImage($prelude, $context);
@@ -3880,7 +3983,7 @@ final class AuthorStylesheetProjector
     {
         $figures = array_filter(
             array( SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::INLINE_IMAGE_LEAF_CLASS ),
-            static fn (string $class): bool => str_contains($context->emittedMarkup, $class)
+            static fn (string $class): bool => $context->emits($class)
         );
         if ( array() === $figures ) {
             return '';
@@ -3934,15 +4037,15 @@ final class AuthorStylesheetProjector
             EngineSupportCss::BOXLESS_FIGURE_RELAYED_PAINT,
             static fn (string $relayed): bool => $property === $relayed || str_starts_with($property, $relayed . '-') || $property === '-webkit-' . $relayed
         ), ARRAY_FILTER_USE_KEY);
-        if ( array() === $paint || ! str_contains($context->emittedMarkup, 'blocks-engine-linked-image-figure') ) {
+        if ( array() === $paint || ! $context->emits('blocks-engine-linked-image-figure') ) {
             return '';
         }
         $linked = array_filter(CssValueSplitter::splitTopLevel($imagePrelude, array(',')), static fn (string $arm): bool => 1 === preg_match('/>\s*a\s*>\s*img\b/', $arm));
         $figures = array_map(
-            static fn (string $figure): string => EngineSupportCss::boxlessImageFigure($figure, str_contains($context->emittedMarkup, 'authored-carousel'), str_contains($context->emittedMarkup, 'wp-block-gallery')),
+            static fn (string $figure): string => EngineSupportCss::boxlessImageFigure($figure, $context->emits('authored-carousel'), $context->emits('wp-block-gallery')),
             array_filter(
                 array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
-                static fn (string $class): bool => str_contains($context->emittedMarkup, $class)
+                static fn (string $class): bool => $context->emits($class)
             )
         );
         if ( array() === $linked || array() === $figures ) {
@@ -4042,7 +4145,7 @@ final class AuthorStylesheetProjector
     private function boxlessFigureFillRule(string $imagePrelude, array $declarations, AuthorStylesheetProjectionContext $context): string
     {
         $inlineFigure = SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS;
-        if ( ! str_contains($context->emittedMarkup, $inlineFigure) || ! self::bridgeFillsFigureBox($declarations) ) {
+        if ( ! $context->emits($inlineFigure) || ! self::bridgeFillsFigureBox($declarations) ) {
             return '';
         }
 

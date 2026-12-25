@@ -108,18 +108,19 @@ final class AbsentCarrierSelectors
      * alternative requires it. Excluded (`:not()`) and relational (`:has()`)
      * arguments, and quoted text, never decide pruning. An `:is()`
      * alternative is only dropped when the remaining ones weigh as much, so
-     * the arm keeps its specificity.
+     * the arm keeps its specificity. Inside a `:where()` ($weightless)
+     * nothing weighs, so any alternative may go there.
      *
      * @param string|AbsentClasses|\Closure(string):bool $pattern
      */
-    private static function live(string $selector, string|AbsentClasses|\Closure $pattern, string &$requiredOut = '', bool $compactGuards = false): ?string
+    private static function live(string $selector, string|AbsentClasses|\Closure $pattern, string &$requiredOut = '', bool $compactGuards = false, bool $weightless = false): ?string
     {
         $live = '';
         $required = '';
         // An unreadable selector requires nothing it can be pruned for.
         $requiredOut = '';
         $compactGuards = $compactGuards && !str_contains($selector, '/*');
-        $unchanged = self::unchangedRequirement($selector, $pattern, $compactGuards);
+        $unchanged = self::unchangedRequirement($selector, $pattern, $compactGuards, $weightless);
         if (false === $unchanged) return null;
         if (null !== $unchanged) {
             $requiredOut = $unchanged;
@@ -159,7 +160,7 @@ final class AbsentCarrierSelectors
             if (0 !== $depth) return $selector;
             $group = substr($selector, $i, $end - $i);
             $i = $end - 1;
-            $unchanged = self::unchangedRequirement($group, $pattern, $compactGuards);
+            $unchanged = self::unchangedRequirement($group, $pattern, $compactGuards, $weightless);
             if (is_string($unchanged)) {
                 $live .= $group;
                 $required .= $unchanged;
@@ -167,7 +168,8 @@ final class AbsentCarrierSelectors
             }
             $name = strtolower($match[1]);
             if ($compactGuards) {
-                $guard = self::withoutAbsentGuardClasses($group, $pattern);
+                $guard = $weightless ? self::withoutAbsentExclusions($group, $pattern, 1 === preg_match('/[\w\])-]$/D', $live)) : $group;
+                if ($guard === $group) $guard = self::withoutAbsentGuardClasses($group, $pattern);
                 if ($guard !== $group) {
                     $live .= $guard;
                     continue;
@@ -182,7 +184,7 @@ final class AbsentCarrierSelectors
             $alive = $aliveRequired = array();
             $alternativeRequired = '';
             foreach ($alternatives as $alternative) {
-                $kept = self::live($alternative, $pattern, $alternativeRequired, $compactGuards);
+                $kept = self::live($alternative, $pattern, $alternativeRequired, $compactGuards, $weightless || 'where' === $name);
                 if (null === $kept) continue;
                 $alive[] = $kept;
                 $aliveRequired[] = $alternativeRequired;
@@ -193,7 +195,7 @@ final class AbsentCarrierSelectors
             if (1 === count($alive)) {
                 $required .= $aliveRequired[0];
             }
-            if ($alive === $alternatives || ('where' !== $name && (null === ($weight = self::weight($alternatives, $pattern)) || self::weight($alive, $pattern) !== $weight))) {
+            if ($alive === $alternatives || ('where' !== $name && !$weightless && (null === ($weight = self::weight($alternatives, $pattern)) || self::weight($alive, $pattern) !== $weight))) {
                 $live .= $group;
                 continue;
             }
@@ -212,12 +214,12 @@ final class AbsentCarrierSelectors
      *
      * @param string|AbsentClasses|\Closure(string):bool $pattern
      */
-    private static function unchangedRequirement(string $selector, string|AbsentClasses|\Closure $pattern, bool $compactGuards): string|false|null
+    private static function unchangedRequirement(string $selector, string|AbsentClasses|\Closure $pattern, bool $compactGuards, bool $weightless): string|false|null
     {
         if (!$pattern instanceof AbsentClasses) return null;
-        return $pattern->unchangedRequirement($selector, $compactGuards, static function (\Closure $reads) use ($selector, $compactGuards): string {
+        return $pattern->unchangedRequirement($selector, (int) $compactGuards + 2 * (int) $weightless, static function (\Closure $reads) use ($selector, $compactGuards, $weightless): string {
             $required = '';
-            self::live($selector, $reads, $required, $compactGuards);
+            self::live($selector, $reads, $required, $compactGuards, $weightless);
             return $required;
         });
     }
@@ -239,6 +241,24 @@ final class AbsentCarrierSelectors
         $kept = array_filter($classes, static fn(string $class): bool => !self::requires($pattern, $class));
         if ($classes === $kept) return $group;
         return array() === $kept ? ':where(*|*)' : ':' . $match[1] . '(' . implode(',', $kept) . '))';
+    }
+
+    /**
+     * The same for a `:not()` that weighs nothing because a `:where()` holds
+     * it (`:where(.role:not(.a,.b))`). Emptied, it goes when the compound
+     * before it ($attached) still selects.
+     *
+     * @param string|AbsentClasses|\Closure(string):bool $pattern
+     */
+    private static function withoutAbsentExclusions(string $group, string|AbsentClasses|\Closure $pattern, bool $attached): string
+    {
+        $class = '\.(?:-?[A-Za-z_]|--)[\w-]*';
+        if (!preg_match('/^:not\((' . $class . '(?:,\s*' . $class . ')*)\)$/D', $group, $match)) return $group;
+        $classes = array_map('trim', explode(',', $match[1]));
+        $kept = array_filter($classes, static fn(string $class): bool => !self::requires($pattern, $class));
+        if ($classes === $kept) return $group;
+        if (array() !== $kept) return ':not(' . implode(',', $kept) . ')';
+        return $attached ? '' : ':where(*|*)';
     }
 
     /** @param string|AbsentClasses|\Closure(string):bool $pattern */

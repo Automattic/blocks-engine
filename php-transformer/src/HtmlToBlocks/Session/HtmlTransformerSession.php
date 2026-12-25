@@ -303,7 +303,7 @@ final class HtmlTransformerSession
         return $this->preserveShellLandmarks;
     }
 
-    /** Whether shared chrome is already paired, so a device variant holding a landmark no longer needs its shell. */
+    /** Whether no shared chrome is left to pair, so a device variant holding a landmark no longer needs its shell. */
     public function sharedChromeIsPaired(): bool
     {
         return $this->sharedChromePaired;
@@ -385,7 +385,10 @@ final class HtmlTransformerSession
         ));
         $this->destinationBlockSupports = TransformOptions::destinationBlockSupports($options);
         $this->configurePolicy(! empty($options['extract_global_shell']), ! empty($options['fallback_reduction_mode']));
-        $this->sharedChromePaired = ! empty($options['shared_chrome_paired']);
+        // Only an artifact compile pairs shared chrome after conversion; a
+        // standalone document or fragment has none left to pair.
+        $this->sharedChromePaired = (bool) ($options['shared_chrome_paired']
+            ?? ! ( array_key_exists('extract_global_shell', $options) || str_starts_with((string) ($options['source_scope'] ?? ''), 'artifact-') ));
         $this->runtimeBehaviorState()->installRuntimeScriptMetadata(TransformOptions::runtimeScriptMetadataFromOptions($options));
         $this->runtimeBehaviorState()->installRuntimeProjectionScriptAssets(
             ArrayField::array($options, 'runtime_projection_script_assets')
@@ -397,7 +400,8 @@ final class HtmlTransformerSession
         $this->installRuntimeSelectorState(new RuntimeSelectorState(
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_dom_selectors'),
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_behavioral_selectors'),
-            TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors')
+            TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors'),
+            is_array($options['runtime_motion_names'] ?? null) ? array_values(array_filter($options['runtime_motion_names'], is_string(...))) : null
         ));
         $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'), ArrayField::array($options, 'state_box_trees'));
         $this->wrapperRefusalLedger->reset();

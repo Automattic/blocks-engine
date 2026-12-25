@@ -45,7 +45,8 @@ use WeakMap;
  *   The finding encloses the control in them inside the field box, marking
  *   that shell `form_control_box` with the control's index, so a provider
  *   rendering caption and control can present these frames around (or onto)
- *   its control rather than around its caption.
+ *   its control rather than around its caption. In a form no provider takes
+ *   the frames are ordinary containers: nested empty groups, unmarked.
  * - `_form_legend`: marks the block a legend lowered to on the page, so the
  *   finding can state the legend once, as its group's label.
  */
@@ -407,7 +408,9 @@ final class ReadableFormBlockBuilder
             // shell above the box's own frame, inverting the source nesting
             // the provider substitutes its field into.
             $inFieldBox = $this->isBelowBoxFrame($entry['id'], $element, $children);
-            $ownsShell = ! $ownedLabel && ! $inFieldBox && ($isFieldset || $element->hasAttributes() || isset($graphNodes[$entry['id']]));
+            // A paragraph the author's selectors address by tag is a box of its own.
+            $ownsShell = ! $ownedLabel && ! $inFieldBox && ($isFieldset || ('p' === strtolower($element->tagName) && ! $this->isBareFrame($element))
+                || $element->hasAttributes() || isset($graphNodes[$entry['id']]));
             $elements = array($element);
             $descendants = $children[$entry['id']] ?? array();
             // A shell starting at a control's own frame (its caption level
@@ -502,8 +505,12 @@ final class ReadableFormBlockBuilder
                 // child count. A row or a field's error/help content does not
                 // require a generated block. Provider control boxes and wrappers
                 // with attributes outside this native contract still need shells.
+                // A `<span>` around several items (an input with its icon) draws
+                // one composite control, whose frame a provider moves as a whole.
+                $isNativeFrame = static fn (DOMElement $source): bool => FormFieldFrame::isNativeTag($source)
+                    && ('span' !== strtolower($source->tagName) || 1 === count($inner));
                 $nativeContainerGroup = 1 === count($elements)
-                    && 'div' === strtolower($element->tagName)
+                    && $isNativeFrame($element)
                     && $this->hasNativeContainerAttributes($element)
                     && ! $providerBox;
                 // Unowned div chains can also contain a control with help/error
@@ -521,10 +528,12 @@ final class ReadableFormBlockBuilder
                 // field (a builder's inline-content and grid frames) frames no
                 // control directly, so it is a layout, not a composite control.
                 $fieldLayout = 2 <= count($inner) && array() === $controls;
+                // Nor is a chain through a paragraph: it is lines of fields.
+                $holdsParagraph = array() !== array_filter($elements, static fn (DOMElement $source): bool => 'p' === strtolower($source->tagName));
                 $nativeChain = ! $providerBox && count($elements) > 1
-                    && (1 === count($inner) || $controlWithFeedback || $fieldLayout);
+                    && (1 === count($inner) || $controlWithFeedback || $fieldLayout || $holdsParagraph);
                 foreach ($elements as $source) {
-                    $nativeChain = $nativeChain && 'div' === strtolower($source->tagName)
+                    $nativeChain = $nativeChain && $isNativeFrame($source)
                         && $this->hasNativeContainerAttributes($source);
                 }
                 if ($nativeChain) {
@@ -604,6 +613,8 @@ final class ReadableFormBlockBuilder
         foreach ($element->attributes as $attribute) {
             $name = strtolower($attribute->name);
             if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE, ...BlockMaterializer::RESTORED_CAPTURE_ATTRIBUTES), true)
+                // Names a RichText run, which a wrapper around a block is not.
+                || 'data-blocks-engine-richtext-marker' === $name
                 || ('style' === $name && '' === trim($attribute->value))) {
                 continue;
             }
@@ -744,7 +755,9 @@ final class ReadableFormBlockBuilder
      */
     private function nativeContainerGroup(DOMElement $element, array $inner): array
     {
-        $group = $this->createBlock->createBlock('core/group', $this->nativeContainerAttributes($element), $inner, $element);
+        FormFieldFrame::claimAuthorRules($element, $this->session);
+        $attrs = FormFieldFrame::withBoxClass($this->nativeContainerAttributes($element), $element);
+        $group = $this->createBlock->createBlock('core/group', $attrs, $inner, $element);
         $rendered = $this->renderedContainerAttributes($element) ?? array();
         // A script-state wrapper comes back as a shell, which saves its own attributes.
         if (array() === $rendered || 'core/group' !== ($group['blockName'] ?? null)) {
@@ -949,11 +962,18 @@ final class ReadableFormBlockBuilder
             return false;
         }
         foreach ( array_merge($this->fieldBoxes[$index] ?? array(), $this->controlBoxes[$index] ?? array()) as $frame ) {
-            if ( ! $frame->isSameNode($element) && $this->contains($frame, $element) ) {
+            if ( ! $frame->isSameNode($element) && $this->contains($frame, $element)
+                && ! ( 'p' === strtolower($element->tagName) && $this->isBareFrame($frame) ) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether a frame states nothing a box around the field would keep. */
+    private function isBareFrame(DOMElement $frame): bool
+    {
+        return ! $frame->hasAttributes() && '' === $this->session->authorSelectorProjectionState()->tagMarker($frame->tagName);
     }
 
     /**
@@ -1039,12 +1059,37 @@ final class ReadableFormBlockBuilder
      */
     private function annotateBox(array &$block, string $annotation, array $frames): void
     {
-        $shell = array() === $frames ? null : ($this->fieldBoxShell)($frames);
+        $shell = array() === $frames ? null : ($this->nativeControlBox($annotation, $frames) ?? ($this->fieldBoxShell)($frames));
         if ( null !== $shell ) {
             $block[$annotation] = $shell;
         } else {
             unset($block[$annotation]);
         }
+    }
+
+    /**
+     * A control's own frames as nested groups, innermost empty, when no
+     * provider presents them and a Group can carry each one.
+     *
+     * @param list<DOMElement> $frames
+     * @return array<string, mixed>|null
+     */
+    private function nativeControlBox(string $annotation, array $frames): ?array
+    {
+        if ( '_form_control_box' !== $annotation || $this->providerSlot ) {
+            return null;
+        }
+        $nested = array();
+        foreach ( array_reverse($frames) as $frame ) {
+            if ( ! FormFieldFrame::isNativeTag($frame) || ! $this->hasNativeContainerAttributes($frame) ) {
+                return null;
+            }
+            // A frame that states nothing adds an editor level and nothing else.
+            if ( ! $this->isBareFrame($frame) ) {
+                $nested = array($this->nativeContainerGroup($frame, $nested));
+            }
+        }
+        return $nested[0] ?? null;
     }
 
     /**

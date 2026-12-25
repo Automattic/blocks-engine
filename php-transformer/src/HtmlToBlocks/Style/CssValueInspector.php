@@ -305,6 +305,30 @@ final class CssValueInspector
     }
 
     /**
+     * Whether `clip` or `clip-path` cuts away the whole box, leaving nothing
+     * painted and nothing to click: an empty `rect()`, or an `inset()` whose
+     * opposite edges meet (`inset(50%)`, `inset(100% 100% 100% 100%)`).
+     *
+     * @param array<string, string> $declarations
+     */
+    public static function clipsAwayBox(array $declarations): bool
+    {
+        if ( 1 === preg_match('/^rect\\(\\s*0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?\\s*\\)$/', self::comparable((string) ($declarations['clip'] ?? ''))) ) {
+            return true;
+        }
+        if ( 1 !== preg_match('/^inset\\(([^()]*)\\)$/', self::comparable((string) ($declarations['clip-path'] ?? '')), $match) ) {
+            return false;
+        }
+        $edges = preg_split('/\\s+/', trim(explode('round', $match[1], 2)[0])) ?: array();
+        $percent = static fn (?string $edge): float => null !== $edge && 1 === preg_match('/^[0-9.]+%$/', $edge) ? (float) $edge : 0.0;
+        $top = $percent($edges[0] ?? null);
+        $right = $percent($edges[1] ?? $edges[0] ?? null);
+
+        return 100.0 <= $top + $percent($edges[2] ?? $edges[0] ?? null)
+            || 100.0 <= $right + $percent($edges[3] ?? $edges[1] ?? $edges[0] ?? null);
+    }
+
+    /**
      * Whether a declaration set clips its box out of sight: the screen-reader
      * text pattern (an absolutely positioned box of at most 1px, overflow
      * hidden, clipped by `clip`/`clip-path`) or a zero-size overflow-hidden box.

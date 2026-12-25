@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
@@ -806,6 +807,8 @@ final class BoxTreeWrapperEvidence
         $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
         if (null === $wrapperNode || null === $childNode || null === $parentNode || $child->parentNode !== $wrapper
             || ! $this->bordersAndPaddingAreZero($wrapper) || ! $this->generatedBoxesAreEmpty($wrapper)) return false;
+        // Asked of every viewport at once, and only when one is positioned.
+        $containsNothing = null;
         foreach ($this->viewports as $viewport) {
             $outer = self::observation($wrapperNode, $viewport);
             $inner = self::observation($childNode, $viewport);
@@ -814,7 +817,7 @@ final class BoxTreeWrapperEvidence
             $styles = $outer['used_styles'];
             $childStyles = $inner['used_styles'];
             $display = self::style($styles, 'display');
-            if (('static' !== self::style($styles, 'position') && ! $this->positionContainsNothing($wrapper, $child)) || 'none' !== self::style($styles, 'float')
+            if (('static' !== self::style($styles, 'position') && ! ($containsNothing ??= $this->positionContainsNothing($wrapper, $child))) || 'none' !== self::style($styles, 'float')
                 || ! in_array(self::style($childStyles, 'display'), self::BLOCK_LEVEL_DISPLAYS, true)
                 || ! in_array(self::style($childStyles, 'position'), array('static', 'relative'), true)
                 || 'none' !== self::style($childStyles, 'float')) return false;
@@ -1409,6 +1412,27 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * Whether an element's text reads as part of what surrounds it: at every
+     * captured viewport it has its parent's text colour, and paints no fill
+     * under it. An icon drawn once beside the text is no fill.
+     */
+    public function showsSurroundingTextColor(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        $colors = $this->usedValues($element, 'color');
+        $fills = $this->usedValues($element, 'background-color');
+        if (! $parent instanceof DOMElement || null === $colors || null === $fills || $colors !== $this->usedValues($parent, 'color')) return false;
+        foreach ($fills as $fill) if (! CssValueInspector::isTransparentColor($fill)) return false;
+        $repeats = $this->usedValues($element, 'background-repeat') ?? array();
+        $sizes = $this->usedValues($element, 'background-size') ?? array();
+        foreach ($this->usedValues($element, 'background-image') ?? array('unobserved' => '') as $viewport => $image) {
+            if ('none' === $image) continue;
+            if (! str_starts_with($image, 'url(') || 'no-repeat' !== ($repeats[$viewport] ?? '') || in_array($sizes[$viewport] ?? 'cover', array('cover', 'contain', '100%', '100% 100%'), true)) return false;
+        }
+        return true;
+    }
+
+    /**
      * The element's used value of `$property` at every captured viewport,
      * normalized for comparison, or null when the element (or any viewport
      * of it) has no evidence.
@@ -1891,17 +1915,23 @@ final class BoxTreeWrapperEvidence
      */
     private function containsOutOfFlowFor(DOMElement $wrapper, string $viewport): bool
     {
-        foreach ($wrapper->getElementsByTagName('*') as $descendant) {
+        return ! $this->isOmitted($wrapper) && $this->placesOutOfFlowBelow($wrapper, $viewport);
+    }
+
+    /** {@see self::containsOutOfFlowFor()} below `$element`, which leaves out what an element between encloses. */
+    private function placesOutOfFlowBelow(DOMElement $element, string $viewport): bool
+    {
+        foreach ($element->childNodes as $child) {
+            // An unseen overlay emits no block, so nothing of it is placed.
+            if (! $child instanceof DOMElement || isset($this->omitted[$child]) || $this->isUnseenOverlay($child)) continue;
+            $observation = self::observation($this->node($child) ?? array(), $viewport);
+            if (null === $observation) return true;
+            $position = self::style($observation['used_styles'], 'position');
+            if ('absolute' === $position) return true;
             // The containing block is the nearest positioned ancestor: under
             // an observed positioned element below the wrapper, a descendant
             // cannot rely on the wrapper, observed or not.
-            if ($this->isOmitted($descendant) || $this->enclosedByPositioned($descendant, $wrapper, $viewport)) continue;
-            // An unseen overlay emits no block, so nothing of it is placed.
-            if ($this->isUnseenOverlay($descendant)) continue;
-            $node = $this->node($descendant);
-            $observation = null === $node ? null : self::observation($node, $viewport);
-            if (null === $observation) return true;
-            if ('absolute' === self::style($observation['used_styles'], 'position')) return true;
+            if ('static' === $position && $this->placesOutOfFlowBelow($child, $viewport)) return true;
         }
         return false;
     }

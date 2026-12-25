@@ -39,6 +39,23 @@ final class CssIdent
         return $escaped;
     }
 
+    /** Decode CSS escapes in an identifier or string (`hover\:bg-primary\/90` names `hover:bg-primary/90`). */
+    public static function unescape(string $value): string
+    {
+        if ( ! str_contains($value, '\\') ) {
+            return $value;
+        }
+
+        return preg_replace_callback('/\\\\(?:([0-9a-fA-F]{1,6})(?:\r\n|\s)?|\r\n|[\r\n\f]|(.))/s', static function (array $match): string {
+            if ( '' === ($match[1] ?? '') ) {
+                // An escaped line break continues a string and adds nothing.
+                return $match[2] ?? '';
+            }
+            $code = (int) hexdec($match[1]);
+            return 0 === $code || $code > 0x10FFFF || ( $code >= 0xD800 && $code <= 0xDFFF ) ? "\u{FFFD}" : (string) mb_chr($code, 'UTF-8');
+        }, $value) ?? $value;
+    }
+
     /** @param list<string> $classNames */
     public static function compoundClassSelector(array $classNames): string
     {

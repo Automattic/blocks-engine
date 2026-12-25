@@ -294,8 +294,10 @@ final class TypographyResolver implements TypographyPresentation
      * decides it. Such a shorthand is invisible to the classified cascade, yet
      * it resets longhands the element would otherwise inherit. The value is
      * returned as authored, before custom-property substitution.
+     *
+     * @param array<string,mixed>|null $origin Receives the winning declaration's `specificity`, `important` and `layer`.
      */
-    public function restingFontShorthand(DOMElement $element, string $property = 'font-family'): ?string
+    public function restingFontShorthand(DOMElement $element, string $property = 'font-family', ?array &$origin = null): ?string
     {
         $cascade = array();
         $sequence = 0;
@@ -319,7 +321,8 @@ final class TypographyResolver implements TypographyPresentation
         foreach ( SourceDeclarations::inline($element) as $inlineProperty => $value ) {
             if ( $property === $inlineProperty || 'font' === $inlineProperty ) $apply('font' === $inlineProperty ? 'font' : 'longhand', (string) $value, true, array( PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ), null);
         }
-        $winner = (string) ( $cascade[$property]['value'] ?? '' );
+        $origin = $cascade[$property] ?? null;
+        $winner = (string) ( $origin['value'] ?? '' );
         return str_starts_with($winner, 'font:') ? substr($winner, 5) : null;
     }
 
@@ -1120,7 +1123,7 @@ final class TypographyResolver implements TypographyPresentation
         $families = array();
         if ( preg_match_all('/@font-face\s*\{[^{}]*?font-family\s*:\s*([^;{}]+)/i', $this->session->sourceStyleResolutionState()->formLayoutCss(), $matches) ) {
             foreach ( $matches[1] as $family ) {
-                $family = strtolower(trim(preg_replace('/\s*!\s*important\s*$/i', '', trim($family)) ?? '', " \t\n\r\"'"));
+                $family = strtolower(CssFontFamily::name(preg_replace('/\s*!\s*important\s*$/i', '', $family) ?? ''));
                 if ( '' !== $family ) {
                     $families[$family] = true;
                 }

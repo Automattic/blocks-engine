@@ -1567,6 +1567,10 @@ final class NavigationItemExtractor
             if ( '' !== $boxMarker ) {
                 $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $boxMarker);
             }
+            $paddingMarker = $submenuContainer instanceof DOMElement ? $navigationContext->navigationParentLinkPaddingMarker($anchor) : '';
+            if ( '' !== $paddingMarker ) {
+                $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $paddingMarker);
+            }
         }
 
         // An explicit list overrides URL matching, including an empty list
@@ -1579,6 +1583,10 @@ final class NavigationItemExtractor
         // its submenu displays.
         if ( $submenuContainer instanceof DOMElement && ! isset($itemAttrs['metadata']['blocksEngineCurrentSources']) && $item->hasAttribute(RouteStateProjector::CURRENT_SECTION_ATTRIBUTE) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSection'] = true;
+        }
+
+        if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {
+            $itemAttrs = $this->responsive->withClassName($itemAttrs, $navigationContext->navigationOverlayRowMarkers($item));
         }
 
         if ( $isCurrentNavigationItem ) {
