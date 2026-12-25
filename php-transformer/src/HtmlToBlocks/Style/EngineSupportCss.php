@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrail
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationResponsiveProjection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 
@@ -975,6 +976,12 @@ final class EngineSupportCss
             $menu = '.wp-block-navigation.' . ElementConversionPrelude::SCRIPT_NAVIGATION_CLASS;
             $parts[] = $menu . '>.wp-block-navigation__container,'
                 . $menu . ':not(.blocks-engine-list-navigation)>.wp-block-navigation__container>.wp-block-navigation-item{display:contents!important}';
+        }
+        if ( str_contains($serializedBlocks, NavigationResponsiveProjection::INLINE_LINKS_NAVIGATION_CLASS) ) {
+            $menu = '.wp-block-navigation.' . NavigationResponsiveProjection::INLINE_LINKS_NAVIGATION_CLASS;
+            $parts[] = $menu . '{display:block}'
+                . "\n" . $menu . '>.wp-block-navigation__container{display:contents}'
+                . "\n" . $menu . ' :where(.wp-block-navigation-item,.wp-block-navigation-item__content){display:inline}';
         }
         if ( str_contains($serializedBlocks, 'blocks-engine-list-navigation') ) {
             // Keep the display baseline at Core's weight, not above authored rules.

@@ -333,6 +333,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
             && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {
             $navigationAttrs['layout'] = array( 'type' => 'default' );
+        } elseif ( null === $listSource && ! $label instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
+            && $this->linksAreDirectAnchorsOf($links, $directAnchors, $navigationSource)
+            && $this->responsive->projectInlineLinkFlow($navigationAttrs, $links, $navigationSource, $directAnchors, $navigationContext) ) {
+            $navigationAttrs['layout'] = array( 'type' => 'default' );
         } else {
             $navigationAttrs = $this->responsive->withResolvedListPackingJustification(
                 $navigationAttrs,
