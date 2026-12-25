@@ -687,6 +687,13 @@ final class EngineSupportCss
             // must not cover native controls after its source runtime is absent.
             $parts[] = ':where(.' . HtmlCompilation::EMPTY_VISUAL_GROUP_CLASS . '){pointer-events:none!important}';
         }
+        foreach ( NativeButtonChrome::USER_AGENT_TEXT as $class => $declaration ) {
+            // Only the editor draws the control as a div; the published button
+            // takes these from the browser. Zero specificity, as there.
+            if ( str_contains($serializedBlocks, $class) ) {
+                $parts[] = ':where(div.' . $class . '){' . $declaration . '}';
+            }
+        }
         if ( str_contains($serializedBlocks, RowlessTableLowering::EMPTY_TABLE_BOX_CLASS) ) {
             // Zero specificity: the source's own display still wins.
             $parts[] = ':where(.' . RowlessTableLowering::EMPTY_TABLE_BOX_CLASS . '){display:table}';

@@ -48,6 +48,7 @@ final class AuthoredFormControlBlockConverter
      * @param Closure(DOMElement): string|null                                                                $richTextLabelContent
      * @param Closure(DOMElement): string|null                                                                $editableLabelContent
      * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $lowerNativeButton
+     * @param (Closure(DOMElement): string)|null                                                             $userAgentTextClasses
      */
     public function __construct(
         private readonly FormControlMetadataBuilder $metadataBuilder,
@@ -63,7 +64,8 @@ final class AuthoredFormControlBlockConverter
         private readonly ?Closure $controlTextColor = null,
         private readonly ?Closure $projectRuntimeControlContent = null,
         private readonly ?Closure $materializeControlArtwork = null,
-        private readonly ?Closure $lowerNativeButton = null
+        private readonly ?Closure $lowerNativeButton = null,
+        private readonly ?Closure $userAgentTextClasses = null
     ) {
         $this->richTextLabelContent = $richTextLabelContent ?? static fn (DOMElement $label): string => '';
         $this->editableLabelContent = $editableLabelContent ?? $this->richTextLabelContent;
@@ -632,9 +634,7 @@ final class AuthoredFormControlBlockConverter
      * @return array<string, mixed>
      */
     /**
-     * @param bool $iconOnlyArtwork The caller found an accessible icon-only
-     *                              control whose artwork is bare SVG or
-     *                              composed inside a painted box.
+     * @param bool $iconOnlyArtwork The caller found an accessible icon-only control.
      */
     public function runtimeButton(DOMElement $element, bool $iconOnlyArtwork = false): array
     {
@@ -673,21 +673,18 @@ final class AuthoredFormControlBlockConverter
             return $this->plainCoreButton($button);
         }
 
-        // SVG controls have no RichText label. Model their artwork as core
-        // images and containers rather than an opaque contentParts tree:
-        // block-container artwork of a bound dialog trigger, and a labelled
-        // icon-only control whose artwork is bare SVG or composed inside a
-        // painted box. Merely wrapped icons and artwork that is not CSS-drawn
-        // SVG still use the native authored button.
-        $containerArtwork = $iconOnlyArtwork || (SourceDom::isBoundCapturedDialogTrigger($button) && $button->getElementsByTagName('div')->length > 0);
-        if ('button' === strtolower($button->tagName) && $containerArtwork && $button->getElementsByTagName('svg')->length > 0 && $this->isCssDrawnControl($button)) {
-            $group = $this->cssDrawnControlGroup($button);
-            // No captured runtime owns this control's box, so the editor's
-            // selectable group must publish as the native button itself.
-            if ($iconOnlyArtwork && !SourceDom::isBoundCapturedDialogTrigger($button)) {
-                $group['attrs']['metadata']['blocksEngineControlTagName'] = 'button';
-            }
-            return $group;
+        // Drawn controls have no RichText label. Model their artwork, SVG
+        // icons and the boxes styles draw, as core images and containers
+        // rather than an opaque contentParts tree. A bound dialog trigger
+        // does so only for wrapped SVG; its other artwork keeps the native
+        // saved button. Raster artwork stays authored too.
+        $bound = SourceDom::isBoundCapturedDialogTrigger($button);
+        $drawn = $bound ? $this->hasWrappedSvg($button) : $iconOnlyArtwork;
+        if ('button' === strtolower($button->tagName) && $drawn && $this->isCssDrawnControl($button)) {
+            // The editor's selectable group publishes as the native button
+            // itself. A bound trigger composed of block containers keeps the
+            // box its dialog runtime already drives.
+            return $this->cssDrawnControlGroup($button, !$bound || 0 === $button->getElementsByTagName('div')->length);
         }
 
         $generator = new AuthoredButtonBlockGenerator();
@@ -768,6 +765,14 @@ final class AuthoredFormControlBlockConverter
         return null === $this->controlTextColor ? '' : (string) ($this->controlTextColor)($control);
     }
 
+    private function hasWrappedSvg(DOMElement $control): bool
+    {
+        foreach ($control->getElementsByTagName('svg') as $svg) {
+            if (!$svg->parentNode?->isSameNode($control)) return true;
+        }
+        return false;
+    }
+
     private function isCssDrawnControl(DOMElement $element): bool
     {
         if ('svg' === strtolower($element->tagName)) {
@@ -776,7 +781,7 @@ final class AuthoredFormControlBlockConverter
         }
         if ('' !== trim($element->textContent) || array() !== SourceDom::eventMetadata($element)) return false;
         foreach ($element->childNodes as $child) {
-            if ($child instanceof DOMElement && (!in_array(strtolower($child->tagName), array('div', 'span', 'i', 'b', 'em', 'strong', 'small', 'svg'), true) || !$this->isCssDrawnControl($child))) return false;
+            if ($child instanceof DOMElement && (!in_array(strtolower($child->tagName), array('svg', 'ul', 'ol', 'li', 'p', ...self::ICON_BOX_TAGS), true) || !$this->isCssDrawnControl($child))) return false;
         }
         return true;
     }
@@ -855,7 +860,7 @@ final class AuthoredFormControlBlockConverter
     }
 
     /** Each source box is independently selectable in the core container tree. */
-    private function cssDrawnControlGroup(DOMElement $element): array
+    private function cssDrawnControlGroup(DOMElement $element, bool $publishAsButton = false): array
     {
         if ('svg' === strtolower($element->tagName)) {
             // Resolve artwork at the image leaf, not at the control boundary,
@@ -886,10 +891,29 @@ final class AuthoredFormControlBlockConverter
             $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
         }
         if ('button' === strtolower($element->tagName) && !isset($attributes['type'])) $attributes['type'] = 'submit';
+        $className = SourceDom::attr($element, 'class');
+        if (array() === $children) {
+            // The box is paint and has nothing to insert into: the editor
+            // withholds core's empty-group layout picker over it.
+            $className = SourceDom::mergeClassNames($className, HtmlTransformer::EMPTY_VISUAL_GROUP_CLASS);
+            $this->session->runtimeBehaviorState()->markEmptyVisualGroupGenerated();
+        }
+        $metadata = array('blocksEngineControlBox' => $attributes);
+        if ($publishAsButton) {
+            $metadata['blocksEngineControlTagName'] = 'button';
+            // The editor's div would inherit the page's text colour and font
+            // where the published button takes the user agent's.
+            $textClasses = null === $this->userAgentTextClasses ? '' : (string) ($this->userAgentTextClasses)($element);
+            $className = SourceDom::mergeClassNames($className, $textClasses);
+        }
+        // The editor draws an inline icon host as a div; it publishes as the
+        // inline element it was, so its line box does not change.
+        $tagName = strtolower($element->tagName);
+        if ('div' !== $tagName && in_array($tagName, self::ICON_BOX_TAGS, true)) $metadata['blocksEngineControlTagName'] = $tagName;
         return $this->createBlock->createBlock('core/group', array(
-            'tagName' => strtolower($element->tagName),
-            'className' => SourceDom::attr($element, 'class'),
-            'metadata' => array('blocksEngineControlBox' => $attributes),
+            'tagName' => $tagName,
+            'className' => $className,
+            'metadata' => $metadata,
         ), $children, $element);
     }
 

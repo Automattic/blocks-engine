@@ -82,11 +82,10 @@ final class ButtonElementConverter implements ElementConverter
         }
 
         if ( $this->hasAccessibleIconOnlyContent($element) ) {
-            // Bare SVG artwork (a photo "enlarge" icon, a quantity stepper's
-            // minus) and artwork composed inside a painted box (a switch track
-            // holding its icons and knob) are core images and boxes inside the
-            // native control, not an opaque contentParts companion.
-            return ConversionOutcome::handled($this->context->runtimeButton($element, $this->hasBareSvgArtwork($element) || $this->hasPaintedArtworkBox($element)));
+            // The artwork, SVG icons and the boxes styles draw alike, is core
+            // images and boxes inside the native control, not an opaque
+            // contentParts companion.
+            return ConversionOutcome::handled($this->context->runtimeButton($element, true));
         }
 
         // Block content must not reach core/button's phrasing RichText, which
@@ -146,42 +145,6 @@ final class ButtonElementConverter implements ElementConverter
 
         foreach ( $element->getElementsByTagName('div') as $box ) {
             if ( null !== $box->firstElementChild && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether an icon-only control's artwork is only direct SVG children. Each
-     * maps one-to-one onto a core image inside the native control, with no
-     * unpainted phrasing wrapper whose box a core group would change.
-     */
-    private function hasBareSvgArtwork(DOMElement $element): bool
-    {
-        $hasSvg = false;
-        foreach ( $element->childNodes as $child ) {
-            if ( ! $child instanceof DOMElement ) continue;
-            if ( 'svg' !== strtolower($child->tagName) ) return false;
-            $hasSvg = true;
-        }
-
-        return $hasSvg;
-    }
-
-    /**
-     * Whether an icon-only control composes its artwork inside a box that
-     * paints its own surface (fill, border, shadow or outline), such as a
-     * switch track around its icons and knob. A lone or merely wrapped icon
-     * paints nothing of its own.
-     */
-    private function hasPaintedArtworkBox(DOMElement $element): bool
-    {
-        foreach ( $element->getElementsByTagName('*') as $box ) {
-            if ( in_array(strtolower($box->tagName), array( 'div', 'span', 'i', 'b', 'em', 'strong', 'small' ), true)
-                && null !== $box->firstElementChild
-                && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
                 return true;
             }
         }

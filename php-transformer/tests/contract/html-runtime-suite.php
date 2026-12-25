@@ -515,11 +515,12 @@ $assert(in_array('modal', $interactionKinds, true), 'HTML source report detects 
 $assert(in_array('carousel', $interactionKinds, true), 'HTML source report detects carousel-ish interactions');
 $assert('#panel' === ($interactions['source_reports']['interaction_candidates'][0]['target'] ?? ''), 'control interaction candidate exposes aria-controls target');
 
+require_once dirname(__DIR__) . '/fixtures/published-control-boxes.php';
 $emptyRuntimeControl = ( new HtmlTransformer() )->transform(
     '<main><button class="nav-toggle" aria-label="Open navigation" aria-expanded="false"><span></span><span></span><span></span></button></main>'
 )->toArray();
 $assert(str_contains((string) ($emptyRuntimeControl['serialized_blocks'] ?? ''), 'nav-toggle'), 'empty runtime control button class is preserved for scripts');
-$assert(str_contains((string) ($emptyRuntimeControl['serialized_blocks'] ?? ''), 'aria-expanded="false"'), 'empty icon control retains ARIA state on its native button');
+$assert(1 === preg_match('/<button [^>]*aria-expanded="false"/', published_control_boxes((string) ($emptyRuntimeControl['serialized_blocks'] ?? ''))), 'empty icon control retains ARIA state on its native button');
 
 // Behavior-loss diagnostic: an interactive control converted to a static block
 // without its behavior must surface a generic, severity-warning finding so the
