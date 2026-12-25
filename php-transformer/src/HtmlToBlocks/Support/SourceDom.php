@@ -609,6 +609,43 @@ final class SourceDom
     }
 
     /**
+     * Whether a link to this fragment identifier reaches this element: no
+     * element before it in the same captured document variant carries it.
+     */
+    public static function isFirstFragmentTarget(DOMElement $element, string $id): bool
+    {
+        $root = self::documentVariantRoot($element) ?? $element->ownerDocument?->documentElement;
+        foreach ( $root?->getElementsByTagName('*') ?? array() as $candidate ) {
+            if ( $candidate->isSameNode($element) ) {
+                return true;
+            }
+            if ( $id === self::anchorAttributeValue(self::attr($candidate, 'id'))
+                || ( 'a' === strtolower($candidate->tagName) && $id === self::anchorAttributeValue(self::attr($candidate, 'name')) ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The identifiers an href's fragment can address: a browser looks for the
+     * fragment as written first, then for its percent-decoded form.
+     *
+     * @return list<string>
+     */
+    public static function hrefFragmentIds(string $href): array
+    {
+        $hash = strpos($href, '#');
+        if ( false === $hash ) {
+            return array();
+        }
+        $fragment = substr($href, $hash + 1);
+
+        return array_values(array_unique(array( self::anchorAttributeValue($fragment), self::anchorAttributeValue(rawurldecode($fragment)) )));
+    }
+
+    /**
      * Whether another element in the same document addresses this fragment
      * identifier: a hash href, a label `for`, or an ARIA idref. An unused
      * `id` is not an address — it is a name with no reader.
@@ -632,12 +669,8 @@ final class SourceDom
                 continue;
             }
 
-            $href = self::attr($candidate, 'href');
-            if ( '' !== $href ) {
-                $hash = strpos($href, '#');
-                if ( false !== $hash && $id === self::anchorAttributeValue(rawurldecode(substr($href, $hash + 1))) ) {
-                    return true;
-                }
+            if ( in_array($id, self::hrefFragmentIds(self::attr($candidate, 'href')), true) ) {
+                return true;
             }
 
             foreach ( array( 'aria-labelledby', 'aria-describedby', 'aria-controls' ) as $attribute ) {
@@ -676,6 +709,21 @@ final class SourceDom
     public static function role(DOMElement $element): string
     {
         return strtolower(trim(self::attr($element, 'role')));
+    }
+
+    /**
+     * The level a `role="heading"` element is announced at, or null for any
+     * other element and for native headings. ARIA's default is 2, and a block
+     * has no level above 6.
+     */
+    public static function roleHeadingLevel(DOMElement $element): ?int
+    {
+        if ( 'heading' !== self::role($element) || 1 === preg_match('/^h[1-6]$/i', $element->tagName) ) {
+            return null;
+        }
+        $level = filter_var(trim(self::attr($element, 'aria-level')), FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 1 ) ));
+
+        return false === $level ? 2 : min(6, $level);
     }
 
     /** Whether the element declares `aria-hidden="true"`, in any case or padding. */
@@ -1263,6 +1311,42 @@ final class SourceDom
         }
 
         return 0 < $images;
+    }
+
+    /**
+     * Whether a link's only content is empty inline markup, the icon, and an
+     * `aria-label` on the link or on an exposed icon element names it. Such a
+     * link is a working control although it holds no text.
+     */
+    public static function isNamedIconLink(DOMElement $element): bool
+    {
+        if ( 'a' !== strtolower($element->tagName) || '' !== trim($element->textContent ?? '')
+            || ( ! self::hasBlankHref($element) && '' === self::safeNavigationUrl(self::attr($element, 'href'))) ) {
+            return false;
+        }
+
+        $icons = self::descendantElements($element);
+        $named = '' !== trim(self::attr($element, 'aria-label'));
+        foreach ( $icons as $icon ) {
+            if ( 'img' === strtolower($icon->tagName) || ! RichTextInlineTags::isAllowed($icon->tagName) ) {
+                return false;
+            }
+            $named = $named || ('' !== trim(self::attr($icon, 'aria-label')) && ! self::hasAriaHiddenAncestor($icon));
+        }
+
+        return $named && array() !== $icons;
+    }
+
+    /** Whether an element holds a {@see isNamedIconLink()} link, which must survive without visible text. */
+    public static function containsNamedIconLink(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('a') as $link ) {
+            if ( self::isNamedIconLink($link) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2493,6 +2577,56 @@ final class SourceDom
         }
 
         return $clone;
+    }
+
+    /**
+     * Replace an icon's one `<use>` of an in-document symbol with the shapes it
+     * draws, so the SVG's own markup is its artwork. The SVG takes a symbol's
+     * viewBox, because the symbol fills it. A positioned or unresolved `<use>` stays.
+     */
+    public static function inlineSpriteUses(DOMElement $svg): void
+    {
+        $document = $svg->ownerDocument;
+        $uses = iterator_to_array($svg->getElementsByTagName('use'), false);
+        if ( ! $document instanceof DOMDocument || 1 !== count($uses) ) {
+            return;
+        }
+        $use = $uses[0];
+        $href = trim(self::attr($use, 'href') ?: self::attr($use, 'xlink:href'));
+        if ( ! str_starts_with($href, '#') || '' !== self::attr($use, 'x') . self::attr($use, 'y') . self::attr($use, 'width') . self::attr($use, 'height') . self::attr($use, 'transform') ) {
+            return;
+        }
+        // The first element with the id is its definition, as in the browser.
+        foreach ( $document->getElementsByTagName('*') as $definition ) {
+            if ( self::attr($definition, 'id') !== substr($href, 1) ) {
+                continue;
+            }
+            if ( 'symbol' !== strtolower($definition->tagName) ) {
+                return;
+            }
+            // Each group keeps the paint its source element passes down.
+            $groups = array();
+            foreach ( array( $use, $definition ) as $source ) {
+                $group = $document->createElement('g');
+                foreach ( $source->attributes as $attribute ) {
+                    if ( ! in_array(strtolower($attribute->nodeName), array( 'id', 'href', 'xlink:href', 'viewbox', 'preserveaspectratio', 'width', 'height', 'xmlns' ), true) ) {
+                        $group->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
+                    }
+                }
+                $groups[] = $group;
+            }
+            foreach ( $definition->childNodes as $child ) {
+                $groups[1]->appendChild($child->cloneNode(true));
+            }
+            $groups[0]->appendChild($groups[1]);
+            $viewBox = self::attr($definition, 'viewBox') ?: self::attr($definition, 'viewbox');
+            if ( '' !== $viewBox ) {
+                $svg->removeAttribute('viewbox');
+                $svg->setAttribute('viewBox', $viewBox);
+            }
+            $use->parentNode?->replaceChild($groups[0], $use);
+            return;
+        }
     }
 
     public static function elementContains(DOMElement $container, DOMElement $element): bool

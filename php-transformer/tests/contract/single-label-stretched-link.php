@@ -46,4 +46,33 @@ $underlined = str_replace('text-decoration: none;', 'text-decoration: underline;
 if (!str_contains((new HtmlTransformer())->transform('<main>' . $underlined . '</main>')->toArray()['serialized_blocks'], '/layout-shell')) {
     throw new RuntimeException('An inline-underlined label link must keep its source wrapper.');
 }
+
+// A product card's details: the name paragraph opens the link and the price
+// follows it in boxes of its own, beside a screen-reader label. The name
+// carries the destination and the card stays native Groups.
+$details = static fn (string $extra = '', string $css = '.details{color:#222;text-decoration:none}'): string => '<style>' . $css . 'p{margin:0}.price{display:flex;gap:4px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.badge{position:absolute;top:0}</style>'
+    . '<main><ul><li><a href="/shop/lamp/" class="thumb"><img src="lamp.jpg" alt="Lamp" width="200" height="200"></a>'
+    . '<a class="details" data-hook="details-link" href="/shop/lamp/"><div><div class="stack"><div><p class="name">Desk lamp</p></div>'
+    . '<div class="price"><span class="sr">Price</span><span class="amount">$20</span></div>' . $extra . '</div></div></a></li></ul></main>';
+$markup = (new HtmlTransformer())->transform($details())->toArray()['serialized_blocks'];
+$dom = new DOMDocument();
+@$dom->loadHTML('<?xml encoding="utf-8"?>' . $markup);
+$xpath = new DOMXPath($dom);
+if (str_contains($markup, '/layout-shell')
+    || 1 !== $xpath->query('//div[contains(@class, "details blocks-engine-stretched-link")]//p[contains(@class, "name")]/a[@href="/shop/lamp/" and text()="Desk lamp"]')->length
+    || 1 !== $xpath->query('//div[contains(@class, "details blocks-engine-stretched-link")]//*[contains(text(), "$20")]')->length
+    || 2 !== $xpath->query('//a[@href="/shop/lamp/"]')->length || 0 !== $xpath->query('//a//a')->length) {
+    throw new RuntimeException('A headingless details link must lower to native Groups with one link on its name: ' . $markup);
+}
+// A positioned box would lie over the stretched hitbox and take its clicks.
+if (!str_contains((new HtmlTransformer())->transform($details('<div class="badge">New</div>'))->toArray()['serialized_blocks'], '/layout-shell')) {
+    throw new RuntimeException('A details link with a positioned box inside must keep its source wrapper.');
+}
+// Only the name stays a link: a price painted by the browser's own link
+// colour or underline would lose it.
+foreach (array('', '.details{color:#222}', '.details{text-decoration:none}') as $css) {
+    if (!str_contains((new HtmlTransformer())->transform($details('', $css))->toArray()['serialized_blocks'], '/layout-shell')) {
+        throw new RuntimeException('A details link painted by the browser must keep its source wrapper: ' . $css);
+    }
+}
 echo "Single-label stretched link contract passed.\n";

@@ -38,6 +38,31 @@ final class NativeButtonChrome
         'color'         => 'buttontext',
     );
 
+    /**
+     * Markers for the inherited text values a user agent sets on a button and
+     * its author never states, with the declaration each stands for. An
+     * editor div standing for the button would inherit the page's instead.
+     */
+    public const USER_AGENT_TEXT = array(
+        'blocks-engine-user-agent-button-color' => 'color:buttontext',
+        'blocks-engine-user-agent-button-font'  => 'font-family:Arial',
+    );
+
+    /** The {@see self::USER_AGENT_TEXT} markers a native button needs. */
+    public static function userAgentTextClasses(DOMElement $element, StyleResolver $resolver): string
+    {
+        $declared = $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'all', 'color', 'font', 'font-family' ));
+        $classes = array_keys(self::USER_AGENT_TEXT);
+        if ( isset($declared['all']) || isset($declared['color']) ) {
+            unset($classes[0]);
+        }
+        if ( isset($declared['all']) || isset($declared['font']) || isset($declared['font-family']) ) {
+            unset($classes[1]);
+        }
+
+        return implode(' ', $classes);
+    }
+
     /** Whether an explicit square radius would interfere with the UA-painted face. */
     public static function userAgentFaceAndRadius(DOMElement $element, StyleResolver $resolver): bool
     {

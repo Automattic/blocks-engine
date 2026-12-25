@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
 use DOMXPath;
 
@@ -526,6 +527,9 @@ final class DocumentTitles
     {
         $dom = HtmlSerialization::parseDocument($html);
         $xpath = new \DOMXPath($dom);
+        // The role on page content beside the native footer is not a footer.
+        $contentRoles = array_filter(iterator_to_array($xpath->query('//*[@role="contentinfo"]') ?: array(), false), static fn(mixed $node): bool => $node instanceof \DOMElement && '' === ShellLandmarkPolicy::elementLandmarkKind($node));
+        foreach ($contentRoles as $node) $node->removeAttribute('role');
         $entryBody = 'contains(concat(" ", normalize-space(@class), " "), " entry-content ") or contains(concat(" ", normalize-space(@class), " "), " wp-block-post-content ")';
         $chrome = 'self::aside or @id="comments" or contains(@class, "comments") or @role="complementary" or @role="contentinfo" or self::form'
             . ' or ((self::footer or contains(concat(" ", normalize-space(@class), " "), " footer ")) and not(ancestor::main or ancestor::article or ancestor::section))';

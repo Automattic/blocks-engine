@@ -153,10 +153,7 @@ final class MenuVocabulary
      */
     public static function isHeaderLandmark(DOMElement $element): bool
     {
-        $tagName = strtolower($element->tagName);
-        $role = $element->hasAttribute('role') ? $element->getAttribute('role') : '';
-
-        return 'header' === ShellLandmarkPolicy::landmarkKind($tagName, $role);
+        return 'header' === ShellLandmarkPolicy::elementLandmarkKind($element);
     }
 
     /**

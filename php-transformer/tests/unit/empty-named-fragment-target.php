@@ -77,6 +77,90 @@ $assert(
     json_encode($hrefEmpty['fallbacks'] ?? array())
 );
 
+// An empty inline target at the start of a heading or paragraph gives its id to
+// the block, or stays in the text when the block cannot take it.
+$held = static fn (string $id): string => '<mark id="' . $id . '" style="position:absolute" role="none">' . "\u{2060}" . '</mark>';
+$paragraph = static fn (string $id, string $text): string => '<!-- wp:paragraph {"anchor":"' . $id . '"} --><p id="' . $id . '">' . $text . '</p><!-- /wp:paragraph -->';
+$heading = static fn (string $id, string $text): string => '<!-- wp:heading {"anchor":"' . $id . '","level":2} --><h2 id="' . $id . '" class="wp-block-heading">' . $text . '</h2><!-- /wp:heading -->';
+$leadingTargets = array(
+    'a heading takes the id' => array(
+        array( '#What_is_it' ),
+        '<h2><span id="What_is_it"></span><b>What is it</b><span class="end"></span></h2>',
+        $heading('What_is_it', '<b>What is it</b>'),
+    ),
+    'a percent-encoded id is unchanged' => array(
+        array( '#%D9%85%D8%A7' ),
+        '<h2><span id="%D9%85%D8%A7"></span>Two</h2>',
+        $heading('%D9%85%D8%A7', 'Two'),
+    ),
+    'a heading with its own id keeps the target in its text' => array(
+        array( '#c' ),
+        '<h2 id="own"><span id="c"></span>Has its own id</h2>',
+        $heading('own', $held('c') . 'Has its own id'),
+    ),
+    'a paragraph takes the id' => array(
+        array( '#d' ),
+        '<p><a id="d"></a>Text</p>',
+        $paragraph('d', 'Text'),
+    ),
+    'a paragraph takes an id nothing links to' => array(
+        array(),
+        '<p><a id="d"></a>Text</p>',
+        $paragraph('d', 'Text'),
+    ),
+    'a paragraph with its own id keeps a percent-encoded target' => array(
+        array( '#%D9%85' ),
+        '<p id="own"><a id="%D9%85"></a>Text</p>',
+        $paragraph('own', $held('%D9%85') . 'Text'),
+    ),
+    'a second linked target stays in the text' => array(
+        array( '#e', '#f' ),
+        '<p><span id="e"></span><a name="f"></a>Text</p>',
+        $paragraph('e', $held('f') . 'Text'),
+    ),
+    'the linked target wins over an unlinked one' => array(
+        array( '#f' ),
+        '<h2><span id="e"></span><span id="f"></span>Text</h2>',
+        $heading('f', 'Text'),
+    ),
+    'an unlinked target the block cannot take adds nothing' => array(
+        array(),
+        '<h2 id="own"><span id="c"></span>Text</h2>',
+        $heading('own', 'Text'),
+    ),
+    'a repeated id goes to its first element only' => array(
+        array( '#c' ),
+        '<h2><span id="c"></span>One</h2><h2><span id="c"></span>Two</h2>',
+        $heading('c', 'One') . '<!-- wp:heading {"level":2} --><h2 class="wp-block-heading">Two</h2><!-- /wp:heading -->',
+    ),
+    'a target a script fills keeps its element' => array(
+        array( '#d' ),
+        '<p><a id="d"></a>Text</p><script>document.getElementById("d").textContent = "New";</script>',
+        '<!-- wp:paragraph --><p><a id="d"></a>Text</p><!-- /wp:paragraph -->',
+    ),
+    'a painted target keeps its element' => array(
+        array( '#d' ),
+        '<style>.dot{background:red;padding:4px}</style><p><a class="dot" id="d"></a>Text</p>',
+        '<!-- wp:paragraph --><p><a class="dot" id="d"></a>Text</p><!-- /wp:paragraph -->',
+    ),
+    'an id an author rule names does not move to the block' => array(
+        array( '#c' ),
+        '<style>#c{color:red}</style><h2><span id="c"></span>Text</h2>',
+        '<!-- wp:heading {"level":2} --><h2 class="wp-block-heading">' . $held('c') . 'Text</h2><!-- /wp:heading -->',
+    ),
+);
+foreach ( $leadingTargets as $case => [$hrefs, $source, $expected] ) {
+    $links = implode(' ', array_map(static fn (string $href): string => '<a href="' . $href . '">Go</a>', $hrefs));
+    $result = $transformer->transform('<main><p>Links ' . $links . '</p>' . $source . '</main>')->toArray();
+    $markup = (string) ( $result['serialized_blocks'] ?? '' );
+    $assert(str_contains($markup, $expected), $case, $markup);
+    foreach ( $hrefs as $href ) {
+        $assert(str_contains($markup, 'href="' . $href . '"'), $case . ': the link keeps its href', $markup);
+        $assert(1 === substr_count($markup, ' id="' . substr($href, 1) . '"'), $case . ': the linked id is on the page once', $markup);
+    }
+    $assert('pass' === ( $validity->validateBlocks($result['blocks'] ?? array())['status'] ?? '' ), $case . ': blocks stay Gutenberg-valid', $markup);
+}
+
 if ( $failures > 0 ) {
     fwrite(STDERR, PHP_EOL . "empty named fragment target tests: {$passes} passed, {$failures} FAILED" . PHP_EOL);
     exit(1);

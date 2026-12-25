@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WordPressCommentForm;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityProjection;
@@ -71,6 +72,8 @@ final class AuthorSelectorProjector
      */
     private WeakMap $projectedArms;
 
+    private readonly AccordionOpenStateSelector $accordionOpenState;
+
     private int $selectorArmProjections = 0;
 
     private int $selectorArmProjectionHits = 0;
@@ -80,6 +83,7 @@ final class AuthorSelectorProjector
         private readonly AuthorSelectorSemanticPreparer $semanticPreparer
     ) {
         $this->projectedArms = new WeakMap();
+        $this->accordionOpenState = new AccordionOpenStateSelector($semanticPreparer);
     }
 
     /**
@@ -606,6 +610,8 @@ final class AuthorSelectorProjector
      */
     private function projectSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
+        $openState = $this->projectAccordionOpenState($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
+        if ( null !== $openState ) return $openState;
         $labelState = $this->projectNavigationLabelAncestorState($selector, $context);
         if (null !== $labelState) return $labelState;
         if ( $context->selectorProjections->retainsRuntimeOwnedSelector($selector)
@@ -1030,6 +1036,33 @@ final class AuthorSelectorProjector
         return null;
     }
 
+    /**
+     * Arms for a rule on the open state of source rows core/accordion renders
+     * ({@see AccordionOpenStateSelector}). The rows' captured state is not
+     * their live one, so subjects reached through a marker are projected for
+     * every row, each arm behind the live state.
+     *
+     * @return list<string>|null
+     */
+    private function projectAccordionOpenState(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): ?array
+    {
+        $plan = $this->accordionOpenState->plan($selector, $context);
+        if ( null === $plan ) {
+            return null;
+        }
+        $parsed = $context->sourceStyles->parsedSelector($selector);
+        $arms = array_map(fn (array $replacements): string => $this->rewriteSourceTagTypes($selector, $parsed, $context, '', $replacements), $plan['arms']);
+        if ( '' === $plan['neutral'] ) {
+            return $arms;
+        }
+        $plain = $this->rewriteSourceTagTypes($plan['neutral'], $context->sourceStyles->parsedSelector($plan['neutral']), $context);
+        foreach ( $this->rememberedSelectorArms($plan['neutral'], $context, $controlWrapper, $subjectArms, $semanticSubjectArms) as $arm ) {
+            if ( $arm !== $plain ) $arms[] = $arm . $plan['gate'];
+        }
+
+        return $arms;
+    }
+
     /** @return list<string>|null */
     private function projectNavigationLabelAncestorState(string $selector, AuthorStylesheetProjectionContext $context): ?array
     {
@@ -1110,7 +1143,8 @@ final class AuthorSelectorProjector
             // One shared carrier baseline defeats Core defaults while the
             // original specificity and order arbitrate author declarations.
             $stateSelector = substr($selector, 0, null === $parsed['pseudo_state_suffix_span'] ? null : $parsed['pseudo_state_suffix_span']['start']);
-            if ($context->selectorProjections->selectsCurrentNavigationState($stateSelector)) $target = AuthorSelectorProjectionState::currentNavigationSubject($target);
+            $current = $context->selectorProjections->selectsCurrentNavigationState($stateSelector);
+            if ($current) $target = AuthorSelectorProjectionState::currentNavigationSubject($target);
             elseif ($context->selectorProjections->selectsRestingNavigationState($stateSelector)) $target = AuthorSelectorProjectionState::restingNavigationSubject($target);
             // Many source items share one recorded marker target. Emit
             // that subject once per source rule, not once per matching item.
@@ -1127,7 +1161,9 @@ final class AuthorSelectorProjector
                 // shims below already carry the complete source weight.
                 $span = $parsed['rightmost_compound_span'];
                 $end = $parsed['pseudo_state_suffix_span']['start'] ?? $span['end'];
-                $itemCondition = ':where(' . substr($selector, $span['start'], $end - $span['start']) . ')';
+                $condition = substr($selector, $span['start'], $end - $span['start']);
+                if ($current) $condition = $context->selectorProjections->withoutCurrentNavigationState($condition);
+                $itemCondition = '' === $condition ? '' : ':where(' . $condition . ')';
             }
             $navigationProjection = ':root ' . $target . $itemCondition . $this->selectorSpecificityShims($parsed, $context) . $suffix;
             $navigationSubjects[$navigationProjection] = true;
@@ -1300,7 +1336,7 @@ final class AuthorSelectorProjector
                     return '';
                 }
                 $tag = strtolower($element->tagName);
-                $area = ShellLandmarkPolicy::landmarkKind($tag, $element->getAttribute('role'));
+                $area = ShellLandmarkPolicy::elementLandmarkKind($element);
                 return in_array($area, array( 'header', 'footer' ), true) ? $tag : '';
             },
             $matches
@@ -2339,7 +2375,7 @@ final class AuthorSelectorProjector
         if ( null === $this->idSubjectMarkers || $this->idSubjectMarkup !== $context->emittedMarkup ) {
             $this->idSubjectMarkup = $context->emittedMarkup;
             $this->idSubjectMarkers = new IdSubjectMarkers($context->emittedMarkup);
-            $this->scopedAnchorIds = ScopedAnchorSelectorProjection::identities($context->authorStyles);
+            $this->scopedAnchorIds = ScopedAnchorSelectorProjection::identities($context->authorStyles, $projections->releasedIds());
         }
         $shared = '';
         $hooks = array();
@@ -2797,6 +2833,37 @@ final class AuthorSelectorProjector
         return $target . $this->selectorSpecificityShims($parsed, $context) . $suffix;
     }
 
+    /**
+     * Extra arms for a selector whose subject is a label or the submit button
+     * of a source comment form. Core renders both afresh, with its own classes
+     * and none of our markers. A universal subject already reaches them.
+     *
+     * @return list<string>
+     */
+    public function projectRuntimeCommentControls(string $selector, AuthorStylesheetProjectionContext $context): array
+    {
+        $host = CssSelectorMatcher::pseudoElementHost($selector);
+        $source = $host['selector'] ?? $selector;
+        $parsed = $host['parsed'] ?? $context->sourceStyles->parsedSelector($source);
+        if ( ! ($parsed['supported'] ?? false) || self::hasBareUniversalSubject($parsed) ) {
+            return array();
+        }
+        $controls = WordPressCommentForm::renderedControls($this->matchingSourceElements($source, $parsed, $context));
+        $arms = array();
+        foreach ( $controls['labels'] as $label ) {
+            $arms[] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context);
+        }
+        if ( null !== $controls['submit'] ) {
+            // Core paints its button defaults at one class of specificity, some
+            // of them after the author stylesheet. The block class stays
+            // outside :where() to add one class to every submit rule: enough to
+            // win, and the rules keep their source order of precedence.
+            $arms[] = $this->projectSemanticTarget('.wp-block-post-comments-form :where(.comment-form ' . $controls['submit'] . ')', $source, $parsed, $context);
+        }
+
+        return array_map(static fn (string $arm): string => $arm . ($host['suffix'] ?? ''), $arms);
+    }
+
     /** @param array<string, mixed> $parsed */
     public function projectRichTextSemanticSelector(string $selector, array $parsed, string $marker, AuthorStylesheetProjectionContext $context): string
     {
@@ -3246,6 +3313,7 @@ final class AuthorSelectorProjector
                 );
                 $replacements[(int) $parsed['rightmost_rewrite_end']]['value'] = '.wp-block-image > ' . $link . $this->typeSpecificityShim($context) . ' > img' . $imageGuard;
             }
+            $replacements += $this->accordionOpenState->plan($selector, $context)['arms'][0] ?? array();
             $arm = $this->replaceSelectorSpans($selector, $replacements);
             if ( ! (new CoreSelectorScoping())->selectorIsScoped($arm) ) {
                 // The factory class is only a scope key, never a semantic

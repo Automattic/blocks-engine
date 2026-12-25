@@ -63,10 +63,11 @@ final class EditorListViewContainerNamer
             return null;
         }
 
-        // A content item's header/footer saved as a plain group is not a landmark.
+        // A content item's header/footer saved as a plain group is not a landmark,
+        // nor is page content that only has the role of one.
         $tag  = strtolower((string) ($attrs['tagName'] ?? (ShellLandmarkPolicy::isContentItemLandmarkTag($sourceElement) ? 'div' : $sourceElement->tagName)));
         $role = strtolower(SourceDom::attr($sourceElement, 'role'));
-        $landmark = ShellLandmarkPolicy::landmarkKind($tag, $role);
+        $landmark = ShellLandmarkPolicy::landmarkKind($tag, '' === ShellLandmarkPolicy::elementLandmarkKind($sourceElement) ? '' : $role);
         if ( isset(ShellLandmarkPolicy::LANDMARK_LABELS[ $landmark ]) ) {
             return ShellLandmarkPolicy::LANDMARK_LABELS[ $landmark ];
         }

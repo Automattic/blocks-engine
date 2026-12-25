@@ -84,7 +84,7 @@ final class StylesheetAnalysisComposer
     {
         if ( array() !== $authorStyles->stylesheetAssets() ) {
             $payloads = array_values(array_filter($authorStyles->stylesheetAssets(), static fn (array $asset): bool => '' !== trim($asset['content'])));
-            return array_map(static fn (array $asset): array => array('content' => CssSyntaxScanner::closedAtEnd($asset['content']), 'source_path' => $asset['source_path'], 'source_hash' => $asset['source_hash'], 'capture_only' => ! empty($asset['capture_only']), 'capture_devices' => $asset['capture_devices'] ?? array()), $payloads);
+            return array_map(static fn (array $asset): array => array('content' => CssSyntaxScanner::closedAtEnd($asset['content']), 'source_path' => $asset['source_path'], 'source_hash' => $asset['source_hash'], 'capture_only' => ! empty($asset['capture_only']), 'capture_devices' => $asset['capture_devices'] ?? array(), 'media' => $asset['media']), $payloads);
         }
 
         $payloads = array();
@@ -160,7 +160,7 @@ final class StylesheetAnalysisComposer
         return $composed;
     }
 
-    /** @param list<array{content: string, source_path: string, source_hash: string}> $payloads @return array{source_tags: array<string, bool>, rules: list<array<string, mixed>>} */
+    /** @param list<array{content: string, source_path: string, source_hash: string, media?: string}> $payloads @return array{source_tags: array<string, bool>, rules: list<array<string, mixed>>} */
     public function composedAuthorSelectorAnalysis(array $payloads, ?\Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner $sitePruner = null): array
     {
         $composed = array('source_tags' => array(), 'rules' => array());
@@ -180,7 +180,11 @@ final class StylesheetAnalysisComposer
                 ++$this->analysisCache->authorSelectorHits;
             }
             $composed['source_tags'] += $analysis['source_tags'];
+            // A sheet's own `media` limits its rules as an `@media` around them does.
+            $media = trim((string) ($payload['media'] ?? ''));
+            $sheetConditions = in_array(strtolower($media), array('', 'all'), true) ? array() : array('@media ' . $media);
             foreach ( $analysis['rules'] as $rule ) {
+                if ( array() !== $sheetConditions ) $rule['conditions'] = array_merge($sheetConditions, $rule['conditions'] ?? array());
                 $rule['order'] = count($composed['rules']);
                 $rule['source_path'] = $payload['source_path'];
                 $rule['source_hash'] = $payload['source_hash'];

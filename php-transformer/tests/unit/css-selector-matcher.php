@@ -462,8 +462,14 @@ $assert(CssSelectorMatcher::matches($spacingItem('first'), $neutralNative)['matc
 // for, when the selector reads nothing else beside its subject.
 $requirements = static fn (string $selector): ?array => CssSelectorMatcher::relativeRequirements(CssSelectorMatcher::parse($selector));
 $assert(array() === $requirements('p.a:not(.b):first-child'), 'a lone compound requires nothing of another element');
-$assert(array(array(array('.a'), array('[data-x'), array('<div')), array(array('#b', '.' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass('b')))) === $requirements('DIV.a[data-x="1"] > #b .c'), 'each compound left of the subject lists its type, id, classes and attributes');
-$assert(array(array()) === $requirements(':is(.a, .b) .c'), 'a compound matching any of a list requires no one token');
+$assert(array(array(array('.a'), array('[data-x="1"]'), array('<div')), array(array('#b', '.' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass('b')))) === $requirements('DIV.a[data-x="1"] > #b .c'), 'each compound left of the subject lists its type, id, classes and attributes');
+$assert(array(array(array('.a', '.b'))) === $requirements(':is(.a, .b) .c'), 'a compound matching any of a list requires a token of one of them');
+$assert(array(array(array('[data-x="1"]', '[data-x="b"]'))) === $requirements(':where([data-x="1"], [data-x="B"]) .c'), 'an exact attribute value is required in lower case');
+$assert(array(array(array('[data-x'))) === $requirements(':is([data-x], [data-x^="b"]) .c'), 'alternatives reading one attribute otherwise require it once');
+$assert(array(array(array('[class'))) === $requirements('[class="a b"] .c'), 'a whole class list requires the attribute alone');
+$assert(array(array(array('<div'), array('.a', '.b'))) === $requirements('div:is(.a.d, .b) .c'), 'a list adds to what its compound requires');
+$assert(array(array()) === $requirements(':is(.a, :first-child) .c'), 'a list one alternative of which requires nothing requires nothing');
+$assert(array(array()) === $requirements(':is(.a, :not(.b)) .c'), 'a negated token is not a required one');
 $assert(array(array(array('.a'))) === $requirements('.a:nth-child(2) + .c:empty'), 'sibling position and emptiness are the element\'s own');
 foreach ( array('.a:has(.b) .c', '.a .c:has(.b)', '.a .c:not(.b .c)', '.a :is(.b > .c, .d)', '.a::before .c') as $relational ) {
     $assert(null === $requirements($relational), $relational . ' reads elements its compounds do not name');

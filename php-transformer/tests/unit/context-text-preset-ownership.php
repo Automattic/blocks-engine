@@ -95,4 +95,39 @@ foreach (array('rich-copy' => true, 'list-copy' => true, 'swap-copy' => false) a
 }
 if (!preg_match('/<p\b([^>]*)>Inherited copy<\/p>/', $markup, $match) || str_contains($match[1], 'has-text-color')) throw new RuntimeException('The paragraph must still inherit its color from the group.');
 if (!preg_match('/<p\b([^>]*)>Quoted copy<\/p>/', $markup, $match) || str_contains($match[1], 'has-text-color')) throw new RuntimeException('The quoted paragraph must inherit its color from the group.');
+// Every rule of a device-captured document carries the capture's device gate,
+// which is no author context: its text styles still reach the native owners
+// Global Styles changes, wherever the author stated them.
+$gate = ':where([data-blocks-engine-capture-device-document="desktop"]) ';
+$css = ':root{--title:normal 700 30px/1.2 Georgia,serif;--note:normal 14px/1.4 Arial,sans-serif;--ink:64,54,47}'
+    . 'body{font:16px/1.5 Arial,sans-serif;color:rgb(64,54,47)}h2{font-family:Georgia,serif}'
+    . implode('', array_map(static fn (string $rule): string => $gate . $rule, array(
+        '.tone{text-align:center}',
+        // `--unset-ink` reads a missing property, so the fallback applies.
+        '.name{--unset-ink:var(--missing);--base:rgb(var(--ink));color:var(--unset-ink,var(--base));font-family:Arial,sans-serif;font-size:28px}',
+        '.label{font-family:Arial,sans-serif;color:rgb(var(--ink))}', '.code{font:var(--note);color:rgb(var(--ink))}', '.title{font:var(--title)}',
+        '.card .price{font:var(--note);color:rgb(var(--ink))}',
+        '.card .sale{font:var(--note);color:rgb(var(--ink))}', '.card .sale:hover{color:red}',
+    )));
+$html = '<!doctype html><html><head><style>' . $css . '</style></head><body><div data-blocks-engine-capture-device-document="desktop"><main>'
+    . '<h1 class="name">Product name</h1><section class="box"><div class="tone"><p class="label">Label 12</p></div><p>More.</p></section><section class="box"><div class="tone"><p class="code">Code 12</p></div><p>More.</p></section>'
+    . '<h2 class="title">Section two</h2><h2 class="title">Section three</h2>'
+    . '<div class="card"><div class="price"><div class="line"><span>12 euros</span><span class="hint">Price</span></div></div></div>'
+    . '<div class="card"><div class="sale"><div class="line"><span>9 euros</span><span class="hint">Sale</span></div></div></div>'
+    . '<p>Body copy that is long enough to be the text of this page.</p><p>More body copy for the page.</p></main></div></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
+$markup = implode("\n", array_column(array_merge($plan['pages'], $plan['template_parts']), 'canonical_block_markup'));
+foreach (array(
+    'a heading coloured by a fallback' => array('name', true, true),
+    'a text folded with its wrapper' => array('label', true, true),
+    'a folded text whose font shorthand is a token' => array('code', true, true),
+    'a heading whose font shorthand is a token' => array('title', false, true),
+    'a wrapper of loose text' => array('price', true, true),
+    'a wrapper whose colour a state changes' => array('sale', false, true),
+) as $case => [$class, $ownsColor, $ownsFont]) {
+    if (!preg_match('/<(?:h1|h2|p|div)\b[^>]*class="[^"]*\b' . $class . '\b[^>]*>/', $markup, $match)) throw new RuntimeException("Device-captured text stays native: {$case}.");
+    $tag = str_replace('has-text-color', '', $match[0]);
+    if ($ownsColor !== (1 === preg_match('/\bhas-[a-z0-9-]+-color\b|--wp--preset--color--/', $tag))) throw new RuntimeException("Device-captured text colour has the wrong owner: {$case}.");
+    if ($ownsFont !== (1 === preg_match('/\bhas-[a-z0-9-]+-font-family\b|--wp--preset--font-family--/', $tag))) throw new RuntimeException("Device-captured text font has the wrong owner: {$case}.");
+}
 echo "Context text preset ownership passed.\n";

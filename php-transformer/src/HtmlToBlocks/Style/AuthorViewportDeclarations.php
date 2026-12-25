@@ -202,6 +202,7 @@ final class AuthorViewportDeclarations
             return array();
         }
         // A device the element is not shown on gives it no value at all.
+        $captured = $devices;
         $devices = DeviceDocumentCopies::devicesShowing($element, $devices);
         [ $reference, $elsewhere ] = $this->deviceCopies->of($element, $devices);
         if ( array() !== $devices && ! in_array($reference, $devices, true) ) {
@@ -252,26 +253,32 @@ final class AuthorViewportDeclarations
         if ( array() === $candidates ) {
             return array();
         }
-        $values = fn (string $device): array => $this->cascade->declarationsAtViewport(
+        $values = fn (string $device, bool $everySheet = false): array => $this->cascade->declarationsAtViewport(
             $element,
             $candidates,
-            array_filter($rules, static fn (array $rule): bool => array() === $rule['capture_devices'] || in_array($device, $rule['capture_devices'], true)),
+            $everySheet ? $rules : array_filter($rules, static fn (array $rule): bool => array() === $rule['capture_devices'] || in_array($device, $rule['capture_devices'], true)),
             static fn (string $selector): bool => true,
             'mobile' === $device ? StyleResolver::MOBILE_REFERENCE_WIDTH : StyleResolver::DESKTOP_REFERENCE_WIDTH
         );
         $resting = $values($reference);
         $differing = array();
-        foreach ( $devices as $device ) {
-            $compared = in_array($device, $elsewhere, true) ? array_intersect($candidates, array_keys($ungated)) : $candidates;
-            if ( $device === $reference || array() === $compared ) {
-                continue;
-            }
-            $current = $values($device);
+        $compare = static function (array $current, array $compared) use ($element, $resting, &$differing): void {
             foreach ( $compared as $property ) {
                 $unstated = self::unstatedValue($element, $property);
                 if ( CssValueInspector::comparable($resting[ $property ] ?? $unstated) !== CssValueInspector::comparable($current[ $property ] ?? $unstated) ) {
                     $differing[ $property ] = true;
                 }
+            }
+        };
+        // Blocks take their values from every device's sheets together, so one
+        // for a device that never shows the element can still win there.
+        if ( count($devices) < count($captured) ) {
+            $compare($values($reference, true), $candidates);
+        }
+        foreach ( $devices as $device ) {
+            $compared = in_array($device, $elsewhere, true) ? array_intersect($candidates, array_keys($ungated)) : $candidates;
+            if ( $device !== $reference && array() !== $compared ) {
+                $compare($values($device), $compared);
             }
         }
 
@@ -319,6 +326,22 @@ final class AuthorViewportDeclarations
         $this->breakpointSource = $styleRules;
 
         return $this->breakpoints = array_values($widths);
+    }
+
+    /**
+     * Widths on both sides of every breakpoint, with the reference widths and
+     * the extremes: each range the author's cascade can differ on is sampled.
+     *
+     * @return list<float>
+     */
+    public function sampleWidths(): array
+    {
+        $widths = array( StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH, 320.0, 2560.0 );
+        foreach ( $this->widthBreakpoints() as $breakpoint ) {
+            array_push($widths, $breakpoint - 0.5, $breakpoint, $breakpoint + 0.5);
+        }
+
+        return array_values(array_filter($widths, static fn (float $width): bool => 0 < $width));
     }
 
     /**

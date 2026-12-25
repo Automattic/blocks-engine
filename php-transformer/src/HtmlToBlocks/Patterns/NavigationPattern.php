@@ -330,7 +330,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $label instanceof DOMElement ) {
             $navigationAttrs = $this->responsive->withLabeledNavigationLayout($navigationAttrs, $element, $listSource, $navigationContext);
         }
-        if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
+        $inlineLinks = null === $listSource && ! $label instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
+            && $this->linksAreDirectAnchorsOf($links, $directAnchors, $navigationSource)
+            && $this->responsive->projectInlineLinkFlow($navigationAttrs, $links, $navigationSource, $directAnchors, $navigationContext);
+        if ( $inlineLinks || $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
             && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {
             $navigationAttrs['layout'] = array( 'type' => 'default' );
         } else {
@@ -351,8 +354,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         // hamburger menu functions on the rendered site (#native-interactivity).
         $linkStyles = $navigationContext->session()->generatedSupportStylesheetState();
         $commonTextAttrs = $this->responsive->commonNavigationLinkTextAttributes($links, $linkStyles);
-        if ( $listSource instanceof DOMElement ) {
+        if ( $listSource instanceof DOMElement || $inlineLinks ) {
             unset($commonTextAttrs['style']['typography']);
+        }
+        if ( $listSource instanceof DOMElement ) {
             if ( ! $splitLandmarkOwnership ) {
                 // In-flow core/navigation still owns the source list directly.
                 // Its generated list needs the existing single-box reset.
@@ -395,7 +400,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->navigationListHostIdentity($navigationSource, 'never' === ($navigationAttrs['overlayMenu'] ?? '') ? $listSource : null, 'default' === ($navigationAttrs['layout']['type'] ?? '') ? ($navigationAttrs['style']['spacing']['blockGap'] ?? null) : null));
         $navigationAttrs = $this->responsive->withSourceSubmenuIndicator($navigationAttrs, $element, $navigationContext);
         $ownsLinkColor = isset($navigationAttrs['customTextColor']);
-        $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
+        // The size of inline links must not resize the line they sit in.
+        if ( ! $inlineLinks ) $navigationAttrs = $this->responsive->withSharedLinkText($navigationAttrs, $links, $directAnchors, $listItems, $navigationSource, $navigationContext);
         $navigation = $createBlock('core/navigation', $navigationAttrs, $links, $navigationSource);
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.
@@ -409,6 +415,9 @@ final class NavigationPattern implements PatternRecognizerInterface
         );
         if ( null === $listSource && ! $label instanceof DOMElement && $this->linksAreDirectAnchorsOf($links, $directAnchors, $navigationSource) ) {
             $navigationContext->recordBareAnchorRowStretch($navigationSource, $scopedClasses);
+        }
+        if ( $inlineLinks ) {
+            $navigationContext->recordInlineLinkDisplay($navigationSource, $directAnchors[0]);
         }
         $this->items->recordNavigationSources($links, $directAnchors, $listItems, $navigationSource, $navigationContext);
 

@@ -251,6 +251,24 @@ class CapturedDialogBlockContract
         dialog.style.setProperty( '--blocks-engine-dropdown-layer', layer );
         dialog.style.setProperty( '--blocks-engine-dropdown-top', Math.max( 0, Math.round( host.getBoundingClientRect().bottom ) ) + 'px' );
     }
+    // The panel's own place was observed beside one card. Opened from another
+    // card, it moves by the distance between the two controls.
+    function placeRepeated( dialog, trigger, triggers ) {
+        var from = control( triggers.find( shown ) || trigger ).getBoundingClientRect();
+        var to = control( trigger ).getBoundingClientRect();
+        dialog.style.translate = Math.round( to.left - from.left ) + 'px ' + Math.round( to.top - from.top ) + 'px';
+    }
+    // Source script placed the panel against its trigger. The inline position it
+    // left holds only for the layout it was captured in, so the open panel moves
+    // to the same offset from this trigger, kept inside the page's width.
+    function placeAnchored( dialog, trigger, anchor ) {
+        var box = [ dialog ].concat( Array.from( dialog.querySelectorAll( '*' ) ) ).find( function( node ) { return [ 'absolute', 'fixed' ].indexOf( window.getComputedStyle( node ).position ) > -1; } );
+        if ( ! box ) return;
+        box.style.translate = '';
+        var at = box.getBoundingClientRect(), to = control( trigger ).getBoundingClientRect();
+        var left = Math.max( 0, Math.min( to.left + anchor[ 0 ], document.documentElement.clientWidth - at.width ) );
+        box.style.translate = Math.round( left - at.left ) + 'px ' + Math.round( to.top + anchor[ 1 ] - at.top ) + 'px';
+    }
     // The control a person operates: the trigger itself or the native button
     // or link a block wrapper holds.
     function control( trigger ) {
@@ -314,6 +332,10 @@ class CapturedDialogBlockContract
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
         var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
+        // A post loop repeats one card, so its controls carry no id. Each
+        // still names the panel it was captured opening.
+        var repeated = ! triggers.length && dialog.id;
+        if ( repeated ) triggers = Array.from( document.querySelectorAll( '[__DIALOG_TRIGGER__][aria-controls="' + CSS.escape( dialog.id ) + '"]' ) );
         if ( ! triggers.length ) return;
         dialog.dataset.blocksEngineMounted = 'true';
         var bindings = triggers.map( function( trigger ) { return boundAncestors( dialog, trigger ).concat( boundTrigger( trigger ) ); } );
@@ -382,17 +404,27 @@ class CapturedDialogBlockContract
         if ( dropdown ) window.addEventListener( 'resize', function() {
             if ( dialog.hasAttribute( 'open' ) && opener && ! control( opener ).getClientRects().length ) close();
         } );
-        triggers.forEach( function( trigger ) { control( trigger ).addEventListener( 'keydown', function( event ) {
-            if ( event.target !== control( trigger ) || control( trigger ).matches( 'button,a' ) || [ 'Enter', ' ' ].indexOf( event.key ) < 0 ) return;
+        // A button by role alone, a link with no target included, gets no
+        // click from the browser when a key activates it.
+        function activateByKey( event, node ) {
+            if ( event.defaultPrevented || event.target !== node || node.matches( 'button,a[href]' ) || [ 'Enter', ' ' ].indexOf( event.key ) < 0 ) return;
             event.preventDefault();
-            control( trigger ).click();
-        } ); } );
+            node.click();
+        }
+        triggers.forEach( function( trigger ) { control( trigger ).addEventListener( 'keydown', function( event ) { activateByKey( event, control( trigger ) ); } ); } );
+        dialog.addEventListener( 'keydown', function( event ) {
+            var closer = event.target.matches( '[role="button"]' ) && closeControl( event.target, dialog );
+            if ( closer ) activateByKey( event, closer );
+        } );
         function openDropdown( trigger ) {
             opener = trigger;
             applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
             if ( panel ) replayPanels( resting.closed, resting.opened );
+            var anchor = 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) && /^(-?\d+) (-?\d+)$/.exec( dialog.getAttribute( 'data-blocks-engine-dialog-anchor' ) || '' );
+            if ( repeated && ! anchor && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
             if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            if ( anchor ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] );
             expanded( true );
         }
         // A resting non-modal panel bound to a list item is an overflow menu. Keep
@@ -431,6 +463,7 @@ class CapturedDialogBlockContract
             }
             event.preventDefault();
             if ( dropdown ) {
+                if ( repeated && opener !== trigger && dialog.hasAttribute( 'open' ) ) close();
                 if ( ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger );
                 else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
@@ -514,7 +547,7 @@ JS;
                     '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
                 )),
             ),
-            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
+            'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__', '__RESPONSIVE_FRAGMENT__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::RESPONSIVE_FRAGMENT), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),
         );
     }

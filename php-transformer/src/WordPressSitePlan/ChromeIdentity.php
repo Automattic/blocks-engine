@@ -520,7 +520,7 @@ final class ChromeIdentity
         return ShellLandmarkPolicy::withoutSubjectClasses($markup, $subjects);
     }
 
-    private const DIALOG_OPENING_OBSERVATIONS = array(CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, 'data-blocks-engine-ancestor-state', 'ancestorState', 'ancestorUnverified');
+    private const DIALOG_OPENING_OBSERVATIONS = array(CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, 'data-blocks-engine-ancestor-state', 'data-blocks-engine-dialog-anchor', 'ancestorState', 'ancestorUnverified');
 
     /**
      * What opening a dialog toggles outside its panel (a scroll lock on the
@@ -528,11 +528,12 @@ final class ChromeIdentity
      * capture could close the dialog again and verify every change was undone.
      * A route with the record, one without it and one with the reason it is
      * missing show the same chrome at rest. The dialog, the closed trigger
-     * and the content of both still compare.
+     * and the content of both still compare. The same holds for where the
+     * open panel sat against its trigger.
      */
     private static function withoutDialogOpeningObservations(string $markup): string
     {
-        if (!str_contains($markup, CaptureEvidence::DIALOG_TRIGGER_STATE) && !str_contains($markup, 'ncestor-state') && !str_contains($markup, 'ncestorState') && !str_contains($markup, 'ncestor-unverified') && !str_contains($markup, 'ncestorUnverified')) return $markup;
+        if (!str_contains($markup, CaptureEvidence::DIALOG_TRIGGER_STATE) && !str_contains($markup, 'ncestor-state') && !str_contains($markup, 'ncestorState') && !str_contains($markup, 'ncestor-unverified') && !str_contains($markup, 'ncestorUnverified') && !str_contains($markup, 'data-blocks-engine-dialog-anchor')) return $markup;
         $walk = static function (array $attrs) use (&$walk): array {
             foreach (self::DIALOG_OPENING_OBSERVATIONS as $name) unset($attrs[$name]);
             // A control keeps its source attributes as a list of name/value rows.

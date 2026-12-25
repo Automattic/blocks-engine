@@ -212,6 +212,89 @@ final class ShellLandmarkPolicy
         };
     }
 
+    /**
+     * The landmark an element is in its document: landmarkKind(), except that
+     * a role-only banner or contentinfo inside page content is none
+     * (see isRoleOnlyContentLandmark()).
+     */
+    public static function elementLandmarkKind(\DOMElement $element, bool $insideContentLocalCitation = false): string
+    {
+        return self::isRoleOnlyContentLandmark($element) ? '' : self::landmarkKind($element->tagName, trim($element->getAttribute('role')), $insideContentLocalCitation);
+    }
+
+    /**
+     * Whether only a role makes the element a banner or contentinfo while it is
+     * nested in other content of a document whose page-level `<header>` or
+     * `<footer>` already is that landmark. Without such a native landmark the
+     * role names the page's own chrome. So it does on a device copy: beside the
+     * native landmark, alone in its wrapper, or at the outer edge of a page
+     * copy that also has the opposite landmark.
+     */
+    private static function isRoleOnlyContentLandmark(\DOMElement $element): bool
+    {
+        $area = self::landmarkKind($element->tagName, trim($element->getAttribute('role')));
+        if (!in_array($area, array('header', 'footer'), true) || $area === strtolower($element->tagName) || self::isDeviceSpecific($element)) return false;
+        $path = array($element);
+        while (end($path)->parentNode instanceof \DOMElement) $path[] = end($path)->parentNode;
+        foreach ($element->ownerDocument?->getElementsByTagName($area) ?? array() as $native) {
+            if (self::isInsideContentRegion($native) || self::isDeviceSpecific($native)) continue;
+            // The native landmark, with wrappers of its own, sits in a box that
+            // also holds the element. A card's footer shares its box with the
+            // card's content first.
+            $branch = $native;
+            while ($branch->parentNode instanceof \DOMElement && !in_array($branch->parentNode, $path, true)
+                && !self::hasSiblingContent($branch, 'previousSibling') && !self::hasSiblingContent($branch, 'nextSibling')) $branch = $branch->parentNode;
+            $common = array_search($branch->parentNode, $path, true);
+            // Neither landmark may hold the other.
+            if (!is_int($common) || $common < 2 || in_array($branch, $path, true)) continue;
+            $nested = false;
+            $edge = true;
+            foreach (array_slice($path, 0, $common - 1) as $node) {
+                $outer = self::hasSiblingContent($node, 'header' === $area ? 'previousSibling' : 'nextSibling');
+                $edge = $edge && !$outer;
+                $nested = $nested || $outer || self::hasSiblingContent($node, 'header' === $area ? 'nextSibling' : 'previousSibling');
+            }
+            if ($nested && !($edge && self::holdsPageLandmark($path[$common - 1], 'header' === $area ? 'footer' : 'header'))) return true;
+        }
+        return false;
+    }
+
+    /** Whether main, a sectioning region or a content item owns the element. */
+    private static function isInsideContentRegion(\DOMElement $element): bool
+    {
+        for ($ancestor = $element->parentNode; $ancestor instanceof \DOMElement; $ancestor = $ancestor->parentNode) {
+            if (self::isContentRegionTag($ancestor->tagName) || in_array(strtolower($ancestor->tagName), array('main', 'nav', 'blockquote', 'figure'), true)) return true;
+        }
+        return false;
+    }
+
+    private static function holdsPageLandmark(\DOMElement $box, string $area): bool
+    {
+        foreach ($box->getElementsByTagName('*') as $node) {
+            if ($area === self::landmarkKind($node->tagName, trim($node->getAttribute('role'))) && !self::isInsideContentRegion($node)) return true;
+        }
+        return false;
+    }
+
+    /** Whether capture showed the element, or a box around it, on some devices only. */
+    private static function isDeviceSpecific(\DOMElement $element): bool
+    {
+        for ($node = $element; $node instanceof \DOMElement; $node = $node->parentNode) {
+            if ($node->hasAttribute(CaptureEvidence::DEVICE_ONLY) || $node->hasAttribute(CaptureEvidence::DEVICE_HIDE)) return true;
+        }
+        return false;
+    }
+
+    /** @param 'previousSibling'|'nextSibling' $direction */
+    private static function hasSiblingContent(\DOMNode $node, string $direction): bool
+    {
+        for ($sibling = $node->$direction; null !== $sibling; $sibling = $sibling->$direction) {
+            if ($sibling instanceof \DOMElement && in_array(strtolower($sibling->tagName), array('script', 'style', 'template', 'link', 'meta', 'noscript'), true)) continue;
+            if (self::hasDocumentEdgeContent($sibling)) return true;
+        }
+        return false;
+    }
+
     public static function templatePartArea(string $path, string $role): string
     {
         return match ( self::templatePartKind($path, $role) ) {

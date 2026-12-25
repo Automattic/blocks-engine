@@ -518,7 +518,7 @@ final class NavigationStyleProjector
         // identities. Only restate selectors with an id it does not cover.
         // Keep the projected pass for those remaining ids: its ancestor hooks
         // may have been rewritten to classes that survive in the editor.
-        $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis()));
+        $uncoveredIds = array_diff_key($ids, ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis(), $this->session->authorSelectorProjectionState()->releasedIds()));
         $stylesheets = array($this->session->authorStyleAnalysis()->combinedCss());
         $hasProjectedCss = '' !== trim($projectedAuthorCss);
         if ( $hasProjectedCss ) {
@@ -2202,6 +2202,10 @@ final class NavigationStyleProjector
                 $content = isset($attrs['metadata']['blocksEngineNavigationAnchor'])
                     ? ' .wp-block-navigation-item__content'
                     : '>.wp-block-navigation-item__content';
+                if ( ' ' === $content[0] && str_contains($serializedBlocks, 'wp:navigation-submenu ') && str_contains($serializedBlocks, NavigationDefaultLinkPresentation::CLASS_PREFIX) ) {
+                    // A submenu's links can rest at the browser's own colour.
+                    $content .= ':not(:where(.' . $expectedClass . ' .wp-block-navigation__submenu-container *))';
+                }
                 $selector = '.wp-block-navigation .wp-block-navigation-item.' . $expectedClass
                     . $content . $restingSuffix;
                 $rules[$expectedClass] = $selector . '{color:' . $color . '}' . self::conditionalColorRules($selector, $conditional);

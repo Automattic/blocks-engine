@@ -1131,6 +1131,9 @@ final class CapturedDialogProjector
                 $stamped = $this->stampedMarkup($document, $states, array_values(array_filter($triggers, fn(DOMElement $trigger): bool => ! $this->isAdopted($joined, $trigger))));
                 $dialog = $this->appendProjectedDialog($document, $fragment, $triggers, $triggerIds, $identity, $dropdown, $sourcePlace, $scopedPanel, $resting, $this->modalPanelDialogId($panel, $resting, $placed), $panel);
                 $this->carryStateNodeIds($dialog, $stamped);
+                $anchor = json_decode($panel->getAttribute(CaptureEvidence::DIALOG_ANCHOR), true);
+                $dialog->removeAttribute(CaptureEvidence::DIALOG_ANCHOR);
+                if ($dropdown && is_int($anchor['x'] ?? null) && is_int($anchor['y'] ?? null)) $dialog->setAttribute('data-blocks-engine-dialog-anchor', $anchor['x'] . ' ' . $anchor['y']);
                 // The resting panel now holds the opened snapshot as its open
                 // content, so the trigger's copy of it is spent capture evidence.
                 if (array() !== $resting || null !== $nativeDialogHtml) {
@@ -1220,7 +1223,7 @@ final class CapturedDialogProjector
         if ($panel->hasAttribute(CaptureEvidence::EXISTING_PANEL) || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT) || $trigger->hasAttribute(CaptureEvidence::DIALOG_PANEL_STATE) || $this->isNativeGalleryPanel($panel)) return false;
         foreach (array($panel, $trigger) as $node) {
             for ($parent = $node->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode) {
-                if ($parent->hasAttribute(CaptureEvidence::DIALOG_PANEL) || in_array(ShellLandmarkPolicy::landmarkKind($parent->tagName, trim($parent->getAttribute('role'))), array('header', 'footer', 'nav'), true)) return false;
+                if ($parent->hasAttribute(CaptureEvidence::DIALOG_PANEL) || in_array(ShellLandmarkPolicy::elementLandmarkKind($parent), array('header', 'footer', 'nav'), true)) return false;
             }
         }
 
@@ -1468,7 +1471,7 @@ final class CapturedDialogProjector
                 $copy->appendChild($openedContent);
             }
         }
-        foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $copy->removeAttribute($attribute);
+        foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT, CaptureEvidence::DIALOG_ANCHOR) as $attribute) $copy->removeAttribute($attribute);
 
         return (string) $document->saveHTML($copy);
     }
@@ -1796,7 +1799,7 @@ final class CapturedDialogProjector
     private function chromeTriggerIdentity(DOMElement $trigger): ?string
     {
         for ($node = $trigger->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
-            $area = ShellLandmarkPolicy::landmarkKind($node->tagName, trim($node->getAttribute('role')));
+            $area = ShellLandmarkPolicy::elementLandmarkKind($node);
             if ('main' === $area) return null;
             if ('header' === $area || 'footer' === $area) {
                 return $area . "\n" . hash('sha256', SourceShells::identity((string) $trigger->ownerDocument?->saveHTML($trigger)));

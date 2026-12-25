@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+use Automattic\BlocksEngine\PhpTransformer\Path\SourceBasePath;
 
 /** Conservative supplements for a sole product with an already joined purchase binding. */
 final class ProductDetailPageEvidence
@@ -203,7 +204,7 @@ final class ProductDetailPageEvidence
         }
     }
 
-    public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics, ?\Closure $sourceStylesheets = null): void
+    public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics, ?\Closure $sourceStylesheets = null, SourceBasePath $basePath = new SourceBasePath()): void
     {
         $source = $purchase['source'] ?? $row['source_path'];
         $record = static function (string $field) use (&$diagnostics, $source, $row, $purchase): void {
@@ -350,7 +351,7 @@ final class ProductDetailPageEvidence
             }
         }
         if (isset($row['category']) || array_key_exists('category', $schema)) return;
-        $route = static fn (string $url, string $path): string => SchemaProductEvidence::pageRoute($url, $path, $entryRoot);
+        $route = static fn (string $url, string $path): string => SchemaProductEvidence::pageRoute($basePath->localUrl($url), $path, $entryRoot);
         $productRoute = $pageRoutes[$source] ?? $route($row['url'], $source);
         $listingRoutes = array();
         foreach ($files as $file) {

@@ -77,6 +77,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, true> Source paths of card links whose destination moved onto the card's text. */
     private array $stretchedLinkCards = array();
 
+    /** @var array<string, true> Source `<details>` core/accordion renders as an item. */
+    private array $accordionItemPaths = array();
+
     /** @var list<array{control: DOMElement, states: list<array<string, string>>}> */
     private array $stateColorOwners = array();
 
@@ -109,6 +112,8 @@ final class AuthorSelectorProjectionState
     private array $idSubjectMarkers = array();
     /** @var array<string, true> Paths an attribute-ancestry rule binds by their own id. */
     private array $idBoundPaths = array();
+    /** @var array<string, true> Source ids an emitted block left to the runtime block that prints them. */
+    private array $releasedIds = array();
 
     /** @var array<string, array<string, string>> */
     private array $stableAttributeMarkers = array();
@@ -144,6 +149,18 @@ final class AuthorSelectorProjectionState
 
     /** @var array<string, true> Holder keys with at least one marked holder. */
     private array $attributeStateProjectionHolders = array();
+
+    /** @var array<string, array<string, true>> Hosts that keep the tested attribute, by holder key and path. */
+    private array $attributeStateProjectionCarriers = array();
+
+    /** @var array<string, true> Holder keys whose attribute some host drops. */
+    private array $droppedAttributeStateProjections = array();
+
+    /** @var array<string, string> Attribute name each state class stands for. */
+    private array $attributeStateProjectionNames = array();
+
+    /** @var array<string, true> State classes a selector's class form uses beside another. */
+    private array $pairedAttributeStateProjectionMarkers = array();
 
     /** @var array<string, bool> */
     private array $scriptWrittenAttributes = array();
@@ -248,6 +265,35 @@ final class AuthorSelectorProjectionState
         $this->navigationListShownDisplays[$path] = $shownDisplay;
 
         return $marker;
+    }
+
+    /** Excludes a root whose items sit in Core's overlay, which lays out its own container. */
+    public const WITHOUT_OVERLAY = ':not(.blocks-engine-native-responsive-navigation)';
+
+    /** @var array<string, true> Source lists that stack their items at some widths and lay them in a row at others. */
+    private array $stackingNavigationLists = array();
+
+    public function markNavigationListStacks(string $path): void
+    {
+        $this->stackingNavigationLists[$path] = true;
+    }
+
+    public function navigationListStacks(string $path): bool
+    {
+        return isset($this->stackingNavigationLists[$path]);
+    }
+
+    /** @var array<string, true> Source lists whose native root also renders the box of the nav around them. */
+    private array $listsMergedWithParent = array();
+
+    public function markNavigationListMergedWithParent(string $path): void
+    {
+        $this->listsMergedWithParent[$path] = true;
+    }
+
+    public function isNavigationListMergedWithParent(string $path): bool
+    {
+        return isset($this->listsMergedWithParent[$path]);
     }
 
     /** @var array<string, true> Source items whose native item renders Core's submenu toggle in their row. */
@@ -519,6 +565,21 @@ final class AuthorSelectorProjectionState
         return preg_replace_callback('/\[\s*(data-[a-z0-9_-]+)[^\]]*\]/i', fn(array $match): string => isset($this->currentNavigationAttributes[strtolower($match[1])]) && $this->selectsCurrentNavigationState($match[0]) ? '' : $match[0], $selector) ?? $selector;
     }
 
+    /**
+     * A compound without the classes and data predicates that name its current
+     * item. A menu shared by every route leaves them off its items, so they
+     * cannot stay beside the runtime marker that replaces them. Arguments of
+     * functional pseudo-classes are kept as written.
+     */
+    public function withoutCurrentNavigationState(string $compound): string
+    {
+        return preg_replace_callback(
+            '/(\((?:[^()]|(?1))*\))(*SKIP)(*FAIL)|\.(?:\\\\.|[A-Za-z0-9_-])+/',
+            fn(array $match): string => $this->selectsCurrentNavigationState($match[0]) ? '' : $match[0],
+            $this->withoutCurrentNavigationAttributes($compound)
+        ) ?? $compound;
+    }
+
     /** CSS attribute selector semantics for one recorded attribute value. */
     private static function attributePredicateMatches(string $operator, string $expected, ?string $value, bool $insensitive): bool
     {
@@ -724,6 +785,27 @@ final class AuthorSelectorProjectionState
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** Record whether the `<details>` this block was created for is a core/accordion row; a later block for it decides. */
+    public function recordDisclosureBlock(DOMElement $element, string $blockName): void
+    {
+        $path = $element->getNodePath() ?? '';
+        if ( 'core/accordion-item' === $blockName ) {
+            $this->accordionItemPaths[$path] = true;
+        } else {
+            unset($this->accordionItemPaths[$path]);
+        }
+    }
+
+    public function isAccordionItem(string $path): bool
+    {
+        return isset($this->accordionItemPaths[$path]);
+    }
+
+    public function hasAccordionItems(): bool
+    {
+        return array() !== $this->accordionItemPaths;
     }
 
     /** The card link at `$path` became a group; a generated link inside its text carries the destination. */
@@ -1594,6 +1676,18 @@ final class AuthorSelectorProjectionState
         return isset($this->idBoundPaths[$path]);
     }
 
+    /** Records an id whose source element keeps only its editor anchor class in the output. */
+    public function releaseId(string $id): void
+    {
+        $this->releasedIds[$id] = true;
+    }
+
+    /** @return array<string, true> */
+    public function releasedIds(): array
+    {
+        return $this->releasedIds;
+    }
+
     /** Records an author selector whose data predicates stay live in the output. */
     public function retainRuntimeOwnedSelector(string $selector): void
     {
@@ -1658,12 +1752,57 @@ final class AuthorSelectorProjectionState
         return true;
     }
 
-    public function addAttributeStateProjectionMarker(string $path, string $marker, string $holderKey): void
+    public function addAttributeStateProjectionMarker(string $path, string $marker, string $holderKey, string $name = ''): void
     {
+        if ( '' !== $name ) {
+            $this->attributeStateProjectionNames[$marker] = $name;
+        }
         $this->attributeStateProjectionHolders[$holderKey] = true;
         if ( ! in_array($marker, $this->attributeStateProjectionMarkers[$path] ?? array(), true) ) {
             $this->attributeStateProjectionMarkers[$path][] = $marker;
         }
+    }
+
+    public function addAttributeStateProjectionCarrier(string $path, string $holderKey): void
+    {
+        $this->attributeStateProjectionCarriers[$holderKey][$path] = true;
+    }
+
+    /** @return list<string> */
+    public function attributeStateProjectionCarriers(string $holderKey): array
+    {
+        return array_keys($this->attributeStateProjectionCarriers[$holderKey] ?? array());
+    }
+
+    public function recordAttributeStateProjectionDrop(string $holderKey): void
+    {
+        $this->droppedAttributeStateProjections[$holderKey] = true;
+    }
+
+    public function dropsAttributeStateProjection(string $holderKey): bool
+    {
+        return isset($this->droppedAttributeStateProjections[$holderKey]);
+    }
+
+    public function pairAttributeStateProjectionMarker(string $marker): void
+    {
+        $this->pairedAttributeStateProjectionMarkers[$marker] = true;
+    }
+
+    /**
+     * The state classes a host needs when it keeps some of its source's
+     * attributes: the authored selector already matches on those alone.
+     *
+     * @param \Closure(string): bool $carries
+     * @return list<string>
+     */
+    public function attributeStateProjectionMarkersForHost(string $path, \Closure $carries): array
+    {
+        return array_values(array_filter(
+            $this->attributeStateProjectionMarkers($path),
+            fn (string $marker): bool => isset($this->pairedAttributeStateProjectionMarkers[$marker])
+                || ! $carries($this->attributeStateProjectionNames[$marker] ?? '')
+        ));
     }
 
     public function hasAttributeStateProjectionHolder(string $holderKey): bool
@@ -1830,7 +1969,7 @@ final class AuthorSelectorProjectionState
             &$this->semanticMarkers, &$this->attributeMarkers, &$this->idSubjectMarkers, &$this->idBoundPaths,
             &$this->stableAttributeMarkers, &$this->ancestorContextAttributeIdentities,
             &$this->attributeStateMarkers, &$this->attributeStateProjectionMarkers, &$this->rootChildMarkers,
-            &$this->tableMarkers, &$this->richTextMarkers, &$this->inlineLayoutCarrierPaths,
+            &$this->tableMarkers, &$this->accordionItemPaths, &$this->richTextMarkers, &$this->inlineLayoutCarrierPaths,
         ) as &$byPath ) {
             $byPath = self::movedPaths($byPath, $moves);
         }

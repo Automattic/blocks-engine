@@ -10,4 +10,10 @@ interface RichTextInlinePolicy
     public function richTextMarker(DOMElement $element): string;
 
     public function retainsEmptyRichTextInline(DOMElement $element): bool;
+
+    /**
+     * Whether an empty inline element has no other job than to be a fragment
+     * target, and with `$movesToBlock` whether its id can move to its block.
+     */
+    public function isEmptyInlineFragmentTarget(DOMElement $element, bool $movesToBlock = false): bool;
 }

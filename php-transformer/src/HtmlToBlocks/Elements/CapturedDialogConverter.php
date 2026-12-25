@@ -183,6 +183,8 @@ final class CapturedDialogConverter implements ElementConverter
         if (isset($attrs['triggerIds'])) $opening .= ' data-blocks-engine-triggers="' . $escape(implode(' ', $attrs['triggerIds'])) . '"';
         $modalFragment = trim(SourceDom::attr($element, 'data-blocks-engine-dialog-fragment'));
         if ('' !== $modalFragment) $opening .= ' data-blocks-engine-dialog-fragment="' . $escape($modalFragment) . '"';
+        $anchor = SourceDom::attr($element, 'data-blocks-engine-dialog-anchor');
+        if ('' !== $anchor) $opening .= ' data-blocks-engine-dialog-anchor="' . $escape($anchor) . '"';
         if (isset($attrs['closerIds'])) $opening .= ' data-blocks-engine-closers="' . $escape(implode(' ', $attrs['closerIds'])) . '"';
         if (isset($attrs['gallerySelection'])) $opening .= ' data-blocks-engine-gallery-selection="' . $escape(json_encode($attrs['gallerySelection'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"';
         if (isset($attrs['ancestorState'])) $opening .= ' data-blocks-engine-ancestor-state="' . $escape(json_encode($attrs['ancestorState'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) . '"';

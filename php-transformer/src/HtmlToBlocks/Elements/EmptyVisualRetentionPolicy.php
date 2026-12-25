@@ -571,9 +571,41 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
 
     public function retainsEmptyRichTextInline(DOMElement $sourceInline): bool
     {
-        return $this->runtimeIslands->isRuntimeDomTarget($sourceInline)
+        $link = SourceDom::ancestorElement($sourceInline, 'a');
+
+        return ( null !== $link && SourceDom::isNamedIconLink($link) )
+            || $this->runtimeIslands->isRuntimeDomTarget($sourceInline)
             || $this->shouldPreserveEmptyVisualElement($sourceInline)
             || $this->hasStaticPseudoElementRule($sourceInline);
+    }
+
+    /**
+     * An empty inline element that paints nothing and that no script reads:
+     * its id only gives a page link a destination. An id an author rule names
+     * cannot move to the block, which that rule would then style.
+     * A repeated id belongs to its first element, as in a browser. An `<a>`
+     * that answers to two different names is not one target.
+     */
+    public function isEmptyInlineFragmentTarget(DOMElement $element, bool $movesToBlock = false): bool
+    {
+        $tagName = strtolower($element->tagName);
+        $id = SourceDom::namedFragmentTargetId($element);
+
+        return '' !== $id
+            && ( 'a' === $tagName
+                ? ! $element->hasAttribute('href') && in_array(SourceDom::attr($element, 'name'), array( '', $id ), true)
+                : $this->sourceElementClassifier->isInlineContentElement($tagName) )
+            && 0 === SourceDom::childElementCount($element)
+            && '' === trim($element->textContent ?? '')
+            && array() === SourceDom::eventMetadata($element)
+            // Outside RichText an `<a>` is kept for its name alone, so read only
+            // what else would keep it.
+            && ! ( 'a' === $tagName
+                ? $this->inlineEmptyVisualIdentity($element) || $this->hasStaticPseudoElementRule($element) || $this->emptyElementFootprint->subtreeIsDrawnByStyles($element)
+                : $this->retainsEmptyRichTextInline($element) )
+            && ! ( ( $movesToBlock || 'a' === $tagName ) && $this->session->authorStyleAnalysis()->selectsId($id) )
+            && SourceDom::isFirstFragmentTarget($element, $id)
+            && ! DataAttributeReferences::isIdScriptReferenced($this->session, $element, $id);
     }
 
     /**

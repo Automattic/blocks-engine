@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProj
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationDefaultLinkPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -34,6 +35,8 @@ use DOMElement;
 final class NavigationPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
+
+    private ?NavigationDefaultLinkPresentation $defaultLinkPresentation = null;
 
     /** @param (Closure(DOMElement): bool)|null $isHiddenPresentationScaffolding */
     public function __construct(
@@ -111,6 +114,7 @@ final class NavigationPatternContext
     public function navigationStyleProjector(): ?NavigationStyleProjector { return $this->navigationStyleProjector; }
     public function toggleSuppressor(): ?NavigationToggleSuppressor { return $this->navigationToggleSuppressor; }
     public function runtimeIslands(): ?RuntimeIslandAnalyzer { return $this->runtimeIslands; }
+    public function defaultLinkPresentation(): NavigationDefaultLinkPresentation { return $this->defaultLinkPresentation ??= new NavigationDefaultLinkPresentation($this->styleResolver, $this->session, $this->restingLabelColor(...)); }
     public function sourceTargetProjection(): ?SourceTargetProjectionState { return $this->sourceTargetProjection; }
     public function projectedNavigation(): ?ProjectedNavigationConverter { return $this->projectedNavigation; }
     public function underlineColorResolver(): NavigationUnderlineColorResolver { return $this->underlineColorResolver; }
@@ -196,6 +200,9 @@ final class NavigationPatternContext
             return '';
         }
         $boxMarker = $this->navigationListBoxMarker($list);
+        if ('' !== $boxMarker && $list instanceof DOMElement && $element === $list->parentNode) {
+            $this->session->authorSelectorProjectionState()->markNavigationListMergedWithParent($list->getNodePath() ?? '');
+        }
         if ('' !== $boxMarker && null !== $rowGap && !$this->declaresColumns($list)) {
             // Core's flow layout does not render blockGap as a horizontal gap.
             // This projected list box supplies the flex row, so carry its gap
@@ -277,12 +284,8 @@ final class NavigationPatternContext
     private function breakpointWinners(DOMElement $row, array $conditions, array $declared): array
     {
         $cascade = $this->styleResolver->cascade;
-        $widths = array(StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH, 320.0, 2560.0);
-        foreach ($this->styleResolver->authorViewport->widthBreakpoints() as $breakpoint) {
-            array_push($widths, $breakpoint - 0.5, $breakpoint, $breakpoint + 0.5);
-        }
-        foreach ($widths as $width) {
-            if ($width <= 0 || !$cascade->conditionsApplyAtViewport($conditions, $width)) continue;
+        foreach ($this->styleResolver->authorViewport->sampleWidths() as $width) {
+            if (!$cascade->conditionsApplyAtViewport($conditions, $width)) continue;
             $resolved = $this->styleResolver->authorViewport->atViewport($row, array_keys($declared), $width);
             $winning = array();
             foreach ($declared as $property => $value) {
@@ -313,7 +316,50 @@ final class NavigationPatternContext
         $projections = $this->session->authorSelectorProjectionState();
         $path = $list->getNodePath() ?? '';
         $display = $columns || $projections->isInlineFlowNavigationList($path) ? 'block' : $this->tableRowDisplay($list) ?? 'flex';
-        return $projections->installNavigationListBoxSubject($path, $display, $this->navigationSubjectMarker($list, 'list-box'));
+        $marker = $projections->installNavigationListBoxSubject($path, $display, $this->navigationSubjectMarker($list, 'list-box'));
+        if ('flex' === $display) $this->recordStackedList($list, $marker);
+
+        return $marker;
+    }
+
+    /**
+     * A list that is a flex row at some widths and a plain block at others
+     * stacks its items at the latter. The native root is a flex row at every
+     * width, so it takes the list's block display where the source has it:
+     * from the author's own `display:block`, or, where no rule sets a display,
+     * from a baseline that every projected display rule overrides.
+     *
+     * Items that float or are inline make a row of a block list, which the
+     * native flex row already stands for.
+     */
+    private function recordStackedList(DOMElement $list, string $marker): void
+    {
+        $items = SourceDom::elementElementChildren($list);
+        if (count($items) < 2) return;
+        $viewport = $this->styleResolver->authorViewport;
+        $value = static fn(array $style, string $property): string => CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($style[$property] ?? '')));
+        $row = $stacked = $undeclared = false;
+        $edges = array_merge(array(0.0), $viewport->widthBreakpoints());
+        foreach ($edges as $edge) {
+            // One width per interval between breakpoints, inside its lower edge.
+            $width = $edge + 0.5;
+            $display = $value($viewport->atViewport($list, array('display'), $width), 'display');
+            if ('flex' === $display) $row = true;
+            if ('' !== $display && !CssValueInspector::isBlockLevelFlow($display)) continue;
+            foreach ($items as $item) {
+                $style = $viewport->atViewport($item, array('display', 'float', 'position'), $width);
+                $itemDisplay = $value($style, 'display');
+                if ('none' === $itemDisplay) continue;
+                if (!in_array($value($style, 'float'), array('', 'none'), true)
+                    || in_array($value($style, 'position'), array('absolute', 'fixed'), true)
+                    || ('' !== $itemDisplay && !in_array($itemDisplay, array('flex', 'grid'), true) && !CssValueInspector::isBlockLevelFlow($itemDisplay))) return;
+            }
+            $stacked = true;
+            if ('' === $display) $undeclared = true;
+        }
+        if (!$row || !$stacked) return;
+        $this->session->authorSelectorProjectionState()->markNavigationListStacks($list->getNodePath() ?? '');
+        if ($undeclared) $this->session->generatedSupportStylesheetState()->registerStackedNavigationList($marker);
     }
 
     /**
@@ -541,6 +587,22 @@ final class NavigationPatternContext
         $content = $this->styleResolver->pseudoElementDeclarations($element, $pseudo)['content'] ?? '';
 
         return self::decodeCssString(trim($this->styleResolver->customProperties->resolve($content, $element)));
+    }
+
+    /**
+     * The margins and opacity of a pseudo-element, where a source rule states them.
+     *
+     * @return array<string, string>
+     */
+    public function pseudoSpacingAndOpacity(DOMElement $element, string $pseudo): array
+    {
+        $declared = $this->styleResolver->pseudoElementDeclarations($element, $pseudo);
+        if ( isset($declared['margin']) && CssValueInspector::hasPositionalSides($declared['margin']) ) {
+            list(, $right, , $left) = CssValueInspector::expandBoxShorthand($declared['margin']);
+            $declared += array( 'margin-left' => $left, 'margin-right' => $right );
+        }
+
+        return array_intersect_key($declared, array( 'margin-left' => true, 'margin-right' => true, 'opacity' => true ));
     }
 
     /** The text of a CSS string; anything else, such as `url()`, is not text. */
@@ -774,11 +836,36 @@ final class NavigationPatternContext
         $box = array_merge(array('width' => 'auto', 'height' => 'auto', 'margin' => '0', 'padding' => '0', 'border' => '0 solid transparent', 'box-sizing' => 'content-box', 'flex-shrink' => '0', 'display' => 'flex', 'align-items' => 'center', 'justify-content' => 'center'), $box);
         $glyph = array_merge(array('margin' => '0', 'padding' => '0', 'flex-shrink' => '0'), $glyph);
         $placement = $inAnchor ? array() : $this->outOfFlowSubmenuIconPlacement($item, $container);
-        $box = array_merge($box, $placement);
-        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', $serialize($box) . $serialize($glyph)), 0, 16);
-        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $serialize($box), $serialize($glyph));
+        $box = array_merge($box, $placement, $inAnchor ? array() : $this->submenuIconColor($item, $container));
+        $row = $inAnchor || array() !== $placement ? array() : $this->submenuIconRow($item, $anchor, $container, $box);
+        if ( array() !== $row ) {
+            unset($box['margin-top'], $box['margin-right'], $box['margin-bottom'], $box['margin-left']);
+            $box['margin'] = $row['margin'];
+        }
+        $marker = 'blocks-engine-submenu-icon-' . substr(hash('sha256', ( $row['item'] ?? '' ) . $serialize($box) . $serialize($glyph)), 0, 16);
+        $this->session->generatedSupportStylesheetState()->registerNavigationSubmenuIconGeometry($marker, $serialize($box), $serialize($glyph), $row['item'] ?? '', $row['content'] ?? '');
         if ( array() === $placement ) $this->session->authorSelectorProjectionState()->markNavigationToggleRowItem($item->getNodePath() ?? '');
         return $marker;
+    }
+
+    /**
+     * The colour a box between the item and its glyph paints the glyph with.
+     * Core's toggle is a child of the item, beside that box, so it inherits
+     * only the item's own colour. A colour that changes with the viewport stays
+     * with the author rule, and a current item keeps its resting colour, so
+     * every route serializes the same marker.
+     *
+     * @return array<string, string>
+     */
+    private function submenuIconColor(DOMElement $item, DOMElement $container): array
+    {
+        for ( $box = $container; $box instanceof DOMElement && ! $box->isSameNode($item); $box = $box->parentNode ) {
+            $color = $this->restingDeclaration($box, 'color');
+            if ( array() !== $this->conditionalTextColor($box, true)['conditional'] || 1 === preg_match('~[{}<>;]|/\*|url\s*\(~i', $color) ) return array();
+            if ( '' !== $color ) return $color === $this->restingDeclaration($item, 'color') ? array() : array('color' => $color);
+        }
+
+        return array();
     }
 
     /**
@@ -809,31 +896,17 @@ final class NavigationPatternContext
         if ( ! $node instanceof DOMElement ) return array();
         $chain = null === $containingBlock ? array() : array_slice($chain, (int) array_search($containingBlock, $chain, true));
 
-        // Side lengths in px (top, right, bottom, left); null when one is not a px length.
-        $sides = static function (array $declarations, string $property): ?array {
-            $values = isset($declarations[$property]) ? CssValueInspector::expandBoxShorthand((string) $declarations[$property]) : array('0', '0', '0', '0');
-            foreach ( array('top', 'right', 'bottom', 'left') as $index => $side ) {
-                $longhand = 'border-width' === $property ? 'border-' . $side . '-width' : $property . '-' . $side;
-                if ( isset($declarations[$longhand]) ) $values[$index] = (string) $declarations[$longhand];
-            }
-            $lengths = array();
-            foreach ( $values as $value ) {
-                if ( 1 !== preg_match('/^(-?[0-9]*\\.?[0-9]+)px$|^0$/D', trim($value), $match) ) return null;
-                $lengths[] = (float) ($match[1] ?? 0);
-            }
-            return $lengths;
-        };
         $edgeProperties = array('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-width', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width');
         // The item's padding edge is the reference; the containing block's
         // own padding edge is the target.
-        $itemPadding = $sides($read($item, $edgeProperties), 'padding');
+        $itemPadding = $this->pxSides($read($item, $edgeProperties), 'padding');
         if ( null === $itemPadding ) return array();
         $offset = array_combine(array('top', 'right', 'bottom', 'left'), $itemPadding);
         foreach ( $chain as $box ) {
             $declarations = $read($box, $edgeProperties);
-            $margin = $sides($declarations, 'margin');
-            $padding = $sides($declarations, 'padding');
-            $border = $sides($declarations, 'border-width');
+            $margin = $this->pxSides($declarations, 'margin');
+            $padding = $this->pxSides($declarations, 'padding');
+            $border = $this->pxSides($declarations, 'border-width');
             if ( null === $margin || null === $padding || null === $border ) return array();
             foreach ( array('top', 'right', 'bottom', 'left') as $index => $side ) {
                 $offset[$side] += $margin[$index] + $border[$index] + ( $box->isSameNode($containingBlock) ? 0 : $padding[$index] );
@@ -858,6 +931,70 @@ final class NavigationPatternContext
         $transform = trim((string) ($own['transform'] ?? ''));
         if ( 1 === preg_match('/^(?:translate[XY]?\(\s*-?[0-9.]+(?:px|%)?(?:\s*,\s*-?[0-9.]+(?:px|%)?)?\s*\)\s*)+$/D', $transform) ) $placement['transform'] = $transform;
         return $placement;
+    }
+
+    /**
+     * Side lengths in px (top, right, bottom, left); null when one is not a px length.
+     *
+     * @param array<string, string> $declarations
+     * @return ?array{float, float, float, float}
+     */
+    private function pxSides(array $declarations, string $property): ?array
+    {
+        $values = isset($declarations[$property]) ? CssValueInspector::expandBoxShorthand((string) $declarations[$property]) : array('0', '0', '0', '0');
+        foreach ( array('top', 'right', 'bottom', 'left') as $index => $side ) {
+            $longhand = 'border-width' === $property ? 'border-' . $side . '-width' : $property . '-' . $side;
+            if ( isset($declarations[$longhand]) ) $values[$index] = (string) $declarations[$longhand];
+        }
+        $lengths = array();
+        foreach ( $values as $value ) {
+            if ( 1 !== preg_match('/^(-?[0-9]*\\.?[0-9]+)px$|^0$/D', trim($value), $match) ) return null;
+            $lengths[] = (float) ($match[1] ?? 0);
+        }
+        return $lengths;
+    }
+
+    /**
+     * The row a source list item that stacks its children lays its label and
+     * glyph out in, when that row is a flex box inside the item
+     * (`<li><div class="row"><a>…</a><span><svg/></span></div>`). Core's
+     * toggle stands beside the box, not in it, so the item takes over the row and the toggle steps over the
+     * row's end padding to the place the glyph had.
+     *
+     * @param array<string, string> $toggle The toggle's own box.
+     * @return array{item: string, content: string, margin: string}|array{}
+     */
+    private function submenuIconRow(DOMElement $item, DOMElement $anchor, DOMElement $container, array $toggle): array
+    {
+        $row = $container->parentNode;
+        if ( ! $row instanceof DOMElement || $row->isSameNode($item) || true !== $row->parentNode?->isSameNode($item) || ! str_starts_with((string) $anchor->getNodePath(), $row->getNodePath() . '/') ) return array();
+        $conditional = $this->styleResolver->conditionalStyle();
+        $properties = array('display', 'flex-direction', 'justify-content', 'align-items', 'gap', 'column-gap', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left');
+        foreach ( $properties as $property ) {
+            if ( $conditional->declaredPresentation($row, $property)->isConditional() ) return array();
+        }
+        $itemDisplay = $conditional->declaredPresentation($item, 'display');
+        $own = $this->styleResolver->authorViewport->reference($row, $properties);
+        $read = static fn (string $property, string $default): string => CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($own[$property] ?? $default)));
+        $padding = $this->pxSides($own, 'padding');
+        $margin = $this->pxSides($toggle, 'margin');
+        $gap = $this->pxSides(array('padding' => $read('column-gap', $read('gap', '0'))), 'padding');
+        if ( $itemDisplay->isConditional() || ! in_array(CssValueInspector::comparable($itemDisplay->resolvedValue()), array('', 'block', 'list-item', 'flow-root'), true) || null === $padding || null === $margin || null === $gap
+            || 'flex' !== $read('display', '') || 'row' !== $read('flex-direction', 'row')
+            || 1 !== preg_match('/^(?:normal|flex-start|flex-end|start|end|center|space-between)$/D', $justify = $read('justify-content', 'normal'))
+            || 1 !== preg_match('/^(?:normal|stretch|flex-start|flex-end|start|end|center)$/D', $align = $read('align-items', 'normal')) ) {
+            return array();
+        }
+
+        return array(
+            'item' => 'display:flex;justify-content:' . $justify . ';align-items:' . $align . ';',
+            // A row that spreads its items gives the label the room between them.
+            'content' => 'space-between' === $justify ? 'flex:1 1 0;min-width:0;' : '',
+            'margin' => implode(' ', array_map(
+                static fn (float $length): string => 0.0 === $length ? '0' : rtrim(rtrim(number_format($length, 4, '.', ''), '0'), '.') . 'px',
+                array($margin[0] + $padding[0], $margin[1] + $padding[1], $margin[2] + $padding[2], $margin[3] + end($gap) - $padding[1])
+            )),
+        );
     }
 
     /**
@@ -2634,6 +2771,21 @@ final class NavigationPatternContext
         );
     }
 
+    /**
+     * Core makes every menu link a block. State the display the author gives a
+     * row of bare inline links, with its conditions, over the inline default.
+     */
+    public function recordInlineLinkDisplay(DOMElement $navigation, DOMElement $anchor): void
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->authoredControlPresentation($anchor, array( 'display' )) as $condition => $declarations ) {
+            if ( ! isset($declarations['display']) ) {
+                continue;
+            }
+            $selector = SourceDom::elementSelector($navigation);
+            $this->pendingInheritedPresentations[] = array( 'path' => $navigation->getNodePath() ?? '', 'source' => $selector, 'classes' => array(), 'declarations' => '' === $condition ? 'display:' . $declarations['display'] : '', 'variants' => '' === $condition ? array() : array( array( 'conditions' => explode('{', $condition), 'declarations' => 'display:' . $declarations['display'] ) ) );
+        }
+    }
+
     /** Record unsupported source residue on the native element replacing it. */
     /**
      * Uniform `scale()` transforms between the anchor and its SVG enlarge the
@@ -2748,13 +2900,15 @@ final class NavigationPatternContext
             return;
         }
 
+        // A recovered colour would cover the browser's own on the links that show it.
+        $showsDefaultColor = array() !== array_filter($anchors, $this->defaultLinkPresentation()->showsDefaultColor(...));
         $declarations = $projected = array();
         // Every property below walks the same anchors and ancestors.
         $resolvedDeclarations = new \SplObjectStorage();
         // `font` first: builders commonly state menu type as the shorthand, and
         // a longhand found further out should not silently outrank it.
         foreach ( array( 'font', 'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-transform' ) as $property ) {
-            if (('color' === $property && $navigationOwnsColor) || $this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
+            if (('color' === $property && ($navigationOwnsColor || $showsDefaultColor)) || $this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
             $value = $this->sharedNavigationItemPresentationValue($anchors, $navigation, $property, $resolvedDeclarations);
             // The source component resolves this formula against its own width.
             // Replaying it on Core's replacement anchor changes that reference

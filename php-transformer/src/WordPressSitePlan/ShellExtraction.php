@@ -700,7 +700,7 @@ final class ShellExtraction
      * @param list<array{end:int,delta:int}> $edits
      * @return array<int,array<string,mixed>>
      */
-    private static function withShiftedCandidateOffsets(array $candidates, array $edits): array
+    public static function withShiftedCandidateOffsets(array $candidates, array $edits): array
     {
         $shift = static function (mixed $position) use ($edits): mixed {
             if (!is_int($position)) return $position;

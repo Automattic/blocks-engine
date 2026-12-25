@@ -16,8 +16,8 @@
     "content": "<header><nav class=\"primary-nav\"><a href=\"/\">Home</a><a href=\"/about\">About</a></nav></header><footer><nav class=\"footer-nav\"><a href=\"/\">Home</a><a href=\"/about\">About</a></nav></footer>"
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "primary-nav" } },
-    { "path": "blocks.1", "name": "core/navigation", "attrs": { "className": "footer-nav" } }
+    { "path": "blocks.0", "name": "core/navigation", "attrs": { "className": "primary-nav blocks-engine-navigation-inline-links" } },
+    { "path": "blocks.1", "name": "core/navigation", "attrs": { "className": "footer-nav blocks-engine-navigation-inline-links" } }
   ],
   "expected_fallbacks": [],
   "expect": [

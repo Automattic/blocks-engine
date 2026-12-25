@@ -40,7 +40,7 @@ if ( ! str_contains($css, ':root :where(figure.blocks-engine-synthetic-video-fig
     throw new RuntimeException('The <video> fills its sized figure so the source box, not the poster, sets its height.');
 }
 if ( ! str_contains($css, ':where(figure.blocks-engine-synthetic-video-figure-ratio){object-fit:contain}')
-    || ! str_contains($css, '.wp-block-video.blocks-engine-synthetic-video-figure-ratio>video{object-fit:inherit}') ) {
+    || ! str_contains($css, '.wp-block-video.blocks-engine-synthetic-video-figure-ratio>video{object-fit:inherit;object-position:inherit}') ) {
     throw new RuntimeException('The filled <video> letterboxes its poster like the native element instead of Core\'s poster cover.');
 }
 if ( ! str_contains($css, ':root :where(figure.blocks-engine-synthetic-video-figure-ratio){margin:0}') ) {

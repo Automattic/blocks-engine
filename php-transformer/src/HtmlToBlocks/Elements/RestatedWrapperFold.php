@@ -379,7 +379,8 @@ final class RestatedWrapperFold
                 foreach ($this->tokenSelectors()[$token] ?? array() as $entry) $tokenEntries[$entry['key']] = $entry;
             }
             $before = $collapsed ? $this->unfoldedMatches ??= new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
-            return $this->unprovenDeclarationFailure($this->matched($wrapper, $before, $tokenEntries), $this->matched($child, $before, $tokenEntries), $wrapper, $child, $evidence)
+            $tokenIndex = $this->subjectIndex($tokenEntries);
+            return $this->unprovenDeclarationFailure($this->matched($wrapper, $before, $tokenIndex), $this->matched($child, $before, $tokenIndex), $wrapper, $child, $evidence)
                 ?? array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => $this->exclusionList());
         }
 
@@ -434,6 +435,10 @@ final class RestatedWrapperFold
         }
         $this->variants = $variants;
         $this->foldTokens = self::carriedTokens($wrapper, $armTokens) + self::carriedTokens($child);
+        // What the child takes: these values, and names it may not have carried.
+        $taken = $movedAttributes + ('' === $movedId ? array() : array('id' => $movedId));
+        foreach ($projectedAttributes as $name => $value) $taken[self::projectedAttributeName($name)] = $value;
+        foreach ($taken as $name => $value) $this->foldTokens += self::attributeTokens((string) $name, (string) $value);
         $this->foldReaches = array();
         $descendants = SourceDom::descendantElements($child);
         $outside = array();
@@ -448,12 +453,12 @@ final class RestatedWrapperFold
 
         // A collapsed chain changed the source document: read it afresh.
         $before = $collapsed ? $this->unfoldedMatches ??= new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
-        $wrapperRules = $this->matched($wrapper, $before, $tokenEntries);
-        $childBefore = $this->matched($child, $before, $tokenEntries);
+        $tokenIndex = $this->subjectIndex($tokenEntries);
+        $wrapperRules = $this->matched($wrapper, $before, $tokenIndex);
+        $childBefore = $this->matched($child, $before, $tokenIndex);
         // Only a rule the fold can reach may match a descendant or a sibling
         // differently after it. A descendant keeps its own attributes, so it
         // has the same candidates in both documents.
-        $tokenIndex = $this->subjectIndex($tokenEntries);
         $descendantEntries = array_map(fn (DOMElement $node): array => $this->reachableEntries($node, $before, $tokenEntries, $tokenIndex), $descendants);
         // A projected form is chosen per assignment, so its matches are read again.
         $proven = array() === $variants && ! $this->stateSatisfied
@@ -466,7 +471,10 @@ final class RestatedWrapperFold
         }
         // A sibling's ancestors are the same before and after.
         $outsideEntries = array() === $outside ? array() : array_filter($tokenEntries, fn (array $entry): bool => isset($variants[$entry['key']]) || ! CssSelectorMatcher::dependsOnlyOnAncestors($this->matchable($entry)[1] ?? array()));
-        $outsideBefore = array_map(fn (DOMElement $node): array => $this->matching($node, $before, $outsideEntries), $outside);
+        $outsideIndex = array() === $outsideEntries ? array() : $this->subjectIndex($outsideEntries);
+        $outsideCandidates = array_map(static fn (DOMElement $node): array => self::indexed($node, $outsideIndex, $before), $outside);
+        $outsideBefore = array();
+        foreach ($outside as $index => $node) $outsideBefore[$index] = $this->matching($node, $before, $outsideCandidates[$index]);
 
         // Apply the fold to the source DOM, read, then restore it exactly.
         $childClass = $child->hasAttribute('class') ? $child->getAttribute('class') : null;
@@ -499,13 +507,14 @@ final class RestatedWrapperFold
                 }
                 unset($variants[$key], $this->variants[$key]);
             }
-            $childAfter = $this->matched($child, $after, $tokenEntries);
+            $childAfter = $this->matched($child, $after, $tokenIndex);
             $descendantsAfter = array();
             foreach ($descendants as $index => $node) {
                 $descendantsAfter[$index] = $proven[$index][2] ?? $this->matching($node, $after, $descendantEntries[$index]);
                 if ($this->stateSatisfied && array() === $projectedKeys && array() === $variants && $stateless[$index]) $this->provenNodes[$index] = array($descendantEntries[$index], $descendantsBefore[$index], $descendantsAfter[$index]);
             }
-            $outsideAfter = array_map(fn (DOMElement $node): array => $this->matching($node, $after, $outsideEntries), $outside);
+            $outsideAfter = array();
+            foreach ($outside as $index => $node) $outsideAfter[$index] = $this->matching($node, $after, $outsideCandidates[$index]);
 
             foreach ($wrapperRules as $key => $entry) {
                 if (isset($childAfter[$key]) || ($linkRestated && self::namesOnlyLinkType((string) $entry['selector']))) continue;
@@ -547,15 +556,19 @@ final class RestatedWrapperFold
             }
             // A rule that reaches an element through the projected attribute
             // reaches it, in the output, through the class that replaces it.
-            $reachable = array_merge(array($child), $descendants, $outside);
-            foreach ($variants as $key => [$text, $parsed]) {
-                $base = $this->elementSelector($text);
-                foreach ($reachable as $node) {
-                    if (! $after->matches($node, $base, $parsed, true)['matches']) continue;
-                    $arms[$key][$text] = true;
-                    $entriesByKey[$key] = $tokenEntries[$key];
-                    break;
+            $reached = array();
+            if (array() !== $variants) {
+                $variantIndex = CssSubjectIndex::build(array());
+                foreach (array_keys($variants) as $order => $key) CssSubjectIndex::insert($variantIndex, CssSubjectIndex::buckets($variants[$key][1], true, true), array('order' => $order, 'rule' => $key));
+                foreach (array_merge(array($child), $descendants, $outside) as $node) {
+                    foreach (self::indexed($node, $variantIndex, $after) as $key) {
+                        if (! isset($reached[$key]) && $after->matches($node, $this->elementSelector($variants[$key][0]), $variants[$key][1], true)['matches']) $reached[$key] = true;
+                    }
                 }
+            }
+            foreach (array_intersect_key($variants, $reached) as $key => [$text]) {
+                $arms[$key][$text] = true;
+                $entriesByKey[$key] = $tokenEntries[$key];
             }
             // An arm may only restore: it reaches nothing the selector did not reach before.
             foreach ($arms as $key => $selectorArms) {
@@ -2193,14 +2206,25 @@ final class RestatedWrapperFold
 
     /**
      * Author rules matching `$node`: its indexed candidates plus every rule
-     * naming a moved token, keyed by selector key.
+     * of `$tokenIndex` that can match it, keyed by selector key.
      *
-     * @param array<string, array<string, mixed>> $tokenEntries
+     * @param array<string, mixed> $tokenIndex {@see self::subjectIndex()} of the rules naming a moved token, or empty.
      * @return array<string, array<string, mixed>>
      */
-    private function matched(DOMElement $node, CssSelectorMatchCache $cache, array $tokenEntries): array
+    private function matched(DOMElement $node, CssSelectorMatchCache $cache, array $tokenIndex): array
     {
-        return $this->matching($node, $cache, array_merge($this->session->authorStyleRuleCandidates($node, $cache), array_values($tokenEntries)));
+        return $this->matching($node, $cache, array_merge($this->session->authorStyleRuleCandidates($node, $cache), self::indexed($node, $tokenIndex, $cache)));
+    }
+
+    /**
+     * What an index files under anything the element carries, in order.
+     *
+     * @param array<string, mixed> $index {@see CssSubjectIndex}, or empty.
+     * @return list<mixed>
+     */
+    private static function indexed(DOMElement $node, array $index, CssSelectorMatchCache $cache): array
+    {
+        return array() === $index ? array() : array_column(CssSubjectIndex::entries($node, $index, $cache), 'rule');
     }
 
     /**
@@ -2218,7 +2242,7 @@ final class RestatedWrapperFold
         foreach ($this->session->authorStyleRuleCandidates($node, $cache) as $entry) {
             if (isset($tokenEntries[$entry['key']]) || $this->foldReaches($entry)) $entries[] = $entry;
         }
-        return array_merge($entries, array_column(CssSubjectIndex::entries($node, $tokenIndex, $cache), 'rule'));
+        return array_merge($entries, self::indexed($node, $tokenIndex, $cache));
     }
 
     /**
@@ -2235,9 +2259,9 @@ final class RestatedWrapperFold
         foreach (array_values($entries) as $order => $entry) {
             $matchable = $this->matchable($entry);
             if (null === $matchable) continue;
-            $buckets = CssSubjectIndex::buckets($matchable[1], true);
+            $buckets = CssSubjectIndex::buckets($matchable[1], true, true);
             $variant = $this->variants[(string) $entry['key']] ?? null;
-            if (null !== $variant) array_push($buckets, ...CssSubjectIndex::buckets($variant[1], true));
+            if (null !== $variant) array_push($buckets, ...CssSubjectIndex::buckets($variant[1], true, true));
             CssSubjectIndex::insert($index, $buckets, array('order' => $order, 'rule' => $entry));
         }
         return $index;
@@ -2278,8 +2302,14 @@ final class RestatedWrapperFold
         $tokens = $also + array('<' . strtolower($element->tagName) => true);
         foreach (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) $tokens['.' . $class] = true;
         if ($element->hasAttribute('id')) $tokens['#' . $element->getAttribute('id')] = true;
-        foreach ($element->attributes as $attribute) $tokens['[' . strtolower($attribute->nodeName)] = true;
+        foreach ($element->attributes as $attribute) $tokens += self::attributeTokens($attribute->nodeName, $attribute->nodeValue ?? '');
         return $tokens;
+    }
+
+    /** @return array<string, true> */
+    private static function attributeTokens(string $name, string $value): array
+    {
+        return array('[' . strtolower($name) => true, CssSelectorMatcher::attributeValueToken($name, $value) => true);
     }
 
     /**

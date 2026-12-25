@@ -476,7 +476,7 @@ final class SitePlanRun
         $this->timer?->start('compose.site_plan.shell_extraction');
         // Read before the header and footer leave the wrappers they end.
         $wholePageWrappers = (new WholePageWrappers($assets))->find($pages);
-        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'shell_frames' => $shellFrames, 'document_chrome' => $documentChrome, 'runtime_declarations' => $shellDeclarations, 'runtime_entity_records' => $runtimeEntityRecords, 'diagnostics' => $shellDiagnostics] = $this->extractedShells($pages, $compiledParts, $tokens, $runtimeDeclarations, $runtimeEntityRecords, $assets);
+        ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'shell_frames' => $shellFrames, 'document_chrome' => $documentChrome, 'runtime_declarations' => $shellDeclarations, 'runtime_entity_records' => $runtimeEntityRecords, 'diagnostics' => $shellDiagnostics, 'assets' => $assets] = $this->extractedShells($pages, $compiledParts, $tokens, $runtimeDeclarations, $runtimeEntityRecords, $assets);
         ['pages' => $pages, 'declarations' => $shellDeclarations, 'records' => $runtimeEntityRecords] = AlternateLanguageLinks::restored($pages, $shellDeclarations, $runtimeEntityRecords);
         // Routes whose frames now share one container identity keep their own rules.
         $assets = RouteFrameIdentities::stylesheets($assets, $shellFrames['route_aliases'] ?? array());
@@ -760,8 +760,11 @@ final class SitePlanRun
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
-        // Templates and written bytes are final: the editor keeps the Post
-        // Content element a framed slot omits, so it loads guarded copies.
+        // Templates and written bytes are final: core's class on the Post
+        // Content element must not pick up rules the page's source never used.
+        ['assets' => $assets, 'writes' => $assetWrites, 'pages' => $pages] = PostContentClass::withoutUnsourcedMatches($assets, $assetWrites, $pages, $templates, $rootDocuments, array_column($this->initialDocuments, 'html', 'source_path'));
+        // The editor keeps the element a framed slot omits, so it loads
+        // guarded copies.
         ['assets' => $assets, 'writes' => $assetWrites, 'copies' => $editorCopies] = EditorCanvasStylesheets::withContentCopies($assets, $assetWrites, $templates);
         $tokens = array_merge($tokens, $this->tokens($editorCopies));
         $placeholderAssets = CompiledAssets::rows($this->missingMedia->assets(), $this->unitFindings->record(...));
@@ -891,21 +894,13 @@ final class SitePlanRun
         // Shell extraction needed the archive documents, but route overrides
         // belong only to documents that actually materialize in WordPress.
         foreach (TaxonomyProjection::sections($pages, $taxonomyProjection['entities'], $this->sourceOrigin) as $entity) if (!isset($entity['archive'])) $taxonomyProjection['entities'][] = $entity;
-        // Terms without a captured archive keep only surviving posts. Linked
-        // tags are unbounded in the source, so they fill what the plan can hold.
-        $termCount = count(array_filter($taxonomyProjection['entities'], static fn(array $entity): bool => 'taxonomy_term' === $entity['kind']));
-        $omitted = 0;
+        // Terms without a captured archive keep only surviving posts.
         $postSources = array_fill_keys(array_column(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null)), 'source_path'), true);
         foreach ($taxonomyProjection['declared_entities'] ?? array() as $entity) {
             $entity['membership_source_paths'] = array_values(array_filter($entity['membership_source_paths'], static fn(string $source): bool => isset($postSources[$source])));
-            if (array() === $entity['membership_source_paths']) continue;
-            if (++$termCount > ArchiveEntities::MAX_TERMS && TaxonomyProjection::LINK_PROVENANCE === $entity['provenance']) {
-                ++$omitted;
-                continue;
-            }
-            $taxonomyProjection['entities'][] = $entity;
+            if (array() !== $entity['membership_source_paths']) $taxonomyProjection['entities'][] = $entity;
         }
-        if ($omitted > 0) $taxonomyProjection['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_linked_terms_exceed_bound', 'severity' => 'warning', 'message' => $omitted . ' tags proven by post links exceed the plan\'s ' . ArchiveEntities::MAX_TERMS . '-term bound and are not imported.');
+        $taxonomyProjection = TaxonomyProjection::withinTermBound($taxonomyProjection);
         // Authors keep only surviving posts and pages: a byline-named listing
         // or archive folds away. Archive templates are built from these
         // entities afterwards, so a dropped author leaves no template behind.
@@ -1184,7 +1179,7 @@ final class SitePlanRun
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $runtimeEntityRecords
      * @param array<int,array<string,mixed>> $assets
-     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,frame_parts:list<array<string,mixed>>,shell_frames:array<string,mixed>,document_chrome:array<int,string>,runtime_declarations:mixed,runtime_entity_records:array<int,array<string,mixed>>,diagnostics:array<int,mixed>}
+     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,frame_parts:list<array<string,mixed>>,shell_frames:array<string,mixed>,document_chrome:array<int,string>,runtime_declarations:mixed,runtime_entity_records:array<int,array<string,mixed>>,diagnostics:array<int,mixed>,assets:array<int,array<string,mixed>>}
      */
     private function extractedShells(array $pages, mixed $compiledParts, array $tokens, array $runtimeDeclarations, array $runtimeEntityRecords, array $assets): array
     {
@@ -1207,6 +1202,8 @@ final class SitePlanRun
         // Every shell pass (inline clusters, repeated edges, shared areas)
         // compares candidates with their route-current links at rest.
         $pages = RouteShellVariants::withRouteCurrentLinksAtRest($pages);
+        // Headers apart only by a subtree no route can show become one.
+        ['pages' => $pages, 'runtime_declarations' => $runtimeDeclarations, 'assets' => $assets] = (new HiddenShellSubtrees($assets, new ShellRuntimeBindings()))->shared($pages, $runtimeDeclarations);
         $inlineShells = $this->shellExtraction->inlineSharedShells($pages, $reservedPartSlugs, $runtimeDeclarations, $canonicalInlineParts, $runtimeEntityRecords, $assets);
         $reservedPartSlugs += array_fill_keys(array_column($inlineShells['parts'], 'slug'), true);
         $edgeShells = $this->shellExtraction->routeVariants->edgeShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations']);
@@ -1263,6 +1260,7 @@ final class SitePlanRun
             'runtime_declarations' => $shells['runtime_declarations'],
             'runtime_entity_records' => $runtimeEntityRecords,
             'diagnostics' => array_merge($inlineShells['diagnostics'], $shells['diagnostics']),
+            'assets' => $assets,
         );
     }
     /**

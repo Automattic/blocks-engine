@@ -568,7 +568,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,mixed> $document
      * @param array<string,string> $templates By slug.
      */
-    private static function documentTemplate(array $document, array $templates): ?string
+    public static function documentTemplate(array $document, array $templates): ?string
     {
         $type = $document['post_type'] ?? null;
         $slug = $document['slug'] ?? null;

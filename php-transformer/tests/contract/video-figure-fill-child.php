@@ -63,4 +63,11 @@ if ( str_contains($withoutRatio, 'blocks-engine-synthetic-video-figure-ratio') )
     throw new RuntimeException('A document without a ratio video figure keeps its flow revert selectors unchanged.');
 }
 
+// The source fit and position land on the figure too, so the <video> takes both from it.
+foreach ( array( 'fill' => $css, 'ratio' => $ratioCss ) as $kind => $sheet ) {
+    if ( ! str_contains($sheet, '.wp-block-video.blocks-engine-synthetic-video-figure-' . $kind . '>video{object-fit:inherit;object-position:inherit}') ) {
+        throw new RuntimeException('The <video> in a ' . $kind . ' figure keeps the source object-fit and object-position.');
+    }
+}
+
 echo "Video figure fill child contract passed.\n";

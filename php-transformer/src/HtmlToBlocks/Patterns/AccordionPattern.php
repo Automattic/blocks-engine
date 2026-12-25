@@ -54,7 +54,7 @@ final class AccordionPattern implements PatternRecognizerInterface
         $fallbacks = array();
         $items = array();
         foreach ( $itemElements as $child ) {
-            $item = $this->accordionItem($child, $fallbacks, $innerHtml, $converter, $createBlock, $presentationAttributes, $context->accordionToggle(...), $context->accordionItemBox(...), $context->sourceElementStartsHidden(...), $context->accordionHeadingTypography(...));
+            $item = $this->accordionItem($child, $fallbacks, $innerHtml, $converter, $createBlock, $presentationAttributes, $context->accordionToggle(...), $context->accordionItemBox(...), $context->sourceElementStartsHidden(...), $context->accordionHeadingTypography(...), $context->logoContext());
             if ( null === $item ) {
                 return null;
             }
@@ -177,7 +177,7 @@ final class AccordionPattern implements PatternRecognizerInterface
     }
 
     /** @param list<array<string, mixed>> $fallbacks */
-    private function accordionItem(DOMElement $item, array &$fallbacks, callable $innerHtml, PatternTreeConverter $converter, callable $createBlock, callable $presentationAttributes, callable $accordionToggle, callable $accordionItemBox, callable $startsHidden, callable $headingTypography): ?array
+    private function accordionItem(DOMElement $item, array &$fallbacks, callable $innerHtml, PatternTreeConverter $converter, callable $createBlock, callable $presentationAttributes, callable $accordionToggle, callable $accordionItemBox, callable $startsHidden, callable $headingTypography, ?LogoPatternContext $svgFallback): ?array
     {
         if ( ! $this->isAccordionItemElement($item) || $this->hasRuntimeHeavyDescendant($item) ) {
             return null;
@@ -201,11 +201,9 @@ final class AccordionPattern implements PatternRecognizerInterface
 
         $header = $this->headerRowElement($item, $title, $panel);
         $toggle = $accordionToggle($control, $header);
-        $carriedIcon = '' !== $toggle['iconSvg'] && 1 === $header->getElementsByTagName('svg')->length
-            ? $header->getElementsByTagName('svg')->item(0) : null;
         if ( $panel instanceof DOMElement ) {
             if ( SourceDom::elementContains($panel, $title)
-                || ! $this->itemContentIsCovered($item, $control, $panel, $header, $carriedIcon instanceof DOMElement ? $carriedIcon : null)
+                || ! $this->itemContentIsCovered($item, $control, $panel, $header, $toggle['iconElements'])
             ) {
                 return null;
             }
@@ -233,6 +231,10 @@ final class AccordionPattern implements PatternRecognizerInterface
             : $converter->childrenWithoutTags($item, $fallbacks, array( 'summary' ));
         if ( array() === $panelBlocks && ! $panel instanceof DOMElement ) {
             return null;
+        }
+
+        foreach ( $toggle['lostIcons'] as $lostIcon ) {
+            $svgFallback?->captureSvgFallback($lostIcon, $fallbacks);
         }
 
         // core saves the toggle button with a fixed class and no others, so the
@@ -729,10 +731,12 @@ final class AccordionPattern implements PatternRecognizerInterface
     /**
      * Wrappers may surround the title and panel, but cannot hide unrelated
      * content. Only a header's disclosure glyph is replaced by core's icon.
+     *
+     * @param list<DOMElement> $carriedIcons Source elements core's icon slot paints.
      */
-    private function itemContentIsCovered(DOMElement $node, DOMElement $title, DOMElement $panel, DOMElement $header, ?DOMElement $carriedIcon): bool
+    private function itemContentIsCovered(DOMElement $node, DOMElement $title, DOMElement $panel, DOMElement $header, array $carriedIcons): bool
     {
-        if ( $node->isSameNode($title) || $node->isSameNode($panel) || ( $carriedIcon instanceof DOMElement && $node->isSameNode($carriedIcon) ) ) {
+        if ( $node->isSameNode($title) || $node->isSameNode($panel) || in_array($node, $carriedIcons, true) ) {
             return true;
         }
 
@@ -757,7 +761,7 @@ final class AccordionPattern implements PatternRecognizerInterface
             if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
                 return false;
             }
-            if ( $child instanceof DOMElement && ! $this->itemContentIsCovered($child, $title, $panel, $header, $carriedIcon) ) {
+            if ( $child instanceof DOMElement && ! $this->itemContentIsCovered($child, $title, $panel, $header, $carriedIcons) ) {
                 return false;
             }
         }

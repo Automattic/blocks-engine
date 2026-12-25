@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
@@ -18,6 +19,12 @@ final class BreadcrumbTrailRecognizer
 {
     /** The source draws the trail's separators itself, so Core's character is off. */
     public const SOURCE_SEPARATOR_CLASS = 'blocks-engine-breadcrumb-source-separator';
+
+    /**
+     * The source generates its separator on the same `li::after` as Core, so
+     * its own rules style Core's character once Core's defaults are cancelled.
+     */
+    public const AFTER_SEPARATOR_CLASS = 'blocks-engine-breadcrumb-after-separator';
 
     /** @var \WeakMap<DOMElement, bool> */
     private \WeakMap $commerceContexts;
@@ -111,11 +118,14 @@ final class BreadcrumbTrailRecognizer
             'showHomeItem' => '/' === $crumbs[0]['route'],
             'metadata' => array('blocksEngineBreadcrumbTrail' => $crumbs, 'blocksEngineCommerceBreadcrumb' => true),
         );
-        $separator = '' === $separator ? $this->trailSeparator($items, $context) : $separator;
+        if ('' === $separator) {
+            list($separator, $marker) = $this->trailSeparator($items, $context);
+        } else {
+            $marker = $this->separatorMarker($separatorElement ? $context->resolvedDeclarations($separatorElement) : array(), $context);
+        }
         if ('' !== $separator) $attributes['separator'] = $separator;
         $class = $list ? $this->installTrailSubjects($list, $element, $items, $separator, $context) : SourceDom::attr($element, 'class');
-        $marker = $separatorElement ? $this->separatorSpacingMarker($separatorElement, $context) : '';
-        if ('' !== $marker) $class = SourceDom::mergeClassNames($class, $marker);
+        $class = SourceDom::mergeClassNames($class, $marker);
         if ('' !== $class) $attributes['className'] = $class;
         // A list trail's box is painted by its rules on Core's <ol>.
         $style = $list ? array() : $context->resolvedStyleAttributes($host);
@@ -124,21 +134,26 @@ final class BreadcrumbTrailRecognizer
     }
 
     /**
-     * Core paints the separator as generated content with its own fixed
-     * margin, so the space the source put around its separator element is
-     * restated there. Empty when the source declares none.
+     * Core paints the separator as generated content with its own margin and
+     * fade, so a separator the source draws elsewhere has its opacity and
+     * margins restated there. A side without a margin of its own keeps Core's:
+     * the source spaces it with its items, its padding or white space.
+     *
+     * @param array<string, string> $declared The source separator's declarations.
      */
-    private function separatorSpacingMarker(DOMElement $separator, NavigationPatternContext $context): string
+    private function separatorMarker(array $declared, NavigationPatternContext $context): string
     {
-        $declared = $context->resolvedDeclarations($separator);
-        $margins = array();
+        $value = static function (string $property) use ($declared): string {
+            $value = trim($declared[$property] ?? '');
+            return 1 === preg_match('/[{}<>;]/', $value) ? '' : $value;
+        };
+        $restated = array();
         foreach (array('left', 'right') as $side) {
-            $value = trim((string) ($declared['margin-' . $side] ?? ''));
-            if ('' === $value || 1 === preg_match('/[{}<>;]/', $value)) continue;
-            $margins[] = 'margin-' . $side . ':' . $value;
+            $margin = $value('margin-' . $side);
+            if ('' !== $margin) $restated[] = 'margin-' . $side . ':' . $margin;
         }
-        if (array() === $margins) return '';
-        $declarations = implode(';', $margins);
+        $restated[] = 'opacity:' . ('' === $value('opacity') ? '1' : $value('opacity'));
+        $declarations = implode(';', $restated);
         $marker = 'blocks-engine-breadcrumb-separator-' . substr(hash('sha256', $declarations), 0, 12);
         $context->session()->generatedSupportStylesheetState()->registerBreadcrumbSeparator(
             $marker,
@@ -351,8 +366,8 @@ final class BreadcrumbTrailRecognizer
     {
         $attributes = array();
         $items = array_column($links, 'item');
-        $separator = $this->trailSeparator($items, $navigationContext);
-        $className = $this->installTrailSubjects($list, $element, $items, $separator, $navigationContext);
+        list($separator, $marker) = $this->trailSeparator($items, $navigationContext);
+        $className = SourceDom::mergeClassNames($this->installTrailSubjects($list, $element, $items, $separator, $navigationContext), $marker);
         if ( '' !== $className ) {
             $attributes['className'] = $className;
         }
@@ -493,23 +508,35 @@ final class BreadcrumbTrailRecognizer
         return false;
     }
 
-    /** The separator source rules paint between the trail's items. */
-    private function trailSeparator(array $items, NavigationPatternContext $navigationContext): string
+    /**
+     * The separator source rules paint between the trail's items, and the
+     * block class that gives Core's character the source's margin and opacity.
+     *
+     * @param list<DOMElement> $items
+     * @return array{string, string}
+     */
+    private function trailSeparator(array $items, NavigationPatternContext $navigationContext): array
     {
         for ( $depth = 1; $depth < count($items); $depth++ ) {
             $separator = $navigationContext->generatedPseudoContent($items[$depth], 'before');
             if ( '' !== $separator ) {
-                return $separator;
+                // A `*::before{margin:0}` reset does not space the separator.
+                $declared = array_filter(
+                    $navigationContext->pseudoSpacingAndOpacity($items[$depth], 'before'),
+                    static fn (string $value, string $property): bool => 'opacity' === $property || 0.0 !== CssLength::toPx($value),
+                    ARRAY_FILTER_USE_BOTH
+                );
+                return array( $separator, $this->separatorMarker($declared, $navigationContext) );
             }
         }
         for ( $depth = 0; $depth < count($items) - 1; $depth++ ) {
             $separator = $navigationContext->generatedPseudoContent($items[$depth], 'after');
             if ( '' !== $separator ) {
-                return $separator;
+                return array( $separator, self::AFTER_SEPARATOR_CLASS );
             }
         }
 
-        return '';
+        return array( '', '' );
     }
 
     /**
