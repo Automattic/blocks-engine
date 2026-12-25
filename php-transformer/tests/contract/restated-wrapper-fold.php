@@ -669,4 +669,27 @@ foreach (array('' => false, '.inner + .note' => true, '.inner:only-child' => tru
     rwf_assert($kept === $outerKept($markup), "the outer wrapper should " . ($kept ? 'stay' : 'fold') . " under '{$selector}': {$markup}");
 }
 
+// 20. A rule that refused one fold is read first for the next. Peers kept by
+//     the same rule (`.col > .item`, which would come to match once the child
+//     is the `.col`) do not each read every other rule that reaches inside.
+$refusedReads = static function (int $peers, bool $withEvidence): int {
+    $body = '';
+    $nodes = array();
+    for ($i = 0; $i < $peers; $i++) {
+        $body .= '<div class="col" data-blocks-engine-node-id="w' . $i . '"><div class="inner" data-blocks-engine-node-id="c' . $i . '">' . str_repeat('<p class="item">Item</p>', 6) . '</div></div>';
+        $nodes['w' . $i] = $nodes['c' . $i] = array('box' => array(8, 120 + 200 * $i, 1424, 200));
+    }
+    $css = '.col{margin:0}' . str_repeat('.col .inner .item{color:red}', 50) . '.col > .item{outline:3px solid red}';
+    $html = '<html><body><main class="page"><p>Intro</p>' . $body . '</main></body></html>';
+    $options = array('source' => 'refused-reads', 'static_css' => $css);
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    $refusals = substr_count(json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), '"detail":"gained:.col > .item"');
+    rwf_assert(! $withEvidence || $refusals >= $peers, "each of {$peers} wrappers should be refused by the same rule, got {$refusals}");
+    return (int) $result['metrics']['selector_match_cache_hits'] + (int) $result['metrics']['selector_match_cache_misses'];
+};
+$oneRefused = $refusedReads(1, true) - $refusedReads(1, false);
+$tenRefused = $refusedReads(10, true) - $refusedReads(10, false);
+rwf_assert($tenRefused <= 5 * max(1, $oneRefused), "ten wrappers refused by one rule should not cost ten full proofs ({$oneRefused} reads for one, {$tenRefused} for ten)");
+
 echo "restated-wrapper-fold: ok\n";

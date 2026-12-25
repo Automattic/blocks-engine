@@ -233,6 +233,12 @@ final class RestatedWrapperFold
     /** @var array<string, array<string, true>> Wrapper declarations excluded from the child, by wrapper selector, for the proof under way. */
     private array $exclusions = array();
 
+    /** @var array<string, true> Keys of the rules that refused an earlier fold of this page. */
+    private array $refusingRules = array();
+
+    /** @var array<string, true>|null The rules a proof is limited to, or null for every rule. */
+    private ?array $only = null;
+
     /**
      * @param Closure(string): bool $isInheritedTextProperty The inherited-text property set of the inherited-text restatement path.
      * @param ?StyleResolver $styleResolver Resolves conditions and `var()` per viewport; without it no proof needs them.
@@ -361,7 +367,7 @@ final class RestatedWrapperFold
      * @param array<string, string> $projectedAttributes
      * @return array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}
      */
-    private function proveFold(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes, bool $collapsed, bool $rulesCompiled = false, bool $linkRestated = false): array
+    private function proveFold(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes, bool $collapsed, bool $rulesCompiled = false, bool $linkRestated = false, ?array $only = null): array
     {
         $this->variants = array();
         $this->exclusions = array();
@@ -433,6 +439,21 @@ final class RestatedWrapperFold
             if (! ($parsed['supported'] ?? false)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $tokenEntries[$key]['selector']);
             $variants[$key] = array($text, $parsed);
         }
+        // Rules that refused one fold of a page refuse most of the others. Each
+        // is proven on its own, so these few are read first: what refuses
+        // the fold among them refuses it among all.
+        if (null === $only && array() !== $this->refusingRules) {
+            $stateRead = $this->stateRead;
+            $refused = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $collapsed, $rulesCompiled, $linkRestated, $this->refusingRules);
+            $this->stateRead = $stateRead;
+            if (self::SELECTOR_MATCH_CHANGED === $refused['failure']) return $refused;
+        }
+        if (null !== $only) {
+            $tokenEntries = array_intersect_key($tokenEntries, $only);
+            $variants = array_intersect_key($variants, $only);
+            $projectedKeys = array_intersect_key($projectedKeys, $only);
+        }
+        $this->only = $only;
         $this->variants = $variants;
         $this->foldTokens = self::carriedTokens($wrapper, $armTokens) + self::carriedTokens($child);
         // What the child takes: these values, and names it may not have carried.
@@ -461,7 +482,7 @@ final class RestatedWrapperFold
         // has the same candidates in both documents.
         $descendantEntries = array_map(fn (DOMElement $node): array => $this->reachableEntries($node, $before, $tokenEntries, $tokenIndex), $descendants);
         // A projected form is chosen per assignment, so its matches are read again.
-        $proven = array() === $variants && ! $this->stateSatisfied
+        $proven = null === $only && array() === $variants && ! $this->stateSatisfied
             ? array_filter($this->provenNodes, static fn (array $node, int $index): bool => $node[0] === $descendantEntries[$index], ARRAY_FILTER_USE_BOTH)
             : array();
         $stateless = array();
@@ -511,7 +532,7 @@ final class RestatedWrapperFold
             $descendantsAfter = array();
             foreach ($descendants as $index => $node) {
                 $descendantsAfter[$index] = $proven[$index][2] ?? $this->matching($node, $after, $descendantEntries[$index]);
-                if ($this->stateSatisfied && array() === $projectedKeys && array() === $variants && $stateless[$index]) $this->provenNodes[$index] = array($descendantEntries[$index], $descendantsBefore[$index], $descendantsAfter[$index]);
+                if (null === $only && $this->stateSatisfied && array() === $projectedKeys && array() === $variants && $stateless[$index]) $this->provenNodes[$index] = array($descendantEntries[$index], $descendantsBefore[$index], $descendantsAfter[$index]);
             }
             $outsideAfter = array();
             foreach ($outside as $index => $node) $outsideAfter[$index] = $this->matching($node, $after, $outsideCandidates[$index]);
@@ -526,7 +547,7 @@ final class RestatedWrapperFold
                 return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
             }
             foreach ($childAfter as $key => $entry) {
-                if (! isset($childBefore[$key]) && ! isset($wrapperRules[$key])) return self::failure(self::SELECTOR_MATCH_CHANGED, 'gained:' . $entry['selector']);
+                if (! isset($childBefore[$key]) && ! isset($wrapperRules[$key])) return $this->refusedBy($entry, 'gained:' . $entry['selector']);
             }
             // Lost matches get a compound arm, or refuse the fold.
             $arms = array();
@@ -536,7 +557,7 @@ final class RestatedWrapperFold
             }
             foreach ($descendants as $index => $node) {
                 foreach ($descendantsAfter[$index] as $key => $entry) {
-                    if (! isset($descendantsBefore[$index][$key]) && ! $this->restatesUsedValues($entry, $node, $evidence)) return self::failure(self::SELECTOR_MATCH_CHANGED, 'gained:' . $entry['selector']);
+                    if (! isset($descendantsBefore[$index][$key]) && ! $this->restatesUsedValues($entry, $node, $evidence)) return $this->refusedBy($entry, 'gained:' . $entry['selector']);
                 }
                 foreach ($descendantsBefore[$index] as $key => $entry) {
                     if (! isset($descendantsAfter[$index][$key])) $lost[] = array($node, $entry);
@@ -550,7 +571,7 @@ final class RestatedWrapperFold
                 $arm = null;
                 if (isset($variants[$entry['key']])) $arm = $this->restoringArm($variants[$entry['key']][0], $armTokens, $node, $child, $after);
                 $arm ??= $this->restoringArm((string) $entry['selector'], $tokens, $node, $child, $after);
-                if (null === $arm) return self::failure(self::SELECTOR_MATCH_CHANGED, 'lost:' . $entry['selector']);
+                if (null === $arm) return $this->refusedBy($entry, 'lost:' . $entry['selector']);
                 $arms[$entry['key']][$arm] = true;
                 $entriesByKey[$entry['key']] = $entry;
             }
@@ -590,11 +611,12 @@ final class RestatedWrapperFold
                         // A rule the fold cannot reach was not read there:
                         // it matches now exactly where it matched before.
                         if (isset($unread[spl_object_id($node)]) && array() !== $this->matching($node, $after, array($entry))) continue;
-                        return self::failure(self::SELECTOR_MATCH_CHANGED, 'arm:' . $arm);
+                        return $this->refusedBy($entry, 'arm:' . $arm);
                     }
                 }
             }
         } finally {
+            $this->only = null;
             $this->variants = array();
             $parent->insertBefore($wrapper, $child);
             $wrapper->insertBefore($child, $childNext instanceof DOMNode && $childNext->parentNode === $wrapper ? $childNext : null);
@@ -606,6 +628,7 @@ final class RestatedWrapperFold
                 if (null === $value) $child->removeAttribute($name); else $child->setAttribute($name, $value);
             }
         }
+        if (null !== $only) return array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => array());
         foreach ($arms as $key => $selectorArms) {
             foreach (array_keys($selectorArms) as $arm) {
                 if ($this->matchesInSourceDocument($arm, $tokens, $wrapper)) return self::failure(self::SELECTOR_MATCH_CHANGED, 'arm:' . $arm);
@@ -621,6 +644,19 @@ final class RestatedWrapperFold
             $armsBySelector[$selector] = array_values(array_unique(array_merge($armsBySelector[$selector] ?? array(), array_keys($selectorArms))));
         }
         return array('failure' => null, 'detail' => '', 'arms' => $armsBySelector, 'exclusions' => $this->exclusionList());
+    }
+
+    /**
+     * A fold refused because `$entry` would match differently after it. The
+     * rule is read first when the next fold of the page is proven.
+     *
+     * @param array<string, mixed> $entry
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}
+     */
+    private function refusedBy(array $entry, string $detail): array
+    {
+        $this->refusingRules[(string) $entry['key']] = true;
+        return self::failure(self::SELECTOR_MATCH_CHANGED, $detail);
     }
 
     /**
@@ -2240,6 +2276,7 @@ final class RestatedWrapperFold
     {
         $entries = array();
         foreach ($this->session->authorStyleRuleCandidates($node, $cache) as $entry) {
+            if (null !== $this->only && ! isset($this->only[$entry['key']])) continue;
             if (isset($tokenEntries[$entry['key']]) || $this->foldReaches($entry)) $entries[] = $entry;
         }
         return array_merge($entries, self::indexed($node, $tokenIndex, $cache));
@@ -2324,6 +2361,7 @@ final class RestatedWrapperFold
         $matched = array();
         foreach ($entries as $entry) {
             $key = (string) $entry['key'];
+            if (null !== $this->only && ! isset($this->only[$key])) continue;
             $matchable = isset($matched[$key]) ? null : $this->matchable($entry);
             if (null === $matchable) continue;
             if ($cache->matches($node, $matchable[0], $matchable[1], true)['matches']) {
