@@ -34,8 +34,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
  * another sheet `@import`s, that `@import`s, scopes rules or opens an
  * anonymous layer stay whole.
  *
- * Source rules for `.entry-content` need the opposite: the front end keeps
- * them as authored, and the editor loads a guarded copy (withContentCopies()).
+ * Source rules for `.entry-content` need the opposite: where a layout frame
+ * drops the Post Content element from the front end, the editor loads a
+ * guarded copy (withContentCopies()).
  */
 final class EditorCanvasStylesheets
 {
@@ -43,11 +44,6 @@ final class EditorCanvasStylesheets
     /** On an editor-only copy: the target path of the sheet it stands in for. */
     public const COPY_OF = 'editor_copy_of';
     private const COPY_SUFFIX = '.editor-content.css';
-    /** Keeps a class predicate off the slot whose element the front end omits, at no specificity. */
-    private const FRAME_GUARD = ':where(:not(.' . WordPressSitePlan::FRAME_CONTENT_CLASS . '))';
-    /** Groupless alternatives are tokens where the class is not a selector. */
-    private const CONTENT_CLASS = '~/\*.*?\*/|"(?:[^"\\\\]++|\\\\.)*+"|\'(?:[^\'\\\\]++|\\\\.)*+\'|\burl\((?:[^)\\\\]++|\\\\.)*+\)|\blayer\([^)]*\)|@layer\b[^;{]*|\\\\.'
-        . '|((?-i:\.entry-content)(?![\w\\\\\x80-\xff-])|\[\s*class\s*\~=\s*(?:"entry-content"|\'entry-content\'|entry-content)\s*(?:[is]\s*)?\])~is';
     /** Below this, an extract saves visitors less than an editor request costs. */
     private const MIN_EXTRACT_BYTES = 200;
     private const EDITOR_ARM = '/(?<!\\\\)\.editor-styles-wrapper(?![\w\\\\-])/';
@@ -374,7 +370,6 @@ final class EditorCanvasStylesheets
 
     private static function withoutFramedContent(string $css): string
     {
-        if (false === stripos($css, 'entry-content')) return $css;
-        return preg_replace_callback(self::CONTENT_CLASS, static fn(array $match): string => $match[0] . (isset($match[1]) ? self::FRAME_GUARD : ''), $css) ?? $css;
+        return PostContentClass::guarded($css, '.' . WordPressSitePlan::FRAME_CONTENT_CLASS);
     }
 }

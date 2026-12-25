@@ -1457,14 +1457,66 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         foreach (self::stylesheetEnqueues($assets, ArrayField::array($plan, 'pages'), $plan['theme']['document_roots'] ?? array()) as $enqueue) {
             $asset = $enqueue['asset'];
             if (!empty($enqueue['fallback']) || isset($importLoaded[$asset['target_path']])) continue;
-            $owned = isset($enqueue['route']) ? $sourcePath === $enqueue['route'] : ('global' === $enqueue['scope']['kind'] || $sourcePath === ($enqueue['scope']['source_path'] ?? null));
-            if (isset($enqueue['scopes'])) $owned = in_array('global', array_column($enqueue['scopes'], 'kind'), true) || in_array($sourcePath, array_column($enqueue['scopes'], 'source_path'), true);
-            foreach ($enqueue['scopes'] ?? array($enqueue['scope']) as $scope) {
-                if ('post_template' === $scope['kind'] && 'post' === ($bySource[$sourcePath]['post_type'] ?? null) && $scope['template'] === ($bySource[$sourcePath]['route_template'] ?? 'single')) $owned = true;
-            }
-            if ($owned) $sequence[] = array('target_path' => (string) $asset['target_path'], 'handle' => (string) $enqueue['handle'], 'media' => (string) $enqueue['media'], 'stylesheet_target' => (string) ($asset['stylesheet_target'] ?? 'both'));
+            if (self::loadsEnqueue($enqueue, $sourcePath, $bySource[$sourcePath] ?? array())) $sequence[] = array('target_path' => (string) $asset['target_path'], 'handle' => (string) $enqueue['handle'], 'media' => (string) $enqueue['media'], 'stylesheet_target' => (string) ($asset['stylesheet_target'] ?? 'both'));
         }
         return $sequence;
+    }
+
+    /**
+     * Which of $sources load each of the $targets stylesheets on the front
+     * end, directly, through a sheet that imports it, or as the fallback of a
+     * document without a sequence of its own.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $rootDocuments
+     * @param array<string,string> $written Written stylesheet bytes by target path.
+     * @param list<string> $targets
+     * @param list<string> $sources
+     * @return array<string,array<string,true>> Source paths by target path.
+     */
+    public static function stylesheetDocuments(array $assets, array $pages, array $rootDocuments, array $written, array $targets, array $sources): array
+    {
+        $tokens = array_column($assets, 'token', 'target_path');
+        $importers = array_filter($written, static fn(string $css): bool => false !== stripos($css, '@import'));
+        // Each stylesheet whose request loads a target, by that target.
+        $loads = array();
+        foreach ($targets as $target) {
+            $seen = array();
+            for ($queue = array($target); array() !== $queue;) {
+                $path = array_pop($queue);
+                if (isset($seen[$path])) continue;
+                $seen[$path] = $loads[$path][$target] = true;
+                foreach ($importers as $importer => $css) if (str_contains($css, WordPressSitePlan::TOKEN_PREFIX . $tokens[$path] . '}}')) $queue[] = (string) $importer;
+            }
+        }
+        $importLoaded = self::importLoadedStylesheets($assets);
+        $bySource = array_column($pages, null, 'source_path');
+        $fallback = self::documentsWithoutOwnSequence($assets, $pages, $rootDocuments);
+        $documents = array_fill_keys($targets, array());
+        foreach (self::stylesheetEnqueues($assets, $pages, $rootDocuments) as $enqueue) {
+            $path = $enqueue['asset']['target_path'];
+            if (!isset($loads[$path]) || isset($importLoaded[$path])) continue;
+            foreach ($sources as $source) {
+                if (empty($enqueue['fallback']) ? !self::loadsEnqueue($enqueue, $source, $bySource[$source] ?? array()) : !isset($fallback[$source])) continue;
+                foreach ($loads[$path] as $target => $_) $documents[$target][$source] = true;
+            }
+        }
+        return $documents;
+    }
+
+    /**
+     * Whether a document's own request makes this enqueue.
+     *
+     * @param array<string,mixed> $enqueue
+     * @param array<string,mixed> $page The document, when it is a page or post.
+     */
+    private static function loadsEnqueue(array $enqueue, string $sourcePath, array $page): bool
+    {
+        $scopes = $enqueue['scopes'] ?? array($enqueue['scope']);
+        foreach ($scopes as $scope) if ('post_template' === $scope['kind'] && 'post' === ($page['post_type'] ?? null) && $scope['template'] === ($page['route_template'] ?? 'single')) return true;
+        if (!isset($enqueue['scopes']) && isset($enqueue['route'])) return $sourcePath === $enqueue['route'];
+        return in_array('global', array_column($scopes, 'kind'), true) || in_array($sourcePath, array_column($scopes, 'source_path'), true);
     }
 
     /**
