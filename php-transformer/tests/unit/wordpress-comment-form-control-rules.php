@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -24,8 +25,8 @@ $css = static fn (string $html): string => implode("\n", array_column((new HtmlT
 // What the block prints on the front end, next to controls it does not own.
 $rendered = new DOMDocument();
 $rendered->loadHTML('<div class="comment-respond wp-block-post-comments-form"><form id="commentform" class="comment-form">
-<p class="comment-form-comment"><label for="comment">Comment</label><textarea id="comment"></textarea></p>
-<p class="comment-form-author"><label for="author">Name</label><input id="author" type="text"></p>
+<p class="comment-form-comment"><label for="comment">Comment</label><textarea id="comment" name="comment"></textarea></p>
+<p class="comment-form-author"><label for="author">Name</label><input id="author" name="author" type="text"></p>
 <p class="form-submit wp-block-button"><input name="submit" type="submit" id="submit" class="wp-block-button__link wp-element-button" value="Post Comment"></p>
 </form></div><form><label for="q">Question</label><input type="submit" value="Ask"></form><a class="wp-block-button__link wp-element-button">Go</a>');
 
@@ -78,6 +79,58 @@ $assert(1 === preg_match('/\.wp-block-post-comments-form [^{,]*:hover\{color:red
 $media = $css($page('@media (min-width:600px){.submit{color:red}}', $form));
 $assert(1 === preg_match('/@media \(min-width:600px\)\{[^@]*\.wp-block-post-comments-form [^}]*\{color:red\}/', $media), 'the media condition stays around the rendered button');
 
+// Core's zero-specificity control styles come first; Global Styles can come last.
+$core = ':where(.wp-block-post-comments-form textarea),:where(.wp-block-post-comments-form input:not([type="submit"])){font-size:1em;font-family:inherit}
+:where(.wp-block-post-comments-form .comment-form-author label){margin-bottom:.25em}';
+$global = ':root :where(.wp-element-button,.wp-block-button__link){font-family:inherit;font-size:inherit;font-weight:inherit;line-height:inherit}';
+/** The value that wins the cascade on a rendered control, named by its id. */
+$wins = static function (string $output, string $id, string $property) use ($rendered, $core, $global): ?string {
+    $element = (new DOMXPath($rendered))->query('author-label' === $id ? '//label[@for="author"]' : '//*[@id="' . $id . '"]')->item(0);
+    $best = array(-1, -1, -1);
+    $value = null;
+    (new CssStylesheetTransformer())->visitStyleRules($core . $output . $global, static function (string $prelude, string $body) use ($element, $property, &$best, &$value): void {
+        $declarations = SourceDeclarations::parse($body);
+        // Every margin shorthand here has one value.
+        if (isset($declarations['margin'])) $declarations += array('margin-bottom' => $declarations['margin']);
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+            $parsed = CssSelectorMatcher::parse($selector);
+            if (!isset($declarations[$property]) || !CssSelectorMatcher::matches($element, $parsed)['matches']) continue;
+            $weight = array_values(CssSelectorMatcher::specificityCounts($parsed, true));
+            if (($weight <=> $best) >= 0) [$best, $value] = array($weight, $declarations[$property]);
+        }
+    });
+    return $value;
+};
+$reset = '*{margin:0}';
+$cascade = array(
+    'label margin beats a universal reset' => array($reset . 'label{margin-bottom:15px}', 'author-label', 'margin-bottom', '15px'),
+    'label margin beats a later universal reset' => array('label{margin-bottom:15px}' . $reset, 'author-label', 'margin-bottom', '15px'),
+    'a stronger universal reset still wins' => array('.comment-form *{margin-bottom:0}label{margin-bottom:15px}', 'author-label', 'margin-bottom', '0'),
+    'other label declarations keep the source weight' => array('.comment-form *{color:red}label{margin-bottom:15px;color:blue}', 'author-label', 'color', 'red'),
+    'class label rule beats an element rule' => array($reset . '.comment-form-author label{margin-bottom:9px}label{margin-bottom:15px}', 'author-label', 'margin-bottom', '9px'),
+    'id label rule beats an element rule' => array($reset . '#commentform label{margin-bottom:9px}label{margin-bottom:15px}', 'author-label', 'margin-bottom', '9px'),
+    'class submit rule beats an element rule' => array($reset . '.submit{line-height:2}input{line-height:3}', 'submit', 'line-height', '2'),
+    'id submit rule beats an element rule' => array($reset . '#submit{font-family:Foo}input{font-family:Bar}', 'submit', 'font-family', 'Foo'),
+    'unset submit font' => array('.submit{font-size:17px}', 'submit', 'font-family', 'revert'),
+    'unset submit line height' => array('.submit{font-size:17px}', 'submit', 'line-height', 'revert'),
+    'set submit size beside the unset font' => array('.submit{font-size:17px}', 'submit', 'font-size', '17px'),
+    'no author styles' => array('', 'submit', 'line-height', 'revert'),
+    'set submit line height' => array('.submit{line-height:1.2}', 'submit', 'line-height', '1.2'),
+    'submit font shorthand' => array('.submit{font:700 17px/1.2 Foo}', 'submit', 'font-family', 'Foo'),
+    'submit font set for some widths' => array('@media (min-width:600px){.submit{line-height:1.2}}', 'submit', 'line-height', '1.2'),
+    'unset text input font' => array('#author{height:49px}', 'author', 'font-family', 'revert'),
+    'unset text input line height' => array('#author{height:49px}', 'author', 'line-height', 'revert'),
+    'unset textarea font' => array('', 'comment', 'font-family', 'revert'),
+    'set text input line height' => array('input{line-height:1.5}', 'author', 'line-height', '1.5'),
+);
+foreach ($cascade as $name => [$source, $id, $property, $expected]) {
+    $output = $css($page($source, $form . $other));
+    $actual = $wins($output, $id, $property);
+    $assert($actual === $expected, $name . ': ' . json_encode($actual) . "\n" . $output);
+}
+$assert(!str_contains($css($page('input,textarea{font:inherit}', $form)), 'revert'), 'a set font shorthand leaves nothing to restore');
+$assert(!str_contains($css($page('', $other)), 'wp-block-post-comments-form'), 'other forms restore nothing');
+
 // The artifact path moves a trailing form to the post template.
 $files = array('index.html' => '<html><head><title>Home</title></head><body><h1>Home</h1><a href="/first/">First</a></body></html>', 'style.css' => '.submit{padding:7px 15px}label{font-weight:800}');
 $files['first/index.html'] = '<html><head><title>First</title><link rel="stylesheet" href="/style.css"><meta property="og:type" content="article"></head><body><main><article><h1>First</h1><p>Story text.</p>' . $form . '</article></main></body></html>';
@@ -85,4 +138,5 @@ $compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html'
 $artifact = implode("\n", array_column($compiled['assets'], 'content'));
 $assert($submit('0,2,0') === $reached($artifact, 'padding:7px 15px'), 'artifact assets style the rendered button');
 $assert($labels('0,0,1') === $reached($artifact, 'font-weight:800'), 'artifact assets style the rendered labels');
+$assert('revert' === $wins($artifact, 'submit', 'line-height'), 'artifact assets restore the browser line height');
 fwrite(STDOUT, "wordpress-comment-form-control-rules: passed\n");

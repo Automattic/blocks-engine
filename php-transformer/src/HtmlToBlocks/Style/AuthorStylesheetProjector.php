@@ -931,14 +931,29 @@ final class AuthorStylesheetProjector
     private function runtimeCommentControlRule(string $prelude, string $body, AuthorStylesheetProjectionContext $context): string
     {
         if ( '' === trim($body) || ! $context->emits('<!-- wp:post-comments-form') ) return '';
-        $arms = array();
+        $labels = array();
+        $submit = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             // A rule kept as authored for the runtime form already reaches them.
             if ( ! $this->targetsRuntimeCommentForm($selector, $context) ) {
-                array_push($arms, ...$this->selectors->projectRuntimeCommentControls($selector, $context));
+                $arms = $this->selectors->projectRuntimeCommentControls($selector, $context);
+                array_push($labels, ...$arms['labels']);
+                array_push($submit, ...$arms['submit']);
             }
         }
-        return array() === $arms ? '' : implode(',', array_unique($arms)) . '{' . $body . '}';
+        // Every other projected margin gains one class, a universal reset
+        // included. Submit arms already carry one; restate label margins with it.
+        $margins = array() === $labels ? array() : array_filter(
+            SourceDeclarations::verbatim($body),
+            static fn (string $name): bool => 'margin' === $name || str_starts_with($name, 'margin-'),
+            ARRAY_FILTER_USE_KEY
+        );
+        $css = array() === $labels && array() === $submit ? '' : implode(',', array_unique(array( ...$labels, ...$submit ))) . '{' . $body . '}';
+        if ( array() !== $margins ) {
+            $css .= implode(',', $this->marginShimmedSelectors(array_unique($labels), $context)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($margins) . '}';
+        }
+
+        return $css;
     }
 
     private function targetsRuntimeCommentForm(string $selector, AuthorStylesheetProjectionContext $context): bool

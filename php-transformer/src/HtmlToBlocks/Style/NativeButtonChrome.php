@@ -63,6 +63,21 @@ final class NativeButtonChrome
         return implode(' ', $classes);
     }
 
+    /**
+     * The `font` longhands a native control of any kind leaves to the
+     * user-agent stylesheet, at every viewport.
+     *
+     * @return list<string>
+     */
+    public static function userAgentFontProperties(DOMElement $element, StyleResolver $resolver): array
+    {
+        $declared = $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'all', 'font', ...StyleResolver::FONT_SHORTHAND_LONGHANDS ));
+
+        return isset($declared['all']) || isset($declared['font'])
+            ? array()
+            : array_values(array_diff(StyleResolver::FONT_SHORTHAND_LONGHANDS, array_keys($declared)));
+    }
+
     /** Whether an explicit square radius would interfere with the UA-painted face. */
     public static function userAgentFaceAndRadius(DOMElement $element, StyleResolver $resolver): bool
     {

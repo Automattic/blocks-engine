@@ -2840,7 +2840,7 @@ final class AuthorSelectorProjector
      * of a source comment form. Core renders both afresh, with its own classes
      * and none of our markers. A universal subject already reaches them.
      *
-     * @return list<string>
+     * @return array{labels: list<string>, submit: list<string>}
      */
     public function projectRuntimeCommentControls(string $selector, AuthorStylesheetProjectionContext $context): array
     {
@@ -2848,22 +2848,23 @@ final class AuthorSelectorProjector
         $source = $host['selector'] ?? $selector;
         $parsed = $host['parsed'] ?? $context->sourceStyles->parsedSelector($source);
         if ( ! ($parsed['supported'] ?? false) || self::hasBareUniversalSubject($parsed) ) {
-            return array();
+            return array( 'labels' => array(), 'submit' => array() );
         }
         $controls = WordPressCommentForm::renderedControls($this->matchingSourceElements($source, $parsed, $context));
-        $arms = array();
+        $suffix = $host['suffix'] ?? '';
+        $arms = array( 'labels' => array(), 'submit' => array() );
         foreach ( $controls['labels'] as $label ) {
-            $arms[] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context);
+            $arms['labels'][] = $this->projectSemanticTarget(':where(.wp-block-post-comments-form .comment-form ' . $label . ')', $source, $parsed, $context) . $suffix;
         }
         if ( null !== $controls['submit'] ) {
             // Core paints its button defaults at one class of specificity, some
             // of them after the author stylesheet. The block class stays
             // outside :where() to add one class to every submit rule: enough to
             // win, and the rules keep their source order of precedence.
-            $arms[] = $this->projectSemanticTarget('.wp-block-post-comments-form :where(.comment-form ' . $controls['submit'] . ')', $source, $parsed, $context);
+            $arms['submit'][] = $this->projectSemanticTarget('.wp-block-post-comments-form :where(.comment-form ' . $controls['submit'] . ')', $source, $parsed, $context) . $suffix;
         }
 
-        return array_map(static fn (string $arm): string => $arm . ($host['suffix'] ?? ''), $arms);
+        return $arms;
     }
 
     /** @param array<string, mixed> $parsed */

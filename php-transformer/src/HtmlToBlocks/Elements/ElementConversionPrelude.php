@@ -151,6 +151,8 @@ final class ElementConversionPrelude implements ElementConverter
             // This is a dynamic destination-site primitive. Source post IDs,
             // nonces, and form values must never become block attributes.
             $form = $this->createBlock->createBlock('core/post-comments-form');
+            $fonts = WordPressCommentForm::browserFontRules($element, $this->styleResolver);
+            if ('' !== $fonts) $this->session->generatedSupportStylesheetState()->registerNativeButton('wp-block-post-comments-form', $fonts);
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
                 if (WordPressComments::hasClass($ancestor, 'wp-block-comments')) return ConversionOutcome::handled($form);
             }
