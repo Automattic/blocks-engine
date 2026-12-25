@@ -201,6 +201,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-image-flex-row-browser.mjs
 
+      - name: Verify a scrolling menu opens on the current page's item
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/navigation-scroll-controls-browser.mjs
+
       - name: Verify exposed fill layers stay selectable without following-content interception
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/fill-layer-editor-selection-browser.mjs
