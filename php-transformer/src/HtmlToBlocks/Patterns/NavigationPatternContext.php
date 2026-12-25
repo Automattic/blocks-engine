@@ -196,6 +196,9 @@ final class NavigationPatternContext
             return '';
         }
         $boxMarker = $this->navigationListBoxMarker($list);
+        if ('' !== $boxMarker && $list instanceof DOMElement && $element === $list->parentNode) {
+            $this->session->authorSelectorProjectionState()->markNavigationListMergedWithParent($list->getNodePath() ?? '');
+        }
         if ('' !== $boxMarker && null !== $rowGap && !$this->declaresColumns($list)) {
             // Core's flow layout does not render blockGap as a horizontal gap.
             // This projected list box supplies the flex row, so carry its gap

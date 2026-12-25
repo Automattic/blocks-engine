@@ -250,6 +250,19 @@ final class AuthorSelectorProjectionState
         return $marker;
     }
 
+    /** @var array<string, true> Source lists whose native root also renders the box of the nav around them. */
+    private array $listsMergedWithParent = array();
+
+    public function markNavigationListMergedWithParent(string $path): void
+    {
+        $this->listsMergedWithParent[$path] = true;
+    }
+
+    public function isNavigationListMergedWithParent(string $path): bool
+    {
+        return isset($this->listsMergedWithParent[$path]);
+    }
+
     /** @var array<string, true> Source items whose native item renders Core's submenu toggle in their row. */
     private array $navigationToggleRowItems = array();
 
