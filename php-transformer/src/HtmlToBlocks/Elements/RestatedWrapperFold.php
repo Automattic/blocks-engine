@@ -201,6 +201,18 @@ final class RestatedWrapperFold
      */
     private array $foldTokens = array();
 
+    /**
+     * What the first truth assignment read without a dynamic state, which the
+     * second reads the same: the declarations it proved, and per descendant
+     * the rules read there with their matches before and after the fold.
+     *
+     * @var array{0: array<string, array<string, mixed>>, 1: array<string, array<string, mixed>>}|null
+     */
+    private ?array $provenDeclarations = null;
+
+    /** @var array<int, array{0: list<array<string, mixed>>, 1: array<string, array<string, mixed>>, 2: array<string, array<string, mixed>>}> */
+    private array $provenNodes = array();
+
     /** @var array<string, bool> Per selector key, {@see self::foldReaches()} for the proof under way. */
     private array $foldReaches = array();
 
@@ -268,6 +280,8 @@ final class RestatedWrapperFold
         // both, and one naming a state reads as a distinct selector.
         $this->unfoldedMatches = null;
         $this->foldedMatches = null;
+        $this->provenDeclarations = null;
+        $this->provenNodes = array();
         try {
             $this->stateSatisfied = true;
             $this->stateRead = false;
@@ -285,6 +299,8 @@ final class RestatedWrapperFold
         } finally {
             $this->unfoldedMatches = null;
             $this->foldedMatches = null;
+            $this->provenDeclarations = null;
+            $this->provenNodes = array();
             if (null !== $restoreChain) $restoreChain();
         }
     }
@@ -363,7 +379,7 @@ final class RestatedWrapperFold
                 foreach ($this->tokenSelectors()[$token] ?? array() as $entry) $tokenEntries[$entry['key']] = $entry;
             }
             $before = $collapsed ? $this->unfoldedMatches ??= new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
-            return $this->declarationFailure($this->matched($wrapper, $before, $tokenEntries), $this->matched($child, $before, $tokenEntries), $wrapper, $child, $evidence)
+            return $this->unprovenDeclarationFailure($this->matched($wrapper, $before, $tokenEntries), $this->matched($child, $before, $tokenEntries), $wrapper, $child, $evidence)
                 ?? array('failure' => null, 'detail' => '', 'arms' => array(), 'exclusions' => $this->exclusionList());
         }
 
@@ -439,7 +455,15 @@ final class RestatedWrapperFold
         // has the same candidates in both documents.
         $tokenIndex = $this->subjectIndex($tokenEntries);
         $descendantEntries = array_map(fn (DOMElement $node): array => $this->reachableEntries($node, $before, $tokenEntries, $tokenIndex), $descendants);
-        $descendantsBefore = array_map(fn (DOMElement $node, array $entries): array => $this->matching($node, $before, $entries), $descendants, $descendantEntries);
+        // A projected form is chosen per assignment, so its matches are read again.
+        $proven = array() === $variants && ! $this->stateSatisfied
+            ? array_filter($this->provenNodes, static fn (array $node, int $index): bool => $node[0] === $descendantEntries[$index], ARRAY_FILTER_USE_BOTH)
+            : array();
+        $stateless = array();
+        $descendantsBefore = array();
+        foreach ($descendants as $index => $node) {
+            $descendantsBefore[$index] = $proven[$index][1] ?? $this->statelessMatching($node, $before, $descendantEntries[$index], $stateless[$index]);
+        }
         // A sibling's ancestors are the same before and after.
         $outsideEntries = array() === $outside ? array() : array_filter($tokenEntries, fn (array $entry): bool => isset($variants[$entry['key']]) || ! CssSelectorMatcher::dependsOnlyOnAncestors($this->matchable($entry)[1] ?? array()));
         $outsideBefore = array_map(fn (DOMElement $node): array => $this->matching($node, $before, $outsideEntries), $outside);
@@ -476,7 +500,11 @@ final class RestatedWrapperFold
                 unset($variants[$key], $this->variants[$key]);
             }
             $childAfter = $this->matched($child, $after, $tokenEntries);
-            $descendantsAfter = array_map(fn (DOMElement $node, array $entries): array => $this->matching($node, $after, $entries), $descendants, $descendantEntries);
+            $descendantsAfter = array();
+            foreach ($descendants as $index => $node) {
+                $descendantsAfter[$index] = $proven[$index][2] ?? $this->matching($node, $after, $descendantEntries[$index]);
+                if ($this->stateSatisfied && array() === $projectedKeys && array() === $variants && $stateless[$index]) $this->provenNodes[$index] = array($descendantEntries[$index], $descendantsBefore[$index], $descendantsAfter[$index]);
+            }
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matching($node, $after, $outsideEntries), $outside);
 
             foreach ($wrapperRules as $key => $entry) {
@@ -571,7 +599,7 @@ final class RestatedWrapperFold
             }
         }
 
-        $failure = $this->declarationFailure($wrapperRules, $childBefore, $wrapper, $child, $evidence);
+        $failure = $this->unprovenDeclarationFailure($wrapperRules, $childBefore, $wrapper, $child, $evidence);
         if (null !== $failure) return $failure;
 
         $armsBySelector = array();
@@ -580,6 +608,42 @@ final class RestatedWrapperFold
             $armsBySelector[$selector] = array_values(array_unique(array_merge($armsBySelector[$selector] ?? array(), array_keys($selectorArms))));
         }
         return array('failure' => null, 'detail' => '', 'arms' => $armsBySelector, 'exclusions' => $this->exclusionList());
+    }
+
+    /**
+     * {@see self::matching()}, telling whether no rule read names a dynamic state.
+     *
+     * @param array<array-key, array<string, mixed>> $entries
+     * @return array<string, array<string, mixed>>
+     */
+    private function statelessMatching(DOMElement $node, CssSelectorMatchCache $cache, array $entries, ?bool &$stateless): array
+    {
+        $stateRead = $this->stateRead;
+        $this->stateRead = false;
+        $matched = $this->matching($node, $cache, $entries);
+        $stateless = ! $this->stateRead;
+        $this->stateRead = $stateRead || $this->stateRead;
+        return $matched;
+    }
+
+    /**
+     * {@see self::declarationFailure()}, unless the other truth assignment
+     * already proved these very rules without reading a dynamic state. Its
+     * exclusions are kept with that proof.
+     *
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     * @return array{failure: string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>}|null
+     */
+    private function unprovenDeclarationFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
+    {
+        if (array($wrapperRules, $childRules) === $this->provenDeclarations) return null;
+        $stateRead = $this->stateRead;
+        $this->stateRead = false;
+        $failure = $this->declarationFailure($wrapperRules, $childRules, $wrapper, $child, $evidence);
+        if (null === $failure && ! $this->stateRead) $this->provenDeclarations = array($wrapperRules, $childRules);
+        $this->stateRead = $stateRead || $this->stateRead;
+        return $failure;
     }
 
     /** @return array<string, list<string>> */
@@ -851,19 +915,31 @@ final class RestatedWrapperFold
     {
         $viewports = array_keys($evidence->usedValues($element, 'position') ?? array());
         if (array() === $viewports) return true;
-        foreach (array_merge(array($element), SourceDom::descendantElements($element)) as $node) {
-            $enclosed = $node !== $element;
-            foreach ($enclosed ? $viewports : array() as $viewport) {
-                $enclosed = $enclosed && $evidence->enclosedByPositioned($node, $element, (string) $viewport);
+        return $this->mayPlaceAbsoluteBoxAt($element, $element, $viewports, $evidence);
+    }
+
+    /**
+     * {@see self::mayPlaceAbsoluteBoxes()} from `$node` down.
+     *
+     * @param list<string|int> $viewports Where no positioned element encloses `$node` below `$element`.
+     */
+    private function mayPlaceAbsoluteBoxAt(DOMElement $node, DOMElement $element, array $viewports, BoxTreeWrapperEvidence $evidence): bool
+    {
+        foreach ($this->matched($node, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
+            if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+            foreach ($entry['declarations'] as $property => $value) {
+                if ('position' === strtolower((string) $property) && ! in_array(self::plainValue((string) $value), array('static', 'relative', 'sticky'), true)) return true;
             }
-            if ($enclosed) continue;
-            foreach ($this->matched($node, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()) as $entry) {
-                if ($node === $element && '' === self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
-                foreach ($entry['declarations'] as $property => $value) {
-                    if ('position' === strtolower((string) $property) && ! in_array(self::plainValue((string) $value), array('static', 'relative', 'sticky'), true)) return true;
-                }
-            }
-            if ($node !== $element && 1 === preg_match('/position\s*:\s*(?!static|relative|sticky)/i', SourceDom::attr($node, 'style'))) return true;
+        }
+        if ($node !== $element && 1 === preg_match('/position\s*:\s*(?!static|relative|sticky)/i', SourceDom::attr($node, 'style'))) return true;
+        $children = array_filter(iterator_to_array($node->childNodes, false), static fn (DOMNode $child): bool => $child instanceof DOMElement);
+        if (array() === $children) return false;
+        if ($node !== $element && $node->parentNode instanceof DOMElement) {
+            $viewports = array_filter($viewports, static fn (string|int $viewport): bool => ! $evidence->enclosedByPositioned(reset($children), $node->parentNode, (string) $viewport));
+            if (array() === $viewports) return false;
+        }
+        foreach ($children as $child) {
+            if ($this->mayPlaceAbsoluteBoxAt($child, $element, $viewports, $evidence)) return true;
         }
         return false;
     }

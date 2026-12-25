@@ -390,7 +390,7 @@ final class AuthorSelectorProjector
     private function rememberedSelectorArms(string $selector, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
     {
         $key = ($controlWrapper ? '1' : '0') . ($subjectArms ? '1' : '0') . ($semanticSubjectArms ? '1' : '0') . ($context->selectorProjections->sparesInnerLinkColors() ? '1' : '0') . $selector;
-        $remembered = $this->projectedArms[$context] ?? array();
+        $remembered = $this->projectedArms[$context] ??= new \ArrayObject();
         if ( isset($remembered[$key]) ) {
             ++$this->selectorArmProjectionHits;
             return $remembered[$key];
@@ -400,9 +400,7 @@ final class AuthorSelectorProjector
         $arms = $this->withoutImageFigurePseudoElements($selector, $this->projectSelectorArms($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms), $context);
         $arms = $this->withoutGeneratedCardLinks($selector, $arms, $context);
         if ( count($context->evidence->conversionDiagnostics()) === $diagnostics ) {
-            $remembered = $this->projectedArms[$context] ?? array();
             $remembered[$key] = $arms;
-            $this->projectedArms[$context] = $remembered;
         }
 
         return $arms;
@@ -451,7 +449,7 @@ final class AuthorSelectorProjector
      */
     private function reachesGeneratedCardLink(string $selector, AuthorStylesheetProjectionContext $context): bool
     {
-        if ( ! str_contains($context->emittedMarkup, LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
+        if ( ! $context->emits(LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS) ) {
             return false;
         }
         $tokens = CssSelectorTokenizer::tokenize($selector);
@@ -502,7 +500,7 @@ final class AuthorSelectorProjector
     private function withoutImageFigurePseudoElements(string $selector, array $arms, AuthorStylesheetProjectionContext $context): array
     {
         $pseudoElement = '/:{1,2}(?:before|after)\s*$/i';
-        if ( ! str_contains($context->emittedMarkup, 'wp-block-image') || 1 !== preg_match($pseudoElement, $selector) ) {
+        if ( ! $context->emits('wp-block-image') || 1 !== preg_match($pseudoElement, $selector) ) {
             return $arms;
         }
         $origin = (string) preg_replace(array( $pseudoElement, self::STATE_PSEUDO_CLASS_PATTERN ), '', $selector);
@@ -1423,7 +1421,7 @@ final class AuthorSelectorProjector
      */
     private function matchesOnlyMergedNavigationListWrappers(array $matches, AuthorStylesheetProjectionContext $context): bool
     {
-        if ( array() === $matches || ! str_contains($context->emittedMarkup, 'wp:navigation ') ) {
+        if ( array() === $matches || ! $context->emits('wp:navigation ') ) {
             return false;
         }
         foreach ( $matches as $element ) {
@@ -1466,7 +1464,7 @@ final class AuthorSelectorProjector
         $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
         if ( array() === $matches || 2 > count($parsed['compounds'])
             || ! in_array(strtolower((string) ($subject['type'] ?? '')), array( 'ul', 'ol' ), true)
-            || ! str_contains($context->emittedMarkup, 'wp:navigation ') ) {
+            || ! $context->emits('wp:navigation ') ) {
             return false;
         }
         foreach ( $matches as $element ) {
@@ -1941,7 +1939,7 @@ final class AuthorSelectorProjector
      */
     private function projectRetainedControlRootSelector(string $selector, AuthorStylesheetProjectionContext $context): array
     {
-        $materializedSvg = str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') && 1 === preg_match('/\bsvg\b/i', $selector);
+        $materializedSvg = $context->emits('assets/materialized-svg/inline-svg-') && 1 === preg_match('/\bsvg\b/i', $selector);
         if ( ! $materializedSvg && ! $context->selectorProjections->hasRetainedSourcePaths() ) {
             return array();
         }
@@ -2024,7 +2022,7 @@ final class AuthorSelectorProjector
                 // not the figure leaf used by block images. Retarget source
                 // types in the descendant suffix without changing ancestry or
                 // specificity, and without admitting ordinary author images.
-                if ( str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') ) {
+                if ( $context->emits('assets/materialized-svg/inline-svg-') ) {
                     $parsed = $context->sourceStyles->parsedSelector($selector);
                     foreach ( array_merge($parsed['type_spans'], CssSelectorMatcher::functionalTypeSpans($selector)) as $typeSpan ) {
                         if ( 'svg' === strtolower((string) $typeSpan['name']) && (int) $typeSpan['start'] >= (int) $span['end'] ) {
@@ -2415,7 +2413,7 @@ final class AuthorSelectorProjector
     {
         $typeSpans = $parsed['type_spans'];
         $bridgeAnchors = $this->hasLoweredAnchorCarrier($context->emittedMarkup);
-        $bridgeSpans = str_contains($context->emittedMarkup, EngineMarker::subjectTagClass('span'));
+        $bridgeSpans = $context->emits(EngineMarker::subjectTagClass('span'));
         if (($bridgeAnchors || $bridgeSpans) && ! $parsed['supported']) {
             // Ancestor states are outside the matcher's static subset, but
             // tokenization still identifies each compound's leading type.
@@ -2466,7 +2464,7 @@ final class AuthorSelectorProjector
                     'value' => ':is(a,:where(.' . EngineMarker::subjectTagClass('a') . ':not(.blocks-engine-role-control)))',
                 );
             } elseif ( 'img' === strtolower((string) $typeSpan['name'])
-                && str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-')
+                && $context->emits('assets/materialized-svg/inline-svg-')
             ) {
                 // SVG materialization must not create new author img subjects,
                 // even for !important rules or types inside :where/:is/:not.
@@ -2485,12 +2483,12 @@ final class AuthorSelectorProjector
                 // not one (a summary turned accordion heading). The author's
                 // rules for that tag never matched the control and must not
                 // start now; real source headings keep them, at the same weight.
-                if ( str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS) ) {
+                if ( $context->emits(SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS) ) {
                     $value .= ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))';
                 }
                 // A heading holding block content lowers to a group, which the
                 // tag no longer matches. :is() keeps the type weight.
-                if ( str_contains($context->emittedMarkup, EngineMarker::subjectTagClass($heading)) ) {
+                if ( $context->emits(EngineMarker::subjectTagClass($heading)) ) {
                     $value = ':is(' . $value . ',:where(.' . EngineMarker::subjectTagClass($heading) . '))';
                 }
                 if ( $value !== $heading ) {
@@ -2865,7 +2863,7 @@ final class AuthorSelectorProjector
     {
         $combinators = array_map(static fn (mixed $combinator): string => trim((string) $combinator), $parsed['combinators'] ?? array());
         if ( array() === array_intersect($combinators, array( '+', '~' ))
-            || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
+            || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS) ) {
             return array();
         }
         $spans = CssSelectorTokenizer::tokenize($selector)['compound_spans'];
@@ -3240,7 +3238,7 @@ final class AuthorSelectorProjector
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
     public function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
-        if ( ! str_contains($context->emittedMarkup, 'assets/materialized-svg/inline-svg-') ) {
+        if ( ! $context->emits('assets/materialized-svg/inline-svg-') ) {
             return '';
         }
         $asset = '[src*="' . AssetMaterializationState::INLINE_SVG_FILE_PREFIX . '"]';

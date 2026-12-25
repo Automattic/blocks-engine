@@ -45,6 +45,7 @@ final class CssRuleAnalyzer
     {
         $result = array( 'rules' => array(), 'diagnostics' => array(), 'truncated' => false );
         $counters = array( 'order' => 0, 'retained' => 0, 'scanned' => 0, 'max_scanned' => $maxScannedSelectors ?? $maxSelectors );
+        ++self::$analyses;
 
         foreach ( $stylesheets as $sheet ) {
             // cascade_content is the sheet with its @imports expanded where they occur.
@@ -92,6 +93,18 @@ final class CssRuleAnalyzer
     private static int $streamBytes = 0;
     /** @var array<string, int> */
     private static array $streamSizes = array();
+    /**
+     * The analysis that last read each stream. Analyses read a page's sheets
+     * in the same order every time, so evicting the oldest stream for the
+     * next one would drop each stream just before it is asked for again: a
+     * page whose streams barely exceed the budget would walk all of them on
+     * every analysis. A stream the previous analysis read therefore stays,
+     * and the one that does not fit beside such streams is not retained.
+     *
+     * @var array<string, int>
+     */
+    private static array $streamReads = array();
+    private static int $analyses = 0;
     private static int $stylesheetWalks = 0;
     private static int $streamedRules = 0;
 
@@ -122,6 +135,7 @@ final class CssRuleAnalyzer
         if ( isset(self::$streams[ $key ]) ) {
             $stream = self::$streams[ $key ];
             unset(self::$streams[ $key ]);
+            self::$streamReads[ $key ] = self::$analyses;
             return self::$streams[ $key ] = $stream;
         }
         ++self::$stylesheetWalks;
@@ -132,14 +146,18 @@ final class CssRuleAnalyzer
             return $stream;
         }
         while ( self::$streamEntries + count($stream) > self::STREAM_CACHE_ENTRY_BUDGET || self::$streamBytes + $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
-            $oldest                = (string) array_key_first(self::$streams);
+            $oldest = (string) array_key_first(self::$streams);
+            if ( self::$streamReads[ $oldest ] >= self::$analyses - 1 ) {
+                return $stream;
+            }
             self::$streamEntries -= count(self::$streams[ $oldest ]);
             self::$streamBytes   -= self::$streamSizes[ $oldest ];
-            unset(self::$streams[ $oldest ], self::$streamSizes[ $oldest ]);
+            unset(self::$streams[ $oldest ], self::$streamSizes[ $oldest ], self::$streamReads[ $oldest ]);
         }
         self::$streamEntries         += count($stream);
         self::$streamBytes           += $bytes;
         self::$streamSizes[ $key ]    = $bytes;
+        self::$streamReads[ $key ]    = self::$analyses;
         return self::$streams[ $key ] = $stream;
     }
 
