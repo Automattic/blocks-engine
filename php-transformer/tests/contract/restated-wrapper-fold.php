@@ -177,12 +177,23 @@ rwf_assert(1 === preg_match('/\.inner:where\(:not\([^{}]*\{position:static/', $s
 $scope = 'data-blocks-engine-capture-device-document="desktop"';
 $scoped = $compile(str_replace('<main>', "<main {$scope}>", $slotPage), str_replace('[data-slot$=content]>', ":where([{$scope}]) [data-slot$=content]>", $slotCss), $slotNodes);
 rwf_assert($folded($scoped['markup']), 'a device-scoped rule should not keep the wrapper: ' . $scoped['markup']);
+// A position read from a custom property nothing sets is its fallback: it
+// places no box against the child.
+$pinCss = $slotCss . '.inner p{position:var(--pinned,static)}';
+$pinned = $compile($slotPage, $css . $pinCss, $slotNodes);
+rwf_assert($folded($pinned['markup']), 'an unset custom property should not keep the wrapper: ' . $pinned['markup']);
 foreach (array(
     'the child would start to pass the negation' => array($page(' data-slot="row-content"', ''), '.col:not([data-slot="row-content"]){color:red}', $neutral),
     'the negation relates elements' => array($page(' data-slot="row-content"', ''), '.inner:not([data-slot="row-content"]>.other){color:red}', $neutral),
     'the attribute is read inside :has()' => array($page(' data-slot="row-content"', ''), 'main:has([data-slot="row-content"]){color:red}', $neutral),
     'an offset would start to move the child' => array($slotPage, $slotCss . '.inner{top:4px}', $slotNodes),
     'a condition would place a box against the child' => array($slotPage, $slotCss . '@media (max-width:600px){.inner p{position:absolute}}', $slotNodes),
+    'the unset property falls back to an absolute box' => array($slotPage, $slotCss . '.inner p{position:var(--pinned,absolute)}', $slotNodes),
+    'a rule sets the property' => array($slotPage, $pinCss . '@media (max-width:600px){main{--pinned:absolute}}', $slotNodes),
+    'a device sets the property inline' => array(str_replace('<main>', "<main data-blocks-engine-capture-device-inline='{\"mobile\":{\"--pinned\":\"fixed\"}}'>", $slotPage), $pinCss, $slotNodes),
+    'a script cannot be read' => array(str_replace('</main>', '</main><script src="missing.js"></script>', $slotPage), $pinCss, $slotNodes),
+    'a script builds the property name' => array(str_replace('</main>', '</main><script>document.body.style.setProperty("--"+"pinned","fixed")</script>', $slotPage), $pinCss, $slotNodes),
+    'a script sets the property' => array(str_replace('</main>', '</main><script>document.body.style.setProperty("--pinned","fixed")</script>', $slotPage), $pinCss, $slotNodes),
     'the child is positioned under a condition' => array($slotPage, $slotCss . '@media (max-width:600px){.inner{position:absolute}}', $slotNodes),
 ) as $case => [$html13, $rule, $nodes]) {
     rwf_assert($wrapperKept($compile($html13, $css . $rule, $nodes)['markup']), "the wrapper should be kept when {$case}");
