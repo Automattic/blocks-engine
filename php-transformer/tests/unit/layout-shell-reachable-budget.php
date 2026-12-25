@@ -62,6 +62,12 @@ $result = $transform($run . $nest('near', 19, '<p>Copy</p>'));
 if (1 !== substr_count($result['serialized_blocks'], '/layout-shell {') || 20 < $depth($result['blocks'])) {
     throw new RuntimeException('A run must fold when that brings the document within its depth budget.');
 }
+// A branch over the budget even when folded keeps its Groups, so it is as deep
+// as those Groups make it. A run no deeper than that gains nothing either.
+$result = $transform($nest('run', 25) . str_replace('<p>Leaf</p>', $nest('stuck', 21, '<p>Copy</p>'), $nest('deep', 6)));
+if (str_contains($result['serialized_blocks'], 'layout-shell') || 28 !== $depth($result['blocks'])) {
+    throw new RuntimeException('A run must stay native when a branch that keeps its Groups is deeper.');
+}
 
 // The document ratio: folding a run of two around branches of single-child
 // boxes no shell can take leaves the ratio exceeded, so it buys nothing.

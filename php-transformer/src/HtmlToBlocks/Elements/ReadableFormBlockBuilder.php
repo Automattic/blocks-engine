@@ -591,7 +591,8 @@ final class ReadableFormBlockBuilder
      * and classes, viewport entrance) are restored on render by the block
      * materializer. A valueless data attribute is a presence marker: when no
      * stylesheet, script or runtime selector tests for it, it is inert, so
-     * dropping it loses nothing. Any other static data or aria attribute rides
+     * dropping it loses nothing. Any other static data or aria attribute, or
+     * a negative `tabindex`, by which only a script focuses the container, rides
      * in the block's runtime attribute metadata, which the render filter
      * restores on the Group's root, so the published element keeps exactly
      * the attributes the shell would have saved. An inline style is
@@ -631,7 +632,8 @@ final class ReadableFormBlockBuilder
                 continue;
             }
             $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
-            if ((! $data && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
+            $focus = 'tabindex' === $name && 1 === preg_match('/^-\d+$/D', trim($attribute->value));
+            if ((! $data && ! $focus && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
                 || strlen($attribute->value) > 300
                 || $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
                 return null;
