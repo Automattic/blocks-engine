@@ -188,10 +188,10 @@ $contextualSurfaceButton = ( new HtmlTransformer() )->transform(
 )->toArray();
 $contextualSurfaceButtonAttrs = $contextualSurfaceButton['blocks'][0]['innerBlocks'][0]['attrs'] ?? array();
 $contextualSurfaceButtonCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $contextualSurfaceButton['assets'] ?? array()));
-$assert('#fff' === ($contextualSurfaceButtonAttrs['style']['color']['background'] ?? null) && 1 === preg_match('/<a class="wp-block-button__link[^"]*" style="[^"]*background-color:#fff[;"]/', (string) ($contextualSurfaceButton['serialized_blocks'] ?? '')), 'later contextual background shorthand carries over an earlier descendant background color');
-$assert('0' === ($contextualSurfaceButtonAttrs['style']['border']['radius'] ?? null) && 1 === preg_match('/<a class="wp-block-button__link[^"]*" style="border-radius:0;/', (string) ($contextualSurfaceButton['serialized_blocks'] ?? '')), 'authored square button borders carry the suppression of rounded theme defaults');
+$contextualSurfaceButtonMarkup = (string) ($contextualSurfaceButton['serialized_blocks'] ?? '');
+$assert('transparent' === ($contextualSurfaceButtonAttrs['style']['color']['background'] ?? null) && 1 === preg_match('/<mark class="cta-inner[^>]*padding:22px 26px;[^>]*background:#fff;color:#000/', $contextualSurfaceButtonMarkup) && ! str_contains($contextualSurfaceButtonMarkup, '#00ff8e'), 'later contextual background shorthand wins on the label that still renders its box, and the link does not repeat it');
+$assert('1px' === ($contextualSurfaceButtonAttrs['style']['border']['width'] ?? null) && '0px' === ($contextualSurfaceButtonAttrs['style']['spacing']['padding']['top'] ?? null) && str_contains($contextualSurfaceButtonCss, 'border-radius:0!important'), 'the link keeps its own square border around the label box, without the rounded theme default');
 $assert(! str_contains((string) ($contextualSurfaceButtonAttrs['className'] ?? ''), 'cta-inner'), 'descendant presentation classes do not paint the structural core button wrapper');
-$assert(1 === preg_match('/<a class="wp-block-button__link[^"]*" style="[^"]*color:#000;background-color:#fff[;"]/', (string) ($contextualSurfaceButton['serialized_blocks'] ?? '')), 'native button carries resolved source paint inline, where it outranks theme defaults and stays owner-editable');
 
 $roundedOutlineButton = ( new HtmlTransformer() )->transform(
     '<main><a class="btn btn-secondary" style="display:inline-block;padding:1rem 2rem;border:1px solid #c4a070;border-radius:12px;background:transparent;color:#eee" href="/tickets">Tickets</a></main>'
