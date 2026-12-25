@@ -43,6 +43,13 @@ final class CaptureEvidence
     /** Profile identifier (`[a-z][a-z0-9_-]{0,63}`) of a declared document scope. */
     public const DEVICE_DOCUMENT = 'data-blocks-engine-capture-device-document';
 
+    /**
+     * On a captured document root: JSON list of the native scroll animations
+     * the capture could not reproduce. A report about the capture that no
+     * rule or script reads; never emitted.
+     */
+    public const NATIVE_LOSSES = 'data-blocks-engine-capture-native-losses';
+
     /** Device profile whose folded subtree this element represents. */
     public const DEVICE_ONLY = 'data-blocks-engine-capture-device-only';
     /** Device profile on which this element's subtree is hidden. */
