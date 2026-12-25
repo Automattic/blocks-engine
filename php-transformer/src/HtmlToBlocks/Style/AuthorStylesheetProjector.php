@@ -1087,7 +1087,7 @@ final class AuthorStylesheetProjector
         $body = $svgLeaf['body'];
         $boxlessDisplay = $this->boxlessFigureDisplayProjection($prelude, $body, $declarations, '' !== $imagePrelude || '' !== $svgImagePrelude, $context);
         $body = $boxlessDisplay['body'];
-        $imagePlacement['rules'] = $boxlessDisplay['rules'] . $imagePlacement['rules'];
+        $imagePlacement['rules'] = $boxlessDisplay['rules'] . $this->flexItemFigureDisplayRule($prelude, $declarations, $context) . $imagePlacement['rules'];
         $imageRule = '' === $imagePrelude
             ? ''
             : $this->imageProjectionBridgeRule($prelude, $imagePrelude, $declarations, $context);
@@ -3899,6 +3899,35 @@ final class AuthorStylesheetProjector
         }
 
         return $rule;
+    }
+
+    /**
+     * A flex/grid-item image's figure is box-less (see EngineSupportCss) and
+     * the leaf carries the item box. An authored display on the same class
+     * outranks that default and gives the figure a box, so a margin or width
+     * applies once on the figure and again on the leaf. Restate the box-less
+     * display right after the author's, at the same weight and conditions. A
+     * value that hides the image, or may hide it through a variable, stays.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function flexItemFigureDisplayRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        $display = CssValueInspector::comparable($declarations['display'] ?? '');
+        if ( in_array($display, array( '', 'none', 'contents' ), true) || str_contains($display, 'var(')
+            || ! $context->emits(SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS)
+            || ( ! $this->selectsFlexItemImage($prelude, $context) && ! $this->selectsFlexItemLinkImage($prelude, $context) ) ) {
+            return '';
+        }
+        $figures = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($prelude, $context, false, false, true)) ?? array() as $selector ) {
+            if ( self::canMatchSyntheticImageFigure($selector) ) {
+                $figures[] = rtrim($selector) . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ')';
+            }
+        }
+        $important = str_contains(strtolower($declarations['display']), '!important') ? '!important' : '';
+
+        return array() === $figures ? '' : implode(',', $figures) . '{display:contents' . $important . '}';
     }
 
     private function selectsFlexItemLinkImage(string $prelude, AuthorStylesheetProjectionContext $context): bool

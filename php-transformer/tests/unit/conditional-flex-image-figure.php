@@ -71,6 +71,17 @@ $assert(2 === preg_match_all('/<figure class="[^"]*\b' . preg_quote($flex, '/') 
 $assert(str_contains($cappedCss, ':root :where(figure:is(.' . $flex . '):not(.blocks-engine-author-max-width-image)).wp-block-image img{max-width:none}'), 'the flex image figure lifts the core/image max-width cap', $cappedCss);
 $assert(1 === preg_match('/\{max-width:10px\}/', $cappedCss), 'an authored image max-width is still projected', $cappedCss);
 
+// An author display on the item's own class outranks the figure's transparency
+// and would give it a box, so the margin the leaf carries applied twice.
+$separator = $transform(
+    '<html><head><style>.trail{display:flex}.sep{display:flex;width:24px;margin:0 4px}@media (max-width:600px){.sep{display:none}}</style></head><body><main>'
+    . '<div class="trail"><p>Home</p><svg class="sep" width="24" height="24" viewBox="0 0 24 24"><path d="M8 5l7 7-7 7"/></svg><p>All</p></div></main></body></html>'
+);
+$separatorCss = $cssOf($separator);
+$restated = '.sep:where(.' . $flex . '){display:contents}';
+$assert(strpos($separatorCss, $restated) > strpos($separatorCss, '.sep{display:flex'), 'a displayed flex-item figure stays box-less at the author weight', $separatorCss);
+$assert(1 === substr_count($separatorCss, $restated), 'a rule that hides the image keeps hiding its figure', $separatorCss);
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "conditional flex image figure FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);
