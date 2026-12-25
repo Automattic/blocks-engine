@@ -32,7 +32,7 @@ $assert(0 === $result['metrics']['fallback_count'], 'mixed panels lower entirely
 $assert(2 === substr_count($savedMarkup, '"blocksEngineDialog"'), 'one existing captured dropdown block per source scope');
 $assert(!str_contains(json_encode($result['assets']), 'function triggers()'), 'known generated helper is retired after all scoped controls bind');
 $assert(str_contains($markup, 'data-blocks-engine-placement="in-place"') && str_contains($markup, 'data-blocks-engine-capture-dialog-ancestor-unverified="ancestor-limit"'), 'source placement and unverified ancestor evidence remain explicit');
-$assert(str_contains($savedMarkup, '<!-- wp:separator') && str_contains($savedMarkup, 'Ordinary action') && str_contains($savedMarkup, 'Social') && str_contains($savedMarkup, '<svg'), 'mixed separators, action, social artwork and opener artwork survive');
+$assert(str_contains($savedMarkup, '<!-- wp:separator') && str_contains($savedMarkup, 'Ordinary action') && str_contains($savedMarkup, 'Social') && str_contains($savedMarkup, '"blocksEngineInlineSvg":{"svg":"\u003csvg') && str_contains($savedMarkup, 'stroke=\u0022currentColor'), 'mixed separators, action, social artwork and opener artwork survive');
 libxml_use_internal_errors(true);
 $dom = new DOMDocument();
 $dom->loadHTML('<body>' . $markup . '</body>');

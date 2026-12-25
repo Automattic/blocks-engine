@@ -382,11 +382,18 @@ class CapturedDialogBlockContract
         if ( dropdown ) window.addEventListener( 'resize', function() {
             if ( dialog.hasAttribute( 'open' ) && opener && ! control( opener ).getClientRects().length ) close();
         } );
-        triggers.forEach( function( trigger ) { control( trigger ).addEventListener( 'keydown', function( event ) {
-            if ( event.target !== control( trigger ) || control( trigger ).matches( 'button,a' ) || [ 'Enter', ' ' ].indexOf( event.key ) < 0 ) return;
+        // A button by role alone, a link with no target included, gets no
+        // click from the browser when a key activates it.
+        function activateByKey( event, node ) {
+            if ( event.defaultPrevented || event.target !== node || node.matches( 'button,a[href]' ) || [ 'Enter', ' ' ].indexOf( event.key ) < 0 ) return;
             event.preventDefault();
-            control( trigger ).click();
-        } ); } );
+            node.click();
+        }
+        triggers.forEach( function( trigger ) { control( trigger ).addEventListener( 'keydown', function( event ) { activateByKey( event, control( trigger ) ); } ); } );
+        dialog.addEventListener( 'keydown', function( event ) {
+            var closer = event.target.matches( '[role="button"]' ) && closeControl( event.target, dialog );
+            if ( closer ) activateByKey( event, closer );
+        } );
         function openDropdown( trigger ) {
             opener = trigger;
             applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\SourceBasePath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 /**
@@ -138,9 +139,10 @@ final class RuntimeDeclarationPromotion
      *     affordance; evaluated only when product declarations are considered.
      * @param array<int,array<string,mixed>>|null $publishedFallbacks The findings without those that
      *     needed a product card and did not get one.
+     * @param string $sourceUrl The captured site's URL; its path is not part of page routes.
      * @return array<int,array<string,mixed>>
      */
-    public function runtimeDeclarationsFromFallbacks(array $declarations, array $fallbacks, string $entryPath, array $files, \Closure $sourceHasPurchaseAffordance, array &$diagnostics = array(), array &$runtimeEntityRecords = array(), ?\Closure $sourceStylesheets = null, ?array &$publishedFallbacks = null): array
+    public function runtimeDeclarationsFromFallbacks(array $declarations, array $fallbacks, string $entryPath, array $files, \Closure $sourceHasPurchaseAffordance, array &$diagnostics = array(), array &$runtimeEntityRecords = array(), ?\Closure $sourceStylesheets = null, ?array &$publishedFallbacks = null, string $sourceUrl = ''): array
     {
         if ( '' === $entryPath ) {
             $publishedFallbacks = array_values(array_filter($fallbacks, static fn (array $fallback): bool => !isset($fallback['_requires_card_product'])));
@@ -162,7 +164,10 @@ final class RuntimeDeclarationPromotion
             if ( is_string($declaration['kind'] ?? null) && is_string($name) ) $keys[$declaration['kind'] . ':' . $name] = true;
         }
 
-        $collector = new RuntimeEntityCollector($files, $entryPath, $sourceHasPurchaseAffordance, $diagnostics, $sourceStylesheets);
+        $entryRoot = '.' === dirname($entryPath) ? '' : dirname($entryPath) . '/';
+        $pages = array_column(array_filter($files, ArtifactFileIndex::isMaterializedHtmlDocument(...)), 'path');
+        $basePath = new SourceBasePath($sourceUrl, array_map(static fn (string $path): string => '' !== $entryRoot && str_starts_with($path, $entryRoot) ? substr($path, strlen($entryRoot)) : $path, $pages));
+        $collector = new RuntimeEntityCollector($files, $entryPath, $sourceHasPurchaseAffordance, $diagnostics, $sourceStylesheets, $basePath);
         $collections = $collector->collections($fallbacks);
         $publishedFallbacks = $collector->withoutUnprovenCardProducts($fallbacks);
         $diagnostics = $collector->diagnostics;
@@ -191,7 +196,7 @@ final class RuntimeDeclarationPromotion
                 foreach ($declarations as $index => $declaration) {
                     if ('entity_collection' !== ($declaration['kind'] ?? null) || 'products' !== ($declaration['type'] ?? null) || 'generic/products/v1' !== ($declaration['payload']['schema'] ?? null)) continue;
                     $catalogDeclaration = $declaration;
-                    $collection['entities'] = $this->mergeCatalogProducts($declaration['payload']['entities'], $collection['entities'], $productSlugs);
+                    $collection['entities'] = $this->mergeCatalogProducts($declaration['payload']['entities'], $collection['entities'], $basePath, $productSlugs);
                     unset($declarations[$index], $keys[$entityKey]);
                     $declarations = array_values($declarations);
                     break;
@@ -237,12 +242,12 @@ final class RuntimeDeclarationPromotion
      * Rows pointing at one source route are one product; slug is the fallback.
      */
     /** @param array<string,string> $renamed Absorbed row slug => the merged product's slug. */
-    private function mergeCatalogProducts(array $catalog, array $detected, array &$renamed = array()): array
+    private function mergeCatalogProducts(array $catalog, array $detected, SourceBasePath $basePath = new SourceBasePath(), array &$renamed = array()): array
     {
         $products = array();
         $routes = array();
         foreach ($detected as $row) {
-            $route = self::productRoute($row);
+            $route = self::productRoute($row, $basePath);
             $slug = null !== $route && isset($routes[$route]) ? $routes[$route] : $row['slug'];
             if (isset($products[$slug])) {
                 // A row named from the route's id yields to the one named from its title.
@@ -259,7 +264,7 @@ final class RuntimeDeclarationPromotion
         }
         $merged = array();
         foreach ($catalog as $row) {
-            $route = self::productRoute($row);
+            $route = self::productRoute($row, $basePath);
             $slug = null !== $route && isset($routes[$route], $products[$routes[$route]]) ? $routes[$route] : $row['slug'];
             if (isset($products[$slug])) {
                 $product = $products[$slug];
@@ -276,11 +281,11 @@ final class RuntimeDeclarationPromotion
         return array_merge($merged, array_values($products));
     }
 
-    /** Case-insensitive source path without a trailing `/` or `/index.html`. */
-    private static function productRoute(array $row): ?string
+    /** Case-insensitive site-local path without a trailing `/` or `/index.html`. */
+    private static function productRoute(array $row, SourceBasePath $basePath): ?string
     {
         $url = $row['source_route'] ?? $row['url'] ?? null;
-        $path = is_string($url) ? parse_url($url, PHP_URL_PATH) : null;
+        $path = is_string($url) ? parse_url($basePath->localUrl($url), PHP_URL_PATH) : null;
         if (!is_string($path)) return null;
         $route = rtrim(preg_replace('~/index\.html$~i', '', rtrim(strtolower($path), '/')) ?? '', '/');
         return '' === $route ? null : $route;

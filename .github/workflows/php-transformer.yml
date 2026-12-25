@@ -193,6 +193,11 @@ jobs:
           node tests/layout-media-tracks.mjs
           BE_FIXTURE_VARIANT=responsive node tests/layout-media-tracks.mjs
 
+      - name: Verify a click on a generated block selects it in the WordPress editor
+        env:
+          WORDPRESS_ROOT: ${{ runner.temp }}/wordpress
+        run: node tests/generated-block-editor-selection.mjs
+
       - name: Verify native disclosure control presentation
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/details-control-presentation-browser.mjs
@@ -341,6 +346,8 @@ jobs:
           php tests/unit/captured-dialog-panels.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-dropdown-panel-browser.mjs
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-resting-content-browser.mjs
+          php tests/unit/captured-dialog-drawn-controls.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-drawn-controls-browser.mjs
           php tests/unit/captured-modal-source-fragment.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-modal-source-fragment-browser.mjs
           php tests/unit/scriptless-device-overlay-resting.php

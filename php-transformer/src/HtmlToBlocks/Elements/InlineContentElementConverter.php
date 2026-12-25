@@ -278,6 +278,12 @@ final class InlineContentElementConverter implements ElementConverter
                 $attributes['anchor'] = $fragmentId;
                 return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attributes, array(), $element));
             }
+            // A group has no role to carry, so a named graphic its pseudo-elements
+            // draw keeps its own markup: role, name, class and custom properties.
+            if ( 'img' === SourceDom::role($element) && '' !== trim(SourceDom::attr($element, 'aria-label'))
+                && $this->context->isPseudoPaintedRichTextInline($element) ) {
+                return ConversionOutcome::handled($this->sourceElementParagraph($element, $content, true));
+            }
             // An icon font draws its glyph as generated content on an empty element.
             if ( $this->context->shouldPreserveEmptyVisualElement($element) || $this->styleResolver->paintsGeneratedContent($element) ) {
                 return ConversionOutcome::handled($this->context->emptyVisualSpacerBlock($element));

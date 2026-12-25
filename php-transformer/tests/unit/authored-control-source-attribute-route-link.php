@@ -61,7 +61,7 @@ $save = static function (string $script, array $attributes): string {
 	$program = 'let settings;'
 		. 'const RawHTML = () => null;'
 		. 'const createElement = (type, props, ...children) => ({ type, props: props || {}, children });'
-		. 'globalThis.window = { wp: { blocks: { registerBlockType: (name, value) => { settings = value; } }, blockEditor: { InspectorControls: () => null }, element: { createElement, Fragment: () => null, RawHTML }, components: {} } };'
+		. 'globalThis.window = { wp: { blocks: { registerBlockType: (name, value) => { settings = value; } }, blockEditor: { useBlockProps: (props) => props, InspectorControls: () => null }, element: { createElement, Fragment: () => null, RawHTML }, components: {} } };'
 		. $script
 		. ';const attributes = ' . json_encode((object) $attributes, JSON_THROW_ON_ERROR) . ';'
 		. 'for (const [name, schema] of Object.entries(settings.attributes || {})) if (!(name in attributes) && "default" in schema) attributes[name] = schema.default;'
