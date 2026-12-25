@@ -37,8 +37,7 @@ $assert(1 === preg_match('/' . $item . '[^{}]*\{display:inline-block\}/', $css, 
 $assert(0 === preg_match('/:nth-child\([12]\)[^{},]*\{display:inline-flex\}/', $css), 'Items without a toggle keep their authored display.');
 
 
-// A list item with no display of its own stacks its children, while the row
-// inside it holds the label and the chevron. The item takes over that row, and
+// A list item stacks its children, while the row inside it holds the label and the chevron. The item takes over that row, and
 // the toggle steps over the row's end padding to where the chevron stood.
 $itemCss = static function (string $row, string $extra = ''): string {
     $result = (new HtmlTransformer())->transform('<!DOCTYPE html><style>ul{list-style:none;margin:0;padding:0}.row{' . $row . '}.chev{width:16px;height:16px}.sub{display:none}' . $extra . '</style>'
@@ -54,10 +53,11 @@ $spread = $itemCss('display:flex;justify-content:space-between;padding:8px 16px'
 $assert(str_contains($spread, '{display:flex;justify-content:space-between;align-items:normal;}|>:first-child{flex:1 1 0;min-width:0;}') && str_contains($spread, 'margin:8px 16px 8px -16px;'), 'A spread row keeps its toggle at the row\'s end: ' . $spread);
 $packed = $itemCss('display:flex;align-items:center;gap:6px;padding:8px 16px');
 $assert(str_contains($packed, '{display:flex;justify-content:normal;align-items:center;}') && ! str_contains($packed, ':first-child') && str_contains($packed, 'margin:8px 16px 8px -10px;'), 'A packed row keeps its toggle a gap after the label: ' . $packed);
+$assert($spread === $itemCss('display:flex;justify-content:space-between;padding:8px 16px', '.parent{display:list-item}'), 'An item that states its list-item display takes over the row too.');
 foreach ( array(
     'a block box is no row' => array( 'padding:8px 16px', '' ),
     'a column is no row' => array( 'display:flex;flex-direction:column', '' ),
-    'an item with a display of its own follows its author rule' => array( 'display:flex', '.parent{display:block}' ),
+    'an item that is a row itself keeps its own layout' => array( 'display:flex', '.parent{display:flex}' ),
     'a row that changes with the viewport stays with the author' => array( 'display:flex', '@media(max-width:600px){.row{padding:4px}}' ),
 ) as $case => $input ) {
     $assert(! str_contains($itemCss(...$input), '{display:flex;justify'), $case);

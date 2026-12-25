@@ -896,11 +896,10 @@ final class NavigationPatternContext
     }
 
     /**
-     * The row a source list item without a display of its own lays its label
-     * and glyph out in, when that row is a flex box inside the item
+     * The row a source list item that stacks its children lays its label and
+     * glyph out in, when that row is a flex box inside the item
      * (`<li><div class="row"><a>…</a><span><svg/></span></div>`). Core's
-     * toggle stands beside the box, not in it, and list items stack their
-     * children, so the item takes over the row and the toggle steps over the
+     * toggle stands beside the box, not in it, so the item takes over the row and the toggle steps over the
      * row's end padding to the place the glyph had.
      *
      * @param array<string, string> $toggle The toggle's own box.
@@ -921,7 +920,7 @@ final class NavigationPatternContext
         $padding = $this->pxSides($own, 'padding');
         $margin = $this->pxSides($toggle, 'margin');
         $gap = $this->pxSides(array('padding' => $read('column-gap', $read('gap', '0'))), 'padding');
-        if ( $itemDisplay->isConditional() || '' !== $itemDisplay->resolvedValue() || null === $padding || null === $margin || null === $gap
+        if ( $itemDisplay->isConditional() || ! in_array(CssValueInspector::comparable($itemDisplay->resolvedValue()), array('', 'block', 'list-item', 'flow-root'), true) || null === $padding || null === $margin || null === $gap
             || 'flex' !== $read('display', '') || 'row' !== $read('flex-direction', 'row')
             || 1 !== preg_match('/^(?:normal|flex-start|flex-end|start|end|center|space-between)$/D', $justify = $read('justify-content', 'normal'))
             || 1 !== preg_match('/^(?:normal|stretch|flex-start|flex-end|start|end|center)$/D', $align = $read('align-items', 'normal')) ) {
