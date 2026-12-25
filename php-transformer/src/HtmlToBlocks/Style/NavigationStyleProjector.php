@@ -185,6 +185,7 @@ final class NavigationStyleProjector
 
     public function materializeEditorStaticStateStylesheet(string $projectedAuthorCss = '', string $serializedBlocks = ''): void
     {
+        $anchorProjectionCss = $this->editorAnchorProjectionCss($projectedAuthorCss);
         $rules = array_merge(
             $this->session->generatedSupportStylesheetState()->navigationEditorTypographyRules(),
             $this->session->generatedSupportStylesheetState()->navigationEditorItemStyleRules()
@@ -208,7 +209,7 @@ final class NavigationStyleProjector
             $engineRules[] = ':root .editor-styles-wrapper ' . $image . '{visibility:visible!important}'
                 . ':root .editor-styles-wrapper .wp-block-group:has(>' . $image . '){visibility:visible!important}';
             foreach ( self::hiddenImageCarrierBoxRules(
-                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $this->editorAnchorProjectionCss($projectedAuthorCss) ),
+                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $anchorProjectionCss ),
                 $image
             ) as $boxRule ) {
                 $rules[] = $boxRule;
@@ -224,7 +225,7 @@ final class NavigationStyleProjector
         // but its image paints nothing and the block beneath takes every click.
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             foreach ( self::clippedImageCarrierRules(
-                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $this->editorAnchorProjectionCss($projectedAuthorCss) ),
+                array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $anchorProjectionCss ),
                 'figure.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '.wp-block-image'
             ) as $clipRule ) {
                 $rules[] = $clipRule;
@@ -248,7 +249,6 @@ final class NavigationStyleProjector
         foreach ( self::focusedEmptyRichTextRepairRules($projectedAuthorCss) as $repairRule ) {
             $rules[] = $repairRule;
         }
-        $anchorProjectionCss = $this->editorAnchorProjectionCss($projectedAuthorCss);
         if ( '' !== $anchorProjectionCss ) {
             $rules[] = $anchorProjectionCss;
             // The anchor projection restates author rules on the deterministic
