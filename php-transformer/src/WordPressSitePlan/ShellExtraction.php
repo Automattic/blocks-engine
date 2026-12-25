@@ -1936,7 +1936,9 @@ final class ShellExtraction
      *
      * A page is left alone when the split is not clearly safe: no main content
      * between the shells, a main landmark inside the frame, a second reference,
-     * or a runtime binding anchored in the frame.
+     * or a runtime binding anchored in the frame. A page with no heading or
+     * main landmark still splits when it leads, at the top level, with the
+     * exact header opening that another route's heading or main proves.
      *
      * A native archive is left alone too: its captured markup becomes its own
      * template, with no post-content slot to frame, so a hoisted wrapper would
@@ -1994,12 +1996,17 @@ final class ShellExtraction
         $archives = array_fill_keys($archiveSources, true);
         $frames = array();
         $split = array();
+        $provenOpenings = array();
+        $unproven = array();
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic']) || isset($archives[$page['source_path'] ?? ''])) continue;
             $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
             $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader);
             $frame = null === $frame ? ($invariant[$index] ?? null) : self::withContentDialogs($frame);
-            if (null === $frame) continue;
+            if (null === $frame) {
+                $unproven[$index] = $page;
+                continue;
+            }
             $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $frame['ranges']);
             // A route-owned footer with a runtime binding stays page content;
             // the header frame can still move without it.
@@ -2010,9 +2017,21 @@ final class ShellExtraction
                 $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $frame['ranges']);
             }
             if ($found['blocked'] || array() !== $found['refs']) continue;
+            if (1 === preg_match('/<h1\b/i', $frame['content']) || ShellCandidateDiscovery::containsMainLandmark($frame['content'])) $provenOpenings[$frame['opening']] = true;
             unset($frame['route_footer'], $frame['ranges']);
             $split[$index] = self::withSharedDialogId($frame, $parts);
         }
+        // A page with neither landmark nor heading that leads, at the top
+        // level, with the exact opening another route's heading or main proved
+        // has the same content boundary. Its later blocks all stay content.
+        foreach ($unproven as $index => $page) {
+            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, true);
+            if (null === $frame || '' !== trim($frame['closing']) || !isset($provenOpenings[$frame['opening']])) continue;
+            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => 0, 'length' => strlen($frame['opening']))));
+            if ($found['blocked'] || array() !== $found['refs']) continue;
+            $split[$index] = self::withSharedDialogId($frame, $parts);
+        }
+        ksort($split);
         $split = $this->discovery->closedDialogTails->withRouteDialogsInContent($split);
         $split = RouteShellVariants::withoutRouteListViewNames($split);
         // Frames that differ only by each route's own container identity are

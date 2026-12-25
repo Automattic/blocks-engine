@@ -123,6 +123,19 @@ final class UnreachableSelectorPruner
     }
 
     /**
+     * One text holding every distinct value of several condensed texts. A
+     * condensed value never spans lines, because JSON strings escape them.
+     *
+     * @param list<string> $condensed
+     */
+    public static function mergedCondensedEvidence(array $condensed): string
+    {
+        $values = array();
+        foreach ($condensed as $text) foreach (explode("\n", $text) as $value) $values[$value] = true;
+        return implode("\n", array_keys($values));
+    }
+
+    /**
      * Keep the site-wide selector evidence while adding page-owned property readers.
      * Pruned output belongs to the page, not the shared evidence cache.
      *

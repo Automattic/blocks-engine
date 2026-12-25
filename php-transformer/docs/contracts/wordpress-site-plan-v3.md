@@ -423,9 +423,12 @@ live in the route's template. The generic `page` template carries the frame most
 `post-content` in the gap, and the page keeps only the blocks between the header
 and the footer (`ShellExtraction::hoistInlineShellFrames`). The theme drops Core's
 post-content wrapper element for that marked block, so the rendered tree matches
-the source. A page that cannot be split safely (two references to one region, a
-`main` landmark in the frame, or a runtime binding in the frame) and every post
-keeps its references in the page content. `placement.source_paths` accounts for the participating routes.
+the source. A main landmark or page heading normally proves where the content
+starts. A page or post without either also splits when it leads, at the top
+level, with the same header opening that another route proves this way; all its
+later blocks stay content. A page that cannot be split safely (two references to one region, a
+`main` landmark in the frame, or a runtime binding in the frame) keeps its
+references in its content. `placement.source_paths` accounts for the participating routes.
 The shared part carries its authored landmark; the generated runtime unwraps
 Core's template-part transport wrapper. This preserves direct-child CSS, flex/grid
 participation, sibling order, and native disclosure containment without detached

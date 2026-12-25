@@ -7,6 +7,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use DOMElement;
 
@@ -59,6 +60,62 @@ final class AuthorViewportDeclarations
     }
 
     /**
+     * The class whose rules show an element that is hidden at rest at the
+     * collapsed viewport (`.panel{width:0} .panel.active{width:100%}`), so the
+     * state script puts it in can be read with {@see self::collapsed()}.
+     * Empty when the element shows at rest, or no single class shows it.
+     *
+     * @return list<string>
+     */
+    public function openingClasses(DOMElement $element): array
+    {
+        if ( ! self::hides($this->collapsed($element, self::HIDING_PROPERTIES)) ) {
+            return array();
+        }
+        $own = SourceDom::tokens(SourceDom::attr($element, 'class'));
+        $candidates = array();
+        foreach ( $this->session->authorStyleAnalysis()->stateStyleRules() as $rule ) {
+            if ( array() === array_intersect_key(ArrayField::array($rule, 'declarations'), array_flip(self::HIDING_PROPERTIES)) ) {
+                continue;
+            }
+            foreach ( ArrayField::array($rule, 'selectors') as $record ) {
+                $compounds = $record['parsed']['compounds'] ?? array();
+                $added = array_values(array_diff($compounds[count($compounds) - 1]['classes'] ?? array(), $own));
+                if ( 1 === count($added) ) {
+                    $candidates[$added[0]] = true;
+                }
+            }
+        }
+        foreach ( array_keys($candidates) as $class ) {
+            if ( ! self::hides($this->collapsed($element, self::HIDING_PROPERTIES, array( (string) $class ))) ) {
+                return array( (string) $class );
+            }
+        }
+
+        return array();
+    }
+
+    private const HIDING_PROPERTIES = array( 'display', 'visibility', 'opacity', 'width', 'height', 'max-width', 'max-height' );
+
+    /** @param array<string, string> $declarations */
+    private static function hides(array $declarations): bool
+    {
+        $opacity = CssValueInspector::declared($declarations, 'opacity');
+        if ( 'none' === CssValueInspector::declared($declarations, 'display')
+            || in_array(CssValueInspector::declared($declarations, 'visibility'), array( 'hidden', 'collapse' ), true)
+            || ( is_numeric($opacity) && 0.0 === (float) $opacity ) ) {
+            return true;
+        }
+        foreach ( array( 'width', 'height', 'max-width', 'max-height' ) as $property ) {
+            if ( CssValueInspector::isZeroLength(CssValueInspector::declared($declarations, $property)) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The same author-analysis cascade as
      * {@see self::collapsed()}, with conditions evaluated at
      * the desktop reference viewport ({@see StyleResolver::DESKTOP_REFERENCE_WIDTH}).
@@ -93,7 +150,7 @@ final class AuthorViewportDeclarations
     {
         $pseudoElement = strtolower($pseudoElement);
         $authorStyles = $this->session->authorStyleAnalysis();
-        $styleRules = $authorStyles->styleRules();
+        $styleRules = array() === $stateClasses ? $authorStyles->styleRules() : $authorStyles->stateStyleRules();
         if ( $excludeCaptureDisclosure ) {
             $styleRules = array_values(array_filter($styleRules, static fn (array $rule): bool => empty($rule['capture_only'])));
         }

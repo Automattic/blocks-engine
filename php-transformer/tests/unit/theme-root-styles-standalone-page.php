@@ -210,6 +210,48 @@ foreach (array_keys($based) as $source) {
 $release = array_values(array_filter($plan['assets'], static fn(array $asset): bool => str_starts_with(basename($asset['target_path']), 'engine-support-source-text-') && str_contains((string) $asset['content'], '[data-be-d]')));
 $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
 if (1 !== count($release) || 1 !== preg_match('/if \( ! \( .*is_front_page\(\).*' . preg_quote(basename($release[0]['target_path']), '/') . '/', $bootstrap)) throw new RuntimeException('the body wrapper must follow Global Styles on every route without a captured document');
+// Once the owner changes a value in Global Styles, the captured base lets go
+// of that value alone, on captured documents and in the chrome of the others.
+// A second link colour keeps the first out of the source's own link default,
+// and a hover font keeps the base family stated.
+[$theme, , $plan] = $compile(array('style.css' => $css . '.less{color:#1d2e7a}.more:hover{font-family:Verdana,sans-serif}') + array_map(static fn(string $html): string => str_replace('</p>', ' <a class="less" href="/y">More</a></p>', $html), $based));
+$bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+$owner = $registered = $filters = array();
+function add_action(string $hook, callable $callback, int $priority = 10): void { global $filters; $filters[$hook] = $callback; }
+function wp_get_global_styles(array $path = array(), array $context = array()): array { global $theme, $owner; return 'base' === ($context['origin'] ?? '') ? $theme['styles'] : array_replace_recursive($theme['styles'], $owner); }
+function _wp_array_get(array $value, array $path): mixed { foreach ($path as $key) $value = $value[$key] ?? null; return $value; }
+function wp_style_is(string $handle): bool { global $registered; return isset($registered[$handle]); }
+function wp_styles(): object { global $registered; return (object) array('registered' => $registered); }
+function get_theme_file_path(string $path): string { global $plan; return 'data:text/css;base64,' . base64_encode(array_column($plan['assets'], 'content', 'target_path')[$path]); }
+function wp_add_inline_style(string $handle, string $css): void { global $registered; $registered[$handle]->inline = $css; }
+if (1 !== preg_match("/^add_action\( 'enqueue_block_assets', static function \(\): void \{\n    \\\$theme = .*?^\}, 20 \);$/ms", $bootstrap, $runtime)) throw new RuntimeException('the theme must let captured text follow the values the owner changes');
+eval($runtime[0]);
+preg_match_all("/wp_enqueue_style\( '([^']+)', get_theme_file_uri\( '[^']*engine-support-source-text-/", $bootstrap, $handles);
+if (2 !== count($handles[1])) throw new RuntimeException('captured documents and the other routes each load one base sheet');
+$changes = array(
+    'font-family' => array('typography' => array('fontFamily' => 'monospace')),
+    'font-size' => array('typography' => array('fontSize' => '21px')),
+    'line-height' => array('typography' => array('lineHeight' => '2')),
+    'color' => array('elements' => array('link' => array('color' => array('text' => '#bada55')))),
+);
+foreach (array('' => array()) + $changes as $changed => $owner) foreach (array('', 'blocks-engine-editor-') as $prefix) {
+    $registered = array();
+    foreach ($handles[1] as $handle) $registered[$prefix . $handle] = (object) array('src' => 'sheet.css', 'inline' => null);
+    // The editor collects its canvas styles in a second pass.
+    $filters['enqueue_block_assets']();
+    $filters['enqueue_block_assets']();
+    foreach ($registered as $sheet) {
+        if ('' === $changed) {
+            if ('sheet.css' !== $sheet->src || null !== $sheet->inline) throw new RuntimeException('untouched Global Styles must leave the captured base alone');
+            continue;
+        }
+        foreach (array_keys($changes) as $property) {
+            $kept = 1 === preg_match('/[{;]' . $property . ':(?!inherit)/', (string) $sheet->inline);
+            if (false !== $sheet->src || $kept === ($property === $changed)) throw new RuntimeException("changing $changed must release that value alone, not $property: " . $sheet->inline);
+        }
+        if (str_contains($sheet->inline, '[data-be-d]') && 'color' !== $changed && !str_contains($sheet->inline, $changed . ':inherit')) throw new RuntimeException("the body wrapper must keep following $changed");
+    }
+}
 // The base most text renders stays the theme's default.
 [$theme] = $compile(array('style.css' => str_replace('font-family:Georgia,serif;font-size:16px;', '', $css)) + $based);
 $sizes = array_column($theme['settings']['typography']['fontSizes'] ?? array(), 'size', 'slug');

@@ -4,11 +4,15 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationEvidenceState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 /** Explicit per-transform inputs for authored stylesheet projection. */
 final class AuthorStylesheetProjectionContext
 {
     private ?bool $emitsCssOwnedFlex = null;
+
+    private ?bool $colorsTrailAtImport = null;
 
     public function __construct(
         public readonly AuthorStyleAnalysis $authorStyles,
@@ -31,5 +35,33 @@ final class AuthorStylesheetProjectionContext
     public function emitsCssOwnedFlex(): bool
     {
         return $this->emitsCssOwnedFlex ??= AuthorLayoutOwnership::emitsCssOwnedFlex($this->emittedMarkup);
+    }
+
+    /**
+     * Whether the emitted markup already puts a text colour on a breadcrumb
+     * trail or a block around it. The author rules for the trail's text
+     * override that imported colour and still must.
+     */
+    public function colorsTrailAtImport(): bool
+    {
+        if ( null !== $this->colorsTrailAtImport ) {
+            return $this->colorsTrailAtImport;
+        }
+        if ( ! str_contains($this->emittedMarkup, 'wp:breadcrumbs') ) {
+            return $this->colorsTrailAtImport = true;
+        }
+        // The trail is a dynamic block: only its comment is in the markup.
+        $trails = ( new \DOMXPath(HtmlSerialization::parseFragment($this->emittedMarkup)) )->query('//comment()[contains(., " wp:breadcrumbs ")]');
+        foreach ( false === $trails ? array() : $trails as $trail ) {
+            if ( 1 === preg_match('/"(?:textColor|text)":/', $trail->nodeValue ?? '') ) {
+                return $this->colorsTrailAtImport = true;
+            }
+            for ( $node = $trail->parentNode; $node instanceof \DOMElement; $node = $node->parentNode ) {
+                if ( SourceDom::hasClass($node, 'has-text-color') ) {
+                    return $this->colorsTrailAtImport = true;
+                }
+            }
+        }
+        return $this->colorsTrailAtImport = false;
     }
 }

@@ -24,7 +24,8 @@ use WeakMap;
  *   Explicit checkbox facets also qualify without card partition evidence,
  *   including on one-item and empty collections.
  * - `range`: a slider or numeric bound inputs that constrain the cards' prices.
- * - `sort`: a `select` whose options all read as orderings of the cards.
+ * - `sort`: a `select` whose options all read as orderings of the cards. A
+ *   popup of such options is a `select` by then (see `sortPopup()`).
  * - `result_count`: a short text whose number is the card count.
  *
  * The region is the common ancestor of the listing and each control's nearest
@@ -433,9 +434,131 @@ final class ListingControlsRecognizer
         return $sorted;
     }
 
+    /**
+     * The orderings a button's popup offers: a menu, a listbox or one radio
+     * group, and nothing else to choose, fill in or follow. At least two
+     * different orderings and more known than unknown ones keep other menus
+     * out; a provider decides about the unknown ones.
+     *
+     * @return array{panel: DOMElement, options: list<array{value: string, label: string}>, selected: int}|null
+     */
+    public function sortPopup(DOMElement $trigger): ?array
+    {
+        $id = self::controlledId($trigger);
+        $panel = '' !== $id ? $this->elementById($trigger, $id) : null;
+        if ( null === $panel || $panel === $trigger || $this->contains($panel, $trigger) || $this->contains($trigger, $panel) ) {
+            return null;
+        }
+        $choices = $this->popupChoices($panel);
+        $orders = array_filter(array_map(fn (array $option): ?string => $this->sortOrder($option['value']) ?? $this->sortOrder($option['label']), $choices['options']));
+
+        return count(array_unique($orders)) >= 2 && count($orders) * 2 > count($choices['options']) ? array('panel' => $panel) + $choices : null;
+    }
+
+    /** Whether a control beside a listing is that listing's own, not another listing's or a search's. */
+    public function controlBelongsToListing(DOMElement $listing, DOMElement $control): bool
+    {
+        $scope = $listing;
+        for ( $node = $listing; $node instanceof DOMElement && ! $this->containsChrome($node); $node = $node->parentNode ) {
+            $scope = $node;
+            if ( in_array(strtolower($node->tagName), self::BOUNDARY_TAGS, true) ) {
+                break;
+            }
+        }
+
+        return $this->contains($scope, $control) && ! $this->contains($listing, $control) && ! self::inSearchContext($control) && ! $this->inSiblingListingBranch($listing, $control);
+    }
+
+    /** The id of the one popup a button opens, or ''. */
+    public static function controlledId(DOMElement $element): string
+    {
+        if ( 'button' !== strtolower($element->tagName) && ! in_array(strtolower(SourceDom::attr($element, 'role')), array('button', 'combobox'), true) ) {
+            return '';
+        }
+        foreach ( array('commandfor', 'popovertarget', 'aria-controls') as $name ) {
+            $id = trim(SourceDom::attr($element, $name));
+            if ( '' !== $id ) {
+                return $id;
+            }
+        }
+
+        return '';
+    }
+
+    private function elementById(DOMElement $context, string $id): ?DOMElement
+    {
+        foreach ( $context->ownerDocument?->getElementsByTagName('*') ?? array() as $element ) {
+            if ( $id === $element->getAttribute('id') ) {
+                return $element;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The single choice a popup offers. Its values are the options' own, else
+     * what tells their ids apart, else their labels.
+     *
+     * @return array{options: list<array{value: string, label: string}>, selected: int}
+     */
+    private function popupChoices(DOMElement $panel): array
+    {
+        $none = array('options' => array(), 'selected' => 0);
+        $items = array();
+        $inputs = array();
+        foreach ( $panel->getElementsByTagName('*') as $element ) {
+            $tag = strtolower($element->tagName);
+            if ( in_array($tag, array('select', 'textarea'), true) || ('a' === $tag && ! in_array(trim(SourceDom::attr($element, 'href')), array('', '#'), true)) ) {
+                return $none;
+            }
+            if ( 'input' === $tag ) {
+                $inputs[] = $element;
+            } elseif ( in_array(strtolower(SourceDom::attr($element, 'role')), array('option', 'menuitem', 'menuitemradio'), true) ) {
+                $items[] = $element;
+            }
+        }
+        if ( array() !== $inputs ) {
+            $names = array_unique(array_map(static fn (DOMElement $input): string => 'radio' === strtolower(SourceDom::attr($input, 'type')) ? SourceDom::attr($input, 'name') : '', $inputs));
+            if ( array() !== $items || 1 !== count($names) || '' === $names[array_key_first($names)] ) {
+                return $none;
+            }
+            $items = $inputs;
+        }
+        if ( count($items) < 2 ) {
+            return $none;
+        }
+        $ids = array_map(static fn (DOMElement $item): string => SourceDom::attr($item, 'id'), $items);
+        $shared = strlen($ids[0]);
+        foreach ( $ids as $id ) {
+            $shared = min($shared, strspn($ids[0] ^ $id, "\0"));
+        }
+        // Whole words only: `sort-price_asc` and `sort-price_desc` differ after `sort-`.
+        $shared = strlen((string) preg_replace('/[^-:.]*$/', '', substr($ids[0], 0, $shared)));
+        $options = array();
+        $selected = 0;
+        foreach ( $items as $index => $item ) {
+            $caption = array() !== $inputs ? SourceDom::associatedLabel($item, true) : $item;
+            $label = null !== $caption ? $this->text($caption) : '';
+            $label = '' !== $label ? $label : trim(SourceDom::attr($item, 'aria-label'));
+            if ( '' === $label ) {
+                return $none;
+            }
+            $value = SourceDom::attr($item, 'value');
+            $value = '' !== $value ? $value : SourceDom::attr($item, 'data-value');
+            $value = '' !== $value ? $value : substr($ids[$index], $shared);
+            $options[] = array('value' => '' !== $value ? $value : $label, 'label' => $label);
+            if ( $item->hasAttribute('checked') || 'true' === SourceDom::attr($item, 'aria-checked') || 'true' === SourceDom::attr($item, 'aria-selected') ) {
+                $selected = $index;
+            }
+        }
+
+        return array('options' => $options, 'selected' => $selected);
+    }
+
     private function sortOrder(string $text): ?string
     {
-        $text = $this->normalize($text);
+        $text = str_replace('_', ' ', $this->normalize($text));
         $order = match (true) {
             str_contains($text, 'price') && (bool) preg_match('/high\W*(to|-|→)\W*low|desc|highest|most expensive/', $text) => 'price_desc',
             str_contains($text, 'price') && (bool) preg_match('/low\W*(to|-|→)\W*high|asc|lowest|cheapest/', $text) => 'price_asc',

@@ -39,6 +39,12 @@ final class BoxTree
     /** The normalized-file field that carries {@see self::scriptlessHash()} of a document's intake bytes. */
     public const INTAKE_SCRIPTLESS_HASH_FIELD = 'box_tree_scriptless_source_hash';
 
+    /**
+     * Set by the normalizer on a sidecar that belongs to one document of the
+     * artifact: the path of that document. Only that document reads it.
+     */
+    public const SIDECAR_SOURCE_FIELD = 'box_tree_document';
+
     /** The optional `rule_matches` table a sidecar may carry ({@see self::ruleMatches()}). */
     public const RULE_MATCHES_SCHEMA = 'blocks-engine/rule-matches/v1';
 
@@ -112,6 +118,22 @@ final class BoxTree
     public static function isSidecarPath(string $path): bool
     {
         return 1 === preg_match('~(?:^|/)box-tree/.+\.json$~D', $path);
+    }
+
+    /**
+     * The document a sidecar's own path pairs it with, or null when the
+     * artifact has none: `site/box-tree/a/b.json` describes `site/a/b.html`.
+     * No two sidecars pair with the same document unless it exists twice.
+     *
+     * @param array<string,mixed> $documents Artifact document paths as keys.
+     */
+    public static function pairedDocument(string $sidecarPath, array $documents): ?string
+    {
+        if (1 !== preg_match('~^(|.*?/)box-tree/(.+)\.json$~', $sidecarPath, $match)) return null;
+        foreach (array('.html', '.htm') as $extension) {
+            if (isset($documents[$match[1] . $match[2] . $extension])) return $match[1] . $match[2] . $extension;
+        }
+        return null;
     }
 
     /**

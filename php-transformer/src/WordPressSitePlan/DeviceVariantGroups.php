@@ -155,7 +155,9 @@ final class DeviceVariantGroups
     {
         if (!str_ends_with($token['name'], '/layout-shell') || !self::mayHoldVariant($token['token'])) return null;
         $attrs = json_decode($token['attributes'], true);
-        if (!is_array($attrs) || array() !== array_diff(array_keys($attrs), array('wrappers', 'metadata')) || !is_array($attrs['wrappers'] ?? null)) return null;
+        if (!is_array($attrs) || array() !== array_diff(array_keys($attrs), array('wrappers', 'metadata', 'className')) || !is_array($attrs['wrappers'] ?? null)) return null;
+        // The outer wrapper restates the shell's own classes; one it lacks would be lost.
+        if (array() !== array_diff(self::classes($attrs['className'] ?? ''), self::classes($attrs['wrappers'][0]['attributes']['class'] ?? ''))) return null;
         $variant = false;
         $wrappers = array();
         $openings = '';
@@ -171,6 +173,12 @@ final class DeviceVariantGroups
         // The shell's wrapper openings follow its comment verbatim.
         if (!$variant || 1 !== preg_match('/\G' . $openings . '/', $markup, $opening, 0, $token['offset'] + strlen($token['token']))) return null;
         return array('wrappers' => $wrappers, 'metadata' => is_array($attrs['metadata'] ?? null) ? $attrs['metadata'] : array(), 'length' => strlen($token['token']) + strlen($opening[0]));
+    }
+
+    /** @return list<string> */
+    private static function classes(mixed $value): array
+    {
+        return is_string($value) ? (preg_split('/\s+/', trim($value), -1, PREG_SPLIT_NO_EMPTY) ?: array()) : array();
     }
 
     /**
