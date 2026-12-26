@@ -39,6 +39,8 @@ final class UnreachableSelectorPruner
 
     /** Whether `is-` and `has-` names may be WordPress state the evidence cannot show. */
     private bool $wordPressStates = true;
+    /** Whether names the converter or WordPress mint need evidence as well. */
+    private bool $mintedNamesNeedEvidence = false;
 
     /** @var array<string, true> */
     private array $live = array();
@@ -89,6 +91,18 @@ final class UnreachableSelectorPruner
         // otherwise keep every reset token (and its registration) alive.
         // Readers are judged with the most conservative arm pruning (IDs kept).
         if (null !== $stylesheets) $this->propertyPruner = new UnusedCustomPropertyPruner($this->reachableStylesheets($stylesheets), $texts);
+    }
+
+    /**
+     * Judges selectors against one complete document alone. Its markup already
+     * carries every converter and WordPress class it will ever be matched
+     * with, so those names need evidence like any other.
+     */
+    public static function forDocument(string $html): self
+    {
+        $pruner = new self(array($html), true);
+        $pruner->mintedNamesNeedEvidence = true;
+        return $pruner;
     }
 
     /**
@@ -374,7 +388,7 @@ final class UnreachableSelectorPruner
             }
             $token = $decoded;
         }
-        if ((isset($this->live[$token]) && !($classOrId && isset($this->markupNames[$token]))) || (1 === preg_match(self::MINTED, $token) && ($this->wordPressStates || 1 !== preg_match(self::WORDPRESS_STATE, $token))) || 1 === preg_match('/^' . SourceClassIdentity::REVEAL_STATE . '$/i', $token)
+        if ((isset($this->live[$token]) && !($classOrId && isset($this->markupNames[$token]))) || (!$this->mintedNamesNeedEvidence && 1 === preg_match(self::MINTED, $token) && ($this->wordPressStates || 1 !== preg_match(self::WORDPRESS_STATE, $token))) || 1 === preg_match('/^' . SourceClassIdentity::REVEAL_STATE . '$/i', $token)
             || SourceClassIdentity::containsCurrentStateToken($token)) return true;
         foreach ($this->livePrefixes as $prefix) {
             if (str_starts_with($token, $prefix)) return true;

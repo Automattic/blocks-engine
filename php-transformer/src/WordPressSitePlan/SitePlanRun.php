@@ -102,7 +102,7 @@ final class SitePlanRun
         $runtimeDeclarations = $compiled['runtime_declarations'] ?? array();
         $runtimeRecords = RuntimeDeclarations::normalizeRecords($compiled['runtime_records'] ?? array());
         $runtimeDeclarations = RuntimeDeclarations::materialize($runtimeDeclarations, $runtimeRecords);
-        $this->timer?->start('compose.site_plan.documents');
+        $this->enterStage('documents');
         $runtimeScriptOwnership = DocumentScripts::runtimeOwnership($input->runtimeIslandPackage, $compiled['pages'] ?? array(), $runtimeDeclarations);
         $this->entryRoot = PageRoute::entryRoot($compiled['pages']);
         ['content' => $contentDocuments, 'captures' => $dateDocuments, 'entities' => $dateArchives] = DateArchives::partition($compiled['pages'], $this->entryRoot);
@@ -123,7 +123,7 @@ final class SitePlanRun
         // Button element styles are decided on the markup before binding,
         // which is what tells a button that renders through them apart from
         // one that never had the value.
-        $this->timer?->start('compose.site_plan.design_system');
+        $this->enterStage('design_system');
         $markups = array_values(array_filter(array_column($documents, 'block_markup'), 'is_string'));
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
@@ -131,7 +131,7 @@ final class SitePlanRun
         $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource), $this->unstyledSources)?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups)->withinOwnerScale($markups, $usageBySource);
         // Documents that author no styles load none of the stylesheets bound here.
         $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, array_diff_key($usageBySource, array_fill_keys($this->unstyledSources, true)), $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))), PageStylesheets::deviceSheets($assets, $documents));
-        $this->timer?->start('compose.site_plan.routes');
+        $this->enterStage('routes');
         $tokens = $this->tokens($assets);
         $this->surfaces = TemplateSurfaces::select($documents);
         $documents = array_values(array_filter($documents, static fn(array $document): bool => !isset($document['template_surface'])));
@@ -157,7 +157,7 @@ final class SitePlanRun
             $archive = $entity['archive'];
             $routeSources[$archive['source_path']] = $routeTargets[$archive['source_route']] = $archive['source_route'] . '/';
         }
-        $this->timer?->start('compose.site_plan.pages');
+        $this->enterStage('pages');
         $this->links = new RouteLinks($sourceUrl, $this->sourceOrigin, $routeSources, $routeTargets, $this->presetBinding, $documents, $this->routeMap);
         $this->shellExtraction = new ShellExtraction($this->links, $this->designSystem);
         $this->heads = new DocumentHeads($this->links, $this->unitFindings->record(...));
@@ -356,7 +356,7 @@ final class SitePlanRun
         // The finishing passes scan and rewrite the whole plan. Assembly's working
         // copies are released when it returns, so they do not add to that peak.
         $plan = $this->assembled();
-        $this->timer?->start('compose.site_plan.asset_consumers');
+        $this->enterStage('asset_consumers');
         $plan = AssetConsumers::assign($plan);
         $plan['quality']['metrics'] += UnreferencedEngineClasses::metrics($plan);
         $plan = ContentConservation::check($plan, $this->compiled['pages']);
@@ -369,6 +369,17 @@ final class SitePlanRun
         $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;
+    }
+
+    /**
+     * Starts a stage's timing and gives the last one's freed memory back.
+     * PHP keeps the pages of freed small blocks for blocks of the same size,
+     * so without this each stage's working set adds to the process's peak.
+     */
+    private function enterStage(string $stage): void
+    {
+        $this->timer?->start('compose.site_plan.' . $stage);
+        gc_mem_caches();
     }
 
     /** @return array<string,mixed> The complete plan in internal names, before consumers, publishing and identity. */
@@ -434,7 +445,7 @@ final class SitePlanRun
         $pages = TemplateSlugs::qualifyColliding($pages);
         $assets = StylesheetScopes::withSharedSurfaces($assets, $this->surfaces);
         ['asset_pages' => $assetPages, 'root_documents' => $rootDocuments] = $this->rootDocuments($pages, $taxonomyProjection, $routeBySource, $paginationOwners, $paginationSources);
-        $this->timer?->start('compose.site_plan.theme_json');
+        $this->enterStage('theme_json');
         $assets = StylesheetScopes::assign($assets, StylesheetScopes::documentsBySource($assetPages, $rootDocuments));
         $projector = new ThemeJsonProjection();
         $themeProjection = $projector->project($assets, array_column($pages, 'source_path'), $this->designSystem, array(), array_column(array_filter($pages, static fn(array $page): bool => true === ($page['synthetic'] ?? false)), 'source_path'), null === $this->designSystem ? array() : $this->unstyledSources);
@@ -466,17 +477,18 @@ final class SitePlanRun
         unset($fallback);
         // Anchor only after presets and scoped font defaults settle the page
         // bytes, but before shell extraction moves any runtime-bound regions.
-        $this->timer?->start('compose.site_plan.entity_bindings');
+        $this->enterStage('entity_bindings');
         $bindingTemplates = $this->bindingTemplates($tokens);
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, $bindingTemplates, $paginationOwners);
         $routes = RouteTable::forPages($pages);
         // Entry shells remain in compiled-site/v1 for existing consumers; the
         // canonical plan rebuilds them from full page shell candidates.
         $compiledParts = is_array($this->compiled['template_parts'] ?? null) ? array_values(array_filter($this->compiled['template_parts'], static fn(mixed $part): bool => !is_array($part) || 'entry_shell' !== ($part['placement']['kind'] ?? null))) : null;
-        $this->timer?->start('compose.site_plan.shell_extraction');
+        $this->enterStage('shell_extraction');
         // Read before the header and footer leave the wrappers they end.
         $wholePageWrappers = (new WholePageWrappers($assets))->find($pages);
         ['pages' => $pages, 'parts' => $parts, 'frame_parts' => $frameParts, 'shell_frames' => $shellFrames, 'document_chrome' => $documentChrome, 'runtime_declarations' => $shellDeclarations, 'runtime_entity_records' => $runtimeEntityRecords, 'diagnostics' => $shellDiagnostics, 'assets' => $assets] = $this->extractedShells($pages, $compiledParts, $tokens, $runtimeDeclarations, $runtimeEntityRecords, $assets);
+        $this->shellExtraction->discovery->releaseReadings();
         ['pages' => $pages, 'declarations' => $shellDeclarations, 'records' => $runtimeEntityRecords] = AlternateLanguageLinks::restored($pages, $shellDeclarations, $runtimeEntityRecords);
         // Routes whose frames now share one container identity keep their own rules.
         $assets = RouteFrameIdentities::stylesheets($assets, $shellFrames['route_aliases'] ?? array());
@@ -495,7 +507,7 @@ final class SitePlanRun
         // Underscore keys are working state the plan does not emit, such as a
         // route's projected source markup from before its chrome was extracted.
         $emitted = static fn (array $rows): array => array_map(static fn (mixed $row): mixed => is_array($row) ? array_filter($row, static fn (int|string $key): bool => !is_string($key) || !str_starts_with($key, '_'), ARRAY_FILTER_USE_KEY) : $row, $rows);
-        $this->timer?->start('compose.site_plan.stylesheets');
+        $this->enterStage('stylesheets');
         $liveElementMarkers = preg_match_all(DeadElementMarkers::PATTERN, (string) json_encode(array($emitted($pages), $emitted($parts), $frameParts, $shellFrames['frames'] ?? array(), $shellDeclarations ?? array(), $runtimeEntityRecords)), $liveMatches) ? array_fill_keys($liveMatches[0], true) : array();
         // Adopting routes join the chosen capture's navigation rules before any
         // pass reads which routes a rule reaches.
@@ -541,7 +553,7 @@ final class SitePlanRun
         }
         $tokens = $this->tokens($assets);
         $runtimeDeclarations = $shellDeclarations;
-        $this->timer?->start('compose.site_plan.templates');
+        $this->enterStage('templates');
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $bindingTemplates), $paginationOwners);
         $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations, $runtimeEntityRecords);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
@@ -626,7 +638,7 @@ final class SitePlanRun
         $assets = ListingQueryPresentation::project($assets, $this->listings->queryContainers(), $runtimeDeclarations, $runtimeEntityRecords);
         $pages = TemplateSlugs::assignUnicodeOverrides($pages, $templates);
         $taxonomyProjection = TaxonomyProjection::withArchivePresentation($taxonomyProjection, $templates);
-        $this->timer?->start('compose.site_plan.asset_writes');
+        $this->enterStage('asset_writes');
         $assets = StylesheetScopes::canonicalize($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments));
         $emittedMarkup = implode("\n", self::markups(array_merge($pages, $parts, $templates, $syncedPatterns)));
         $menus = array_values(array_filter($menus, static fn(array $menu): bool => !isset($menu['token']) || str_contains($emittedMarkup, WordPressSitePlan::NAVIGATION_TOKEN_PREFIX . $menu['token'] . '}}')));
@@ -796,7 +808,7 @@ final class SitePlanRun
         // complete. Only the public plan needs the bounded record form.
         // Declarations still over a byte limit are dropped here with their
         // bindings, so their blocks stay static and each drop is a finding.
-        $this->timer?->start('compose.site_plan.plan_assembly');
+        $this->enterStage('plan_assembly');
         $factoredRuntimeDeclarations = RuntimeDeclarations::factor($runtimeDeclarations);
         $runtimeDeclarations = $factoredRuntimeDeclarations['declarations'];
         $runtimeRecords = $factoredRuntimeDeclarations['records'];

@@ -14,15 +14,27 @@ final class CssStylesheetWalk
     private array $stream = array();
     /** @var array<string, int> */
     private array $layerRanks = array();
+    /** Serialized size of the stream's entries, parsed selectors included. */
+    private int $bytes = 0;
 
-    /** @param list<string> $properties */
+    /**
+     * @param list<string> $properties
+     * @param int $maxParsedBytes Stream size past which entries stop holding parsed selectors.
+     */
     public function __construct(
         private readonly CssRuleTreeCache $ruleTrees,
         private readonly string $path,
         private readonly array $properties,
         private readonly int $maxCssBytes,
-        private readonly int $maxConditionDepth
+        private readonly int $maxConditionDepth,
+        private readonly int $maxParsedBytes = PHP_INT_MAX
     ) {
+    }
+
+    /** Serialized size of the streamed entries; see {@see $maxParsedBytes}. */
+    public function bytes(): int
+    {
+        return $this->bytes;
     }
 
     /** @return list<array<string, mixed>> */
@@ -139,15 +151,51 @@ final class CssStylesheetWalk
             }
             if ( array() !== $parsedSelectors ) {
                 $blockEntries[] = count($this->stream);
-                $this->stream[] = array(
+                $this->append(array(
                     'selectors' => $parsedSelectors,
                     'declarations' => $declarations,
                     'condition' => $condition,
                     'layer' => $layer,
-                );
+                ));
             }
             $offset = $end + 1;
         }
+    }
+
+    /**
+     * A parsed selector takes many times its text in heap. A stream too large
+     * to cache is read once, so it holds the text alone and its reader parses
+     * each selector as it reaches it.
+     *
+     * @param array<string, mixed> $entry
+     */
+    private function append(array $entry): void
+    {
+        $held = $this->bytes <= $this->maxParsedBytes;
+        $this->bytes += strlen(serialize($entry));
+        if ( $this->bytes > $this->maxParsedBytes ) {
+            if ( $held ) {
+                foreach ( $this->stream as $index => $earlier ) {
+                    if ( isset($earlier['selectors']) ) {
+                        $this->stream[ $index ] = self::withoutParsedSelectors($earlier);
+                    }
+                }
+            }
+            $entry = self::withoutParsedSelectors($entry);
+        }
+        $this->stream[] = $entry;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @return array<string, mixed>
+     */
+    private static function withoutParsedSelectors(array $entry): array
+    {
+        foreach ( $entry['selectors'] as $index => $_selector ) {
+            unset($entry['selectors'][ $index ]['parsed_selector']);
+        }
+        return $entry;
     }
 
     /** @return array{name: string, query: string}|null */

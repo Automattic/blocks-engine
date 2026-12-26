@@ -86,12 +86,12 @@ final class MarkedRender
     public static function rules(array $assets, ?string $properties = null, bool $states = false): ?array
     {
         $sheets = array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && 'editor' !== ($asset['stylesheet_target'] ?? null)));
-        $analysis = (new CssRuleAnalyzer())->analyze($sheets, '', array('*'), 8000000, 100000, 100000, 8);
+        $declaresOne = null === $properties ? null : static fn(array $declarations): bool => array() !== preg_grep($properties, array_map('strtolower', array_column($declarations, 'name')));
+        $analysis = (new CssRuleAnalyzer())->analyze($sheets, '', array('*'), 8000000, 100000, 100000, 8, keepRule: $declaresOne);
         if ($analysis['truncated']) return null;
         $rules = array();
         foreach ($analysis['rules'] as $rule) {
             if (self::printOnly($rule['condition'] ?? null)) continue;
-            if (null !== $properties && array() === preg_grep($properties, array_map('strtolower', array_column($rule['declarations'], 'name')))) continue;
             $selector = (string) $rule['selector'];
             $element = true;
             if (1 === preg_match('/^(.*?)(?:::?(?:before|after|first-line|first-letter)|::[a-z-]+(?:\([^()]*\))?)$/is', trim($selector), $host)) {
