@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredInputBlockGenerator;
@@ -215,9 +216,12 @@ final class ReadableFormBlockBuilder
             $this->controlIndices[(string) $control->getNodePath()] = $index;
             $presenter = FormControlClassifier::presentingElement($control);
             $this->presentedControls[(string) $presenter->getNodePath()] = $control;
+            $label = $this->metadataBuilder->labelElement($control);
+            if ( null !== $label && FormControlClassifier::isHiddenFilePicker($control) ) {
+                $this->claimFileTriggers($control, $label);
+            }
             // A caption the walk keeps as flow content is not part of the
             // control's field box: the walk paints it in its source frame.
-            $label = $this->metadataBuilder->labelElement($control);
             if ( null !== $label && $this->isFlowLabel($label, $control) ) {
                 $label = null;
             }
@@ -1174,6 +1178,46 @@ final class ReadableFormBlockBuilder
             $path = $node;
         }
         return array('field' => $field, 'control' => $own);
+    }
+
+    /**
+     * A styled picker can put its icon and text in separate labels beside
+     * the hidden input. Only claim wrappers made entirely of those triggers.
+     */
+    private function claimFileTriggers(DOMElement $control, DOMElement $label): void
+    {
+        $labels = SourceDom::associatedLabels($control, false);
+        if ( ! in_array($label, $labels, true) || '' === $this->metadataBuilder->labelText($label) ) {
+            return;
+        }
+        foreach ( $labels as $trigger ) {
+            if ( $trigger->parentNode === $control->parentNode && ! FormControlLabel::hasFileCaption($trigger) ) {
+                $this->controlLabels[(string) $trigger->getNodePath()] = true;
+            }
+        }
+        if ( ! $this->isFlowLabel($label, $control) ) {
+            return;
+        }
+        $node = $label;
+        while ( $node->parentNode instanceof DOMElement ) {
+            $parent = $node->parentNode;
+            if ( $parent->isSameNode($control->parentNode) ) {
+                $this->controlLabels[(string) $node->getNodePath()] = true;
+                return;
+            }
+            if ( ! in_array(strtolower($parent->tagName), array('div', 'span'), true) ) {
+                return;
+            }
+            foreach ( $parent->childNodes as $child ) {
+                if ( $child->isSameNode($node) || XML_COMMENT_NODE === $child->nodeType || ( XML_TEXT_NODE === $child->nodeType && '' === trim((string) $child->textContent) ) ) {
+                    continue;
+                }
+                if ( ! $child instanceof DOMElement || ! in_array($child, $labels, true) || FormControlLabel::hasFileCaption($child) ) {
+                    return;
+                }
+            }
+            $node = $parent;
+        }
     }
 
     /**

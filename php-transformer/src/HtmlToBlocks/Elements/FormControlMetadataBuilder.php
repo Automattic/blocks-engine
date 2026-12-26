@@ -160,9 +160,10 @@ final class FormControlMetadataBuilder
                 }
                 // Only the panel's own hiding is step gating. Declarations
                 // below it (including a decoy input's own display:none) remain
-                // unconditional. Custom checkbox/radio inputs can be hidden
-                // while their visible label still operates them.
-                $start = null !== $step && ! in_array(FormControlClassifier::controlType($control), array('checkbox', 'radio'), true) ? $control : $wrapper;
+                // unconditional. Choice inputs and file pickers can be hidden
+                // while their visible trigger still operates them.
+                $start = null !== $step && ! in_array(FormControlClassifier::controlType($control), array('checkbox', 'radio'), true)
+                    && ! FormControlClassifier::isHiddenFilePicker($control, $step) ? $control : $wrapper;
                 $hidden = ! $start instanceof DOMElement || $start->isSameNode($boundary) ? null : $this->hiddenState($start, $boundary);
                 if ( null === $hidden && null !== $step && $step->parentNode instanceof DOMElement && ! $step->parentNode->isSameNode($form) ) {
                     $hidden = $this->hiddenState($step->parentNode, $form);
@@ -616,6 +617,7 @@ final class FormControlMetadataBuilder
             'placeholder'      => SourceDom::attr($control, 'placeholder'),
             'autocomplete'     => SourceDom::attr($control, 'autocomplete'),
             'pattern'          => SourceDom::attr($control, 'pattern'),
+            'accept'           => 'file' === $type ? SourceDom::attr($control, 'accept') : '',
             'min'              => SourceDom::attr($control, 'min'),
             'max'              => SourceDom::attr($control, 'max'),
             'step'             => SourceDom::attr($control, 'step'),

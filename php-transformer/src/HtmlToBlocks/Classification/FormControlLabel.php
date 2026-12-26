@@ -31,11 +31,35 @@ final class FormControlLabel
                 return $labels[count($labels) - 1];
             }
         }
+        if ( count($labels) > 1 && 'file' === FormControlClassifier::controlType($control) ) {
+            foreach ( $labels as $label ) {
+                if ( self::hasFileCaption($label) ) {
+                    return $label;
+                }
+            }
+        }
         $label = $labels[0] ?? null;
         if ( $label instanceof DOMElement ) {
             return self::fieldTitleBeforeWrappingLabel($control, $labels) ?? $label;
         }
         return self::capturedChoiceFieldLabel($control) ?? self::fieldWrapperLabel($control);
+    }
+
+    /** Decorative glyphs and SVG titles are not the picker's text caption. */
+    public static function hasFileCaption(DOMElement $element): bool
+    {
+        if ( SourceDom::isAriaHidden($element) || $element->hasAttribute('hidden')
+            || in_array(strtolower($element->tagName), array('svg', 'script', 'style', 'template'), true) ) {
+            return false;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( ( XML_TEXT_NODE === $child->nodeType && '' !== trim((string) $child->textContent) )
+                || ( $child instanceof DOMElement && self::hasFileCaption($child) ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
