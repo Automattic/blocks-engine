@@ -197,7 +197,9 @@ final class WrapperDecision
      * comparison; the original id hash links name
      * ({@see CaptureEvidence::RESPONSIVE_FRAGMENT}), which the runtime only
      * scrolls to: the fold keeps the child and its box, so a link still lands
-     * there; and an authored `data-*` attribute only author CSS reads
+     * there; the classes each device has ({@see CaptureEvidence::DEVICE_CLASS}),
+     * which the capture overlay swaps on the child and the fold proves for
+     * every device; and an authored `data-*` attribute only author CSS reads
      * ({@see RestatedWrapperIdentity::isReadByAuthorCssOnly()}), which the
      * child keeps, and whose selectors the fold proves with every other. None
      * restores an entrance or interaction state. Every other preflight guard
@@ -209,7 +211,7 @@ final class WrapperDecision
     {
         if ('child_has_runtime_attributes' !== $refusal->reason) return false;
         foreach ($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] as $name => $value) {
-            if (! in_array($name, array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT), true)
+            if (! in_array($name, array(CaptureEvidence::RUNTIME_STATE_CLASSES, CaptureEvidence::RESPONSIVE_FRAGMENT, CaptureEvidence::DEVICE_CLASS), true)
                 && ! (is_string($value) && $identity->isReadByAuthorCssOnly((string) $name, $value))) return false;
         }
         unset($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes']);
@@ -1281,6 +1283,7 @@ final class WrapperDecision
             RestatedWrapperFold::WRAPPER_DECLARATION_CONTESTED,
             RestatedWrapperFold::WRAPPER_DECLARATION_UNRESTATABLE,
             RestatedWrapperFold::CHILD_RELATIVE_TO_WRAPPER,
+            RestatedWrapperFold::DEVICE_CLASS_READS_WRAPPER,
         );
     }
 
@@ -1577,6 +1580,7 @@ final class WrapperDecision
                 RestatedWrapperFold::WRAPPER_DECLARATION_CONTESTED => self::STAGE_RESTATEMENT,
                 RestatedWrapperFold::WRAPPER_DECLARATION_UNRESTATABLE => self::STAGE_RESTATEMENT,
                 RestatedWrapperFold::CHILD_RELATIVE_TO_WRAPPER => self::STAGE_RESTATEMENT,
+                RestatedWrapperFold::DEVICE_CLASS_READS_WRAPPER => self::STAGE_IDENTITY,
                 'anchor_not_restatable' => self::STAGE_IDENTITY,
                 'restatement_not_proven' => self::STAGE_RESTATEMENT,
             ),

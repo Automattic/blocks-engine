@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStyleAnalysis;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -73,6 +74,7 @@ final class RestatedWrapperFold
     public const WRAPPER_DECLARATION_CONTESTED = 'wrapper_declaration_contested';
     public const WRAPPER_DECLARATION_UNRESTATABLE = 'wrapper_declaration_unrestatable';
     public const CHILD_RELATIVE_TO_WRAPPER = 'child_relative_to_wrapper';
+    public const DEVICE_CLASS_READS_WRAPPER = 'device_class_reads_wrapper';
 
     /**
      * The proof gives the child a projected wrapper attribute under this
@@ -296,6 +298,7 @@ final class RestatedWrapperFold
         $this->provenDeclarations = null;
         $this->provenNodes = array();
         try {
+            if ($this->deviceClassesReadWrapper($wrapper, $child)) return self::failure(self::DEVICE_CLASS_READS_WRAPPER, '');
             $this->stateSatisfied = true;
             $this->stateRead = false;
             $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled, $linkRestated);
@@ -316,6 +319,61 @@ final class RestatedWrapperFold
             $this->provenNodes = array();
             if (null !== $restoreChain) $restoreChain();
         }
+    }
+
+    /**
+     * Whether the capture overlay's class swap could make the fold show
+     * ({@see CaptureEvidence::DEVICE_CLASS}): it removes from the child every
+     * class the record names and adds the current device's. The proof reads
+     * the classes of the source document only, so what the swap changes must
+     * not depend on the wrapper: no swapped class is one the child takes from
+     * it, and every author rule naming one matches the child alone, wherever
+     * it sits, and sets only text properties the wrapper does not declare.
+     */
+    private function deviceClassesReadWrapper(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if (! $child->hasAttribute(CaptureEvidence::DEVICE_CLASS)) return false;
+        $swapped = AuthorStyleAnalysis::swappedClasses($child);
+        if (null === $swapped) return true;
+        $wrapperClasses = SourceDom::classNames($wrapper);
+        $recorded = SourceDom::tokens(implode(' ', json_decode($child->getAttribute(CaptureEvidence::DEVICE_CLASS), true)));
+        if (array() !== array_intersect($recorded, $wrapperClasses)) return true;
+        if (array() === $swapped) return false;
+
+        $this->stateSatisfied = true;
+        $declared = self::boxDeclarations($this->matched($wrapper, $this->session->sourceStyleResolutionState()->selectorMatchCache, array()), $wrapper);
+        $fontRelative = array() !== array_filter($declared, static fn (array $declaration): bool => 1 === preg_match('/\d(?:em|ex|ch|cap|ic|lh)\b/i', (string) $declaration[1]));
+        $wrapperTokens = array_map(static fn (string $class): string => '.' . $class, $wrapperClasses);
+        if ($wrapper->hasAttribute('id')) $wrapperTokens[] = '#' . $wrapper->getAttribute('id');
+        foreach ($swapped as $class) {
+            foreach ($this->session->authorStyleAnalysis()->swappedClassRules($class) as [$selector, $declarations]) {
+                $parsed = $this->parsed($selector);
+                $start = $parsed['rightmost_compound_span']['start'] ?? null;
+                if (null === $start || ! CssSelectorMatcher::dependsOnlyOnAncestors($parsed) || array() !== array_diff($parsed['combinators'], array(' '))) return true;
+                // The class is the subject's, which reads no attribute the
+                // child could take, and no compound stands for the wrapper.
+                if (in_array('.' . $class, self::namedTokens(substr($selector, 0, $start)), true) || str_contains(substr($selector, $start), '[')) return true;
+                if (array() !== array_intersect(self::namedTokens($selector), $wrapperTokens)) return true;
+                foreach (array_slice($parsed['compounds'], 0, -1) as $compound) {
+                    if (CssSelectorMatcher::matches($wrapper, array_merge($parsed, array('compounds' => array($compound), 'combinators' => array())))['matches']) return true;
+                }
+                foreach (array_map('strtolower', array_map('strval', array_keys($declarations))) as $property) {
+                    if (str_starts_with($property, '--') || (! $this->isInherited($property) && ! str_starts_with($property, 'text-decoration'))) return true;
+                    if ($fontRelative && in_array($property, array('font', 'font-size', 'line-height', 'font-family'), true)) return true;
+                    foreach ($declared as [$name]) {
+                        if (self::covers($name, $property) || self::covers($property, $name)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @return list<string> The classes and ids a selector names, as `.class` and `#id`. */
+    private static function namedTokens(string $selector): array
+    {
+        if (! preg_match_all('/([.#])(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $selector, $matches, PREG_SET_ORDER)) return array();
+        return array_map(static fn (array $match): string => $match[1] . stripslashes($match[2]), $matches);
     }
 
     /**
