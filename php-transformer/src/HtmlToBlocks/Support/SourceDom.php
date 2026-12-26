@@ -165,9 +165,9 @@ final class SourceDom
         return trim($html);
     }
 
-    public static function innerHtmlPreservingWhitespace(DOMElement $element): string
+    public static function innerHtmlPreservingWhitespace(DOMElement $element, ?callable $inlineStyleFor = null): string
     {
-        $element = self::canonicalizedSerializationClone($element);
+        $element = self::canonicalizedSerializationClone($element, $inlineStyleFor);
         $html = '';
         foreach ( $element->childNodes as $child ) {
             $html .= $element->ownerDocument->saveHTML($child);

@@ -155,4 +155,23 @@ foreach (array(
         exit(1);
     }
 }
+// A span around a block's whole content is unwrapped. The space painted at its
+// edge takes part in centring, so dropping it moves the line by half a space.
+$figure = '<figure><div><img src="/tower.png" alt="" width="200" height="100"></div><div><div><figcaption><span>Harbour view </span></figcaption></div></div></figure>';
+foreach (array(
+    'figcaption' => array($figure, 'Harbour view '),
+    'paragraph' => array('<p><span> Harbour view  </span></p>', ' Harbour view  '),
+    'spaces on both sides of the tag' => array('<p> <span>Harbour view</span> </p>', ' Harbour view '),
+    'heading' => array('<h2><span>Harbour view </span></h2>', 'Harbour view '),
+) as $label => [$block, $painted]) {
+    foreach (array('break-spaces' => $painted, 'normal' => 'Harbour view') as $whiteSpace => $expected) {
+        $markup = (string) (new HtmlTransformer())->transform('<!doctype html><html><head><style>.post{white-space:' . $whiteSpace . ';text-align:center}</style></head><body><main><div class="post"><p>Above</p>' . str_replace('<span>', '<span style="color:#123456">', $block) . '</div></main></body></html>')->toArray()['serialized_blocks'];
+        $text = preg_match('#<(p|h2)\b[^>]*>((?:(?!</\1>).)*Harbour view.*?)</\1>#s', $markup, $m) ? $m[2] : null;
+        $text = null === $text ? null : str_replace("\u{00A0}", ' ', html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ($expected !== $text) {
+            fwrite(STDERR, "FAIL: {$label}: under {$whiteSpace} the text must be " . json_encode($expected) . ', got ' . json_encode($text) . "\n{$markup}\n");
+            exit(1);
+        }
+    }
+}
 echo "rich-text-whitespace-inline: passed\n";

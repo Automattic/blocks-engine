@@ -393,11 +393,15 @@ final class RichTextMaterializer implements RichTextMaterialization
      * Edge spaces are dropped as insignificant, except under a cascade that
      * preserves spaces: there they are painted, as in a `white-space: pre`
      * separator such as "  |  ".
+     *
+     * @param (callable(DOMElement): string)|null $inlineStyleFor The `style` each serialized element keeps.
      */
-    public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string
+    public function innerHtml(DOMElement $element, ?DOMElement $serialized = null, ?callable $inlineStyleFor = null): string
     {
         $serialized ??= $element;
-        return $this->preservesInlineSpaces($element) ? SourceDom::innerHtmlPreservingWhitespace($serialized) : SourceDom::innerHtml($serialized);
+        return $this->preservesInlineSpaces($element)
+            ? SourceDom::innerHtmlPreservingWhitespace($serialized, $inlineStyleFor)
+            : SourceDom::innerHtml($serialized, $inlineStyleFor);
     }
 
     /** A space-only run is not empty when its inherited source cascade preserves spaces. */
