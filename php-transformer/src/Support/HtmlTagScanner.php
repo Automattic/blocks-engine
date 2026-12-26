@@ -10,6 +10,13 @@ namespace Automattic\BlocksEngine\PhpTransformer\Support;
  */
 final class HtmlTagScanner
 {
+    /**
+     * Elements whose content holds no tags. RCDATA also hides tag examples.
+     * Scripting-enabled noscript is raw text, as in the destination that
+     * executes materialized scripts.
+     */
+    private const RAW_TEXT_ELEMENTS = array('script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript');
+
     /** @var array<string,array<string,array>>|null */
     private static ?array $documents = null;
 
@@ -141,9 +148,7 @@ final class HtmlTagScanner
             if ('body' === $tagName) $inHead = false;
             $content = '';
             if ('plaintext' === $tagName) break;
-            // RCDATA also hides tag examples. Scripting-enabled noscript is raw
-            // text, as in the destination that executes materialized scripts.
-            if (in_array($tagName, array('script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript'), true)) {
+            if (in_array($tagName, self::RAW_TEXT_ELEMENTS, true)) {
                 $close = self::closingTag($html, $offset, $tagName);
                 if (null === $close) break;
                 $content = substr($html, $offset, $close['offset'] - $offset);
@@ -168,7 +173,14 @@ final class HtmlTagScanner
         return $tags;
     }
 
-    private static function tagEnd(string $html, int $offset): ?int
+    /** The offset after the start tag that ends at $tagEnd, or after a raw text element's end tag; null when it has none. */
+    public static function elementEnd(string $html, int $tagEnd, string $tagName): ?int
+    {
+        return in_array($tagName, self::RAW_TEXT_ELEMENTS, true) ? self::closingTag($html, $tagEnd + 1, $tagName)['end_offset'] ?? null : $tagEnd + 1;
+    }
+
+    /** The offset of the `>` that ends a tag whose attributes start at $offset. */
+    public static function tagEnd(string $html, int $offset): ?int
     {
         $length = strlen($html);
         while ($offset < $length) {

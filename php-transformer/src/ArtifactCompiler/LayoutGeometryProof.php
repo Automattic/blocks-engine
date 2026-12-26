@@ -26,7 +26,11 @@ final class LayoutGeometryProof
         $reductions = $proof['reductions'] ?? null;
         if (!is_array($nodes) || !array_is_list($nodes) || !is_array($reductions) || !array_is_list($reductions) || count($nodes) > self::MAX_NODES || count($reductions) > self::MAX_NODES) return self::rejected('layout_geometry_proof_bounds_invalid');
         $hashes = array();
-        foreach ($files as $file) if ('html' === ($file['kind'] ?? null)) $hashes[(string) $file['path']] = (string) ($file['provenance']['hash'] ?? '');
+        foreach ($files as $file) {
+            if ('html' !== ($file['kind'] ?? null)) continue;
+            $hash = (string) ($file['provenance']['hash'] ?? '');
+            $hashes[(string) $file['path']] = array($hash, $file['authored_hash'][$hash] ?? null);
+        }
         $validNodes = array();
         foreach ($nodes as $node) {
             if (!is_array($node) || !is_string($node['id'] ?? null) || !preg_match('/^[A-Za-z0-9._:-]{1,80}$/', $node['id']) || isset($validNodes[$node['id']]) || !self::nodeIsCurrent($node, $hashes)) return self::rejected('layout_geometry_proof_identity_stale');
@@ -118,10 +122,10 @@ final class LayoutGeometryProof
         return '';
     }
 
-    /** @param array<string,mixed> $node @param array<string,string> $hashes */
+    /** @param array<string,mixed> $node @param array<string,array<int,string|null>> $hashes */
     private static function nodeIsCurrent(array $node, array $hashes): bool
     {
-        return is_string($node['source_path'] ?? null) && is_string($node['source_hash'] ?? null) && ($hashes[$node['source_path']] ?? null) === $node['source_hash'] && is_string($node['selector'] ?? null) && preg_match('/^[a-z][a-z0-9-]*(?::nth-of-type\([1-9][0-9]*\))(?: > [a-z][a-z0-9-]*(?::nth-of-type\([1-9][0-9]*\)))*$/', $node['selector']);
+        return is_string($node['source_path'] ?? null) && is_string($node['source_hash'] ?? null) && in_array($node['source_hash'], $hashes[$node['source_path']] ?? array(), true) && is_string($node['selector'] ?? null) && preg_match('/^[a-z][a-z0-9-]*(?::nth-of-type\([1-9][0-9]*\))(?: > [a-z][a-z0-9-]*(?::nth-of-type\([1-9][0-9]*\)))*$/', $node['selector']);
     }
 
     private static function geometryIsValid(mixed $boxes): bool

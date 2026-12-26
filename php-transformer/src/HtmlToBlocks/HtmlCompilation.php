@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssNestingFlattener;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\OmittedDocumentTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -1235,7 +1236,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
      */
     public function transform(string $html, array $options = array()): TransformerResult
     {
-        [$html, $options] = self::withFlatNestedStyleRules($html, $options);
+        [$html, $options] = self::withFlatNestedStyleRules(OmittedDocumentTags::written($html), $options);
         [$html, $options, $this->ruleMatchClasses, $this->ruleMatchSources] = Style\RuleMatchSelectorCompilation::applyWithSources($html, $options);
         return $this->transformTimed($html, $options, new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('transform.source_preparation'));
     }
