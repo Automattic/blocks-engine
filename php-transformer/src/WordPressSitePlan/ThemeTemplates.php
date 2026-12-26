@@ -769,11 +769,14 @@ final class ThemeTemplates
      * them have) keep their own templates, yet most of that chrome is the
      * same: a footer, a menu dialog, a logo. Each repeated subtree moves to a
      * template part that every owner references in place, largest first.
+     * A captured archive template repeats the same chrome around its listing
+     * and shares it with the articles and with other archives.
      *
-     * Unlike a generic frame, an article template is wholly captured chrome,
-     * so its landmarks and navigation are shared too, with any shell part
-     * they reference. The content slot and a runtime-bound block stay in the
-     * template; bindings are re-anchored on the shortened markup.
+     * Unlike a generic frame, these templates are wholly captured chrome, so
+     * their landmarks and navigation are shared too, with any shell part they
+     * reference. The content slot, an archive's queries and a runtime-bound
+     * block stay in the template; bindings are re-anchored on the shortened
+     * markup.
      *
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
@@ -791,11 +794,19 @@ final class ThemeTemplates
         $shells = array();
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
         $occurrences = array();
+        $sourceUses = array_count_values(array_filter(array_column($templates, 'source_path'), is_string(...)));
         foreach ($templates as $index => $template) {
-            if (!isset($articleTemplates[$template['slug']])) continue;
+            $archive = self::isCapturedArchive($template);
+            if (!$archive && !isset($articleTemplates[$template['slug']])) continue;
             $markup = $template['canonical_block_markup'];
             $bound = isset($template['source_path']) ? PostChrome::postBoundBlockRanges($declarations, $records, $template) : array();
+            // A binding names its document by source path, so it cannot follow
+            // two templates of one source (the native author fallback).
+            if (array() !== $bound && $sourceUses[$template['source_path']] > 1) continue;
             $nodes = ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup));
+            // The listing and its cards are the archive's own: its captured
+            // page size is read from the query in the template.
+            if ($archive) foreach ($nodes as $node) if (1 === preg_match('~^(?:core/)?query$~D', $node['name'])) $bound[] = array('offset' => $node['offset'], 'length' => $node['end'] - $node['offset']);
             foreach ($nodes as $node) {
                 // Only a layout container accepts a template part: a button
                 // row, list or menu takes its own item blocks.
@@ -868,6 +879,12 @@ final class ThemeTemplates
             $theme['templateParts'][] = array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']);
         }
         return $bindings;
+    }
+
+    /** Whether a template renders a captured archive route's own document. @param array<string,mixed> $template */
+    private static function isCapturedArchive(array $template): bool
+    {
+        return isset($template['source_path']) && (isset($template['taxonomy_archive']) || isset($template['shared_tag_archives']) || isset($template['author_archive']) || isset($template['date_archive']));
     }
 
     /** A single short block is not worth its own file in the Site Editor. */
@@ -958,6 +975,9 @@ final class ThemeTemplates
      */
     public static function assertPartBound(array $part, array $plan, array $overrideTemplateSlugs): void
     {
+        // A shell reference held by shared frame chrome renders where the
+        // template references that chrome, so it binds the template there.
+        $inlined = empty($part['placement']['unwrap_frontend']) ? self::unwrappedParts($plan) : array();
         $boundTemplates = 'shared_template_content' === ($part['placement']['kind'] ?? null) ? $part['placement']['template_slugs'] : array();
         if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell'), true)) {
             $boundTemplates = $part['placement']['template_slugs'] ?? array();
@@ -978,12 +998,9 @@ final class ThemeTemplates
             }
         }
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($plan['templates'] as $template) if (in_array($part['slug'], $template['shell_frame'] ?? array(), true)) $boundTemplates[] = $template['slug'];
-        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (($entity['archive']['shared_template'] ?? $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity)) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
+        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (($entity['archive']['shared_template'] ?? $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity)) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
         // The new-page template renders the page lifecycle's chrome.
         if (in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
-        // A shell reference held by shared frame chrome renders where the
-        // template references that chrome, so it binds the template there.
-        $inlined = empty($part['placement']['unwrap_frontend']) ? self::unwrappedParts($plan) : array();
         foreach ( $plan['templates'] as $template ) {
             $references = substr_count(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"');
             // An inline shell is bound where it sits, so a template that

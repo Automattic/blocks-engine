@@ -662,6 +662,18 @@ final class TaxonomyProjection
         return $projection;
     }
 
+    /** An archive's recorded presentation is its template's, once shared chrome has left that template. */
+    public static function withFinalPresentation(array $projection, array $templates): array
+    {
+        $markups = array_column($templates, 'canonical_block_markup', 'slug');
+        foreach ($projection['entities'] as &$entity) {
+            if (!isset($entity['archive']['presentation_markup'])) continue;
+            $entity['archive']['presentation_markup'] = $markups[TemplateSlugs::forArchive($entity)] ?? $entity['archive']['presentation_markup'];
+        }
+        unset($entity);
+        return $projection;
+    }
+
     /** Remove descendants if a parent's native query presentation was subsequently declined. */
     public static function retainProvenParents(array $entities, array &$diagnostics): array
     {
