@@ -23,8 +23,11 @@ $video = current(array_filter($blocks, static fn(array $block): bool => 'core/vi
 $image = current(array_filter($blocks, static fn(array $block): bool => 'core/image' === $block['blockName']));
 $assert(is_array($video) && is_array($image) && 'clip.webm' === $video['attrs']['src'] && 'cover.svg' === $image['attrs']['url'], 'Playable media and the separate poster remain editable native blocks.');
 foreach (array('autoplay', 'muted', 'loop', 'playsInline') as $attribute) $assert(true === $video['attrs'][$attribute], 'Native playback retains ' . $attribute . '.');
-$assert(str_contains($result['serialized_blocks'], 'id="ambient"') && str_contains($result['serialized_blocks'], 'id="cover"') && str_contains($result['serialized_blocks'], 'opacity:0') && !str_contains($result['serialized_blocks'], '<!-- wp:html'), 'Host/poster identities and presentation survive as layout shells without raw HTML.');
-$assert('pass' === $result['source_reports']['wp_block_validity']['status'], 'Native media and layout shells serialize as valid editable blocks.');
+$assert(str_contains($result['serialized_blocks'], 'id="ambient"') && str_contains($result['serialized_blocks'], 'id="cover"') && !str_contains($result['serialized_blocks'], '<!-- wp:html') && !str_contains($result['serialized_blocks'], '/layout-shell'), 'Host and poster identities survive on core Groups without raw HTML or a generated shell.');
+$cover = current(array_filter($blocks, static fn(array $block): bool => 'cover' === ($block['attrs']['anchor'] ?? null)));
+$carrier = 1 === preg_match('/\bbe-inline-geometry-[0-9a-f]+\b/', (string) ($cover['attrs']['className'] ?? ''), $match) ? $match[0] : '';
+$assert('' !== $carrier && 1 === preg_match('/\.' . $carrier . '\{[^}]*opacity:0/', implode("\n", array_column($result['assets'], 'content'))), 'The poster Group keeps the presentation that hides it.');
+$assert('pass' === $result['source_reports']['wp_block_validity']['status'], 'Native media and its host Groups serialize as valid editable blocks.');
 $assert(!str_contains(implode("\n", array_column($result['assets'], 'content')), '#cover{opacity:1'), 'Closed-state normalization keeps the decorative poster hidden beside native autoplay playback.');
 $artifact = array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'clip.webm' => array('path' => 'clip.webm', 'kind' => 'video', 'mime_type' => 'video/webm', 'content_base64' => base64_encode("\x1a\x45\xdf\xa3")), 'cover.svg' => '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><path fill="red" d="M0 0h640v360H0z"/></svg>'));
 $plan = (new ArtifactCompiler())->compile($artifact)->toWordPressSitePlanView()['wordpress_site_plan'];
