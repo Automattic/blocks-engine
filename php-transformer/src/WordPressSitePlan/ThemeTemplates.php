@@ -776,7 +776,9 @@ final class ThemeTemplates
      * their landmarks and navigation are shared too, with any shell part they
      * reference. The content slot, an archive's queries and a runtime-bound
      * block stay in the template; bindings are re-anchored on the shortened
-     * markup.
+     * markup. A page may hold the same box in its own content (a route whose
+     * header was not extracted): that copy is the page's and stays there, and
+     * the templates still store theirs once.
      *
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
@@ -784,12 +786,10 @@ final class ThemeTemplates
      * @param array<string,mixed> $theme
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,array<string,mixed>> $records
-     * @param list<array<string,mixed>> $pages
      * @return array{declarations:array<int,array<string,mixed>>,records:array<int,array<string,mixed>>}
      */
-    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records, array $pages): array
+    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records): array
     {
-        $content = implode("\n", array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $pages));
         $bindings = array('declarations' => $declarations, 'records' => $records);
         $shells = array();
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
@@ -834,9 +834,7 @@ final class ThemeTemplates
                 });
             }
             $owners = array_filter($owners);
-            // Markup a page also carries is that page's content: a part
-            // holding it would store chrome the page still owns.
-            if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
+            if (count($owners) < 2) continue;
             $slug = 'article-chrome';
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
             if (!self::worthSharing($markup, $slug)) continue;
