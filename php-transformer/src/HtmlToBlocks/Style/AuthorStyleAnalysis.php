@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -49,6 +50,8 @@ final class AuthorStyleAnalysis
     private array $styleRules = array();
     /** @var list<array<string, mixed>>|null */
     private ?array $stateStyleRules = null;
+    /** @var array<string, list<array{0: string, 1: array<string, mixed>}>> */
+    private array $swappedClassRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
     /** @var array<string, array<int, array{selector: string, parsed: array<string, mixed>, names: list<string>}>>|null The same entries by attribute name, then position. */
@@ -234,9 +237,11 @@ final class AuthorStyleAnalysis
     /**
      * @param list<array<string, mixed>> $rules
      * @param list<array<string, mixed>>|null $stateRules Rules including those awaiting a script-added class; null when there are none.
+     * @param array<string, list<array{0: string, 1: array<string, mixed>}>> $swappedClassRules {@see self::rulesNamingSwappedClasses()}
      */
-    public function installStyleRules(array $rules, ?array $stateRules = null): void
+    public function installStyleRules(array $rules, ?array $stateRules = null, array $swappedClassRules = array()): void
     {
+        $this->swappedClassRules = $swappedClassRules;
         $this->styleRules = $rules;
         $this->stateStyleRules = $stateRules;
         $this->journalSelectorIndex = null;
@@ -271,6 +276,59 @@ final class AuthorStyleAnalysis
     public function stateStyleRules(): array
     {
         return $this->stateStyleRules ?? $this->styleRules;
+    }
+
+    /**
+     * The author rules naming each class the capture overlay swaps between
+     * devices ({@see CaptureEvidence::DEVICE_CLASS}), as selector and
+     * declarations. A class only another device has matches nothing in this
+     * document, so {@see self::styleRules()} lacks its rules.
+     *
+     * @return list<array{0: string, 1: array<string, mixed>}>
+     */
+    public function swappedClassRules(string $class): array
+    {
+        return $this->swappedClassRules[$class] ?? array();
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rules Every author rule, before any is dropped as unmatchable.
+     * @return array<string, list<array{0: string, 1: array<string, mixed>}>>
+     */
+    public function rulesNamingSwappedClasses(array $rules): array
+    {
+        $swapped = array();
+        foreach ( $this->sourceElements as $element ) {
+            if ( $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) $swapped += array_fill_keys(self::swappedClasses($element) ?? array(), true);
+        }
+        $named = array();
+        if ( array() === $swapped ) return $named;
+        foreach ( $rules as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $text = (string) $selector['selector'];
+                if ( ! str_contains($text, '.') || ! preg_match_all('/\.(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $text, $matches) ) continue;
+                foreach ( array_unique(array_map('stripslashes', $matches[1])) as $class ) {
+                    if ( isset($swapped[$class]) ) $named[$class][] = array($text, $rule['declarations']);
+                }
+            }
+        }
+        return $named;
+    }
+
+    /**
+     * The classes an element does not have on every device its record names,
+     * its captured classes included; null when the record cannot be read.
+     *
+     * @return list<string>|null
+     */
+    public static function swappedClasses(DOMElement $element): ?array
+    {
+        $record = json_decode($element->getAttribute(CaptureEvidence::DEVICE_CLASS), true);
+        if ( ! is_array($record) || array() === $record || $record !== array_filter($record, 'is_string') ) return null;
+        $devices = array_values(array_map(SourceDom::tokens(...), $record));
+        $recorded = array_unique(array_merge(...$devices));
+        $devices[] = array_intersect(SourceDom::classNames($element), $recorded);
+        return array_values(array_diff($recorded, array_intersect(...$devices)));
     }
 
     /**
