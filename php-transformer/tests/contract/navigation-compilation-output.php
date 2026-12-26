@@ -43,7 +43,8 @@ $hash   = hash('sha256', serialize($output));
 // Each menu owns the colour its links share, and restates what its items inherited (#9550).
 // The theme's h2 element states the look its headings render (#9573).
 // Links without a decoration rule keep the browser's underline (#9810).
-if ('263aa0c07a829baf9777b4983bdcf6ed59a41b77ee1ca7955dc9f2277b407fc7' !== $hash) {
+// Block style variations enqueue after Global Styles: one functions.php line (#6053).
+if ('43c0a5ba692baa769474de61623de51d47cd5a048a64a622adec44109b2ad8d2' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");
