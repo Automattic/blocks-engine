@@ -938,7 +938,11 @@ final class ShellExtraction
     }
 
     /**
-     * Resolve one route population inside an extraction. The nested pass ends
+     * Resolve only the area this population owns. Filtering candidates alone
+     * leaves responsive landmarks discoverable directly in the page markup,
+     * so a header pass could extract a second footer.
+     *
+     * The nested pass ends
      * by anchoring the bindings left on its routes on the markup it received
      * {@see withSourceAnchoredPageBindings()} and starts its own anchor
      * record, so the enclosing pass keeps its record across it. The caller
@@ -948,10 +952,10 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $subset @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations
      * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>}
      */
-    private function populationSharedShells(array $subset, array $reservedSlugs, array $runtimeDeclarations, array $runtimeEntityRecords, bool $partitionTypes, bool $partitionHeaders, array $assets, array $areas = array('footer', 'header')): array
+    private function populationSharedShells(array $subset, array $reservedSlugs, array $runtimeDeclarations, array $runtimeEntityRecords, bool $partitionTypes, bool $partitionHeaders, array $assets, string $area): array
     {
         $origins = $this->reanchoredOrigins;
-        $resolved = $this->sharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, $partitionHeaders, $assets, $areas);
+        $resolved = $this->sharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, $partitionHeaders, $assets, array($area));
         $this->reanchoredOrigins = $origins;
         return $resolved;
     }
@@ -1314,7 +1318,7 @@ final class ShellExtraction
         // The population resolves under a free slug, so moving its entities
         // to the final slug cannot touch the entities the dominant part anchors.
         $reserved = $reservedSlugs + array_fill_keys(array_column($parts, 'slug'), true);
-        $resolved = $this->populationSharedShells($subset, $reserved, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets, array($area));
+        $resolved = $this->populationSharedShells($subset, $reserved, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets, $area);
         $members = array();
         foreach ($resolved['pages'] as $index => $page) if ($page['canonical_block_markup'] !== $subset[$index]['canonical_block_markup']) $members[$index] = true;
         $part = $resolved['parts'][0] ?? null;
@@ -1595,7 +1599,7 @@ final class ShellExtraction
             }
             $populationReserved = $reservedSlugs;
             unset($populationReserved['header']);
-            $resolved = $this->populationSharedShells($subset, $populationReserved, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, false, $assets);
+            $resolved = $this->populationSharedShells($subset, $populationReserved, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, false, $assets, 'header');
             $runtimeDeclarations = $resolved['runtime_declarations'];
             $adoptedSources = array();
             foreach ($resolved['pages'] as $index => $page) {
@@ -1716,7 +1720,7 @@ final class ShellExtraction
                 $subset[$index]['shell_candidates'] = array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === $candidate['area']));
             }
             $settled = self::anchoredEntities($runtimeDeclarations);
-            $resolved = $this->populationSharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets);
+            $resolved = $this->populationSharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets, $area);
             $renames = array();
             $runtimeDeclarations = $resolved['runtime_declarations'];
             foreach ($resolved['parts'] as &$part) {
