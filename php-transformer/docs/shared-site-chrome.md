@@ -14,6 +14,12 @@ inside the part remains unchanged, including its tag and sticky/fixed rules.
 The editor retains Core's selection element. Generated PHP no longer strips
 outer HTML using a slug allowlist.
 
+Templates the theme did not write (a plugin's, or one made in the Site Editor)
+reference a part without the transport. On the frontend, a `render_block_data`
+filter gives such a reference the wrapper the theme's own references use. A
+reference with its own class gets the tag only, so the class keeps a box to
+style. The unit contract is `tests/unit/foreign-template-shell-transport.php`.
+
 A headingless, footer-only page can also move its wrapper chain to the
 template when every captured route proves the same frame. This requires a
 sole-child Group chain ending in content siblings followed by the footer
