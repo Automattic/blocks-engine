@@ -371,7 +371,7 @@ final class ShellCandidateDiscovery
         return self::$landmarkScans;
     }
 
-    /** One block index per distinct markup for the life of this extraction (one site-plan run). */
+    /** One block index per distinct markup until releaseReadings(). */
     public function markupIndex(string $markup): \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex
     {
         return $this->markupIndexes[$markup] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
@@ -386,6 +386,17 @@ final class ShellCandidateDiscovery
     public function documentLandmarks(string $markup, string $area): array
     {
         return $this->documentLandmarks[$area][$markup] ??= $this->nestedLandmarkCandidates($this->markupIndex($markup), '', $area);
+    }
+
+    /**
+     * Drops the block indexes and landmark rows of every markup read so far.
+     * Extraction shares them between its passes; the plan's later stages read
+     * rewritten markup and would only carry them to the end of the run.
+     */
+    public function releaseReadings(): void
+    {
+        $this->markupIndexes = array();
+        $this->documentLandmarks = array();
     }
 
     /** @param array<string,mixed> $document @return array<int,array<string,mixed>> */

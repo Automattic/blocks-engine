@@ -39,9 +39,10 @@ final class CssRuleAnalyzer
      * @param list<string> $properties
      * @param callable(array<string, mixed>, string): bool|null $retainSelector Called with the parsed selector and its source text, so a retention filter can memoize matches per selector without re-deriving a key.
      * @param int|null $maxScannedSelectors Work budget for selectors accepted by the retention filter; rejected selectors are bounded by stylesheet bytes instead.
+     * @param callable(list<array{name: string, value: string}>): bool|null $keepRule Called with a rule's declarations. A rule it turns down still takes its place in the order and the limits, but its parsed selectors are not returned.
      * @return array{rules: list<array<string, mixed>>, diagnostics: list<string>, truncated: bool}
      */
-    public function analyze(array $stylesheets, string $inlineCss, array $properties, int $maxCssBytes, int $maxRules, int $maxSelectors, int $maxConditionDepth, ?callable $retainSelector = null, ?int $maxScannedSelectors = null): array
+    public function analyze(array $stylesheets, string $inlineCss, array $properties, int $maxCssBytes, int $maxRules, int $maxSelectors, int $maxConditionDepth, ?callable $retainSelector = null, ?int $maxScannedSelectors = null, ?callable $keepRule = null): array
     {
         $result = array( 'rules' => array(), 'diagnostics' => array(), 'truncated' => false );
         $counters = array( 'order' => 0, 'retained' => 0, 'scanned' => 0, 'max_scanned' => $maxScannedSelectors ?? $maxSelectors );
@@ -53,7 +54,7 @@ final class CssRuleAnalyzer
             $css = (string) ( $sheet['cascade_content'] ?? $sheet['content'] ?? '' );
             $path = (string) ( $sheet['source_path'] ?? $sheet['path'] ?? '' );
             $stream = $this->stylesheetStream($css, $path, $this->linkCondition($sheet), $maxCssBytes, $maxConditionDepth);
-            if ( ! $this->replay($stream, $path, (string) ( $sheet['source_hash'] ?? '' ), $named, $maxRules, $maxSelectors, $retainSelector, $result, $counters, $sheet['capture_devices'] ?? array()) ) {
+            if ( ! $this->replay($stream, $path, (string) ( $sheet['source_hash'] ?? '' ), $named, $maxRules, $maxSelectors, $retainSelector, $result, $counters, $sheet['capture_devices'] ?? array(), $keepRule) ) {
                 break;
             }
         }
@@ -141,10 +142,11 @@ final class CssRuleAnalyzer
             return self::$streams[ $key ] = $stream;
         }
         ++self::$stylesheetWalks;
-        $stream = ( new CssStylesheetWalk($this->ruleTrees ??= new CssRuleTreeCache(), $path, array('*'), $maxCssBytes, $maxConditionDepth) )->stream($css, $condition);
+        $walk = new CssStylesheetWalk($this->ruleTrees ??= new CssRuleTreeCache(), $path, array('*'), $maxCssBytes, $maxConditionDepth, self::STREAM_CACHE_BYTE_BUDGET);
+        $stream = $walk->stream($css, $condition);
         $entries = self::entryCount($stream);
         self::$streamedRules += self::entryCount(array_filter($stream, static fn (array $entry): bool => isset($entry['selectors'])));
-        $bytes = strlen(serialize($stream));
+        $bytes = $walk->bytes();
         if ( $entries > self::STREAM_CACHE_ENTRY_BUDGET || $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
             return $stream;
         }
@@ -184,7 +186,7 @@ final class CssRuleAnalyzer
      * @param list<string> $captureDevices Captured devices the sheet is limited to, empty when it applies to all.
      * @return bool False once the selector scan limit stops the analysis.
      */
-    private function replay(array $stream, string $path, string $hash, array $named, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters, array $captureDevices = array()): bool
+    private function replay(array $stream, string $path, string $hash, array $named, int $maxRules, int $maxSelectors, ?callable $retainSelector, array &$result, array &$counters, array $captureDevices = array(), ?callable $keepRule = null): bool
     {
         for ( $index = 0, $count = count($stream); $index < $count; ) {
             $entry = $stream[ $index ];
@@ -199,10 +201,12 @@ final class CssRuleAnalyzer
             if ( array() === $declarations ) {
                 continue;
             }
+            $kept = null === $keepRule || $keepRule($declarations);
             foreach ( $entry['selectors'] as $selector ) {
                 // Unrelated rules must not exhaust a consumer's cascade budget.
                 // Parsing the full stream remains bounded by maxCssBytes.
-                if ( null !== $retainSelector && ! $retainSelector($selector['parsed_selector'], $selector['selector']) ) {
+                $parsed = $kept || null !== $retainSelector ? $selector['parsed_selector'] ?? CssSelectorMatcher::parse($selector['selector']) : null;
+                if ( null !== $retainSelector && ! $retainSelector($parsed, $selector['selector']) ) {
                     continue;
                 }
                 if ( ++$counters['scanned'] > $counters['max_scanned'] ) {
@@ -217,9 +221,13 @@ final class CssRuleAnalyzer
                     break;
                 }
                 ++$counters['retained'];
+                if ( ! $kept ) {
+                    ++$counters['order'];
+                    continue;
+                }
                 $result['rules'][] = array(
                     'selector' => $selector['selector'],
-                    'parsed_selector' => $selector['parsed_selector'],
+                    'parsed_selector' => $parsed,
                     'declarations' => $declarations,
                     'condition' => $entry['condition'],
                     'layer' => $entry['layer'],
