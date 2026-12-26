@@ -485,6 +485,13 @@ PHP;
         $hasLowercaseDate = self::markupContains($documents, ListingReadMoreProjection::LOWERCASE_DATE);
         if ($hasReadMoreCarrier || $hasDateCarrier || $hasLowercaseDate) $lines[] = ListingReadMoreProjection::bootstrap($hasReadMoreCarrier, $hasDateCarrier, $hasLowercaseDate);
         self::serve($lines, $served, $units, 'listing_read_more');
+        // Core enqueues the block style variation sheet ahead of the theme's
+        // sheets, and that sheet depends on Global Styles. A view holding one
+        // styled block would so print Global Styles before the source CSS, and
+        // a source reset would outrank the site's edits on that view alone.
+        // Enqueued after Global Styles, it leaves them where every other view
+        // prints them.
+        $lines[] = "if ( remove_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 1 ) ) add_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 11 );";
         $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void {";
         $lines[] = '    $blocks_engine_page_id = ' . self::DOCUMENT_ID_EXPRESSION . ';';
         $lines[] = "    \$blocks_engine_page_identity = \$blocks_engine_page_id ? get_post_meta( \$blocks_engine_page_id, '_blocks_engine_reconciliation_identity', true ) : '';";
