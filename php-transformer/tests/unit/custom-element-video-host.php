@@ -40,10 +40,9 @@ $videoBlock = static function (array $result) use ($flatten): array {
     return array();
 };
 $opaqueCustomBlocks = static function (array $result): array {
-    // The generated layout shell carries the host's wrapper identity; any
-    // other generated custom block would freeze the media as raw content.
+    // A generated custom block would freeze the media as raw content.
     preg_match_all('/<!-- wp:custom\/([a-z0-9-]+)/', (string) ($result['serialized_blocks'] ?? ''), $names);
-    return array_values(array_diff(array_unique($names[1] ?? array()), array('layout-shell')));
+    return array_values(array_unique($names[1] ?? array()));
 };
 
 // The reduced page from the issue, one host variant at a time. The poster
@@ -69,6 +68,24 @@ foreach ( array(
     $assert(str_contains($blocks($result), '<!-- wp:image') && str_contains($blocks($result), 'poster.png'), $variant . ' poster stays an editable image layer');
     $assert(array() === $opaqueCustomBlocks($result), $variant . ' host is not an opaque custom block');
     $assert(! str_contains($blocks($result), '<!-- wp:html'), $variant . ' host carries no raw HTML fallback');
+}
+
+// The host box and a wrapped poster box are core Groups, not a generated shell,
+// and the host keeps its class and id.
+$posterMedia = static fn (string $poster): string => '<video src="clip.mp4" autoplay muted playsinline style="width:100%;height:100%;object-fit:cover"></video>' . $poster;
+$image = '<img id="still" class="still" src="poster.png" alt="" width="250" height="446" style="width:100%;height:100%;object-fit:cover;opacity:0">';
+foreach ( array(
+    'bare poster' => array($image, 0),
+    'wrapped poster' => array('<x-image class="layer" data-image-info="{}">' . $image . '</x-image>', 1),
+) as $variant => [$poster, $posterBoxes] ) {
+    $result = $compile('<style>.stage{position:absolute;inset:0;overflow:hidden}.stage[data-fit]{background:#123}x-video{display:block}.layer{position:absolute;inset:0}</style>'
+        . $reducedPage('id="clip-host" class="stage" data-fit="fill" data-video-info="{&quot;autoPlay&quot;:true}" data-motion-part="stage"', $posterMedia($poster)));
+    $names = array_column($flatten($result['blocks'] ?? array()), 'blockName');
+    $assert(array() === array_filter($names, static fn (?string $name): bool => ! str_starts_with((string) $name, 'core/')), $variant . ' host converts to core blocks only: ' . implode(', ', $names));
+    $host = array_values(array_filter($flatten($result['blocks'] ?? array()), static fn (array $block): bool => 'clip-host' === ($block['attrs']['anchor'] ?? null)))[0] ?? array();
+    $assert('core/group' === ($host['blockName'] ?? null), $variant . ' host is a core Group with its id');
+    $assert(in_array('stage', explode(' ', (string) ($host['attrs']['className'] ?? '')), true), $variant . ' host keeps its class');
+    $assert(array('core/video', 0 === $posterBoxes ? 'core/image' : 'core/group') === array_column($host['innerBlocks'] ?? array(), 'blockName'), $variant . ' host holds the video and then its poster');
 }
 
 // A video-only host with a configuration attribute promotes to bare
