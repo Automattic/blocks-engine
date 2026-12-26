@@ -775,10 +775,11 @@ final class ThemeTemplates
      * Unlike a generic frame, these templates are wholly captured chrome, so
      * their landmarks and navigation are shared too, with any shell part they
      * reference. The content slot, an archive's queries and a runtime-bound
-     * block stay in the template; bindings are re-anchored on the shortened
-     * markup. A page may hold the same box in its own content (a route whose
-     * header was not extracted): that copy is the page's and stays there, and
-     * the templates still store theirs once.
+     * block stay in the template, though the cards a query repeats are shared;
+     * bindings are re-anchored on the shortened markup. A page may hold the
+     * same box in its own content (a route whose header was not extracted):
+     * that copy is the page's and stays there, and the templates still store
+     * theirs once.
      *
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
@@ -804,18 +805,21 @@ final class ThemeTemplates
             // two templates of one source (the native author fallback).
             if (array() !== $bound && $sourceUses[$template['source_path']] > 1) continue;
             $nodes = ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup));
-            // The listing and its cards are the archive's own: its captured
-            // page size is read from the query in the template.
-            if ($archive) foreach ($nodes as $node) if (1 === preg_match('~^(?:core/)?query$~D', $node['name'])) $bound[] = array('offset' => $node['offset'], 'length' => $node['end'] - $node['offset']);
+            // The listing is the archive's own: its captured page size is read
+            // from the query in the template, and a part renders without the
+            // query its pagination needs. A card needs only its post, which
+            // the post template sets up around it, so archives share cards.
+            $listings = $archive ? array_values(array_filter($nodes, static fn(array $node): bool => 1 === preg_match('~^(?:core/)?query$~D', $node['name']))) : array();
             foreach ($nodes as $node) {
                 // Only a layout container accepts a template part: a button
                 // row, list or menu takes its own item blocks.
-                if (null !== $node['parent'] && 1 !== preg_match('~^(?:core/)?(?:group|column|cover)$|/layout-shell$~D', $nodes[$node['parent']]['name'])) continue;
+                if (null !== $node['parent'] && 1 !== preg_match('~^(?:core/)?(?:group|column|cover|post-template)$|/layout-shell$~D', $nodes[$node['parent']]['name'])) continue;
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
                 if (str_starts_with($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box) || preg_match('~<!-- wp:(?:core/)?post-content[\s/]~', $box)) continue;
                 preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);
                 if (array() !== array_diff($references[1], array_keys($shells)) || substr_count($box, 'wp:template-part') !== count($references[1])) continue;
                 foreach ($bound as $range) if ($range['offset'] < $node['end'] && $node['offset'] < $range['offset'] + $range['length']) continue 2;
+                foreach ($listings as $listing) if ($listing['offset'] < $node['end'] && $node['offset'] < $listing['end'] && !self::inListingCard($nodes, $node, $listing)) continue 2;
                 $occurrences[$box][$index][] = array($node['offset'], $node['end']);
             }
         }
@@ -877,6 +881,20 @@ final class ThemeTemplates
             $theme['templateParts'][] = array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']);
         }
         return $bindings;
+    }
+
+    /**
+     * Whether a block lies inside the card a listing query repeats per post.
+     *
+     * @param array<int,array<string,mixed>> $nodes
+     * @param array<string,mixed> $node @param array<string,mixed> $listing
+     */
+    private static function inListingCard(array $nodes, array $node, array $listing): bool
+    {
+        for ($parent = $node['parent']; null !== $parent && $nodes[$parent]['offset'] > $listing['offset']; $parent = $nodes[$parent]['parent']) {
+            if (1 === preg_match('~^(?:core/)?post-template$~D', $nodes[$parent]['name'])) return true;
+        }
+        return false;
     }
 
     /** Whether a template renders a captured archive route's own document. @param array<string,mixed> $template */
