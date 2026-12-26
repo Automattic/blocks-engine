@@ -103,7 +103,7 @@ final class PresetBlockBinding
             // family, so those are still what its authored classes render.
             $authored = preg_replace('/(?<!\S)be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?(?!\S)/', '', $className) ?? $className;
             $paintedBy = $authored;
-            $observed = array_intersect_key($this->cascade->classStyles[PresetCascade::authoredClassKey($authored)] ?? array(), array('color' => true, 'font-family' => true));
+            $observed = array_intersect_key($this->cascade->classStyles[PresetCascade::authoredClassKey($authored)] ?? array(), array('color' => true, 'important-color' => true, 'font-family' => true));
         }
         // Text blocks only: within one document, conversion gives just these
         // their own colour when their class list paints several.
@@ -121,6 +121,11 @@ final class PresetBlockBinding
         $classes = (string) PresetMarkup::attribute($html, 'class');
         $declarations = PresetValues::declarationPairs((string) PresetMarkup::attribute($html, 'style'));
         $tokens = $this->cascade->tagTokens($html, $classes . ' ' . (is_string($attributes->className ?? null) ? $attributes->className : ''), true);
+        // An `!important` class colour that yields to a block's own text colour
+        // is one the block can state, and an owner can then change.
+        $important = $observed['important-color'] ?? '!';
+        if ('!important' === ($observed['color'] ?? null) && !str_starts_with($important, '!') && in_array($name, array('paragraph', 'heading'), true)
+            && $this->cascade->safe('color', $tokens, array('has-text-color'), false, true)) $observed['color'] = $important;
         $supports = self::CLASS_SUPPORTS[$name] ?? array();
         $isLink = in_array($name, self::LINK_BLOCKS, true);
         $style = $attributes->style ?? new \stdClass();

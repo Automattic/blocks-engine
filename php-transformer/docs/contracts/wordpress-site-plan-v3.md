@@ -588,7 +588,8 @@ heading, button), the background behind the text, backgrounds, spacing and
 centred `max-width` containers. `class_styles` records, per class list, the
 colour, background colour, font size, font family and padding sides the
 elements with those classes render, with the values media queries give them,
-or `!` when a value cannot be bound. Each is weighted by element count and by text
+or `!` when a value cannot be bound. An `!important` text colour is recorded
+beside its refusal as `important-color`. Each is weighted by element count and by text
 area (characters × size²). Documents are summed with integer weights, so route
 order cannot change the result. Each document's text and background weights
 are first scaled to the same total (1,000,000), so every route counts the

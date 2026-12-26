@@ -26,7 +26,7 @@ final class PresetCascade
     public const TYPE_SELECTOR = '/^((?:-?[a-z_]|--)[\w-]*)/i';
 
     /** Properties the source records per class list (see DesignUsageCollector). */
-    private const CLASS_STYLE_PROPERTIES = array('color', 'background-color', 'font-size', 'font-family', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left');
+    private const CLASS_STYLE_PROPERTIES = array('color', 'important-color', 'background-color', 'font-size', 'font-family', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left');
 
     /** Classes WordPress or the engine add to a block; they do not identify the author's class list. */
     private const GENERATED_CLASS = '/^(?:' . CaptureEvidence::RESPONSIVE_COUNTERPART_CLASS_PREFIX . '|' . ResponsiveCorrespondence::TOKEN_CLASS_PREFIX . '|wp-|has-|is-layout-|is-content-justification-|is-nowrap$|is-vertical$|blocks-engine-|align(?:wide|full|left|right|center)$)/';
@@ -992,7 +992,7 @@ final class PresetCascade
                     // Text colour is bound per document where documents
                     // disagree. A page that declares nothing for the class
                     // list must not split chrome it shares with one that does.
-                    if ($undeclared && 'color' === $property) continue;
+                    if ($undeclared && in_array($property, array('color', 'important-color'), true)) continue;
                     foreach ((array) ($row['properties'][$property] ?? array('')) as $observation) $observations[$key][$property][(string) $observation] = true;
                 }
             }
