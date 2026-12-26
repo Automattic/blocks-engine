@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
@@ -276,14 +277,38 @@ final class BlockOwnedImportantGuard
         if ( null === $this->owners ) {
             $xpath = new DOMXPath($this->document);
             $this->owners = array();
+            $deviceStyled = $this->deviceStyled($xpath);
             foreach ( self::OWNERS as $name => $query ) {
                 $nodes = $xpath->query($query);
-                $this->owners[$name] = array();
+                $this->owners[$name] = $deviceStyled[$name] ?? array();
                 foreach ( false === $nodes ? array() : $nodes as $node ) {
                     if ( $node instanceof DOMElement && ! ( isset(self::OWNED_BY[$name]) && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
                 }
             }
         }
         return $this->owners[$property] ?? array();
+    }
+
+    /**
+     * The blocks whose captured inline style for another device sets each guarded property. The
+     * capture's script writes it to `style` on that device, where the guard would take it for an owner's edit.
+     *
+     * @return array<string, list<DOMElement>>
+     */
+    private function deviceStyled(DOMXPath $xpath): array
+    {
+        $styled = array();
+        foreach ( $xpath->query('//comment()[contains(., "' . CaptureEvidence::DEVICE_INLINE . '")]') ?: array() as $comment ) {
+            if ( 1 !== preg_match('/^\s*wp:\S+\s+(\{.*\})\s*\/?$/s', (string) $comment->nodeValue, $match) ) continue;
+            $attributes = json_decode($match[1], true);
+            $inline = is_array($attributes) ? ( $attributes['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::DEVICE_INLINE] ?? null ) : null;
+            $element = $comment->nextSibling;
+            while ( null !== $element && ! $element instanceof DOMElement ) $element = $element->nextSibling;
+            if ( ! is_string($inline) || null === $element ) continue;
+            foreach ( array_keys(self::OWNED_BY) as $property ) {
+                if ( str_contains(self::OWNED_BY[$property], '[style*=') && str_contains($inline, $property) ) $styled[$property][] = $element;
+            }
+        }
+        return $styled;
     }
 }
