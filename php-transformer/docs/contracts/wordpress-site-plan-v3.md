@@ -465,6 +465,9 @@ still differ after post factoring store the chrome they repeat byte for byte in
 subtree references the part at each place. These may hold header, footer and
 navigation landmarks and shell part references; the content slot and
 runtime-bound blocks stay in the template, whose bindings are re-anchored.
+Captured archive templates (`tag`, `tag-*`, `category-*`, `author*`, dates)
+take part too, after tag archives of one design have folded into `tag`; their
+queries always stay in the template.
 
 Navigation entities use the producer-owned `explicit_refs/v1` contract declared in
 `reference_semantics.navigation_entities`. Every factored `core/navigation` host
