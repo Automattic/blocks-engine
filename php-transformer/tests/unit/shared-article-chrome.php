@@ -25,17 +25,23 @@ $page = static function (string $title, string $extra, string $main, string $hea
         . '<div class="legal"><footer><div class="cols"><p>North Journal contact details</p><p>12 Example Street, Exampleton</p></div><p>All rights reserved by North Journal</p></footer></div>'
         . '</div></body></html>';
 };
+$topics = '<div class="topics"><h2>Topics</h2><p>Browse all topics</p><p>Every story is filed under one topic, from local walks to seasonal recipes.</p><nav aria-label="Topics"><a href="/">Home</a><a href="/journal/first/">Latest</a></nav></div>';
 $files = array('index.html' => str_replace('everyday reading', 'weekend reading', $page('Home', '', '<main><h1>Home</h1><p>Welcome.</p></main>')));
 $month = 0;
 foreach ($titles as $slug => $title) {
     ++$month;
     $files['journal/' . $slug . '/index.html'] = $page($title, $extras[$slug],
-        '<div class="hero"><article><h1>' . $title . '</h1><time datetime="2026-0' . $month . '-01">2026-0' . $month . '-01</time><div class="body"><p>Body of the ' . $slug . ' story.</p><p>More of the ' . $slug . ' story.</p></div></article><div class="topics"><h2>Topics</h2><p>Browse all topics</p><p>Every story is filed under one topic, from local walks to seasonal recipes.</p><nav aria-label="Topics"><a href="/">Home</a><a href="/journal/first/">Latest</a></nav></div></div>',
+        '<div class="hero"><article><h1>' . $title . '</h1><time datetime="2026-0' . $month . '-01">2026-0' . $month . '-01</time><div class="body"><p>Body of the ' . $slug . ' story.</p><p>More of the ' . $slug . ' story.</p></div></article>' . $topics . '</div>',
         '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"' . $title . '","datePublished":"2026-0' . $month . '-01"}</script>');
 }
+// A page that shows the topics box in its own content keeps that copy. It does
+// not stop the article templates from storing theirs once.
+$files['topics/index.html'] = $page('Topics', '', '<main><h1>Find a story</h1>' . $topics . '</main>');
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
 $templates = array_filter(array_column($plan['templates'], 'canonical_block_markup', 'slug'), static fn(string $slug): bool => str_starts_with($slug, 'single'), ARRAY_FILTER_USE_KEY);
 $parts = array_column($plan['template_parts'], null, 'slug');
+$holding = array_filter($plan['pages'], static fn(array $page): bool => str_contains($page['canonical_block_markup'], 'Browse all topics'));
+if (array('topics/index.html') !== array_values(array_column($holding, 'source_path'))) $fail('the topics page keeps its own copy of the box in its content');
 if (getenv('SHOW')) { foreach ($templates as $s => $m) echo "== $s\n$m\n"; foreach ($parts as $s => $p) echo "-- $s\n{$p['canonical_block_markup']}\n"; foreach ($plan['pages'] as $p) echo $p['post_type'], ' ', $p['slug'] ?? '', ' ', $p['route_template'] ?? '-', "\n"; }
 if (count($templates) < 3) $fail('the fixture should keep one template per article layout, found ' . count($templates));
 foreach (array('everyday reading', 'Browse all topics') as $text) {
@@ -59,7 +65,7 @@ $repeating = array(
 );
 $repeatedParts = array();
 $theme = array();
-ThemeTemplates::shareArticleChrome($repeating, $repeatedParts, array_fill_keys(array_column($repeating, 'slug'), true), $theme, array(), array(), array());
+ThemeTemplates::shareArticleChrome($repeating, $repeatedParts, array_fill_keys(array_column($repeating, 'slug'), true), $theme, array(), array());
 if (1 !== count($repeatedParts) || $menu !== $repeatedParts[0]['canonical_block_markup']) $fail('a box one template repeats is stored in one part, found ' . count($repeatedParts));
 foreach (array(2, 1) as $index => $places) {
     $markup = $repeating[$index]['canonical_block_markup'];
