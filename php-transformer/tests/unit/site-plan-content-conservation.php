@@ -110,4 +110,15 @@ foreach (array(
     }
 }
 $assert(1 === $datedLoss('index.html', 'F j, Y', 'مارس 16, 2026'), 'A localized date on a page without a post-date block is lost');
+// A post's own date can be written without a year, which names no date alone.
+$assert(0 === $datedLoss('journal/third/index.html', 'j M.', '16 mars'), "A post-date block renders its post's date without the year");
+$assert(1 === $datedLoss('journal/third/index.html', 'j M.', '17 mars'), 'Another day is not the post date');
+// The block can stand in a part that the post's template places.
+$placed = $listing;
+$placed['templates'] = array();
+$placed['template_parts'] = array(array('canonical_block_markup' => '<!-- wp:post-date {"format":"j M."} /-->', 'placement' => array('template_slugs' => array('single-dated'))));
+foreach ($placed['pages'] as &$page) if ('journal/third/index.html' === $page['source_path']) $page['route_template'] = 'single-dated';
+unset($page);
+$placed = ContentConservation::check($placed, array(array('source_path' => 'journal/third/index.html', 'block_markup' => '<p>16 mars</p>')));
+$assert(0 === $placed['quality']['metrics']['content_loss_count'], 'A placed part renders the post date');
 fwrite(STDOUT, "Site plan content conservation tests passed\n");
