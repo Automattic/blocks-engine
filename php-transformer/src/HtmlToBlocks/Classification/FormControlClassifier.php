@@ -416,7 +416,7 @@ final class FormControlClassifier
         }
         $insideNativeForm = false;
         for ( $parent = $control->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
-            if ( self::isTriggerOwnedCapturedPanel($parent) ) {
+            if ( self::isTriggerOwnedCapturedPanel($parent) || self::isCapturedPickerPanel($parent) ) {
                 return true;
             }
             if ( 'form' === strtolower($parent->tagName) ) {
@@ -488,7 +488,8 @@ final class FormControlClassifier
      * an ancestor inside its form, or invisible and non-interactive on itself
      * or its immediate field container.
      * Choice and select value carriers share those attributes beside their
-     * visible widget, so only free-text entry qualifies.
+     * visible widget, so only free-text entry qualifies. The read-only input
+     * right after a captured picker panel carries that picker's value.
      */
     private static function isUnreachableTextTrap(DOMElement $control): bool
     {
@@ -500,6 +501,10 @@ final class FormControlClassifier
 
         if ( 'textarea' !== $tag && ( 'input' !== $tag
             || ! in_array(self::controlType($control), array( 'text', 'email', 'url', 'tel', 'search', 'number' ), true) ) ) {
+            return false;
+        }
+        $panel = $control->hasAttribute('readonly') ? $control->previousElementSibling : null;
+        if ( $panel instanceof DOMElement && self::isCapturedPickerPanel($panel) ) {
             return false;
         }
         if ( SourceDom::isAriaHidden($control)
@@ -666,7 +671,42 @@ final class FormControlClassifier
         return $trigger instanceof DOMElement && 'button' === strtolower($trigger->tagName)
             && $key === trim($trigger->getAttribute(CaptureEvidence::LISTBOX_TRIGGER))
             && ( 'combobox' === SourceDom::role($trigger)
-                || 'listbox' === strtolower(trim($trigger->getAttribute('aria-haspopup'))) );
+                || 'listbox' === strtolower(trim($trigger->getAttribute('aria-haspopup')))
+                || self::holdsListbox($panel) );
+    }
+
+    /** A trigger may state no popup role; the panel's own listbox states it. */
+    private static function holdsListbox(DOMElement $panel): bool
+    {
+        foreach ( $panel->getElementsByTagName('*') as $element ) {
+            if ( 'listbox' === SourceDom::role($element) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A hidden captured dialog inside a form that neither collects a value nor
+     * submits, such as a date picker's calendar: its buttons operate the popup.
+     * Its trigger is not consulted, because an unverified capture binding is
+     * dropped from the trigger before conversion.
+     */
+    private static function isCapturedPickerPanel(DOMElement $panel): bool
+    {
+        if ( '' === trim($panel->getAttribute(CaptureEvidence::DIALOG_PANEL)) || ! $panel->hasAttribute('hidden')
+            || null === self::owningForm($panel) ) {
+            return false;
+        }
+        foreach ( $panel->getElementsByTagName('*') as $control ) {
+            if ( self::isControlElement($control)
+                && ( ! self::isNativeButton($control) || 'submit' === self::controlType($control) || self::hasSubmitSemantics($control) ) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
