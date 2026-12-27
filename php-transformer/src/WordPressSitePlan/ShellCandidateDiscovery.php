@@ -1636,8 +1636,9 @@ final class ShellCandidateDiscovery
                     if ('' !== $id) break;
                 }
                 if ('' === $id) {
-                    $classes = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
-                    if (!empty($classes[0])) $id = '.' . $classes[0];
+                    // A generated class marks every element of a kind, not this one.
+                    $classes = preg_grep('/^(?:blocks-engine-|$)/', preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array(), PREG_GREP_INVERT) ?: array();
+                    if (array() !== $classes) $id = '.' . reset($classes);
                 }
                 if ('' !== $id) $ids[] = $id;
             }
