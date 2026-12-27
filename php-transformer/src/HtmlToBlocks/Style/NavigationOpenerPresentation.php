@@ -156,7 +156,7 @@ final class NavigationOpenerPresentation
     /** Materialize a passive, text-free stack of painted CSS bars as the native icon. */
     private function barArtwork(DOMElement $control): ?array
     {
-        $properties = array('display', 'position', 'width', 'height', 'background', 'background-color', 'transform', 'top', 'bottom', 'left', 'right', 'margin-top', 'margin-bottom', 'margin-left');
+        $properties = array('display', 'position', 'width', 'height', 'background', 'background-color', 'transform', 'top', 'bottom', 'left', 'right', 'margin', 'margin-top', 'margin-bottom', 'margin-left');
         $resolved = function (DOMElement $node) use ($properties): array {
             $values = array_replace(
                 $this->styles->cascade->collapsedViewportDeclarations($node, $properties),
@@ -205,6 +205,8 @@ final class NavigationOpenerPresentation
             $right = $pixels($values['right'] ?? '', $boxWidth);
             $x = $left ?? (null !== $right ? $boxWidth - $width - $right : 0);
             $y = $absolute ? ($top ?? (null !== $bottom ? $boxHeight - $height - $bottom : 0)) : $flowY;
+            // Auto margins share the space both insets leave, centring the bar.
+            if ($absolute && null !== $top && null !== $bottom && $this->centresVertically($values)) $y = $top + ($boxHeight - $top - $bottom - $height) / 2;
             $y += $pixels($values['margin-top'] ?? '') ?? 0;
             $x += $pixels($values['margin-left'] ?? '') ?? 0;
             if (!$absolute) $flowY = $y + $height + ($pixels($values['margin-bottom'] ?? '') ?? 0);
@@ -219,6 +221,15 @@ final class NavigationOpenerPresentation
         $artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $boxWidth . '" height="' . $boxHeight . '" viewBox="0 0 ' . $boxWidth . ' ' . $boxHeight . '" aria-hidden="true">' . implode('', $bars) . '</svg>';
         $button = $this->styles->conditionalStyle()->authoredControlPresentation($control, array('width', 'height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'background', 'background-color', 'border', 'box-sizing'));
         return array('artwork' => $artwork, 'button' => $button, 'icon' => array('' => array('width' => $boxWidth . 'px', 'height' => $boxHeight . 'px', 'fill' => 'none')));
+    }
+
+    /** @param array<string,string> $values */
+    private function centresVertically(array $values): bool
+    {
+        $margin = preg_split('/\s+/', trim($values['margin'] ?? '')) ?: array();
+        $top = $values['margin-top'] ?? $margin[0] ?? '';
+        $bottom = $values['margin-bottom'] ?? $margin[2] ?? $margin[0] ?? '';
+        return 'auto' === $top && 'auto' === $bottom;
     }
 
     /**

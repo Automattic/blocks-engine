@@ -378,6 +378,28 @@ $assert($drawerEmpty, $case . ': collapsed host adds no layout row', $drawerOutp
 $assert(str_contains($drawerOutput, '{transform:none!important;translate:none!important;will-change:auto!important}'), $case . ': drawer transform reset survives', $drawerOutput);
 }
 
+// --- A toggle outside the menu it opens: the menu's offset places it in its own panel, not the burger. ---
+
+$panelPage = '<header id="head" class="grid"><a id="logo" href="/">Brand</a>'
+    . '<div id="burger" role="button" aria-haspopup="dialog" aria-label="Open the menu" tabindex="0"><div class="frame"><div class="bars"><span class="bar first"></span><span class="bar middle"></span><span class="bar last"></span></div></div></div>'
+    . '<div id="panel" role="dialog" aria-modal="true" tabindex="-1"><div class="grid"><nav id="menu" aria-label="Site"><ul><li><a href="/">Home</a></li><li><a href="/about/">About</a></li><li><a href="/contact/">Contact</a></li></ul></nav></div></div></header>';
+$panelCss = '.grid{display:grid;grid-template-columns:100%}#head{position:relative;min-height:90px}'
+    . '#logo{grid-area:1/1/2/2}#burger{position:relative;left:274px;margin:24px 0 40px;grid-area:1/1/2/2;justify-self:start;align-self:start;width:26px;height:26px;cursor:pointer}'
+    . '.frame{display:flex;align-items:center;justify-content:center;width:100%;height:100%}'
+    . '.bars{position:relative;width:22px;height:20px;margin:auto}.bar{position:absolute;left:0;width:100%;height:2px;background-color:#04f}'
+    . '.first{top:0}.middle{margin:auto;top:0;bottom:0}.last{bottom:0}'
+    . '#panel{position:fixed;inset:0;display:none;background:#fff}#menu{position:relative;left:66px;margin:12px 0 0;grid-area:2/1/3/2;width:188px}';
+[ $panelBlocks, $panelOut ] = $transform($panelCss, $panelPage);
+$openerLefts = array();
+foreach ( $rules($panelOut) as [ , $selector, $body ] ) {
+    if ( str_ends_with($selector, '>.wp-block-navigation__responsive-container-open') && preg_match('/(?:^|;)left:([^;!]+)/', $body, $left) ) {
+        $openerLefts[] = $left[1];
+    }
+}
+$assert(array( '274px' ) === $openerLefts, 'separate panel: the open button keeps the source toggle offset', implode(' / ', $openerLefts) . $panelBlocks . $panelOut);
+preg_match_all('/rect x=\\\\u00220px\\\\u0022 y=\\\\u0022([\d.]+)px/', $panelBlocks, $bars);
+$assert(array( '0', '9', '18' ) === $bars[1], 'separate panel: a bar centred by auto margins stays in the middle', implode(',', $bars[1]));
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "navigation open button source placement FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);

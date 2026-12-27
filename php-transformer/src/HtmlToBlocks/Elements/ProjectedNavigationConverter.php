@@ -474,10 +474,17 @@ final class ProjectedNavigationConverter implements ElementConverter
             && ! $this->navigationToggleSuppressor->isHashAnchorMenuProjection($toggle)
             && ( $always || ( '' !== $absentAbove && ! $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle) instanceof DOMElement ) )
             && $this->hasNavigationHeader($navigation);
-        // Making the host static also cancels its own relative offsets. Carry
-        // those on the leaf, in the same rule as any source-toggle placement.
+        // The host's own relative offsets are cancelled. They moved a toggle
+        // inside the menu, so the leaf carries them, in the same rule as any
+        // source-toggle placement. A toggle outside the menu never moved with
+        // it: that offset places the list in its panel, and the leaf keeps
+        // the toggle's own instead.
         $openPlacement = $placement;
-        if ( $bindsPanel || array() !== $placement ) {
+        if ( ! SourceDom::elementContains($navigation, $toggle) ) {
+            if ( array() === $placement ) {
+                $openPlacement = $this->relativeTogglePlacement($toggle);
+            }
+        } elseif ( $bindsPanel || array() !== $placement ) {
             $hostPlacement = $this->portableCollapsedPlacement($navigation, array_merge(array('position'), self::TOGGLE_OFFSET_PROPERTIES));
             if ( 'relative' === strtolower($hostPlacement['position'] ?? '') && $this->hasPlacementOffset($hostPlacement) ) {
                 $openPlacement = array_replace($hostPlacement, $placement);
@@ -1828,6 +1835,20 @@ final class ProjectedNavigationConverter implements ElementConverter
             }
         }
         return $portable;
+    }
+
+    /**
+     * A relatively positioned toggle's collapsed offsets. A percentage would
+     * resolve against the host instead of the toggle's parent, so it is not
+     * carried.
+     *
+     * @return array<string, string>
+     */
+    private function relativeTogglePlacement(DOMElement $toggle): array
+    {
+        $placement = $this->portableCollapsedPlacement($toggle, array_merge(array('position'), self::TOGGLE_OFFSET_PROPERTIES));
+        return 'relative' === strtolower($placement['position'] ?? '') && $this->hasPlacementOffset($placement) && ! str_contains(implode(' ', $placement), '%')
+            ? $placement : array();
     }
 
     /** @param array<string, string> $placement */
