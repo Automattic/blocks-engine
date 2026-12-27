@@ -394,7 +394,9 @@ final class FormControlClassifier
      */
     public static function isNonAuthoredControl(DOMElement $control): bool
     {
-        if ( false === ( NativeControlState::payload($control)['rendered'] ?? null )
+        $hiddenFilePicker = self::isHiddenFilePicker($control);
+        if ( ! $hiddenFilePicker
+            && false === ( NativeControlState::payload($control)['rendered'] ?? null )
             && self::hasRenderedFormPeer($control)
             && ! self::isConditionallyRevealedField($control) ) {
             return true;
@@ -402,7 +404,7 @@ final class FormControlClassifier
         if ( 'hidden' === self::controlType($control) ) {
             return true;
         }
-        if ( 'none' === (SourceDeclarations::inline($control)['display'] ?? '') ) {
+        if ( ! $hiddenFilePicker && 'none' === (SourceDeclarations::inline($control)['display'] ?? '') ) {
             return true;
         }
         if ( 'new-password' === strtolower(trim($control->getAttribute('autocomplete'))) ) {
@@ -424,6 +426,45 @@ final class FormControlClassifier
             }
             if ( ! $insideNativeForm && SourceDom::isAriaHidden($parent) ) {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The capture links observed picker triggers with native labels.
+     * A nearby button alone cannot identify which input it opens.
+     */
+    public static function isHiddenFilePicker(DOMElement $control, ?DOMElement $step = null): bool
+    {
+        if ( 'input' !== strtolower($control->tagName) || 'file' !== self::controlType($control)
+            || ( null === $step && ! $control->hasAttribute('hidden') && ! CssValueInspector::hidesBox(SourceDeclarations::inline($control))
+                && false !== ( NativeControlState::payload($control)['rendered'] ?? null ) ) ) {
+            return false;
+        }
+
+        $boundary = $step ?? self::owningForm($control);
+        if ( null === $boundary || ! self::visibleWithin($control->parentNode, $boundary) ) {
+            return false;
+        }
+        foreach ( SourceDom::associatedLabels($control) as $label ) {
+            if ( self::visibleWithin($label, $boundary) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function visibleWithin(?\DOMNode $node, DOMElement $boundary): bool
+    {
+        for ( ; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->isSameNode($boundary) ) {
+                return true;
+            }
+            if ( $node->hasAttribute('hidden') || SourceDom::isAriaHidden($node)
+                || CssValueInspector::hidesBox(SourceDeclarations::inline($node)) ) {
+                return false;
             }
         }
 
