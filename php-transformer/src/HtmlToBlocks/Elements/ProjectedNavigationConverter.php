@@ -1429,16 +1429,25 @@ final class ProjectedNavigationConverter implements ElementConverter
         // cascade hid it out of flow; when the chain kept no wrapper above the
         // list, that parent is the panel projected around the navigation.
         $keepsHost = true;
+        $boxes = 0;
         if ( null === $panel ) {
             $candidate = $navigation->parentNode;
             if ( $candidate instanceof DOMElement && $this->collapsePanelKeepsHost($candidate, $navigation) ) {
                 $panel = $candidate;
-            } elseif ( $candidate instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($candidate)
-                && $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($candidate) ) {
-                // Core's open button renders inside the navigation, so a
-                // box hiding the list where the toggle shows hides it too.
-                $panel = $candidate;
-                $keepsHost = false;
+            } else {
+                // Core's open button renders inside the navigation, so a box
+                // hiding the list where the toggle shows hides it too. That
+                // box may sit further out, around wrappers that hold only the
+                // menu.
+                for ( $inner = $navigation; $candidate instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($candidate)
+                    && ! $this->collapsePanelKeepsHost($candidate, $inner); $inner = $candidate, $candidate = $candidate->parentNode ) {
+                    ++$boxes;
+                    if ( $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($candidate) ) {
+                        $panel = $candidate;
+                        $keepsHost = false;
+                        break;
+                    }
+                }
             }
         }
         if ( null === $panel || ( $keepsHost && ( $always || ! $this->hiddenAtCollapsedViewport($panel) ) ) ) {
@@ -1449,12 +1458,17 @@ final class ProjectedNavigationConverter implements ElementConverter
         // for one); an `:is()` arm of IDs that never matches adds the weight.
         [$ids] = $this->styleResolver->authorImportantDeclarationSpecificity($panel, array( 'display' ));
         $weight = 0 < $ids ? ':is(.wp-block-group,' . str_repeat('#blocks-engine-panel', $ids + 1) . ')' : '';
-        $wrapper = '.wp-block-group' . $weight . ':has(> ' . $host . ')';
         if ( ! $keepsHost ) {
-            // Only while it still wraps the navigation alone: a box merged
-            // into the navigation leaves no group of its own to unbox.
-            return $wrapper . ':not(:has(> :not(' . $host . '))){display:contents!important}';
+            // Only while each box still wraps the navigation alone: a box
+            // merged into the navigation leaves no group of its own to unbox.
+            $selectors = array();
+            for ( $depth = 0; $depth < $boxes; ++$depth ) {
+                $selectors[] = '.wp-block-group' . $weight . ':has(> ' . str_repeat(':only-child>', $depth) . $host . ':only-child)';
+            }
+
+            return implode(',', $selectors) . '{display:contents!important}';
         }
+        $wrapper = '.wp-block-group' . $weight . ':has(> ' . $host . ')';
 
         return $wrapper . '{display:contents!important}'
             . $wrapper . '>:not(' . $host . '){display:none!important}';
