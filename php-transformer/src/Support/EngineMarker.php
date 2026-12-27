@@ -95,7 +95,7 @@ final class EngineMarker
      * kept element, followed by sixteen hash digits. Only kept elements carry it.
      */
     public const DEVICE_COPY_CLASS_PREFIX = 'be-device-copy-';
-    private const CORE_VIEWPORTS = array('mobile', 'tablet', 'desktop');
+    public const CORE_VIEWPORTS = array('mobile', 'tablet', 'desktop');
 
     /**
      * Core block visibility for an element's device markers: each viewport the element is hidden on, set to false.
