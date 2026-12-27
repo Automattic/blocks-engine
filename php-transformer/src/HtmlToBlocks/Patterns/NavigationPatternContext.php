@@ -2074,9 +2074,93 @@ final class NavigationPatternContext
      * Core's item box stands for the source item once the anchor renders
      * inside it with its own carrier: observed on the anchor, the item would
      * restate the anchor's padding, display and cursor on the `<li>` too.
+     * A block link fills the content box of its cell in normal flow. Keep
+     * the cell's authored width, padding and text alignment on the item;
+     * only restore the fill that Core's flex item would otherwise lose.
      */
-    public function observeItemBoxOn(DOMElement $anchor, DOMElement $item): void
+    public function observeItemBoxOn(DOMElement $anchor, DOMElement $item, string $itemMarker, string $anchorMarker): void
     {
+        if (!$this->publishesSubjects || !$this->fillsNavigationCell($anchor, $item)) return;
+        $blockCell = $this->hasBlockNavigationFlow($item);
+        $autoWidth = $this->hasAutoNavigationWidth($item);
+        // An auto-width inline-block already shrink-wraps its link in the
+        // source. Keep its inherited inline packing on the existing path.
+        if (!$blockCell && $autoWidth) return;
+        // Qualify by both subjects: another cell with the same styles can
+        // contain an inline link instead of a block link.
+        $target = ':where(.wp-block-navigation .wp-block-navigation-item.' . $itemMarker . '.' . $anchorMarker . ')';
+        $source = SourceDom::elementSelector($anchor);
+        $this->sourceTargetProjection?->record($source, $target . '>.wp-block-navigation-item__content', 'flex-grow:1');
+        if ($item->parentNode instanceof DOMElement && $item->isSameNode($item->parentNode->firstElementChild)
+            && null === $item->nextElementSibling && $blockCell && $autoWidth && $this->hasBlockNavigationFlow($item->parentNode)) {
+            // A lone auto-width block cell also filled its row. Do not grow
+            // inline cells or override the width of an explicitly sized cell.
+            $this->sourceTargetProjection?->record($source, $target . ':only-child', 'flex-grow:1');
+        }
+    }
+
+    /**
+     * A single block link also filled the source row before Core inserted an item.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withSingleBlockAnchorFill(DOMElement $navigation, DOMElement $anchor, array $attrs): array
+    {
+        if (!$this->publishesSubjects || !$this->fillsNavigationCell($anchor, $navigation)) return $attrs;
+        $scope = $this->navigationInstance($navigation, 'block-anchor-fill');
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $scope);
+        $target = ':where(.wp-block-navigation.' . $scope . '>.wp-block-navigation__container>.wp-block-navigation-item:only-child)';
+        $source = SourceDom::elementSelector($anchor);
+        $this->sourceTargetProjection?->record($source, $target, 'flex-grow:1');
+        $this->sourceTargetProjection?->record($source, $target . '>.wp-block-navigation-item__content', 'flex-grow:1');
+        return $attrs;
+    }
+
+    /**
+     * Adjacent inline-block cells have no space between them in the source.
+     * Do not let Core's default flex gap push percentage-width cells onto
+     * separate lines. Keep spaced or inline-link rows on their existing path.
+     */
+    public function isTightBlockAnchorCellRow(DOMElement $row): bool
+    {
+        if ($row->childElementCount < 2 || !$this->hasBlockNavigationFlow($row)) return false;
+        foreach ($row->childNodes as $cell) {
+            if (XML_COMMENT_NODE === $cell->nodeType) continue;
+            if (!$cell instanceof DOMElement || 'inline-block' !== $this->cascadeDisplay($cell)
+                || $this->hasAutoNavigationWidth($cell) || $this->isFloated($cell) || $this->isOutOfFlow($cell)
+                || !($cell->firstElementChild instanceof DOMElement) || !$this->fillsNavigationCell($cell->firstElementChild, $cell)) return false;
+        }
+        return true;
+    }
+
+    private function hasBlockNavigationFlow(DOMElement $element): bool
+    {
+        return in_array($this->cascadeDisplay($element, true), array('block', 'flow-root', 'list-item'), true);
+    }
+
+    private function fillsNavigationCell(DOMElement $anchor, DOMElement $cell): bool
+    {
+        if ('a' !== strtolower($anchor->tagName) || !$anchor->isSameNode($cell->firstElementChild) || null !== $anchor->nextElementSibling) return false;
+        $cellDisplays = array('block', 'inline-block', 'flow-root', 'table-cell', 'list-item');
+        if ('block' !== $this->cascadeDisplay($anchor) || $this->isOutOfFlow($anchor) || $this->isFloated($anchor)
+            || !in_array($this->cascadeDisplay($cell, true), $cellDisplays, true)) return false;
+
+        $conditional = $this->styleResolver->conditionalStyle();
+        $displays = static fn (DOMElement $element): array => array_map(CssValueInspector::withoutImportant(...), $conditional->authorDeclaredValuesAtAnyViewport($element, array('display'))['display'] ?? array());
+        return array() === array_diff($displays($anchor), array('block', 'none'))
+            && array() === array_diff($displays($cell), array(...$cellDisplays, 'none'))
+            && $this->hasAutoNavigationWidth($anchor);
+    }
+
+    private function hasAutoNavigationWidth(DOMElement $element): bool
+    {
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array('width', 'inline-size', 'max-width', 'max-inline-size'));
+        foreach ($values as $property => $widths) {
+            $initial = str_starts_with($property, 'max-') ? 'none' : 'auto';
+            if (array() !== array_diff(array_map(CssValueInspector::withoutImportant(...), $widths), array($initial))) return false;
+        }
+        return true;
     }
 
     /** A text-free, link-free sibling of the link that paints only an SVG glyph. */
