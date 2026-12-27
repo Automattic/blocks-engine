@@ -257,7 +257,7 @@ final class RestyleCoverage
     {
         $source = null;
         foreach ($classes as $class) {
-            if ('' === $class || (1 === preg_match(self::SHARED_CLASS, $class) || EngineMarker::isSpecificityShim($class)) || !isset($this->classColors[$class][$property])) continue;
+            if ('' === $class || !isset($this->classColors[$class][$property]) || 1 === preg_match(self::SHARED_CLASS, $class) || EngineMarker::isSpecificityShim($class)) continue;
             $source = ($source ?? true) && $this->classColors[$class][$property];
         }
         return $source;
