@@ -513,6 +513,11 @@ final class RichTextStylingHookNormalizer
             $element->removeAttribute('class');
         }
         $element->removeAttribute('style');
+        if ( '' !== $marker && in_array(strtolower($element->tagName), array( 'em', 'i', 'strong', 'b' ), true) ) {
+            // The marker's rules paint the carrier. Matching the kept tag too
+            // draws a border twice and multiplies an `em` size by itself.
+            $element->removeAttribute('data-blocks-engine-richtext-marker');
+        }
         $element->appendChild($mark);
         return true;
     }
