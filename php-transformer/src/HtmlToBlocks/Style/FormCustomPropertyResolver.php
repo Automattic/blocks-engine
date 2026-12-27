@@ -15,7 +15,9 @@ use DOMElement;
  * An instance lives as long as its selector match cache and assumes the same
  * stable source DOM. Every value a form resolves walks the same ancestors
  * against the same rules, so each ancestor's computed custom properties are
- * kept per rule set and condition and shared by its descendants.
+ * kept per rule set and condition and shared by its descendants. Entries are
+ * filed under the element's object id and hold the element, so PHP cannot give
+ * that id to another one: `===` proves an entry belongs to the element asked.
  */
 final class FormCustomPropertyResolver
 {
@@ -23,25 +25,27 @@ final class FormCustomPropertyResolver
     private const DEFAULT_VIEWPORT_PX = 1280;
     private const MAX_REMEMBERED_RULE_SETS = 8;
 
-    /** @var array<string, array<string, array{node: DOMElement, properties: array<string, string>, state: string}>> Scope key, then node path. */
+    /** @var array<string, array<int, array{node: DOMElement, properties: array<string, string>, state: string}>> Scope key, then object id. */
     private array $computedAt = array();
 
     /** @var array<string, array<string, array<string, string>>> Computed properties by rule set key, then cascade state. */
     private array $computedStates = array();
 
-    /** @var array<string, array<string, array{node: DOMElement, rules: list<int|string>}>> Rule set key, then node path. */
+    /** @var array<string, array<int, array{node: DOMElement, rules: list<int|string>}>> Rule set key, then object id. */
     private array $matchingRules = array();
 
     /** @var array<string, array<string, mixed>> {@see CssSubjectIndex} by rule set key. */
     private array $ruleSubjects = array();
 
-    /** @var array<string, array<string, array{node: DOMElement, conditions: array<string, array<string, mixed>>}>> Rule set key, then node path. */
+    /** @var array<string, array<int, array{node: DOMElement, conditions: array<string, array<string, mixed>>}>> Rule set key, then object id. */
     private array $matchingConditions = array();
 
     /** @var list<array{0: list<array<string, mixed>>, 1: string}> Rule lists already keyed, oldest first. */
     private array $ruleSetKeys = array();
 
     private static int $computedDeclarations = 0;
+
+    private static int $expansions = 0;
 
     public function __construct(private readonly ?CssSelectorMatchCache $cache = null)
     {
@@ -57,13 +61,28 @@ final class FormCustomPropertyResolver
         return self::$computedDeclarations;
     }
 
+    /**
+     * Values expanded since process start; observable for tests. A condition
+     * that leaves an element's custom properties alone must not add to it.
+     */
+    public static function expansions(): int
+    {
+        return self::$expansions;
+    }
+
     /** @param list<array<string, mixed>> $rules */
     public function resolve(string $value, DOMElement $element, ?array $condition, array $rules, bool $unconditionalBase = false): string
     {
         if ( ! str_contains($value, 'var(') ) {
             return trim($value);
         }
-        $customProperties = $this->propertiesAt($element, $condition, $rules, $unconditionalBase);
+        return self::expand($value, $this->propertiesAt($element, $condition, $rules, $unconditionalBase));
+    }
+
+    /** @param array<string, string> $customProperties */
+    private static function expand(string $value, array $customProperties): string
+    {
+        ++self::$expansions;
         return CssVariableExpander::expand($value, static fn (string $name): ?string => $customProperties[$name] ?? null) ?? trim($value);
     }
 
@@ -73,10 +92,13 @@ final class FormCustomPropertyResolver
         if ( ! str_contains($value, 'var(') ) {
             return array();
         }
-        $base = $this->resolve($value, $element, null, $rules, $unconditionalBase);
+        $baseProperties = $this->propertiesAt($element, null, $rules, $unconditionalBase);
+        $base = self::expand($value, $baseProperties);
         $conditions = array();
         foreach ( $this->conditionsMatching($element, $rules) as $key => $condition ) {
-            if ( $this->resolve($value, $element, $condition, $rules) !== $base ) {
+            // Equal properties expand to the same value.
+            $properties = $this->propertiesAt($element, $condition, $rules, false);
+            if ( $properties !== $baseProperties && self::expand($value, $properties) !== $base ) {
                 $conditions[$key] = $condition;
             }
         }
@@ -95,9 +117,9 @@ final class FormCustomPropertyResolver
     private function conditionsMatching(DOMElement $element, array $rules): array
     {
         $ruleSet = $this->ruleSetKey($rules);
-        $path = (string) $element->getNodePath();
-        $known = $this->matchingConditions[$ruleSet][$path] ?? null;
-        if ( null !== $known && $known['node']->isSameNode($element) ) {
+        $id = spl_object_id($element);
+        $known = $this->matchingConditions[$ruleSet][$id] ?? null;
+        if ( null !== $known && $known['node'] === $element ) {
             return $known['conditions'];
         }
         // From the per-node match lists propertiesAt() already keeps.
@@ -114,7 +136,7 @@ final class FormCustomPropertyResolver
                 $conditions[json_encode($condition)] ??= $condition;
             }
         }
-        $this->matchingConditions[$ruleSet][$path] = array( 'node' => $element, 'conditions' => $conditions );
+        $this->matchingConditions[$ruleSet][$id] = array( 'node' => $element, 'conditions' => $conditions );
         return $conditions;
     }
 
@@ -194,16 +216,16 @@ final class FormCustomPropertyResolver
         $state = '';
         $pending = array();
         for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
-            $path = (string) $current->getNodePath();
-            $known = $this->computedAt[$scope][$path] ?? null;
-            if ( null !== $known && $known['node']->isSameNode($current) ) {
+            $id = spl_object_id($current);
+            $known = $this->computedAt[$scope][$id] ?? null;
+            if ( null !== $known && $known['node'] === $current ) {
                 $properties = $known['properties'];
                 $state = $known['state'];
                 break;
             }
-            $pending[] = array( $current, $path );
+            $pending[] = array( $current, $id );
         }
-        foreach ( array_reverse($pending) as [$ancestor, $path] ) {
+        foreach ( array_reverse($pending) as [$ancestor, $id] ) {
             $applying = array();
             foreach ( $this->rulesMatching($ancestor, $rules, $ruleSet) as $index ) {
                 $ruleCondition = $rules[$index]['condition'] ?? null;
@@ -215,7 +237,7 @@ final class FormCustomPropertyResolver
             $inline = $ancestor->getAttribute('style');
             if ( array() === $applying && ! str_contains($inline, '--') ) {
                 // Nothing is declared here: the inherited values stand.
-                $this->computedAt[$scope][$path] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
+                $this->computedAt[$scope][$id] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
                 continue;
             }
             // The inherited state, the applying rules and the inline
@@ -224,7 +246,7 @@ final class FormCustomPropertyResolver
             $known = $this->computedStates[$ruleSet][$state] ?? null;
             if ( null !== $known ) {
                 $properties = $known;
-                $this->computedAt[$scope][$path] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
+                $this->computedAt[$scope][$id] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
                 continue;
             }
             // Cascade each element before applying its declarations over inherited values.
@@ -256,7 +278,7 @@ final class FormCustomPropertyResolver
                 $properties[$name] = $computedValue;
             }
             $this->computedStates[$ruleSet][$state] = $properties;
-            $this->computedAt[$scope][$path] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
+            $this->computedAt[$scope][$id] = array( 'node' => $ancestor, 'properties' => $properties, 'state' => $state );
         }
         return $properties;
     }
@@ -271,9 +293,9 @@ final class FormCustomPropertyResolver
      */
     private function rulesMatching(DOMElement $element, array $rules, string $ruleSet): array
     {
-        $path = (string) $element->getNodePath();
-        $known = $this->matchingRules[$ruleSet][$path] ?? null;
-        if ( null !== $known && $known['node']->isSameNode($element) ) {
+        $id = spl_object_id($element);
+        $known = $this->matchingRules[$ruleSet][$id] ?? null;
+        if ( null !== $known && $known['node'] === $element ) {
             return $known['rules'];
         }
         // Only a rule whose subject compound names something the element
@@ -289,7 +311,7 @@ final class FormCustomPropertyResolver
                 $matching[] = $index;
             }
         }
-        $this->matchingRules[$ruleSet][$path] = array( 'node' => $element, 'rules' => $matching );
+        $this->matchingRules[$ruleSet][$id] = array( 'node' => $element, 'rules' => $matching );
         return $matching;
     }
 

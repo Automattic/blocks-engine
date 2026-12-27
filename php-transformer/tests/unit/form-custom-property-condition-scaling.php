@@ -96,4 +96,34 @@ $many = $siblings(40);
 $assert(array_merge(array_fill(0, 40, '4px'), array( '7px', '9px', '2px' )) === $many['values'], 'Each field resolves its own padding.', json_encode($many));
 $assert($few['computed'] === $many['computed'], 'Fields that compute alike are computed once, however many there are.', $few['computed'] . ' -> ' . $many['computed']);
 
+// Copies of one form, each in its own panel: only every second panel's
+// variable changes at a breakpoint, so the copies must not share a result.
+// Conditions that leave a field's variables alone expand no value for it.
+$panels = static function (int $unrelated): array {
+    $form = '<form class="form"><label class="field">Name</label></form>';
+    $document = new DOMDocument();
+    $document->loadHTML('<html><body>' . str_repeat('<div class="panel">' . $form . '</div><div class="panel narrow">' . $form . '</div>', 4) . '</body></html>');
+    $css = '.panel{--gap:4px}.form{--tone:#111}@media (max-width:600px){.narrow{--gap:9px}}';
+    for ( $i = 0; $i < $unrelated; ++$i ) {
+        $css .= '@media (min-width:' . (2000 + $i) . 'px){.form{--tone:#111}}';
+    }
+    $rules = (new CssRuleAnalyzer())->analyze(array(), $css, array('--*'), 1 << 20, 4096, 4096, 8)['rules'];
+    // Neither a match cache nor this test holds the elements, so PHP is free
+    // to give a released copy's object id to the next one.
+    $resolver = new FormCustomPropertyResolver();
+    $before = FormCustomPropertyResolver::expansions();
+    $queries = array();
+    for ( $i = 0; $i < 8; ++$i ) {
+        $queries[] = array_column($resolver->conditionsChanging('var(--gap)', $document->getElementsByTagName('label')->item($i), $rules), 'query');
+    }
+
+    return array( 'queries' => $queries, 'expansions' => FormCustomPropertyResolver::expansions() - $before );
+};
+$few = $panels(2);
+$many = $panels(40);
+foreach ( array( $few, $many ) as $result ) {
+    $assert(array_merge(...array_fill(0, 4, array( array(), array( '(max-width:600px)' ) ))) === $result['queries'], 'Each copy of a form reports only its own panel\'s condition.', json_encode($result));
+}
+$assert($few['expansions'] === $many['expansions'], 'Conditions that change nothing expand no value.', $few['expansions'] . ' -> ' . $many['expansions']);
+
 echo "form-custom-property-condition-scaling: ok\n";
