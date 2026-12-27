@@ -401,6 +401,7 @@ final class ButtonsPattern
             // as label markup. Its author selectors still need control carriers.
             $buttons->retainSourceDescendants($anchor, $presentationElement, false, $text);
         }
+        $buttons->retainLabelFormats($anchor, $presentationElement, $text);
         $resolvedPresentation = trim($buttons->resolvedStyle($presentationElement));
         $hasAuthoredStyleRules = $resolvedPresentation !== trim($presentationElement->getAttribute('style'));
         $attrs = $this->buttonPresentationAttributes($presentationElement, $context, $buttons);
