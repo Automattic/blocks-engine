@@ -100,7 +100,7 @@ $section = static function (string $items) use ($compile, $page, $services, $ope
     return array(
         'inline' => str_contains($legalPage['canonical_block_markup'], '<!-- wp:navigation '),
         'headers' => count(array_filter($plan['template_parts'], static fn (array $part): bool => 'header' === $part['area'])),
-        'custom' => array_values(array_diff(array_column($plan['templates'], 'slug'), \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::NATIVE_TEMPLATE_SLUGS)),
+        'custom' => array_values(array_diff(array_column($plan['templates'], 'slug'), \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan::NATIVE_TEMPLATE_SLUGS, array(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates::AUTHORED_PAGE))),
     );
 };
 $own = $section($item('Services', $opened, $legal . $link('Medical'), ' open'));

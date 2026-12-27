@@ -825,13 +825,17 @@ PHP, array(
             $lines[] = "    return \$templates;";
             $lines[] = "} );";
         }
-        // Without captured posts the theme ships no single.html: a post
-        // without an assigned template renders through the new-page template
-        // where single.html would sit; single-<type> templates still outrank it.
+        // A post authored after the import renders through the new-page
+        // template where single.html sits, unless captured posts gave that one
+        // a layout; single-<type> templates still outrank it. Captured posts,
+        // known as captured pages are, keep single.html.
         if (ThemeTemplates::authoredPageServesPosts($templates)) {
+            $capturedPaths = array();
+            foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['route']['path'])) $capturedPaths[trim((string) $page['route']['path'], '/')] = true;
+            $captured = array() === $capturedPaths ? '' : " || '' !== (string) get_post_meta( \$id, '_blocks_engine_reconciliation_identity', true ) || isset( " . BootstrapData::literal($capturedPaths) . "[ trim( (string) wp_parse_url( (string) get_permalink( \$id ), PHP_URL_PATH ), '/' ) ] )";
             $lines[] = "add_filter( 'single_template_hierarchy', static function ( array \$templates ): array {";
             $lines[] = "    \$id = get_queried_object_id();";
-            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) ) return \$templates;";
+            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ){$captured} ) return \$templates;";
             $lines[] = "    \$generic = array_search( 'single.php', \$templates, true );";
             $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
             $lines[] = "    return \$templates;";
