@@ -944,8 +944,8 @@ final class ThemeTemplates
     {
         $referenceBytes = strlen(self::partReference($slug));
         // Store one copy plus a reference at every original location. Require
-        // a surplus of two references' worth of bytes even after that cost.
-        return ($copies - 1) * strlen($markup) >= ($copies + 2) * $referenceBytes;
+        // at least one reference's worth of savings after that cost.
+        return ($copies - 1) * strlen($markup) >= ($copies + 1) * $referenceBytes;
     }
 
     private static function partReference(string $slug): string

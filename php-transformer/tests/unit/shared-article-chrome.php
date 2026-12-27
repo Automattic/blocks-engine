@@ -78,6 +78,23 @@ try {
 } catch (InvalidArgumentException $exception) {
     $fail('a part referenced at each repeated place stays validly bound: ' . $exception->getMessage());
 }
+// Two different article layouts repeat one modestly sized styling group.
+// It saves more than a reference's worth of markup even after storing the
+// shared group and paying for both references. A shorter group stays inline.
+$painted = $box('ornamental-rule trim-accent trim-accent-muted trim-accent-narrow trim-accent-wide carries-corner-color carries-edge-color keeps-layout-spacing', '');
+$short = $box('small-trim', '');
+$pair = array(
+    array('slug' => 'single', 'canonical_block_markup' => $box('wide', $painted . $short . $slot)),
+    array('slug' => 'single-post-article-0123456789ab', 'canonical_block_markup' => $box('narrow', $slot . $short . $painted)),
+);
+$originalPair = array_column($pair, 'canonical_block_markup', 'slug');
+$pairParts = $pairTheme = array();
+ThemeTemplates::shareArticleChrome($pair, $pairParts, array_fill_keys(array_keys($originalPair), true), $pairTheme, array(), array());
+if (array($painted) !== array_column($pairParts, 'canonical_block_markup')) $fail('share the styling group that pays for its references, not the short group');
+foreach ($pair as $template) {
+    if (str_contains($template['canonical_block_markup'], $painted) || !str_contains($template['canonical_block_markup'], $short)) $fail('only the larger group moves to a part');
+}
+if ($originalPair !== ThemeTemplates::rendered(array('templates' => $pair, 'template_parts' => $pairParts))) $fail('the shared styling group must render in its original position');
 // A form anchored after the shared chrome follows its shortened template.
 $anchored = 0;
 $walk = static function (mixed $value) use (&$walk, &$anchored, $plan, $fail): void {
