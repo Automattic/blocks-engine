@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -483,7 +484,8 @@ final class ClassPublisher
         if (array() === $engine) return array();
         $candidates = array();
         foreach ($tokens as $token) {
-            if (1 === preg_match(self::ENGINE_CLASS, $token) || 1 === preg_match('/^(?:wp-|has-|is-|align(?:left|right|center|wide|full)$)/', $token)) continue;
+            // A capture marker says how the engine got the element, not what the element is.
+            if (1 === preg_match(self::ENGINE_CLASS, $token) || str_starts_with($token, CaptureEvidence::ATTRIBUTE_PREFIX) || 1 === preg_match('/^(?:wp-|has-|is-|align(?:left|right|center|wide|full)$)/', $token)) continue;
             $candidates[] = array(0, $token);
             break;
         }
