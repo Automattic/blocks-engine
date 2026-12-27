@@ -317,9 +317,10 @@ final class FormControlClassifier
     public static function controlElements(DOMElement $form, array $additionalControls = array()): array
     {
         $controls = array();
+        $renderedForms = new \SplObjectStorage();
         foreach ( $form->getElementsByTagName('*') as $control ) {
             ++self::$controlScanVisits;
-            if ( $control instanceof DOMElement && (self::isControlElement($control) || in_array($control, $additionalControls, true)) && ! self::isNonAuthoredControl($control) ) {
+            if ( $control instanceof DOMElement && (self::isControlElement($control) || in_array($control, $additionalControls, true)) && ! self::isNonAuthoredControl($control, $renderedForms) ) {
                 $controls[] = $control;
             }
         }
@@ -391,11 +392,14 @@ final class FormControlClassifier
      * Hidden honeypots, template scaffolding, and accessibility-hidden traps
      * are not authored fields. aria-hidden outside a native form is closed
      * overlay render state, not non-authorship.
+     *
+     * @param \SplObjectStorage<DOMElement, bool>|null $renderedForms Whether each form
+     *   has a rendered field, shared by the checks of one enumeration.
      */
-    public static function isNonAuthoredControl(DOMElement $control): bool
+    public static function isNonAuthoredControl(DOMElement $control, ?\SplObjectStorage $renderedForms = null): bool
     {
         if ( false === ( NativeControlState::payload($control)['rendered'] ?? null )
-            && self::hasRenderedFormPeer($control)
+            && self::hasRenderedFormPeer($control, $renderedForms ?? new \SplObjectStorage())
             && ! self::isConditionallyRevealedField($control) ) {
             return true;
         }
@@ -434,25 +438,39 @@ final class FormControlClassifier
      * Non-rendering distinguishes decoys only beside another rendered field.
      * Submit buttons carry no captured native state and do not establish that
      * a form's fields rendered. Outside a form, keep the original exclusion.
+     * The control is itself unrendered, so every such control of a form has
+     * the same answer.
+     *
+     * @param \SplObjectStorage<DOMElement, bool> $renderedForms
      */
-    private static function hasRenderedFormPeer(DOMElement $control): bool
+    private static function hasRenderedFormPeer(DOMElement $control, \SplObjectStorage $renderedForms): bool
     {
         for ( $form = $control->parentNode; $form instanceof DOMElement; $form = $form->parentNode ) {
             if ( 'form' !== strtolower($form->tagName) ) {
                 continue;
             }
-            foreach ( $form->getElementsByTagName('*') as $peer ) {
-                if ( $peer instanceof DOMElement && $peer !== $control
-                    && in_array(strtolower($peer->tagName), self::DATA_ENTRY_TAGS, true)
-                    && false !== ( NativeControlState::payload($peer)['rendered'] ?? null ) ) {
-                    return true;
-                }
+            if ( ! isset($renderedForms[$form]) ) {
+                $renderedForms[$form] = self::hasRenderedField($form);
             }
 
-            return false;
+            return $renderedForms[$form];
         }
 
         return true;
+    }
+
+    private static function hasRenderedField(DOMElement $form): bool
+    {
+        foreach ( $form->getElementsByTagName('*') as $field ) {
+            ++self::$controlScanVisits;
+            if ( $field instanceof DOMElement
+                && in_array(strtolower($field->tagName), self::DATA_ENTRY_TAGS, true)
+                && false !== ( NativeControlState::payload($field)['rendered'] ?? null ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
