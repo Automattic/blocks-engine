@@ -56,8 +56,21 @@ final class NavigationPatternContext
         // conversion that emits the menu publishes its subjects.
         private readonly bool $publishesSubjects = true,
         private readonly ?Closure $isHiddenPresentationScaffolding = null,
-        private readonly ?EmptyElementFootprint $emptyElementFootprint = null
+        private readonly ?EmptyElementFootprint $emptyElementFootprint = null,
+        private readonly ?Closure $withDeviceVisibility = null
     ) {
+    }
+
+    /**
+     * A menu item is created from its link, so the devices its own list item
+     * is captured for have to be stated on the item.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withItemDeviceVisibility(array $attrs, DOMElement $item): array
+    {
+        return null === $this->withDeviceVisibility ? $attrs : ($this->withDeviceVisibility)($attrs, $item);
     }
 
     /**

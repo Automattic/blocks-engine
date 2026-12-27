@@ -1422,6 +1422,9 @@ final class NavigationItemExtractor
                 $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $itemMarker);
             }
         }
+        if ( null !== $navigationContext && ! $item->isSameNode($anchor) ) {
+            $itemAttrs = $navigationContext->withItemDeviceVisibility($itemAttrs, $item);
+        }
         if ( $submenuContainer instanceof DOMElement ) {
             $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
             $iconMarker = $navigationContext?->submenuIconGeometryMarker($item, $anchor, $submenuContainer) ?? '';
