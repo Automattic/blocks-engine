@@ -734,7 +734,7 @@ final class NavigationResponsiveProjection
                 $attrs['layout'] = array_merge($attrs['layout'] ?? array( 'type' => 'flex' ), array( 'justifyContent' => $justification ));
             }
 
-            return $attrs;
+            return $this->withUnbreakableInlineRow($attrs, $list, $justification, $navigationContext);
         }
         $justification = $this->listPackingJustification($style);
         if ( '' === $justification ) {
@@ -754,11 +754,7 @@ final class NavigationResponsiveProjection
             default => '',
         };
         if ( '' !== $justify ) {
-            $scope = CssIdent::compoundClassSelector($this->authorClassNames(SourceDom::attr($list, 'class')));
-            if ( '' === $scope ) {
-                $id = trim(SourceDom::attr($list, 'id'));
-                $scope = 1 === preg_match('/^[A-Za-z][A-Za-z0-9_.:-]*$/D', $id) ? '#' . CssIdent::escape($id) : '';
-            }
+            $scope = $this->listScopeSelector($list);
             if ( '' !== $scope ) {
                 $declarations = 'flex-direction:row!important;justify-content:' . $justify . '!important';
                 if ( 'nowrap' === CssValueInspector::declared(SourceDeclarations::parse($style), 'white-space') ) {
@@ -773,6 +769,58 @@ final class NavigationResponsiveProjection
         }
 
         return $attrs;
+    }
+
+    /**
+     * Keep a list of inline items on one line where `white-space` forbids the
+     * break between them. core/navigation is a wrapping flex row, so in a box
+     * narrower than the menu each item would drop to a line of its own.
+     *
+     * A line that overflows its box starts at the box's start edge whatever
+     * its `text-align`, which is what `safe` alignment does for a flex row. Its
+     * items keep their widths, where a flex row would shrink them to fit.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withUnbreakableInlineRow(array $attrs, DOMElement $list, string $justification, NavigationPatternContext $context): array
+    {
+        $styles = $context->styleResolver();
+        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($list)) as $conditions ) {
+            if ( 'nowrap' !== strtolower($styles->typography()->conditionedInheritedPropertyOrigin($list, 'white-space', $conditions)['value']) ) {
+                return $attrs;
+            }
+        }
+        $attrs['layout'] = array_merge($attrs['layout'] ?? array( 'type' => 'flex' ), array( 'flexWrap' => 'nowrap' ));
+        $scope = $this->listScopeSelector($list);
+        $justify = array( 'center' => 'safe center', 'right' => 'safe flex-end' )[$justification] ?? '';
+        if ( '' === $scope ) {
+            return $attrs;
+        }
+        $navigation = '.wp-block-navigation.blocks-engine-list-navigation' . $scope;
+        $rules = array( $navigation . ' .wp-block-navigation__container>.wp-block-navigation-item' => 'flex-shrink:0' );
+        if ( '' !== $justify ) {
+            $rules[$navigation . '>.wp-block-navigation__container'] = 'justify-content:' . $justify . '!important';
+            // Items inherit the list's alignment for the text inside them.
+            $rules[$navigation] = 'text-align:' . $justification . ';justify-content:' . $justify . '!important';
+        }
+        foreach ( $rules as $target => $declarations ) {
+            $context->sourceTargetProjection()?->record(SourceDom::elementSelector($list), $target, $declarations);
+        }
+
+        return $attrs;
+    }
+
+    /** The author classes, or else the id, that a source list's navigation block keeps. */
+    private function listScopeSelector(DOMElement $list): string
+    {
+        $scope = CssIdent::compoundClassSelector($this->authorClassNames(SourceDom::attr($list, 'class')));
+        if ( '' !== $scope ) {
+            return $scope;
+        }
+        $id = trim(SourceDom::attr($list, 'id'));
+
+        return 1 === preg_match('/^[A-Za-z][A-Za-z0-9_.:-]*$/D', $id) ? '#' . CssIdent::escape($id) : '';
     }
 
     /**
