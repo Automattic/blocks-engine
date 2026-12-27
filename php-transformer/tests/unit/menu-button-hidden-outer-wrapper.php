@@ -22,7 +22,7 @@ $css = static function (string $html): string {
 
     return implode("\n", array_column($result['assets'], 'content'));
 };
-$unboxed = '/@media\(max-width:640px\)\{.*\.wp-block-group:has\(> \.wp-block-navigation[^,{]*:only-child\),\.wp-block-group:has\(> :only-child>\.wp-block-navigation[^,{]*:only-child\)\{display:contents!important\}/s';
+$unboxed = '/@media\(max-width:640px\)\{.*\.wp-block-group:has\(> \.wp-block-navigation[^{]*,\.wp-block-group:has\(> :only-child>\.wp-block-navigation[^,{]*:only-child\)\{display:contents!important\}/s';
 if (1 !== preg_match($unboxed, $css($header('')))) {
     throw new RuntimeException('The hidden box and the wrapper inside it are unboxed where the menu button shows.');
 }

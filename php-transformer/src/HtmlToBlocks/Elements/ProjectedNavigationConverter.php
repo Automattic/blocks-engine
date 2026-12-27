@@ -1458,17 +1458,17 @@ final class ProjectedNavigationConverter implements ElementConverter
         // for one); an `:is()` arm of IDs that never matches adds the weight.
         [$ids] = $this->styleResolver->authorImportantDeclarationSpecificity($panel, array( 'display' ));
         $weight = 0 < $ids ? ':is(.wp-block-group,' . str_repeat('#blocks-engine-panel', $ids + 1) . ')' : '';
+        $wrapper = '.wp-block-group' . $weight . ':has(> ' . $host . ')';
         if ( ! $keepsHost ) {
             // Only while each box still wraps the navigation alone: a box
             // merged into the navigation leaves no group of its own to unbox.
-            $selectors = array();
-            for ( $depth = 0; $depth < $boxes; ++$depth ) {
+            $selectors = array( $wrapper . ':not(:has(> :not(' . $host . ')))' );
+            for ( $depth = 1; $depth < $boxes; ++$depth ) {
                 $selectors[] = '.wp-block-group' . $weight . ':has(> ' . str_repeat(':only-child>', $depth) . $host . ':only-child)';
             }
 
             return implode(',', $selectors) . '{display:contents!important}';
         }
-        $wrapper = '.wp-block-group' . $weight . ':has(> ' . $host . ')';
 
         return $wrapper . '{display:contents!important}'
             . $wrapper . '>:not(' . $host . '){display:none!important}';
