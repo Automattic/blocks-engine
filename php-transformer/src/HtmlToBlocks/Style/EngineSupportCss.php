@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\StandaloneBreakLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\TextLeafElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\EmptyVisualSpacerLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertCanvasLowering;
@@ -875,6 +876,12 @@ final class EngineSupportCss
     public function coreDefaultResetCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, TextLeafElementConverter::SEPARATOR_INLINE_BORDER_STYLE_CLASS) ) {
+            // An inline border style can activate a side whose width comes from
+            // the browser's hr default. Core's border reset replaces that
+            // width with medium. Restore thin below projected author borders.
+            $parts[] = 'hr.wp-block-separator:where(.' . TextLeafElementConverter::SEPARATOR_INLINE_BORDER_STYLE_CLASS . '){border-width:thin}';
+        }
         if ( self::emitsSyntheticHeading($serializedBlocks) ) {
             // The source was no heading, so neither the browser's nor the
             // theme's heading look is its own. Two types' weight outranks the

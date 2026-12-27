@@ -258,10 +258,9 @@ final class AuthorStylesheetMaterialization
             }
             foreach ( $coreDefaultResetParts as $offset => $part ) {
                 // Beat Core's unlayered default, but roll back to the author
-                // layers when they declare this margin (or position, opacity, or
-                // image max-width). The engine layer is the fallback only when no
-                // author layer owns the property.
-                $bridge = preg_replace('/(?<=[{:;])(?:0|1|1em|static|none|inherit)(?=[;}])/', 'revert-layer', $part);
+                // layers when they declare the property. The engine layer is
+                // the fallback only when no author layer owns it.
+                $bridge = preg_replace('/(?<=[{:;])(?:0|1|1em|static|none|inherit|thin)(?=[;}])/', 'revert-layer', $part);
                 $beforeAuthorCssParts[$coreDefaultResetStart + $offset] = '@layer ' . self::ENGINE_RESET_LAYER . '{' . $part . '}' . $bridge;
             }
             $authorLayerOrder = '@layer ' . self::ENGINE_RESET_LAYER . ',' . substr($authorLayerOrder, strlen('@layer '));
