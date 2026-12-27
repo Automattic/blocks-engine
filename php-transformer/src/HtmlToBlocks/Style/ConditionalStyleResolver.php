@@ -135,7 +135,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         // its rules carry no condition of their own. Margins and paddings are
         // read per side, so a side every device agrees on stays native.
         foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
-            if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property)) {
+            if (1 === preg_match('/^(margin|padding)-(?:top|right|bottom|left)$/', $property, $box)) {
+                // Keep only the invariant sides of a shorthand. Otherwise the
+                // block mapper expands it and puts the withheld side back inline.
+                $declarations = self::splitBoxForDeviceSide($declarations, $box[1]);
                 unset($declarations[$property]);
             } else {
                 $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
@@ -156,6 +159,36 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         }
 
         return $declarations;
+    }
+
+    /**
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private static function splitBoxForDeviceSide(array $declarations, string $box): array
+    {
+        if (!isset($declarations[$box])) {
+            return $declarations;
+        }
+        $value = CssValueInspector::withoutImportant($declarations[$box]);
+        $sides = CssValueInspector::hasPositionalSides($value)
+            ? array_combine(array('top', 'right', 'bottom', 'left'), CssValueInspector::expandBoxShorthand($value))
+            : array();
+        $important = CssValueInspector::isImportant($declarations[$box]) ? ' !important' : '';
+        $split = array();
+        foreach ($declarations as $property => $declaration) {
+            if ($property !== $box) {
+                $split[$property] = $declaration;
+                continue;
+            }
+            foreach ($sides as $side => $length) {
+                $longhand = $box . '-' . $side;
+                if (!isset($declarations[$longhand])) {
+                    $split[$longhand] = $length . $important;
+                }
+            }
+        }
+        return $split;
     }
 
     /**

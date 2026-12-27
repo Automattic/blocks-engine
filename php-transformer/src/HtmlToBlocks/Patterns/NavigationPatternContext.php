@@ -2108,6 +2108,22 @@ final class NavigationPatternContext
         return $result;
     }
 
+    /**
+     * Whether a menu child shows nothing: it is childless and textless, no
+     * script fills it, and its styles neither draw it nor give it any space.
+     */
+    public function isEmptyMenuChild(DOMElement $element): bool
+    {
+        return null !== $this->emptyElementFootprint
+            && in_array(strtolower($element->tagName), array( 'div', 'span', 'p' ), true)
+            && 0 === $element->childElementCount && '' === trim($element->textContent ?? '')
+            && ! $element->hasAttribute('role') && ! $element->hasAttribute('tabindex')
+            && ! ( $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false )
+            && ! $this->emptyElementFootprint->occupiesInFlowSpace($element)
+            && ! $this->emptyElementFootprint->reservesLayoutSlot($element)
+            && ! $this->emptyElementFootprint->subtreeIsDrawnByStyles($element);
+    }
+
     /** Empty item siblings still own flex gaps and authored divider paint. */
     public function navigationItemEmptySiblings(DOMElement $anchor, DOMElement $item): array
     {
@@ -3287,6 +3303,39 @@ final class NavigationPatternContext
         }
 
         return $owned;
+    }
+
+    /**
+     * Give a link added to the menu the padding its top-level links share.
+     * core/navigation has no attribute for it, so a rule that leaves out the
+     * imported links states it.
+     *
+     * @param list<DOMElement> $anchors The top-level links.
+     * @param list<string> $owned The text properties the menu took over.
+     */
+    public function carrySharedLinkBox(DOMElement $navigation, array $anchors, array $owned): void
+    {
+        $boxes = array_map(fn (DOMElement $anchor): array => array_map(
+            CssValueInspector::withoutImportant(...),
+            array_intersect_key(
+                SourceDeclarations::parse($this->restingStyle($anchor)),
+                array_flip(array( 'display', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-inline' ))
+            )
+        ), $anchors);
+        $box = $boxes[0] ?? array();
+        if ( array() === $owned || array() === array_diff_key($box, array( 'display' => '' )) || str_contains(implode(' ', $box), 'var(')
+            || array() !== array_filter($boxes, static fn (array $other): bool => $other !== $box) ) {
+            return;
+        }
+        $this->pendingInheritedPresentations[] = array(
+            'path' => $navigation->getNodePath() ?? '',
+            'source' => SourceDom::elementSelector($navigation),
+            'classes' => array(),
+            'declarations' => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($box),
+            'variants' => array(),
+            'target' => ':where(%s .wp-block-navigation__container)>.wp-block-navigation-link:not(%2$s)>.wp-block-navigation-item__content',
+            'owned' => $owned,
+        );
     }
 
     /** @var list<array{path: string, source: string, classes: array<int, string>, declarations: string, variants: list<array{conditions: list<string>, declarations: string}>, target?: string, owned?: list<string>}> */

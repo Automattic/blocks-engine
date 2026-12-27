@@ -1170,6 +1170,7 @@ final class NavigationResponsiveProjection
             unset($shared['color']);
         }
         $shared = $context->retainInheritedItemText($navigation, array_column($top, 0), $attrs, $shared);
+        $context->carrySharedLinkBox($navigation, array_column($top, 1), array_keys($shared));
         $style = ( new StyleAttributeMapper() )->map($shared)['style'] ?? array();
         if ( isset($style['color']['text']) ) {
             $attrs['customTextColor'] = $style['color']['text'];

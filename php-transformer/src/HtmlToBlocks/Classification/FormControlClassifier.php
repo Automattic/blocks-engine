@@ -693,7 +693,7 @@ final class FormControlClassifier
      * Its trigger is not consulted, because an unverified capture binding is
      * dropped from the trigger before conversion.
      */
-    private static function isCapturedPickerPanel(DOMElement $panel): bool
+    public static function isCapturedPickerPanel(DOMElement $panel): bool
     {
         if ( '' === trim($panel->getAttribute(CaptureEvidence::DIALOG_PANEL)) || ! $panel->hasAttribute('hidden')
             || null === self::owningForm($panel) ) {

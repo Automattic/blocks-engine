@@ -12,6 +12,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $failures = 0;
 $passes = 0;
@@ -210,6 +211,48 @@ foreach ( array( 'bound' => $dateForm($calendar), 'unbound' => $dateForm($calend
         'the calendar of a ' . $binding . ' trigger adds no fields and the form keeps its date field',
         json_encode($dated)
     );
+}
+
+// A calendar that shows a month and fills the read-only input beside it is the
+// source's own date control. Its script does not run, so the field becomes a
+// date input: nothing opens the still calendar, and the visitor can answer.
+$month = '<div role="grid"><button type="button" aria-label="Previous month"></button><button type="button" aria-label="Next month"></button>'
+    . implode('', array_map(static fn (int $day): string => '<div role="gridcell" aria-label="May ' . $day . ', 2030"><div>' . $day . '</div></div>', range(1, 31))) . '</div>';
+$fallbackControls = static fn (string $html): array => ( new HtmlTransformer() )->transform($html)->toArray()['fallbacks'][0]['controls'] ?? array();
+$dateInput = 'id="d" type="text" readonly';
+$wrappedTrigger = static fn (string $html): string => (string) preg_replace('~(<button type="button" aria-haspopup="dialog".*?</button>)~', '<span><span>$1</span></span>', $html);
+foreach ( array(
+    'bound'   => $dateForm($month),
+    'unbound' => $dateForm($month, ''),
+    'wrapped' => $wrappedTrigger($dateForm($month)),
+) as $case => $html ) {
+    $html = str_replace($dateInput, 'name="pickup" inputmode="none" ' . $dateInput, $html);
+    $controls = $fallbackControls($html);
+    $date = $controls[1] ?? array();
+    $assert(
+        3 === count($controls) && 'date' === ( $date['type'] ?? null ) && 'Pickup date' === ( $date['label'] ?? null ) && 'pickup' === ( $date['name'] ?? null )
+            && true === ( $date['required'] ?? null ) && ! isset($date['readonly']) && 'Choose a date' === ( $date['placeholder'] ?? null ),
+        'a ' . $case . ' calendar button and its read-only input become one date field',
+        json_encode($controls)
+    );
+    $markup = ( new HtmlTransformer() )->transform($html)->toArray()['serialized_blocks'];
+    $assert(
+        1 === substr_count($markup, 'type="date"') && ! str_contains($markup, 'readonly') && ! str_contains($markup, 'inputmode') && ! str_contains($markup, 'Previous month'),
+        'the ' . $case . ' date input can be filled and no copy of the calendar is left',
+        $markup
+    );
+}
+
+// Without proof of a single picked day the picker keeps its own controls.
+foreach ( array(
+    'other choices'         => $dateForm(str_replace('>31<', '>32<', $month)),
+    'part of a month'       => $dateForm($calendar),
+    'several days'          => $dateForm(str_replace('role="grid"', 'role="grid" aria-multiselectable="true"', $month)),
+    'a day it cannot keep'  => str_replace($dateInput, $dateInput . ' value="May 3, 2030"', $dateForm($month)),
+    'an input to type into' => str_replace(' readonly', '', str_replace(' tabindex="-1" aria-hidden="true"', '', $dateForm($month))),
+) as $case => $html ) {
+    $types = array_column($fallbackControls($html), 'type');
+    $assert(array( 'text', 'button', 'text', 'submit' ) === $types, 'a picker with ' . $case . ' is not a date input', json_encode($types));
 }
 
 // A dialog that collects a value or submits keeps its controls, and the hidden
