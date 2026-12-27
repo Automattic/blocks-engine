@@ -759,7 +759,7 @@ final class FormPresentationGraphBuilder
                     // or `<span>` inside it). Typography that carrier declares wins
                     // over the label's own for that text, property by property, so a
                     // provider label that renders the text directly keeps it.
-                    $carried = $this->carrierTypography($buttonCaption ? array() : $roles, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $conditional, $buttonCaption && null === $labelInset && ! $this->hasPadding($styles));
+                    $carried = $this->carrierTypography($buttonCaption ? array() : $roles, $element, $analysis['rules'], $customPropertyAnalysis['rules'], $conditional, $buttonCaption && null === $labelInset && ! $this->hasPadding($styles), 'label' === $role ? self::choiceOptionWrappers($control, $element, $exclusiveAncestors[$index] ?? array()) : array(), $matched['base']);
                     if ( array() !== $carried ) {
                         [$styles, $provenance] = $this->withCarriedTypography($styles, $provenance, $carried);
                     }
@@ -1636,7 +1636,34 @@ final class FormPresentationGraphBuilder
         return $result;
     }
 
-    private function carrierTypography(array $roles, DOMElement $label, array $rules, array $customPropertyRules, array $labelConditional = array(), bool $captionBox = false): array
+    /** Declared properties together with the longhands their shorthands reset. */
+    private static function withResetLonghands(array $facts): array
+    {
+        foreach ( array_intersect_key(self::SHORTHAND_LONGHANDS, $facts) as $longhands ) $facts += array_flip($longhands);
+        return $facts;
+    }
+
+    /**
+     * The wrappers that hold one option of a choice group, nearest first. The
+     * option's text inherits their typography, and a provider that renders the
+     * group as one field replaces them. Empty unless the next element up holds
+     * another choice of the same type.
+     *
+     * @param list<DOMElement> $ancestors Wrappers holding only this control.
+     * @return list<DOMElement>
+     */
+    private static function choiceOptionWrappers(DOMElement $control, DOMElement $label, array $ancestors): array
+    {
+        $wrappers = array();
+        for ( $element = $label->parentNode; $element instanceof DOMElement && in_array($element, $ancestors, true); $element = $element->parentNode ) $wrappers[] = $element;
+        if ( array() === $wrappers || ! $element instanceof DOMElement || ! self::isChoiceControl($control) ) return array();
+        foreach ( $element->getElementsByTagName('input') as $input ) {
+            if ( ! $input->isSameNode($control) && self::isChoiceControl($input) && 0 === strcasecmp(trim($input->getAttribute('type')), trim($control->getAttribute('type'))) ) return $wrappers;
+        }
+        return array();
+    }
+
+    private function carrierTypography(array $roles, DOMElement $label, array $rules, array $customPropertyRules, array $labelConditional = array(), bool $captionBox = false, array $wrappers = array(), array $labelBase = array()): array
     {
         $properties = array_flip(self::TYPOGRAPHY_PROPERTIES);
         // A label's carrier can mute the text it paints; a button keeps its own vocabulary.
@@ -1648,10 +1675,16 @@ final class FormPresentationGraphBuilder
         ));
         $carrier = self::soleTextCarrier($label, $excluded);
         $chain = array();
+        $conditionalOwn = array();
         $conditions = array_fill_keys(array_keys($labelConditional), true);
-        for ( $element = $carrier; $element instanceof DOMElement && ! $element->isSameNode($label); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) {
-            $matched = $this->matched($element, $rules, paint: $paint);
-            $carried = $properties;
+        $elements = array();
+        for ( $element = $carrier; $element instanceof DOMElement && ! $element->isSameNode($label); $element = $element->parentNode instanceof DOMElement ? $element->parentNode : null ) $elements[] = $element;
+        $own = self::withResetLonghands($labelBase);
+        foreach ( array_merge($elements, $wrappers) as $position => $element ) {
+            $inherits = $position >= count($elements);
+            $matched = $this->matched($element, $rules, paint: $inherits ? array() : $paint);
+            // The label's own typography wins over what it inherits from an option wrapper.
+            $carried = $inherits ? array_diff_key(array_flip(self::TYPOGRAPHY_PROPERTIES), $own) : $properties;
             // The caption carrier's own padding sizes an unpadded button only
             // when the carrier is block-level; inline padding leaves the line box.
             if ( $captionBox && $element->isSameNode($carrier) && self::isBlockLevelDisplay((string) ($matched['base']['display']['value'] ?? '')) ) {
@@ -1667,7 +1700,12 @@ final class FormPresentationGraphBuilder
                 if ( array() !== $facts ) $conditions[$encoded] = true;
             }
             unset($facts);
-            $chain[] = array( 'element' => $element, 'base' => $base, 'conditional' => $conditional );
+            if ( $inherits ) {
+                foreach ( $labelConditional as $encoded => $facts ) {
+                    $conditionalOwn[$encoded] ??= self::withResetLonghands($facts);
+                }
+            }
+            $chain[] = array( 'element' => $element, 'base' => $base, 'conditional' => $conditional, 'own' => $inherits ? $conditionalOwn : array() );
         }
         $resolve = function (?array $condition) use ($chain, $customPropertyRules): array {
             $styles = array(); $provenance = array(); $precedence = array(); $device = array();
@@ -1675,7 +1713,8 @@ final class FormPresentationGraphBuilder
             foreach ( $chain as $row ) {
                 $facts = array_diff_key(
                     array_replace($row['base'], $row['conditional'][$encoded] ?? array()),
-                    array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles)))
+                    $row['own'][$encoded] ?? array(),
+                    self::withResetLonghands(array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles))))
                 );
                 $styles += $this->styles($facts, $row['element'], $condition, $customPropertyRules, null === $condition);
                 if ( null === $condition ) $device += $this->deviceStyles($facts, $row['element'], $customPropertyRules);

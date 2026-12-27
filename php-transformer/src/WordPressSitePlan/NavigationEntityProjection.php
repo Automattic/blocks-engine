@@ -102,7 +102,7 @@ final class NavigationEntityProjection
                 // reference whose items present differently renders its own.
                 $own = self::itemPresentation($occurrence['inner']);
                 if ($own !== $shared || isset($occurrence['folded'])) {
-                    $own = self::withCapturedCurrentState($own, $occurrence['captured_inner']);
+                    $own = self::withCapturedCurrentState($own, $occurrence['captured_inner'], 'page' === $occurrence['kind']);
                     if (isset($occurrence['folded'])) $own = self::subsetPresentation($own, self::contentItems($occurrence['inner']), self::contentItems($canonical['inner']));
                     elseif ($replacedItems) $own = self::withUnfoldedEntityState($own, $unfolded);
                     $attrs['metadata'][self::ITEMS_KEY] = self::withEntityLabels($own, $occurrence['inner'], $markup);
@@ -450,17 +450,23 @@ final class NavigationEntityProjection
      * runtime keeps the entity's presentation for it, whose state the
      * navigation's own current and resting rules restore.
      *
+     * A page's own reference is only ever served on the page it was captured
+     * on, so its current items render as recorded even where the served URL
+     * is not theirs: the parent of the submenu that holds the page.
+     *
      * @param list<array<string,mixed>> $presentation
      * @return list<array<string,mixed>>
      */
-    private static function withCapturedCurrentState(array $presentation, string $captured): array
+    private static function withCapturedCurrentState(array $presentation, string $captured, bool $ownPage): array
     {
         preg_match_all(self::ITEM_PATTERN, $captured, $matches);
         if (count($matches[1]) !== count($presentation)) return $presentation;
         foreach ($matches[1] as $position => $json) {
             $attrs = json_decode($json, true);
             $classes = preg_split('/\s+/', trim((string) (is_array($attrs) ? ($attrs['className'] ?? '') : ''))) ?: array();
-            if (in_array('blocks-engine-current-navigation-item', $classes, true)) $presentation[$position]['current'] = true;
+            if (!in_array('blocks-engine-current-navigation-item', $classes, true)) continue;
+            $presentation[$position]['current'] = true;
+            if ($ownPage) $presentation[$position]['entity'] = true;
         }
         return $presentation;
     }

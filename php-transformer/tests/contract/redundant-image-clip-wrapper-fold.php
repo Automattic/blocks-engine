@@ -71,6 +71,20 @@ $assert(! str_contains($markup, 'over'), 'the overlay emits no block: ' . $marku
 $assert(! $own($markup, 'clip', 'tween') && ! $own($markup, 'tween', 'trim') && ! $own($markup, 'trim', 'clip'), 'clip, transition and clip become one group: ' . $markup);
 $assert(1 === substr_count($markup, '<img') && $own($markup, 'crop', 'trim'), 'the crop, a box of another size, stays around the image: ' . $markup);
 
+// A leaf with the same clip does not depend on the wrapper's formatting
+// context. An only-child rule still matches the same image after the fold.
+$photoPage = '<html><head><link rel="stylesheet" href="s.css"></head><body><main><h1>Gallery</h1>'
+    . '<div class="slot"><div class="frame" data-blocks-engine-node-id="w"><img class="photo" src="/b.jpg" alt="A kite" width="400" height="300" data-blocks-engine-node-id="i"></div></div>'
+    . '<p>Opening hours</p></main></body></html>';
+$photoNodes = array_intersect_key($nodes, array('w' => true, 'i' => true));
+$photoNodes['w']['styles'] = $hidden + $still;
+$photoNodes['i'] = array('box' => $box, 'styles' => $hidden + $still);
+$photoCss = '.frame{display:block;overflow:hidden}.photo{overflow:hidden}.photo:only-child{object-fit:cover}';
+$photoMarkup = $compile($photoPage, $photoCss, $photoNodes);
+$assert(! $own($photoMarkup, 'frame', 'photo') && str_contains($photoMarkup, '<img'), 'an equal clip around an only-child image should fold: ' . $photoMarkup);
+$photoNodes['i']['viewports']['mobile']['box'] = array(0, 100, 380, 300);
+$assert($own($compile($photoPage, $photoCss, $photoNodes), 'frame', 'photo'), 'a different clip box on mobile should keep the image wrapper');
+
 // The overlay.
 $paint = array('background-color' => 'rgba(0, 0, 0, 0.4)');
 foreach (array(

@@ -56,4 +56,17 @@ foreach (array('section', 'main', 'aside') as $tag) {
         }
     }
 }
+// Nested landmarks stay native at the one depth where a shell would just fit
+// the branch within the nesting budget.
+$inner = '<p>Text</p>';
+for ($i = 0; $i < 16; ++$i) {
+    $inner = '<div class="level"><p>Text</p>' . $inner . '</div>';
+}
+$cursor = (new HtmlTransformer())->transform('<main class="page"><article class="regions"><section class="region"><section class="band" style="min-height:33vh">' . $inner . '</section></section></article></main>')->toArray()['blocks'][0];
+foreach (array('main', 'article', 'section') as $tag) {
+    if ('core/group' !== ($cursor['blockName'] ?? '') || $tag !== ($cursor['attrs']['tagName'] ?? '')) {
+        throw new RuntimeException('Nested landmarks over deep content must stay native Groups, got ' . ($cursor['blockName'] ?? 'nothing') . ' for ' . $tag . '.');
+    }
+    $cursor = $cursor['innerBlocks'][0];
+}
 echo "Mixed region wrapper depth passed\n";

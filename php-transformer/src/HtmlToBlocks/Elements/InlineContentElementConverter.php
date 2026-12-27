@@ -98,7 +98,7 @@ final class InlineContentElementConverter implements ElementConverter
         if ( $this->sourceElementClassifier->hasFlowContentChildren($element) || $this->hasStructuralButtonDescendant($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks);
             // An inline box around one block adds nothing the block needs.
-            $folded = 'span' === $tagName && 1 === count($children) && null !== $this->foldedInlineWrapper ? ($this->foldedInlineWrapper)($element, $children[0]) : null;
+            $folded = $this->foldSingleChild($element, $children);
             if ( null !== $folded ) {
                 return ConversionOutcome::handled($folded);
             }
@@ -448,10 +448,14 @@ final class InlineContentElementConverter implements ElementConverter
     {
         // Media-only phrasing runs can produce a native block too. Give them
         // the same evidence-backed fold as spans with flow-content children.
-        if ('span' === strtolower($element->tagName) && 1 === count($children) && null !== $this->foldedInlineWrapper) {
-            $folded = ($this->foldedInlineWrapper)($element, $children[0]);
-            if (null !== $folded) return $folded;
-        }
-        return $this->createBlock->createBlock('core/group', $this->styleResolver->presentationAttributes($element), $children, $element);
+        return $this->foldSingleChild($element, $children)
+            ?? $this->createBlock->createBlock('core/group', $this->styleResolver->presentationAttributes($element), $children, $element);
+    }
+
+    /** @param array<int, array<string, mixed>> $children @return array<string, mixed>|null */
+    private function foldSingleChild(DOMElement $element, array $children): ?array
+    {
+        if ('span' !== strtolower($element->tagName) || 1 !== count($children) || null === $this->foldedInlineWrapper) return null;
+        return ($this->foldedInlineWrapper)($element, $children[0]);
     }
 }

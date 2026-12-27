@@ -1050,6 +1050,8 @@ final class WrapperDecision
             return $child instanceof DOMElement && array('inline') === array_values(array_unique($evidence->usedValues($wrapper, 'display') ?? array()))
                 && $evidence->isTransparent($wrapper, $child);
         };
+        $blockSpan = fn (): bool => ! $wrapper->hasAttribute('role') && ! $wrapper->hasAttribute('aria-label') && ! $wrapper->hasAttribute('aria-labelledby')
+            && array('block') === array_values(array_unique($evidence->usedValues($wrapper, 'display') ?? array()));
         $fixedRow = function () use ($evidence, $wrapper): bool {
             $child = $this->signals->soleElementChildOf($wrapper);
             return $child instanceof DOMElement && $evidence->isRowOfOneFixedItem($wrapper, $child);
@@ -1066,10 +1068,10 @@ final class WrapperDecision
         };
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
-            // A span takes part when it is an inline box around one block: the group
-            // it would become is a box its source never had. So does an element
-            // name HTML does not define: it means and renders nothing by itself.
-            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! $linkRestated && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && ($inlineShell() || $fixedRow()))),
+            // A proven inline shell and a span laid out as a block can take
+            // part: neither carries an independent HTML structural role. The
+            // geometry and declaration guards still decide whether they fold.
+            array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName) && ! $linkRestated && ! RestatedWrapperIdentity::isMeaninglessElement($wrapper) && ! ('span' === strtolower($wrapper->tagName) && ($inlineShell() || $blockSpan() || $fixedRow()))),
             // Any child block whose saved root takes a class can carry the wrapper's.
             array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;

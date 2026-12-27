@@ -168,17 +168,14 @@ final class WrapperCoalescer
             && array() !== array_filter($ancestorChain, static fn (array $entry): bool => 'nav' === $entry['descriptor']['tagName'])
             && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], array('div', 'nav'), true))
             && $depth - 1 + $this->nativeBlockHeight($block) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
-        // Semantic-only ancestry is a local region, not a reason to lower
-        // otherwise editable ancestors before its descendants normalize.
-        $semanticRegion = 2 <= count($ancestorChain)
-            && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true));
-        $wrapperHeight = ($semanticRegion ? 0 : $depth - 1) + $this->nativeBlockHeight($block);
+        $semanticRegion = $this->isSemanticRegionChain($ancestorChain);
+        $wrapperHeight = $depth - 1 + $this->nativeBlockHeight($block);
         // A shell is only worth its non-core block when folding every chain
         // below could bring this branch within the budget it exceeds.
         // Depth is measured over the document, so a branch no deeper than
         // the deepest one stays with everything folded needs no fold.
         $fewestLevels = $depth - 1 + $compressedHeight;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain || $semanticRegion, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
                 && $wrapperHeight > $this->documentFloor
                 && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
@@ -194,7 +191,8 @@ final class WrapperCoalescer
         $terminalName = (string) ($terminal['blockName'] ?? '');
         // A branch that stays over budget once every chain in it folds, or is
         // no deeper than the document then stays, gains nothing from a shell.
-        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
+        $withinDepthBudget = $this->isSemanticRegionChain($chain)
+            || $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
             || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
@@ -239,6 +237,18 @@ final class WrapperCoalescer
         // children serialize in place, just as nativeBlockHeight accounts for.
         if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
         return $block;
+    }
+
+    /**
+     * Nested landmarks (`main`, `article`, `section`, `aside`) stay core Groups
+     * at any depth: a shell would save a level by hiding them from the editor.
+     *
+     * @param array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}> $chain
+     */
+    private function isSemanticRegionChain(array $chain): bool
+    {
+        return 2 <= count($chain)
+            && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true));
     }
 
     /** @param array<string,mixed> $block */
@@ -833,10 +843,11 @@ final class WrapperCoalescer
 
         $projections = $this->session->authorSelectorProjectionState();
         // A projected attribute becomes an engine-owned class on the child;
-        // the arms that read it name that class.
+        // the arms that read it name that class. The values are part of the
+        // name: two wrappers told apart by a value keep separate rules.
         $projectedClass = array() === $decision['projected_attributes']
             ? ''
-            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold');
+            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold:' . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         foreach ($decision['arms'] as $selector => $arms) {
             foreach ($arms as $arm) $projections->addRestatedSelectorArm($selector, '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass));
         }
@@ -866,6 +877,11 @@ final class WrapperCoalescer
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
         $childAttrs = ArrayField::array($childBlock, 'attrs');
+        // The wrapper's zero padding would erase padding the child has from
+        // CSS alone; the child's block already states its own.
+        foreach (ArrayField::array(ArrayField::array(ArrayField::array($decision['attrs'], 'style'), 'spacing'), 'padding') as $side => $value) {
+            if (is_string($value) && CssValueInspector::isZeroLength($value)) unset($decision['attrs']['style']['spacing']['padding'][$side]);
+        }
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
