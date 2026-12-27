@@ -37,6 +37,9 @@ final class FormControlMetadataBuilder
     /** Inline formatting is bounded like the copy it decorates; beyond it the plain text stays the contract. */
     private const MAX_CONTEXT_RICH_TEXT_LENGTH = 2000;
 
+    /** Attribute-free text formatting elements a button's rich text keeps as label parts. */
+    private const BUTTON_LABEL_PART_TAGS = array( 'b', 'code', 'em', 'i', 'mark', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u' );
+
     private ?FormPresentationGraphBuilder $formPresentationGraph = null;
 
     private static int $formMetadataBuilds = 0;
@@ -1764,11 +1767,12 @@ final class FormControlMetadataBuilder
     }
 
     /**
-     * A caption the source composes from sibling text spans (a date chip's
-     * month, weekday and day number) keeps each span, so the rules that
-     * stack and size those spans still reach them.
+     * A caption the source composes from sibling inline text elements (a date
+     * chip's month, weekday and day number, or a choice's `<strong>` title and
+     * `<span>` note) keeps each element, so the rules that stack and style
+     * them still reach them. A part that is not a span names its tag.
      *
-     * @return list<array{classes: string, text: string, marker?: string}>
+     * @return list<array{classes: string, text: string, tag?: string, marker?: string}>
      */
     private function buttonLabelParts(DOMElement $control, string $text): array
     {
@@ -1777,10 +1781,18 @@ final class FormControlMetadataBuilder
             if ( $child instanceof DOMText && '' === trim($child->textContent) ) {
                 continue;
             }
-            if ( ! $child instanceof DOMElement || 'span' !== strtolower($child->tagName) || $child->getElementsByTagName('*')->length > 0 || count($parts) >= 8 ) {
+            $tag = $child instanceof DOMElement ? strtolower($child->tagName) : '';
+            if ( ! $child instanceof DOMElement || ! in_array($tag, self::BUTTON_LABEL_PART_TAGS, true) || $child->getElementsByTagName('*')->length > 0 || count($parts) >= 8 ) {
                 return array();
             }
             $part = array( 'classes' => $this->classNames($child), 'text' => trim(preg_replace('/\s+/', ' ', $child->textContent ?? '') ?? '') );
+            if ( 'span' !== $tag ) {
+                // An empty `<i>` is an icon-font glyph, not caption text.
+                if ( '' === $part['text'] ) {
+                    return array();
+                }
+                $part['tag'] = $tag;
+            }
             $marker = SourceDom::attr($child, 'data-blocks-engine-richtext-marker');
             if ( '' !== $marker ) {
                 $part['marker'] = $marker;
