@@ -1270,9 +1270,34 @@ final class ShellExtraction
             $placed = array_filter(array_intersect_key($pages, $indexes), static fn(array $page): bool => array() !== array_filter($parts, static fn(array $part): bool => $area === $part['area'] && isset($part['provenance']['sources'][$page['source_path']])));
             $diagnostics = self::withoutAdoptedBindingRetentions($diagnostics, $area, $placed);
         }
+        if ($partitionTypes && $partitionHeaders) $parts = self::withNewPageShell($pages, $parts);
         $runtimeDeclarations = $this->withSourceAnchoredPageBindings($runtimeDeclarations);
         foreach ($pages as &$page) unset($page['shell_candidates'], $page['_source_shared_variant_identities']); unset($page);
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * When the front page is the only captured page, page.html renders no
+     * captured route, only the pages authored after the import. An area no
+     * part binds there (the front page has none, or keeps its own) takes the
+     * part the other generic templates render; the front page keeps its
+     * design through front-page.html.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withNewPageShell(array $pages, array $parts): array
+    {
+        foreach ($pages as $page) if (empty($page['synthetic']) && empty($page['entrypoint']) && 'page' === ($page['post_type'] ?? 'page')) return $parts;
+        foreach (array('header', 'footer') as $area) {
+            $bound = array_filter($parts, static fn(array $part): bool => $area === $part['area'] && array() !== ($part['placement']['template_slugs'] ?? array()));
+            if (array() !== array_filter($bound, static fn(array $part): bool => TemplateSlugs::partBindsTemplate($part, 'page'))) continue;
+            foreach ($bound as $key => $part) if (TemplateSlugs::partBindsTemplate($part, 'index')) {
+                $parts[$key]['placement']['template_slugs'][] = 'page';
+                break;
+            }
+        }
+        return $parts;
     }
 
     /**
@@ -1719,6 +1744,12 @@ final class ShellExtraction
             }
             $settled = self::anchoredEntities($runtimeDeclarations);
             $resolved = $this->populationSharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets);
+            // The dominant part's report names every route whose source lacks
+            // the area, also those of the other types.
+            if ($dominant) foreach ($resolved['diagnostics'] as &$diagnostic) if (isset($diagnostic['exclusions'])) {
+                foreach (array_diff_key($pages, $subset) as $page) if (empty($page['synthetic']) && !in_array($area, array_column($page['shell_candidates'] ?? array(), 'area'), true)) $diagnostic['exclusions'][] = array('source_path' => $page['source_path'], 'reason' => 'missing');
+            }
+            unset($diagnostic);
             $renames = array();
             $runtimeDeclarations = $resolved['runtime_declarations'];
             foreach ($resolved['parts'] as &$part) {
