@@ -1370,14 +1370,14 @@ final class NavigationItemExtractor
         $itemAttrs = $item->isSameNode($anchor) ? array() : $this->responsive->withoutCoreNavigationClasses($presentationAttributes($item));
         $anchorAttrs = $this->responsive->withoutCoreNavigationClasses($presentationAttributes($anchor));
         if ($isCurrentNavigationItem) $navigationContext?->recordCurrentNavigationItem($item, $anchor);
-        // Submenu toggles (buttons, or links declared as buttons) have their
-        // own rendered content subject, just like ordinary links. A linked
+        // Submenu toggles (buttons, plain labels, or links declared as buttons)
+        // have their own rendered content subject, like ordinary links. A linked
         // submenu does too once its link sits inside wrapper boxes, so it keeps
         // the boxes its sibling links keep; a link placed directly in its item
         // stays on the plain linked-submenu path.
         $decorations = null === $submenuContainer ? ($navigationContext?->navigationLabelDecorations($anchor) ?? array()) : array();
         $separateAnchor = !$item->isSameNode($anchor)
-            && (null === $submenuContainer || $this->isSubmenuToggleControl($anchor) || !$anchor->parentNode?->isSameNode($item));
+            && (null === $submenuContainer || 'a' !== strtolower($anchor->tagName) || $this->isSubmenuToggleControl($anchor) || !$anchor->parentNode?->isSameNode($item));
         $subjectMarker = $separateAnchor || array() !== $decorations
             ? ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item, array() !== $decorations) ?? '')
             : '';

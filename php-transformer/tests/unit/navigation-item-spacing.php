@@ -290,9 +290,10 @@ $assert(
     json_encode($divCarriers)
 );
 
-$submenuCarriers = array_filter($divCarriers, static fn (string $selector): bool => str_ends_with($selector, '.wp-block-navigation-submenu:not(:last-child)'));
+// The dropdown is the menu's third item.
+$submenuCarriers = array_filter($divCarriers, static fn (string $selector): bool => str_contains($selector, '.wp-block-navigation-item:nth-child(3)'));
 $assert(
-    1 === count($submenuCarriers) && ! str_contains(implode('', $submenuCarriers), '.wp-block-navigation-item'),
+    1 === count($submenuCarriers),
     'a submenu parent keeps its space beside a block label instead of on a second line',
     json_encode($divCarriers)
 );
