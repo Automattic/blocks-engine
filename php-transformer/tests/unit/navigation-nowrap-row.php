@@ -99,6 +99,9 @@ $assert(str_contains($unbreakable['css'], '.wp-block-navigation-item{flex-shrink
 foreach (array('', '.menu{white-space:nowrap}@media (max-width:900px){.menu{white-space:normal}}') as $breakable) {
     $assert(!isset($inlineList($breakable)['attrs']['layout']['flexWrap']), 'an inline row that may break keeps core\'s wrap', $breakable);
 }
+// A row that breaks at some widths carries each width's own rule.
+$byWidth = $inlineList('@media only screen and (min-width:641px){.menu{white-space:nowrap}}');
+$assert(!isset($byWidth['attrs']['layout']['flexWrap']) && 1 === preg_match('/@media only screen and \(min-width:641px\)\s*\{[^{}]*__container\{flex-wrap:nowrap!important\}/', $byWidth['css']), 'a row that is unbreakable from a width up does not wrap there', $byWidth['css']);
 
 // The responsive list container's wrap rule is asserted in
 // tests/unit/engine-support-css-asset.php.

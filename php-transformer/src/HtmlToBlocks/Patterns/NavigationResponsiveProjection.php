@@ -785,27 +785,48 @@ final class NavigationResponsiveProjection
      */
     private function withUnbreakableInlineRow(array $attrs, DOMElement $list, string $justification, NavigationPatternContext $context): array
     {
-        $styles = $context->styleResolver();
-        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($list)) as $conditions ) {
-            if ( 'nowrap' !== strtolower($styles->typography()->conditionedInheritedPropertyOrigin($list, 'white-space', $conditions)['value']) ) {
-                return $attrs;
-            }
+        $typography = $context->styleResolver()->typography();
+        $states = array( array( 'conditions' => array(), 'nowrap' => false ) );
+        foreach ( $typography->screenMediaConditionsInCascadeOrder($list, $list->ownerDocument->documentElement, 'white-space') as $conditions ) {
+            $states[] = array( 'conditions' => $conditions, 'nowrap' => false );
         }
-        $attrs['layout'] = array_merge($attrs['layout'] ?? array( 'type' => 'flex' ), array( 'flexWrap' => 'nowrap' ));
+        foreach ( $states as $index => $state ) {
+            $states[$index]['nowrap'] = 'nowrap' === strtolower($typography->conditionedInheritedPropertyOrigin($list, 'white-space', $state['conditions'])['value']);
+        }
+        $nowrap = array_column($states, 'nowrap');
+        if ( ! in_array(true, $nowrap, true) ) {
+            return $attrs;
+        }
+        // The native setting holds at every width. A row that breaks at some
+        // widths restates each width's own rule instead, weakest first.
+        $native = ! in_array(false, $nowrap, true);
+        if ( $native ) {
+            $attrs['layout'] = array_merge($attrs['layout'] ?? array( 'type' => 'flex' ), array( 'flexWrap' => 'nowrap' ));
+            $states = array( $states[0] );
+        }
         $scope = $this->listScopeSelector($list);
-        $justify = array( 'center' => 'safe center', 'right' => 'safe flex-end' )[$justification] ?? '';
         if ( '' === $scope ) {
             return $attrs;
         }
+        $justify = array( 'center' => 'center', 'right' => 'flex-end' )[$justification] ?? '';
         $navigation = '.wp-block-navigation.blocks-engine-list-navigation' . $scope;
-        $rules = array( $navigation . ' .wp-block-navigation__container>.wp-block-navigation-item' => 'flex-shrink:0' );
-        if ( '' !== $justify ) {
-            $rules[$navigation . '>.wp-block-navigation__container'] = 'justify-content:' . $justify . '!important';
-            // Items inherit the list's alignment for the text inside them.
-            $rules[$navigation] = 'text-align:' . $justification . ';justify-content:' . $justify . '!important';
-        }
-        foreach ( $rules as $target => $declarations ) {
-            $context->sourceTargetProjection()?->record(SourceDom::elementSelector($list), $target, $declarations);
+        foreach ( $states as $index => $state ) {
+            if ( 0 === $index && ! $state['nowrap'] ) {
+                continue;
+            }
+            $rules = array( $navigation . ' .wp-block-navigation__container>.wp-block-navigation-item' => 'flex-shrink:' . ( $state['nowrap'] ? '0' : '1' ) );
+            if ( '' !== $justify ) {
+                $packing = 'justify-content:' . ( $state['nowrap'] ? 'safe ' : '' ) . $justify . '!important';
+                $rules[$navigation . '>.wp-block-navigation__container'] = $packing;
+                // Items inherit the list's alignment for the text inside them.
+                $rules[$navigation] = 'text-align:' . $justification . ';' . $packing;
+            }
+            if ( ! $native ) {
+                $rules[$navigation . ' .wp-block-navigation__container'] = 'flex-wrap:' . ( $state['nowrap'] ? 'nowrap' : 'wrap' ) . '!important';
+            }
+            foreach ( $rules as $target => $declarations ) {
+                $context->sourceTargetProjection()?->record(SourceDom::elementSelector($list), $target, $declarations, $state['conditions']);
+            }
         }
 
         return $attrs;
