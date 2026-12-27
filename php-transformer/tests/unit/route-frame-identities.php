@@ -31,7 +31,7 @@ $shared = $shared[1];
 if (str_contains($templates['front-page'] ?? '', $shared) || !str_contains($templates['front-page'] ?? '', '"anchor":"home1"')) $fail('the entry route keeps its own frame');
 
 $roots = array_column(array_map(static fn(array $page): array => array('slug' => $page['slug'], 'class' => (string) ($page['document_metadata']['root_attributes']['class'] ?? '')), $plan['pages']), 'class', 'slug');
-$route = static fn(string $slug): string => preg_match('/be-r-[0-9a-f]+/', $roots[$slug] ?? '', $match) ? $match[0] : $fail($slug . ' carries a route class');
+$route = static function (string $slug) use (&$roots, $fail): string { return preg_match('/be-r-[0-9a-f]+/', $roots[$slug] ?? '', $match) ? $match[0] : $fail($slug . ' carries a route class'); };
 $css = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
 foreach (array('abt12', 'pga11', 'pgb22') as $id) if ($id !== $shared && str_contains($css, $id)) $fail('no stylesheet still names the replaced container id ' . $id);
 $inner = array('about' => 'auto 40px auto', 'a' => 'auto 10px auto', 'b' => 'auto 20px auto');
@@ -50,7 +50,8 @@ if (array() !== array_diff(array($route('a'), $route('b')), $gated[0]) || in_arr
 // id spells out, which its per-device class record repeats as escaped JSON.
 // The pages still share one template and each keeps its own backdrop colour. A
 // page whose link or script names its backdrop, or whose frame has another
-// box, keeps a template of its own.
+// box, keeps a template of its own. The page with another box still places the
+// one stored backdrop, in its own colour; the linked and scripted ones do not.
 $backdrop = static fn(string $title, string $token, string $color, string $content = '', string $extra = ''): string => '<!doctype html><html><head><title>' . $title . '</title><style>.backdrop_' . $token . '{position:fixed;inset:0}#canvas_' . $token . '{background:' . $color . ';height:100%}.site{padding:8px}.badge{padding:4px}</style></head><body><div id="root"><div class="backdrop_' . $token . ' layer" data-blocks-engine-capture-device-class="{&quot;desktop&quot;:&quot;backdrop_' . $token . ' layer&quot;,&quot;mobile&quot;:&quot;layer&quot;}"><div id="canvas_' . $token . '" class="canvas"><div id="tint_canvas_' . $token . '" class="tint"></div></div></div>' . $extra . '<header class="site">' . $nav . '</header><main id="' . $token . '"><h1>' . $title . '</h1><p>' . $title . ' text.</p>' . $content . '</main><footer class="site"><p>© Co</p></footer></div></body></html>';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
     'index.html' => $backdrop('Home', 'hm0aa', '#010101'),
@@ -72,11 +73,19 @@ $shared = array($shared[0][0], $shared[1][0]);
 if (3 !== preg_match_all('/backdrop_' . $shared[1] . ' layer/', $frame) || 1 === preg_match('/_(?:' . implode('|', array_diff(array('ab1bb', 'al2cc', 'be3dd'), array($shared[1]))) . ')/', $frame)) $fail('the class follows the id it is built with');
 $css = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
 $gates = array();
-foreach (array('about' => '#020202', 'a' => '#030303', 'b' => '#040404') as $slug => $color) {
+foreach (array('home' => '#010101', 'about' => '#020202', 'a' => '#030303', 'b' => '#040404', 'odd' => '#070707') as $slug => $color) {
     preg_match('/#canvas_' . $shared[1] . ':where\\(:root:(is|not)\\(([^)]*)\\) \\*\\)[^{}]*\\{[^}]*' . $color . '/', $css, $rule) || $fail($slug . ' keeps its own backdrop colour');
     $gates[$slug] = $rule[1] . ' ' . $rule[2];
 }
+// Pages made later in WordPress match the open gate.
+if (!str_starts_with($gates['home'], 'is ')) $fail('a new page does not take the entry page backdrop');
+$backdrops = array_keys(array_filter(array_column($plan['template_parts'], 'canonical_block_markup', 'slug'), static fn(string $markup): bool => str_contains($markup, 'id="canvas_')));
+if (isset($templates['front-page'])) $fail('an entry page with the same frame renders through the page template');
+if (1 !== count($backdrops)) $fail('one part stores the shared backdrop, got ' . implode(', ', $backdrops));
+foreach (array('page' => 1, 'page-odd' => 1, 'page-linked' => 0, 'page-scripted' => 0) as $slug => $references) if ($references !== substr_count($templates[$slug], '"slug":"' . $backdrops[0] . '"')) $fail($slug . ' places the shared backdrop ' . $references . ' times');
+if (str_contains($templates['page-odd'], 'canvas_')) $fail('a frame with another box repeats no backdrop');
 // Route classes follow the source path, so they are the ones read above.
+$roots = array_column(array_map(static fn(array $page): array => array('slug' => $page['slug'], 'class' => (string) ($page['document_metadata']['root_attributes']['class'] ?? '')), $plan['pages']), 'class', 'slug');
 foreach ($gates as $slug => $gate) if (str_starts_with($gate, 'is ') !== str_contains($gate, $route($slug))) $fail($slug . ' colour is gated to its route, got ' . $gate);
 
 // A button in the frame, outside the header and footer, carries a marker for

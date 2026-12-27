@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -219,7 +220,10 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
                 return false;
             }
             foreach ( BoxTree::authoredAttributes($node) as $attribute ) {
-                if ( ! in_array(strtolower($attribute->name), array( 'class', 'id', 'name', 'style', 'aria-hidden' ), true) ) {
+                $name = strtolower($attribute->name);
+                // A data attribute that no stylesheet and no script names, as a test hook, addresses nothing.
+                if ( ! in_array($name, array( 'class', 'id', 'name', 'style', 'aria-hidden' ), true)
+                    && ( ! str_starts_with($name, 'data-') || str_starts_with($name, CaptureEvidence::ATTRIBUTE_PREFIX) || DataAttributeReferences::isNamedAnywhere($this->session, $node, $name) ) ) {
                     return false;
                 }
             }
