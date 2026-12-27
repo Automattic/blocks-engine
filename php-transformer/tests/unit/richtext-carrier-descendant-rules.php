@@ -38,7 +38,7 @@ $assert($label instanceof DOMElement && $label->parentNode === $carrier, 'The la
 $assert('Hello' === $carrier->getAttribute('data-copy'), 'The carrier keeps the attribute its generated content reads');
 $assert(! $carrier->hasAttribute('data-unused'), 'Attributes no generated content reads are not copied');
 
-$declares = static function (DOMElement $element, string $declaration) use ($css): bool {
+$declares = static function (DOMElement $element, string $declaration) use (&$css): bool {
     $matched = false;
     (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $selector, string $body) use ($element, $declaration, &$matched): string {
         if (str_contains($body, $declaration)) {
@@ -54,5 +54,35 @@ $declares = static function (DOMElement $element, string $declaration) use ($css
 $assert($declares($carrier, 'grid-template-areas:"stack"'), 'The carrier keeps its own grid rule');
 $assert($declares($label, 'grid-area:stack'), 'A child rule under the carrier still places the label');
 $assert($declares($label, 'background-clip:text'), 'A descendant rule under the carrier still reaches the label');
+
+// A block span nested in a carrier's text run and a caption beside that run
+// share one rule. The caption's own marker keeps the authored arm off every
+// RichText run, so the nested run needs an arm for its marker too.
+$html = '<style>'
+    . '.stats{display:grid;grid-template-columns:repeat(2,1fr)}'
+    . '.stats strong{color:#a03010;font-size:39px;line-height:1;display:block}'
+    . '.stats strong span{font-size:22px}'
+    . '.stats span{color:#405060;margin-top:11px;font-size:10px;display:block}'
+    . '@media(max-width:500px){.stats span{letter-spacing:2px}}'
+    . '</style><main><div class="stats"><div><strong>2010</strong><span data-note="a">Year opened</span></div>'
+    . '<div><strong>40<span>+</span></strong><span data-note="b">Pieces made</span></div></div></main>';
+$result = (new HtmlTransformer())->transform($html)->toArray();
+$css = '';
+foreach ($result['assets'] as $asset) {
+    if ('author-css' === ($asset['source'] ?? '')) $css .= $asset['content'];
+}
+$dom = new DOMDocument();
+$dom->loadHTML('<?xml encoding="UTF-8"><body>' . $result['serialized_blocks'] . '</body>', LIBXML_NOERROR);
+$xpath = new DOMXPath($dom);
+$nested = $xpath->query('//p//*[@data-blocks-engine-richtext-marker][.="+"]')->item(0);
+$caption = $xpath->query('//p//*[@data-blocks-engine-richtext-marker][.="Pieces made"]')->item(0);
+$assert($nested instanceof DOMElement && 1 === $xpath->query('ancestor::p[.="40+"]', $nested)->length, 'The nested span stays a run of its paragraph text');
+$assert($caption instanceof DOMElement, 'The caption is a RichText run too');
+foreach (array('display:block', 'margin-top:11px', 'font-size:10px', 'color:#405060', 'letter-spacing:2px') as $declaration) {
+    $assert($declares($nested, $declaration), "The shared rule still gives the nested span {$declaration}");
+    $assert($declares($caption, $declaration), "The shared rule still gives the caption {$declaration}");
+}
+$assert($declares($nested, 'font-size:22px'), 'The nested span keeps the size its own rule gives it');
+$assert(! $declares($caption, 'font-size:22px'), 'The caption does not take the nested span\'s size');
 
 echo "RichText carrier descendant rules passed\n";
