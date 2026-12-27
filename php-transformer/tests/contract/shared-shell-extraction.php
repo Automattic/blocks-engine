@@ -350,6 +350,10 @@ $cases += array(
 
 $boundForm = '<form method="post"><input type="email" name="email"><button type="submit">Join</button></form>';
 
+$deviceFooters = static fn(string $title): string =>
+    '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope=""><main><h1>' . $title . '</h1></main><footer>Wide screen</footer></div>'
+    . '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope=""><main><h1>' . $title . '</h1></main><footer>Small screen</footer></div>';
+
 $cases += array(
     'duplicate bound form keeps footer inline' => array(
         array('entrypoint' => 'index.html', 'files' => array(
@@ -390,6 +394,27 @@ $cases += array(
             $multiplePages = $pages($multiple);
             $assert(1 === count($multipleHeaders) && str_contains((string) $multipleHeaders[0]['canonical_block_markup'], 'One') && str_contains((string) $multipleHeaders[0]['canonical_block_markup'], 'Two') && 'route_edge' === ($multipleHeaders[0]['provenance']['reason'] ?? null), 'Several header landmarks that open every route form one shared header part.');
             foreach (array('index.html' => 'Home', 'about.html' => 'About') as $source => $title) $assert(!str_contains($multiplePages[$source]['canonical_block_markup'] ?? '', 'One') && str_contains($multiplePages[$source]['canonical_block_markup'] ?? '', $title), "{$source} drops both repeated header landmarks and keeps its content.");
+        },
+    ),
+
+    'page-only header does not claim the responsive footers' => array(
+        array('entrypoint' => 'index.html', 'files' => array(
+            'index.html' => '<header>Studio</header><main>Home</main><footer>Studio address</footer>',
+            'sales.html' => '<header>Studio</header><main>Sales</main><footer>Studio address</footer>',
+            'notes/first.html' => '<main><article><time itemprop="datePublished" datetime="2026-08-01">First</time></article></main><footer>Studio address</footer>',
+            'about.html' => $deviceFooters('About'),
+            'contact.html' => $deviceFooters('Contact'),
+        )),
+        static function (TransformerResult $result, Closure $assert) use ($pages): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'] ?? null;
+            $assert(is_array($plan), 'The page and post templates compile without colliding part slugs.');
+            $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug');
+            $assert(str_contains($parts['footer'], 'Studio address') && str_contains($parts['header'], 'Studio'), 'The site footer and page header keep their content.');
+            $routes = $pages($plan);
+            foreach (array('about.html', 'contact.html') as $path) {
+                $markup = $routes[$path]['canonical_block_markup'];
+                $assert(str_contains($markup, 'Wide screen') && str_contains($markup, 'Small screen'), "Both device footers stay on {$path}.");
+            }
         },
     ),
 
