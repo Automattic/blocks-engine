@@ -232,6 +232,23 @@ $cases += array(
         },
     ),
 
+    'explicit parts reuse each page\'s landmark scan' => array(
+        array('entrypoint' => 'index.html', 'files' => $site(6) + array_merge(...array_map(
+            static fn(int $i): array => array("parts/header-{$i}.html" => '<header class="site-header"><a href="/">Other Site ' . $i . '</a></header>', "parts/footer-{$i}.html" => '<footer class="site-footer"><p>Other Site ' . $i . '</p></footer>'),
+            range(1, 20)
+        ))),
+        static function (TransformerResult $result, Closure $assert): void {
+            $before = ShellCandidateDiscovery::landmarkScans();
+            $plan = (new WordPressSitePlan())->fromCompilerResult($result->toArray());
+            $scans = ShellCandidateDiscovery::landmarkScans() - $before;
+            $pages = count($plan['pages']);
+            $unbound = count(array_filter($plan['template_parts'], static fn(array $part): bool => 'unbound' === ($part['placement']['kind'] ?? null)));
+            $assert(40 === $unbound, 'Every unmatched explicit part is compared and stays unbound.', $unbound);
+            // 40 parts over every page would add 40 scans per page.
+            $assert($scans <= 2 * 8 * $pages, 'Landmark scans do not grow with the number of explicit parts.', array('pages' => $pages, 'scans' => $scans));
+        },
+    ),
+
     'landmark scan bound on 24-route seed' => array(
         array('entrypoint' => 'index.html', 'files' => $site(24)),
         static function (TransformerResult $result, Closure $assert, array $input) use ($scanPlan): void {

@@ -559,17 +559,23 @@ final class ShellExtraction
     public function bindExplicitParts(array $pages, array $parts, array $declarations, array $records = array()): array
     {
         $this->bindings->resolveManifestEntities($declarations, $records);
+        // Each part is compared with every page, and a page changes only when a
+        // part binds to it: its landmarks are read once per area until then.
+        $landmarks = array();
         foreach ($parts as &$part) {
             $area = $part['area'] ?? '';
             if ('unbound' !== ($part['placement']['kind'] ?? null) || !in_array($area, array('header', 'footer'), true)) continue;
-            $identity = ChromeIdentity::markup(ShellCandidateDiscovery::landmarkPartMarkup($part['canonical_block_markup'], $area));
+            $identity = hash('sha256', ChromeIdentity::markup(ShellCandidateDiscovery::landmarkPartMarkup($part['canonical_block_markup'], $area)));
             $sources = array();
-            foreach ($pages as &$page) {
+            foreach ($pages as $pageIndex => &$page) {
                 if (!empty($page['synthetic'])) continue;
-                $rows = $this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']), $page['source_path'], $area, false);
+                $rows = $landmarks[$pageIndex][$area] ??= array_map(
+                    static fn(array $row): array => array('offset' => $row['offset'], 'length' => $row['length'], 'identity' => hash('sha256', ChromeIdentity::markup($row['markup']))),
+                    $this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']), $page['source_path'], $area, false)
+                );
                 if (array() === $rows) continue;
                 foreach ($rows as $row) {
-                    if ($identity !== ChromeIdentity::markup($row['markup'])) continue 2;
+                    if ($identity !== $row['identity']) continue 2;
                     $bindings = $this->bindings->runtimeBindingsInRanges($declarations, $page, array($row));
                     if ($bindings['blocked'] || array() !== $bindings['refs']) continue 2;
                 }
@@ -579,6 +585,7 @@ final class ShellExtraction
                 foreach ($rows as $row) $markup = substr_replace($markup, $reference, $row['offset'], $row['length']);
                 $page['canonical_block_markup'] = $markup;
                 $page['content_hash'] = WordPressSitePlan::contentHash($markup);
+                unset($landmarks[$pageIndex]);
                 $sources[] = $page['source_path'];
             }
             unset($page);
