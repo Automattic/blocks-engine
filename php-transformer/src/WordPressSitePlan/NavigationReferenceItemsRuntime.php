@@ -5,11 +5,12 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 /**
  * A shared navigation entity holds one copy of each item. A reference whose
- * items present differently records their classes, anchor presentation and
- * label markup ({@see NavigationEntityProjection::ITEMS_KEY}); while that
- * reference renders, its items take them, in the order the entity's items
- * render. A recorded label applies only while the entity label still reads
- * the same text, so a label edited in the entity keeps its edit.
+ * items present differently records their classes, anchor presentation,
+ * typography and label markup ({@see NavigationEntityProjection::ITEMS_KEY});
+ * while that reference renders, its items take them, in the order the entity's
+ * items render. A recorded label applies only while the entity label still
+ * reads the same text, and recorded typography only where the entity item
+ * states none, so an item edited in the entity keeps its edit.
  */
 final class NavigationReferenceItemsRuntime
 {
@@ -36,6 +37,7 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
         foreach ( array( 'omit', 'current', 'entity' ) as $key ) {
             if ( array_key_exists( $key, $own ) && ! is_bool( $own[ $key ] ) ) return $inner_blocks;
         }
+        if ( array_key_exists( 'typography', $own ) && ( ! is_array( $own['typography'] ) || $own['typography'] !== array_filter( $own['typography'], 'is_string' ) ) ) return $inner_blocks;
         if ( ! array_key_exists( 'blocksEngineNavigationAnchor', $own ) ) continue;
         $anchor = $own['blocksEngineNavigationAnchor'];
         if ( ! is_array( $anchor ) ) return $inner_blocks;
@@ -124,6 +126,12 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
         $own = $presentation[ $position ];
         if ( ! empty( $own['omit'] ) ) continue; // Owner edits fail open, with entity presentation.
         $attrs = $block->parsed_block['attrs'] ?? array();
+        // Typography rests in either state, as the entity's own would.
+        if ( isset( $own['typography'] ) && is_array( $attrs['style'] ?? array() ) && is_array( $attrs['style']['typography'] ?? array() ) ) {
+            $attrs['style']['typography'] = ( $attrs['style']['typography'] ?? array() ) + array_diff_key( $own['typography'], array_intersect_key( $attrs, array( 'fontSize' => true, 'fontFamily' => true ) ) );
+            $block->parsed_block['attrs'] = $attrs;
+            unset( $block->attributes );
+        }
         $label = is_string( $own['label'] ?? null ) ? $text( $own['label'] ) : null;
         $replace_label = null !== $label && is_string( $attrs['label'] ?? null ) && $label === $text( $attrs['label'] );
         // The recorded presentation holds the state the item was captured in.
