@@ -52,6 +52,15 @@ final class DataAttributeReferences
         return false;
     }
 
+    /** Whether a stylesheet, or any script of the page, compiled out of the document or not, holds the data attribute's name or its `dataset` key. */
+    public static function isNamedAnywhere(HtmlTransformerSession $session, DOMElement $element, string $attribute): bool
+    {
+        $key = preg_replace('/-(?=[a-z])/', '-?', preg_quote(substr(strtolower($attribute), 5), '/'));
+
+        return self::isReferenced($session, $element, $attribute)
+            || self::documentScriptsMatch($session, $element, '/(?<![a-z0-9])' . $key . '(?![a-z0-9])/i');
+    }
+
     /** Whether a document script names the id, as a whole string or in a selector. */
     public static function isIdScriptReferenced(HtmlTransformerSession $session, DOMElement $element, string $id): bool
     {

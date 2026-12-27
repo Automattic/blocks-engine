@@ -31,10 +31,10 @@ $nodes = array(
     'p1' => array(),
     'p2' => array(),
 );
-$compile = static function (string $extraCss = '', array $overrides = array(), string $script = '') use ($css, $nodes): string {
+$compile = static function (string $extraCss = '', array $overrides = array(), string $script = '', string $hook = '') use ($css, $nodes): string {
     $html = '<html><head><link rel="stylesheet" href="s.css"></head><body><header><p>Head</p></header><main><p>Intro</p>'
         . '<div class="panel" data-blocks-engine-node-id="w">'
-        . '<div class="backdrop" data-blocks-engine-node-id="b"><div class="edge" data-blocks-engine-node-id="e"><div class="fill" data-blocks-engine-node-id="f"></div></div></div>'
+        . '<div class="backdrop"' . $hook . ' data-blocks-engine-node-id="b"><div class="edge" data-blocks-engine-node-id="e"><div class="fill" data-blocks-engine-node-id="f"></div></div></div>'
         . '<div class="content" data-blocks-engine-node-id="c"><p data-blocks-engine-node-id="p1">One</p><p data-blocks-engine-node-id="p2">Two</p></div>'
         . '</div><p>Outro</p></main>' . ('' === $script ? '' : '<script src="a.js"></script>') . '</body></html>';
     return (string) (new ArtifactCompiler())->compile(array('files' => array(
@@ -62,5 +62,13 @@ udt_assert($kept($compile('', array(), 'document.querySelector(".fill").addEvent
 
 udt_assert($kept($compile('.backdrop + .content{color:red}')), 'a box a sibling selector reads keeps the tree');
 udt_assert($kept($compile('.panel > .content:nth-child(2){color:red}')), 'a box that sets the position of its sibling keeps the tree');
+
+// A data attribute matters only where a stylesheet or a script names it.
+$hook = ' data-test-hook="page-bg"';
+udt_assert(! $kept($compile('', array(), 'document.title = "Shop";', $hook)), 'a data attribute nothing names should not keep the tree');
+udt_assert($kept($compile('[data-test-hook]{color:red}', array(), '', $hook)), 'a box a stylesheet addresses by its data attribute keeps the tree');
+udt_assert($kept($compile('', array(), 'document.querySelector("[data-test-hook]").textContent = "Open";', $hook)), 'a box a script addresses by its data attribute keeps the tree');
+udt_assert($kept($compile('', array(), 'for (const box of document.querySelectorAll("div")) if (box.dataset.testHook) box.textContent = "Open";', $hook)), 'a box a script finds by its dataset key keeps the tree');
+udt_assert($kept($compile('', array(), '', ' data-blocks-engine-capture-dialog-panel="p"')), 'a box the capture marks keeps the tree');
 
 echo "unseen-decoration-tree: ok\n";
