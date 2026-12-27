@@ -1334,6 +1334,7 @@ final class SharedChromeStylesheets
         // compound can match it need the full matcher.
         $index = CssSubjectIndex::build(array_values($rules));
         $result = array();
+        $placed = array();
         foreach ($pages as $page) {
             $document = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
             foreach ((new \DOMXPath($document))->query('//*[@id or @class]') ?: array() as $element) {
@@ -1355,13 +1356,16 @@ final class SharedChromeStylesheets
                         } elseif ('auto' !== $value) $unsafe = true;
                     }
                 }
+                // The rule reaches every element that carries the class, so one
+                // the author placed elsewhere keeps the class out of it.
+                if ($absolute && $unsafe) foreach (preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array() as $class) $placed['.' . CssIdent::escape($class)] = true;
                 if (!$absolute || $unsafe) continue;
                 // Eligibility comes from source siblings retained during extraction,
                 // not from the post-extraction DOM's first-child position.
                 if (!$unsafe) $result[$hook] = '.wp-site-blocks ' . $hook . '{top:0}';
             }
         }
-        return implode('', $result);
+        return implode('', array_diff_key($result, $placed));
     }
 
     /**
