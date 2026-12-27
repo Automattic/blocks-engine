@@ -27,6 +27,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Closure;
 use DOMElement;
 
@@ -1487,7 +1488,7 @@ final class ProjectedNavigationConverter implements ElementConverter
     private function collapsePanelKeepsHost(DOMElement $panel, DOMElement $navigation): bool
     {
         foreach ( $panel->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ! $child->isSameNode($navigation) ) {
+            if ( $child instanceof DOMElement && ! $child->isSameNode($navigation) && ! ShellLandmarkPolicy::isDocumentResource($child) ) {
                 return true;
             }
         }
