@@ -1775,6 +1775,11 @@ final class ProjectedNavigationConverter implements ElementConverter
                 return $portable;
             }
         }
+        // A navigation projected into the toggle's own slot renders there, not
+        // in the panel that held it in the source.
+        if ( true === $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle)?->isSameNode($navigation) ) {
+            return $portable;
+        }
         if ( $toggleContainingBlock !== $navigationContainingBlock
             && ! ( $toggleContainingBlock instanceof DOMElement && $navigationContainingBlock instanceof DOMElement && $toggleContainingBlock->isSameNode($navigationContainingBlock) ) ) {
             return array();
