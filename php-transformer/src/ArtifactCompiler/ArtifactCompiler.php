@@ -230,6 +230,7 @@ final class ArtifactCompiler
         $timer->start('compose.artifact_assembly');
         $startedAt = hrtime(true);
         $this->pages->destinationBlockSupports = TransformOptions::destinationBlockSupports($artifact);
+        $this->pages->documentBlockMarkup = array();
         $this->pages->sourceUrl = RouteLinks::sourceUrl(array($artifact['provenance'] ?? null));
         $normalized = $reduction['normalized'];
         $routeIdentities = array();
