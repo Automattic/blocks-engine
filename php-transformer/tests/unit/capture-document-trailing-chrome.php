@@ -156,4 +156,33 @@ $assert(array() === $intersection['chrome'], 'The intersection includes posts wi
 $ambiguous = $group('data-blocks-engine-capture-desktop-document', $root . $root . $tail);
 $assert($ambiguous === $separate($ambiguous)['pages'][0]['canonical_block_markup'], 'Ambiguous main-owning roots are untouched.');
 
+// The home page holds its own footer once per device, so every other route
+// gets a template of its own. The posts' own templates still render the dialog
+// their button opens, inside the one captured document.
+$route = static function (string $title, array $devices, string $main, string $footerClass, string $tail = ''): string {
+    $body = '';
+    foreach ($devices as $device) {
+        $suffix = 'desktop' === $device ? '' : '--data-blocks-engine-capture-' . $device;
+        $body .= '<div class="data-blocks-engine-capture-' . $device . '-document" data-blocks-engine-capture-device-document="' . $device . '" data-blocks-engine-capture-document-scope=""><div class="site-root">'
+            . '<header id="site-header' . $suffix . '"><a href="/">Example Journal</a></header><main id="main' . $suffix . '">' . $main . '</main>'
+            . '<footer id="site-footer' . $suffix . '" class="' . $footerClass . '"><a href="/about/">About</a><p>Example footer</p></footer></div>' . $tail . '</div>';
+    }
+    return '<!doctype html><html><head><title>' . $title . '</title><style>.wide{padding:40px}.plain{padding:10px}</style></head><body>' . $body . '</body></html>';
+};
+$dialog = '<div role="dialog" id="topics" hidden aria-label="Topics"><ul><li><a href="/news/">News</a></li><li><a href="/tips/">Tips</a></li></ul></div>';
+$files = array(array('path' => 'index.html', 'content' => $route('Home', array('desktop', 'mobile'), '<h1>Home</h1><p>Welcome.</p>', 'wide')));
+foreach (array('about', 'contact') as $slug) $files[] = array('path' => $slug . '/index.html', 'content' => $route($slug, array('desktop'), '<h1>' . $slug . '</h1><p>All of ' . $slug . '.</p>', 'plain'), 'metadata' => array('post_type' => 'page', 'title' => $slug));
+foreach (array('one', 'two', 'three') as $slug) $files[] = array('path' => 'post/' . $slug . '/index.html', 'content' => $route('Story ' . $slug, array('desktop'), '<button type="button" aria-controls="topics" aria-expanded="false" aria-haspopup="dialog">Choose topic</button><article><h1>Story ' . $slug . '</h1><p>Text of ' . $slug . '.</p></article>', 'plain', $dialog), 'metadata' => array('post_type' => 'post', 'title' => 'Story ' . $slug));
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+$excluded = array_merge(...array_map(static fn(array $part): array => $part['placement']['excluded_template_slugs'] ?? array(), $plan['template_parts']));
+$assert(in_array('single', $excluded, true), 'The home footer part keeps the posts off the generic frame.');
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+foreach ($plan['pages'] as $page) {
+    if ('post' !== $page['post_type']) continue;
+    $rendered = $templates[$page['route_template'] ?? 'single'] . $page['canonical_block_markup'];
+    $assert(1 === substr_count($rendered, '>Choose topic<') && 1 === substr_count($rendered, '>Tips<'), 'A post renders its button and the dialog it opens: ' . $page['source_path']);
+    $assert(1 === preg_match_all('/<div class="[^"]*data-blocks-engine-capture-desktop-document/', $rendered), 'The captured document box is not nested in itself.');
+    $assert(strpos($rendered, '>Tips<') > strpos($rendered, '"slug":"footer"'), 'The dialog follows the footer, as in the source.');
+}
+
 echo "capture-document-trailing-chrome: passed\n";

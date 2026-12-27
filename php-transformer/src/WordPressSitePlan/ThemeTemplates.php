@@ -594,16 +594,14 @@ final class ThemeTemplates
         $liveOverrides = array_fill_keys(array_map(TemplateSlugs::forPage(...), $pages), true);
         $overrides = array_intersect_key($overrides, $liveOverrides);
         foreach (array_keys($overrides) as $slug) $templates[] = $make($slug, 'templates/' . $slug . '.html', $markup($slug));
+        // Every captured post gave up the shared document chrome, so a post's
+        // own route template renders it as the generic one does.
+        $postRoutes = array();
+        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null)) $postRoutes[TemplateSlugs::forPage($page)] = true;
         foreach ($templates as &$template) {
-            $lifecycle = self::AUTHORED_PAGE === $template['slug'] ? 'page' : $template['slug'];
+            $lifecycle = self::AUTHORED_PAGE === $template['slug'] ? 'page' : (isset($postRoutes[$template['slug']]) ? 'single' : $template['slug']);
             if (!isset($documentChrome[$lifecycle])) continue;
-            // Document chrome frames the post content (leading and trailing side
-            // regions around the slot), so it replaces the template's own slot and
-            // keeps that slot's attributes. A template without a slot keeps the
-            // chrome after its markup.
-            $chrome = $documentChrome[$lifecycle];
-            $framed = preg_replace_callback('/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/', static fn(array $slot): string => str_replace('<!-- wp:post-content /-->', $slot[0], $chrome), $template['canonical_block_markup'], 1, $count);
-            $template['canonical_block_markup'] = 1 === $count ? (string) $framed : $template['canonical_block_markup'] . "\n" . $chrome;
+            $template['canonical_block_markup'] = self::withDocumentChrome($template['canonical_block_markup'], $documentChrome[$lifecycle]);
             $template['content_hash'] = WordPressSitePlan::contentHash($template['canonical_block_markup']);
         }
         unset($template);
@@ -665,6 +663,36 @@ final class ThemeTemplates
              }
          }
          return $templates;
+    }
+
+    /**
+     * Document chrome frames the post content (leading and trailing side
+     * regions around the slot). A template whose frame already is the captured
+     * document takes the regions inside it, where the source has them: a second
+     * document box would repeat its scrolling and background. Any other
+     * template's slot is replaced by the chrome, which keeps that slot's
+     * attributes. A template without a slot keeps the chrome after its markup.
+     */
+    private static function withDocumentChrome(string $template, string $chrome): string
+    {
+        $slot = '<!-- wp:post-content /-->';
+        $nodes = ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($chrome));
+        $roots = ShellCandidateDiscovery::topLevelNodeIds($nodes);
+        $children = 1 === count($roots) ? $nodes[$roots[0]]['children'] : array();
+        if (array() !== $children) {
+            $start = $nodes[$children[0]]['offset'];
+            $end = $nodes[$children[count($children) - 1]]['end'];
+            $opening = substr($chrome, 0, $start);
+            $closing = substr($chrome, $end);
+            $frame = trim($template);
+            if (str_starts_with($frame, $opening) && str_ends_with($frame, $closing) && 1 === count((new BlockMarkupIndex($frame))->topLevel())) {
+                $content = substr($frame, strlen($opening), strlen($frame) - strlen($opening) - strlen($closing));
+                [$leading, $trailing] = explode($slot, substr($chrome, $start, $end - $start), 2);
+                return $opening . $leading . $content . $trailing . $closing;
+            }
+        }
+        $framed = preg_replace_callback('/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/', static fn(array $match): string => str_replace($slot, $match[0], $chrome), $template, 1, $count);
+        return 1 === $count ? (string) $framed : $template . "\n" . $chrome;
     }
 
     /**
