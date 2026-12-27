@@ -134,7 +134,7 @@ $assert(! str_contains((string) ($compiled['serialized_blocks'] ?? ''), 'data-bl
 $assert(1 === $uncapturedReads, 'an uncaptured glyph asset is still decoded');
 $assert(! isset($social($uncaptured)['attrs']['iconColorValue']) && array() !== $undecodable($uncaptured), 'an uncaptured undecodable glyph keeps today\'s finding');
 [ , $mixedReads ] = $compileReferenced($cluster('/icons/item.avif', '#1877f2') . '<p><img src="/icons/item.avif" width="8" height="8" alt=""></p>');
-$assert(1 === $mixedReads, 'an asset with one uncaptured reference is still decoded');
+$assert(2 === $mixedReads, 'mixed references still decode the asset during shared preparation and read it to embed the drawing during page compilation');
 
 // Glyph inspection survives page indexing, including negative results. A reused
 // path/reference id with changed bytes must not inherit the previous colour.
