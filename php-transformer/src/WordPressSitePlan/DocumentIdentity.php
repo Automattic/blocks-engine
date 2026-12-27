@@ -140,11 +140,11 @@ final class DocumentIdentity
      * compiled body is the faithful result, not a loss, so it becomes an
      * empty-content page under the shared template. A document without a
      * declared body (an empty file or a bare fragment) still has to prove
-     * content.
+     * content. `$besideShells` reads the body without its header and footer.
      *
      * @param array<string,mixed> $document
      */
-    public static function hasEmptySourceBody(array $document): bool
+    public static function hasEmptySourceBody(array $document, bool $besideShells = false): bool
     {
         if (!empty($document['entrypoint']) || !is_string($document['html'] ?? null)) return false;
         $html = preg_replace('~<!--.*?-->~s', '', $document['html']) ?? '';
@@ -155,7 +155,7 @@ final class DocumentIdentity
         }
         $html = preg_replace('~<(head|script|style|template)\b[^>]*>.*?</\1\s*>~is', '', $html) ?? '';
         if (1 !== preg_match('~<body\b([^>]*)>(.*?)(?:</body\s*>|$)~is', $html, $match)) return false;
-        $body = $match[0];
+        $body = $besideShells ? preg_replace('~<(header|footer)\b[^>]*>.*?</\1\s*>~is', '', $match[0]) ?? $match[0] : $match[0];
         // An SVG with no drawable element (a hidden symbol store) paints nothing.
         $body = preg_replace_callback('~<svg\b[^>]*>.*?</svg\s*>~is', static fn(array $svg): string => preg_match('~<(?:path|rect|circle|ellipse|line|polyline|polygon|text|image|use|foreignObject)\b~i', $svg[0]) ? $svg[0] : '', $body) ?? $body;
         if ('' !== trim(html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'), " \t\n\r\0\x0B\u{00A0}")) return false;

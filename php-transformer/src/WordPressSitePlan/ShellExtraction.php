@@ -1112,7 +1112,7 @@ final class ShellExtraction
                     $diagnostics[] = array('code' => 'wordpress_site_plan_shell_retained_ambiguous', 'severity' => 'warning', 'message' => "{$area} shell candidate cannot be removed unambiguously from {$page['source_path']}.", 'area' => $area, 'source_path' => $page['source_path'], 'provenance' => self::shellProvenance($area, 'retained', 'removal_ambiguous', $candidates));
                     continue 2;
                 }
-                if ( '' === trim($withoutShell) ) {
+                if ( '' === trim($withoutShell) && empty($page['empty_source_body']) ) {
                     $diagnostics[] = array('code' => 'wordpress_site_plan_shell_retained_only_content', 'severity' => 'info', 'message' => "{$area} shell remains page-owned because removing it would leave the page empty.", 'area' => $area, 'source_path' => $page['source_path'], 'provenance' => self::shellProvenance($area, 'retained', 'only_content', $candidates));
                     continue 2;
                 }

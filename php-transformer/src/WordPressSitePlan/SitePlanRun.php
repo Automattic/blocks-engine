@@ -633,7 +633,12 @@ final class SitePlanRun
         // checked against their projected source markup. Only this call sees
         // that working key; $templates is emitted without it.
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $syncedPatterns, $bindingTemplates, $this->withProjectedSource($templates, $pageSourceMarkup)), $paginationOwners);
-        foreach ($pages as &$page) unset($page['_projected_source_block_markup']); unset($page);
+        foreach ($pages as &$page) {
+            unset($page['_projected_source_block_markup']);
+            // A page that kept its own header or footer is not empty.
+            if ('' !== trim((string) $page['canonical_block_markup'])) unset($page['empty_source_body']);
+        }
+        unset($page);
         // Related-section queries are registered while article chrome is factored.
         $assets = ListingQueryPresentation::project($assets, $this->listings->queryContainers(), $runtimeDeclarations, $runtimeEntityRecords);
         $pages = TemplateSlugs::assignUnicodeOverrides($pages, $templates);
@@ -1385,7 +1390,12 @@ final class SitePlanRun
         if ( $part ) return $rows;
         // What follows a footer is known once every page's document is read.
         $this->shellExtraction->discovery->closedDialogTails->record(array_map(static fn(array $document, array $row): array => array('html' => (string) ($document['html'] ?? ''), 'markup' => $row['canonical_block_markup']), array_values($documents), $rows));
-        foreach ( array_values($documents) as $index => $document ) $rows[$index]['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $references, $rows[$index]['canonical_block_markup']);
+        foreach ( array_values($documents) as $index => $document ) {
+            $rows[$index]['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $references, $rows[$index]['canonical_block_markup']);
+            // A body with nothing but the site's header and footer is empty once both are shared.
+            $content = str_replace(array_column($rows[$index]['shell_candidates'], 'markup'), '', $rows[$index]['canonical_block_markup']);
+            if ( '' === trim($content) && DocumentIdentity::hasEmptySourceBody($document, true) ) $rows[$index]['empty_source_body'] = true;
+        }
         return $rows;
     }
     /** @param array<int,array<string,mixed>> $assets @return array<int,array<string,string>> */

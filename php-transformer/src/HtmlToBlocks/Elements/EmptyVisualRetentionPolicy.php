@@ -216,16 +216,9 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
                 // In flow, a state that gives it any size moves what follows.
                 || ( $flat && $this->hasStateRule($node) )
                 || $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($node, array( 'background', 'background-color', 'background-image', 'border', 'box-shadow', 'outline' ))
+                || $this->hasMeaningfulAttribute($node)
             ) {
                 return false;
-            }
-            foreach ( BoxTree::authoredAttributes($node) as $attribute ) {
-                $name = strtolower($attribute->name);
-                // A data attribute that no stylesheet and no script names, as a test hook, addresses nothing.
-                if ( ! in_array($name, array( 'class', 'id', 'name', 'style', 'aria-hidden' ), true)
-                    && ( ! str_starts_with($name, 'data-') || str_starts_with($name, CaptureEvidence::ATTRIBUTE_PREFIX) || DataAttributeReferences::isNamedAnywhere($this->session, $node, $name) ) ) {
-                    return false;
-                }
             }
         }
 
@@ -234,6 +227,93 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         }
         $evidence->omit($element);
         return true;
+    }
+
+    /**
+     * The page's footer becomes a template part that renders after the post
+     * content. Blank space the source has below that footer would then lie
+     * above it and push it down. Nobody sees that space where the source has
+     * it, so it is not saved. It stays when it, or anything around or after
+     * it, is drawn, or when something addresses it.
+     */
+    public function isBlankAfterPageFooter(DOMElement $element): bool
+    {
+        if ( ! ShellLandmarkPolicy::followsPageFooter($element) || ! $this->isUnaddressedBlank($element) ) {
+            return false;
+        }
+        for ( $node = $element; $node->parentNode instanceof DOMElement; $node = $node->parentNode ) {
+            // Space before another box is a gap, not the end of the page.
+            for ( $next = $node->nextElementSibling; null !== $next; $next = $next->nextElementSibling ) {
+                if ( ! ShellLandmarkPolicy::isDocumentResource($next) && ! $this->isUnaddressedBlank($next) ) {
+                    return false;
+                }
+            }
+            $parent = $node->parentNode;
+            // Items of a flex or grid container share its space, and may show in another order.
+            if ( ! $this->declaresOnly($parent, array( 'display' => array( 'block', 'flow-root' ) )) ) {
+                return false;
+            }
+            if ( 'body' === strtolower($parent->tagName) ) {
+                break;
+            }
+            // The space shows the paint of a box it makes taller. The page's own backdrop fills the window without it.
+            if ( $this->declaresPaint($parent) ) {
+                return false;
+            }
+        }
+
+        return $this->session->authorStyleAnalysis()->isUnreadByOtherElements($element);
+    }
+
+    /** Whether a tree of empty boxes draws nothing at any width or in any state, and no script, link or attribute addresses it. */
+    private function isUnaddressedBlank(DOMElement $element): bool
+    {
+        if ( '' !== trim($element->textContent ?? '') || $this->emptyElementFootprint->subtreeIsDrawnByStyles($element) ) {
+            return false;
+        }
+        foreach ( array( $element, ...SourceDom::descendantElements($element) ) as $node ) {
+            $id = trim(SourceDom::attr($node, 'id'));
+            if ( ! in_array(strtolower($node->tagName), array( 'div', 'section', 'article', 'aside' ), true)
+                || $this->runtimeIslands->isRuntimeDomTarget($node)
+                || ( '' !== $id && ( SourceDom::documentReferencesFragmentId($node, $id) || DataAttributeReferences::isIdScriptReferenced($this->session, $node, $id) ) )
+                || $this->hasStateRule($node)
+                || $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($node, array( 'background', 'background-color', 'background-image', 'border', 'box-shadow', 'outline' ))
+                || $this->hasMeaningfulAttribute($node)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Whether an author rule paints the element's box at some width. */
+    private function declaresPaint(DOMElement $element): bool
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null) as $property => $values ) {
+            foreach ( $values as $value ) {
+                if ( $this->emptyElementFootprint->hasVisibleEmptyVisualPaint(array( $property => $value ), $element) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether an empty box carries an attribute that is more than a style hook or a name nothing reads. */
+    private function hasMeaningfulAttribute(DOMElement $element): bool
+    {
+        foreach ( BoxTree::authoredAttributes($element) as $attribute ) {
+            $name = strtolower($attribute->name);
+            // A data attribute that no stylesheet and no script names, as a test hook, addresses nothing.
+            if ( ! in_array($name, array( 'class', 'id', 'name', 'style', 'aria-hidden' ), true)
+                && ( ! str_starts_with($name, 'data-') || str_starts_with($name, CaptureEvidence::ATTRIBUTE_PREFIX) || DataAttributeReferences::isNamedAnywhere($this->session, $element, $name) ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether any author rule for an interaction state could match the element, whatever it declares. */
