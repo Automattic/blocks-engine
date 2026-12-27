@@ -53,6 +53,14 @@ rcl_assert(str_contains($folded['css'], '{padding-right:18px;padding-left:18px}'
 $gutter = rcl_compile('.band{padding:80px 0;background:#e8f3ee}.wrap{max-width:72rem;margin:0 auto;padding:0 32px}', $html);
 rcl_assert(! preg_match('/class="[^"]*\bwrap\b/', $gutter['markup']) && str_contains($gutter['css'], 'padding-right:max(32px,50% - 36rem)'), 'a maximum width with its own gutter folds too');
 
+// A section without a background keeps its padding as native block attributes,
+// saved inline: its zero sides must not win over the measure's inset.
+foreach ( array( '.band{padding:80px 0}', 'section{padding:clamp(3rem,6vw,5rem) 0}' ) as $padding ) {
+    $native = rcl_compile($padding . '.wrap{max-width:72rem;margin:0 auto;padding:0 32px}', $html);
+    rcl_assert(! preg_match('/class="[^"]*\bwrap\b/', $native['markup']), 'the measure folds into a section with native padding: ' . $padding);
+    rcl_assert(! preg_match('/<section[^>]*style="[^"]*padding(?:-left|-right)?:/', $native['markup']), 'no inline side padding overrides the inset: ' . $padding);
+}
+
 $cases = array(
     'a painted wrap' => array($reset . $band . $wrap . '.wrap{background:#eee}', $html),
     'a wrap that is a grid' => array($reset . $band . $wrap . '.wrap{display:grid;gap:20px}', $html),

@@ -99,6 +99,9 @@ final class CentredMeasureFold
         }
         $this->session->layoutGeometryState()->registerRule($carrier, implode("\n", $rules));
         $attrs = $this->styleResolver->presentationAttributes($section);
+        // The section's native padding is saved inline, where its zero sides
+        // would win over the carrier's.
+        if ( is_array($attrs['style']['spacing']['padding'] ?? null) ) unset($attrs['style']['spacing']['padding']['left'], $attrs['style']['spacing']['padding']['right']);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
 
         return $this->blocks->createBlock('core/group', $attrs, ArrayField::array($childBlock, 'innerBlocks'), $section);
