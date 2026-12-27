@@ -905,6 +905,12 @@ final class FormControlMetadataBuilder
         $authoredAriaLabel = SourceDom::attr($control, 'aria-label');
         $ariaLabel = trim($authoredAriaLabel);
         $label = $this->labelElement($control);
+        if ( $label instanceof DOMElement && '' !== $ariaLabel ) {
+            $visible = $this->visibleFieldLabel($control, $label);
+            if ( '' !== $visible && trim($visible) !== $this->collapseRepeatedLabel($ariaLabel) ) {
+                return $visible;
+            }
+        }
         if ( '' !== $ariaLabel ) {
             $collapsed = $this->collapseRepeatedLabel($ariaLabel);
             // An authored label can carry the space that separates its own text
@@ -930,6 +936,28 @@ final class FormControlMetadataBuilder
 
         $text = $this->labelledByText($control);
         return '' !== $text ? $text : ($this->precedingLabel($control)['text'] ?? '');
+    }
+
+    /**
+     * The words a native field's label shows, or '' when it shows none (it is
+     * hidden, or only a required marker). They name the field over an
+     * aria-label, which can add wording the page never displays. Choices and
+     * scripted comboboxes keep their own naming rules.
+     */
+    private function visibleFieldLabel(DOMElement $control, DOMElement $label): string
+    {
+        if ( ! in_array(strtolower($control->tagName), array( 'input', 'select', 'textarea' ), true)
+            || in_array(FormControlClassifier::controlType($control), array( 'checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'hidden' ), true)
+            || '' === trim(str_replace('*', '', $this->renderedText($label))) ) {
+            return '';
+        }
+        for ( $wrapper = $label->parentNode; $wrapper instanceof DOMElement && ! SourceDom::elementContains($wrapper, $control); $wrapper = $wrapper->parentNode ) {
+            if ( $wrapper->hasAttribute('hidden') || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($wrapper) ?? false) ) {
+                return '';
+            }
+        }
+
+        return $this->labelText($label);
     }
 
     /** @var \SplObjectStorage<DOMElement, array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null>|null */
