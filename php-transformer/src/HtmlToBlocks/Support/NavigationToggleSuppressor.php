@@ -15,7 +15,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeclaredPresentation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeviceDocumentCopies;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -1793,6 +1795,7 @@ final class NavigationToggleSuppressor
                 continue;
             }
             if ( $signature === $this->sourceNavigationSignature($candidate)
+                && ! $this->neverShowTogether($navigationRoot, $candidate)
                 && ($this->hasMobileNavigationSignal($navigationRoot)
                     || ($this->hasMobileNavigationSignal($candidate) && ! $this->isContentNavigationBesideChromeVariant($navigationRoot, $candidate)))
                 && (null === $variantRoot || $this->hasMenuVisibilityEvidence($navigationRoot) || $this->hasMenuVisibilityEvidence($candidate))
@@ -1802,6 +1805,16 @@ final class NavigationToggleSuppressor
         }
 
         return null;
+    }
+
+    /**
+     * Whether no captured device shows both menus. The device then decides
+     * which one appears, so neither is what the other collapses into on a
+     * narrow screen.
+     */
+    private function neverShowTogether(DOMElement $navigation, DOMElement $candidate): bool
+    {
+        return array() === DeviceDocumentCopies::devicesShowing($candidate, DeviceDocumentCopies::devicesShowing($navigation, EngineMarker::CORE_VIEWPORTS));
     }
 
     /**
