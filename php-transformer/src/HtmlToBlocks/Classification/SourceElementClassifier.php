@@ -1241,11 +1241,7 @@ final class SourceElementClassifier
                 && '' !== trim(SourceDom::attr($element, 'aria-label')))
             || ('' === trim(SourceDom::attr($element, 'role'))
                 && 1 === preg_match('/^\d+$/D', trim(SourceDom::attr($element, 'tabindex')))
-                && 1 === preg_match('/(?:^|[^a-z])(?:prev|previous|next)(?:[^a-z]|$)/', strtolower(implode(' ', array(
-                    SourceDom::attr($element, 'aria-label'),
-                    SourceDom::attr($element, 'title'),
-                    SourceDom::authorIdentityAttribute($element, 'class'),
-                ))))))
+                && $this->namesSteppingDirection($element)))
             && ! self::isDocumentNavigationLink($element)
             && ! $this->isExpandedCarouselState($element, $root);
     }
@@ -1566,11 +1562,21 @@ final class SourceElementClassifier
             }
             $controls[] = $candidate;
         }
-        if ( 2 === count($controls) ) {
+        if ( 2 === count($controls) || ( 1 === count($controls) && $this->namesSteppingDirection($controls[0]) ) ) {
             return true;
         }
 
         return $this->isBreakpointControlPairSet($controls, $slideCount);
+    }
+
+    /** A slider that does not loop leaves out the arrow it cannot use: at its first slide only "Next" exists. */
+    private function namesSteppingDirection(DOMElement $control): bool
+    {
+        return 1 === preg_match('/(?:^|[^a-z])(?:prev|previous|next)(?:[^a-z]|$)/', strtolower(implode(' ', array(
+            SourceDom::attr($control, 'aria-label'),
+            SourceDom::attr($control, 'title'),
+            SourceDom::authorIdentityAttribute($control, 'class'),
+        ))));
     }
 
     /**
