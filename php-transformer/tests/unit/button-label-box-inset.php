@@ -166,6 +166,8 @@ $row = $submit('.btn{padding:6px 12px}.btn div{margin:0 8px}@media(max-width:600
 $assert('6px 20px' === ($row['styles']['padding'] ?? null) && array( '6px 14px' ) === array_column($row['patches'], 'padding'), 'a responsive submit label margin becomes a padding variant', $row);
 $row = $submit('.btn{padding:8px 12px}');
 $assert('8px 12px' === ($row['styles']['padding'] ?? null), 'a submit label with no box leaves the padding alone', $row);
+$row = $submit('.btn{padding:0 12px}.btn span{margin:initial;padding:unset}.btn div{padding:8px 0}', '<span><div>Send</div></span>');
+$assert('8px 12px' === ($row['styles']['padding'] ?? null), 'a reset to initial or unset around the label adds nothing and keeps the inner padding', $row);
 
 if ( 0 < $failures ) {
     fwrite(STDERR, "button label box inset FAILED: {$passes} passed, {$failures} failed\n");

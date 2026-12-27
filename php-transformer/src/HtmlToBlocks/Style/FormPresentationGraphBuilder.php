@@ -699,7 +699,7 @@ final class FormPresentationGraphBuilder
             }
             $row = array( 'index' => $index );
             $caption = null !== $this->controlCaption && $control->isSameNode($this->controlCaption['control']) ? $this->controlCaption['caption'] : null;
-            $roles = array( 'control' => $control, 'label' => $caption ?? FormControlLabel::element($control) );
+            $roles = array( 'control' => $control, 'label' => $caption ?? FormControlLabel::element($control) ?? FormControlLabel::unlabelledChoiceCaption($control) );
             // A legend is laid out above its fieldset's content, never as an item of its flex or grid row.
             if ( null !== $caption && 'legend' !== strtolower($caption->tagName) && null !== ($labelRow = $this->labelRow($index, $caption, $control, $analysis['rules'], $customPropertyAnalysis['rules'], $variants)) ) {
                 $labelRows[] = $labelRow;
@@ -2347,7 +2347,7 @@ final class FormPresentationGraphBuilder
         foreach ( $this->controls($form) as $control ) {
             if (($carrier = self::soleTextCarrier($control)) instanceof DOMElement) $elements[] = $carrier;
             if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) { $elements[] = $proxy; foreach ($proxy->getElementsByTagName('svg') as $svg) $elements[] = $svg; if (($box = self::soleElementChild($proxy)) instanceof DOMElement) $elements[] = $box; }
-            $label = FormControlLabel::element($control);
+            $label = FormControlLabel::element($control) ?? FormControlLabel::unlabelledChoiceCaption($control);
             if ( $label instanceof DOMElement ) $elements[] = $label;
             $excluded = array( $control );
             if ( null !== $this->requiredMarker && ($marker = ($this->requiredMarker)($control)) instanceof DOMElement ) {

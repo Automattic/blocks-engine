@@ -645,8 +645,18 @@ final class ShellCandidateDiscovery
         // of the masthead (a desktop bar and a mobile bar, each shown by its
         // own media query), so the header runs through it as well.
         $menuAt = $navAt;
-        $menu = self::menuItems(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']));
-        while (array() !== $menu && $navAt + 2 < count($ranges) && $menu === self::menuItems(substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']))) ++$navAt;
+        $firstMenuBox = substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']);
+        $menu = self::menuItems($firstMenuBox);
+        while ($navAt + 2 < count($ranges)) {
+            $next = substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']);
+            if (array() !== $menu && $menu === self::menuItems($next)) { ++$navAt; continue; }
+            // A drawer and an inline menu need not lower to the same menu
+            // items. Complementary capture gates on the same authored header
+            // prove that these adjacent boxes are one masthead all the same.
+            $end = $ranges[$navAt]['offset'] + $ranges[$navAt]['length'];
+            if ($navAt === $menuAt && '' === trim(substr($markup, $end, $ranges[$navAt + 1]['offset'] - $end)) && self::isDeviceHeaderPair($firstMenuBox, $next)) ++$navAt;
+            break;
+        }
         if (2 <= count($ranges) - $navAt) {
             $head = $ranges[$navAt];
             $start = $ranges[$lead]['offset'];
@@ -1871,6 +1881,30 @@ final class ShellCandidateDiscovery
     {
         if (!preg_match('/^(<!--\s*wp:group(?:\s+[^>]*?)?-->)(<div\b[^>]*>)/s', $markup, $match)) return null;
         return $match[1] . $match[2];
+    }
+
+    private static function isDeviceHeaderPair(string $first, string $second): bool
+    {
+        $header = static function (string $markup): array {
+            $end = strpos($markup, '-->');
+            if (false === $end || !preg_match('~^<!--\s*wp:[^\s/]+/layout-shell\s+(\{.*\})\s*$~sD', substr($markup, 0, $end), $match)) return array();
+            $attrs = json_decode($match[1], true);
+            $wrapper = $attrs['wrappers'][0] ?? null;
+            return is_array($wrapper) && 'header' === ($wrapper['tagName'] ?? null) ? ArrayField::array($wrapper, 'attributes') : array();
+        };
+        $left = $header($first);
+        $right = $header($second);
+        // Compare both source orders; the non-primary capture id carries
+        // the profile suffix, but both boxes retain their own id in the part.
+        foreach (array(array($left, $right), array($right, $left)) as [$only, $other]) {
+            $profile = $only[CaptureEvidence::DEVICE_ONLY] ?? null;
+            $id = $other['id'] ?? '';
+            if (is_string($profile) && '' !== $profile && is_string($id) && '' !== $id
+                && $profile === ($other[CaptureEvidence::DEVICE_HIDE] ?? null)
+                && !isset($only[CaptureEvidence::DEVICE_HIDE]) && !isset($other[CaptureEvidence::DEVICE_ONLY])
+                && $id . CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . $profile === ($only['id'] ?? null)) return true;
+        }
+        return false;
     }
 
     private static function isShellLandmarkBlock(string $name): bool
