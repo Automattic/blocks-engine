@@ -40,6 +40,17 @@ foreach (array(
     foreach ($checks as $name => $ok) if (!$ok) throw new RuntimeException("$case: $name\n$stylesheet");
 }
 
+// The input's pseudo-element rules follow it to core/search, states and weight included.
+$page = '<!doctype html><html><head><style>.entry::placeholder{color:#123}.field .entry:focus::placeholder{color:#456}.entry::-webkit-input-placeholder{opacity:.5}.field input[type=search]::-webkit-search-decoration,.field input[type=search]::-webkit-search-cancel-button{display:none}</style></head><body>'
+    . '<form role="search" action="/"><div class="field"><input class="entry" type="search" name="q" placeholder="Search"></div></form></body></html>';
+$result = (new HtmlTransformer())->transform($page)->toArray();
+$stylesheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+foreach (array('::placeholder' => 'color:#123', ':focus::placeholder' => 'color:#456', '::-webkit-input-placeholder' => 'opacity:.5', '::-webkit-search-cancel-button' => 'display:none') as $suffix => $paint) {
+    if (1 !== preg_match('/wp-block-search__input\)(?::not\([^)]*\))*' . preg_quote($suffix, '/') . '\s*\{\s*' . preg_quote($paint, '/') . '/', $stylesheet)) {
+        throw new RuntimeException("pseudo-element rule $suffix\n$stylesheet");
+    }
+}
+
 // A rule that is wholly one `:where()` parses as its argument. Projecting its
 // form-child edge onto core/search must measure spans on that same argument
 // (it used to fatal on a missing span), and the authored compounds stay
