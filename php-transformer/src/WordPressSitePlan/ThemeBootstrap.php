@@ -492,7 +492,10 @@ PHP;
         // Enqueued after Global Styles, it leaves them where every other view
         // prints them.
         $lines[] = "if ( remove_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 1 ) ) add_action( 'wp_enqueue_scripts', 'wp_enqueue_block_style_variation_styles', 11 );";
-        $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void {";
+        $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments);
+        $unownedViews = UnownedViewStylesheets::runtime($stylesheetEnqueues);
+        if (null !== $unownedViews) $lines[] = $unownedViews;
+        $lines[] = "add_action( 'wp_enqueue_scripts', static function ()" . (null === $unownedViews ? '' : ' use ( $blocks_engine_renders_none_of )') . ": void {";
         $lines[] = '    $blocks_engine_page_id = ' . self::DOCUMENT_ID_EXPRESSION . ';';
         $lines[] = "    \$blocks_engine_page_identity = \$blocks_engine_page_id ? get_post_meta( \$blocks_engine_page_id, '_blocks_engine_reconciliation_identity', true ) : '';";
         $lines[] = "    \$blocks_engine_page_uri = \$blocks_engine_page_id && '' === \$blocks_engine_page_identity && 'page' === get_post_type( \$blocks_engine_page_id ) ? trim( get_page_uri( \$blocks_engine_page_id ), '/' ) : null;";
@@ -502,7 +505,6 @@ PHP;
         $importLoaded = self::importLoadedStylesheets($assets);
         $stylesheetAttributes = array();
         $hasDefaultDeviceMedia = false;
-        $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments);
         // A shared sheet names many pages and post designs. Number them once
         // per request, so each sheet's condition lists numbers rather than
         // restating every page's identity and every design's template test.
@@ -533,7 +535,7 @@ PHP;
             if (isset($deviceAttributes[CaptureEvidence::DEVICE_STYLE])) $stylesheetAttributes[$enqueue['handle']] = ($stylesheetAttributes[$enqueue['handle']] ?? array()) + $deviceAttributes;
             $hasDefaultDeviceMedia = $hasDefaultDeviceMedia || !empty($enqueue['default_device_media']);
             $media = '' !== $enqueue['media'] ? ', ' . var_export($enqueue['media'], true) : '';
-            $call = "wp_enqueue_style( " . var_export($enqueue['handle'], true) . ", get_theme_file_uri( " . var_export(self::encodedAssetUrlPath($asset['target_path']), true) . " ), array(), null{$media} );";
+            $call = "wp_enqueue_style( " . var_export($enqueue['handle'], true) . ", get_theme_file_uri( " . UnownedViewStylesheets::file($enqueue, self::encodedAssetUrlPath(...)) . " ), array(), null{$media} );";
             if (isset($enqueue['route'])) {
                 if (null === $routePosition) $routePosition = count($lines);
                 $key = $routeKeys[$enqueue['route']] ?? $enqueue['route'];

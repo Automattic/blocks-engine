@@ -692,12 +692,16 @@ final class SitePlanRun
         // A template part only some documents' templates render is theirs.
         $menuMarkups = array_merge(self::markups($menus), array_filter(array_column($menus, 'block_markup'), 'is_string'));
         $templateParts = RouteStylesheetDeliveries::templatePartMarkups($parts, $templates, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($pages, $syncedPatterns)), $menuMarkups, array($sharedRecords))));
-        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns)), $menuMarkups, array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents'], $this->timer);
+        $shared = implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns)), $menuMarkups, array($sharedRecords)));
+        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, $shared, $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents'], $this->timer);
         // Copies no route needs for its CSS weight, and that cost the theme
         // more than they save, give way to the one shared sheet.
         $assets = RouteStylesheetDeliveries::withoutUnneededCopies($assets, $pages, $rootDocuments, RuntimeEntityStyleWeight::byDocument($runtimeDeclarations, $runtimeEntityRecords, array_map('strval', array_keys($documentsBySource))));
         // What is left of a copied sheet dresses views no document owns.
         $assets = RouteStylesheetDeliveries::withoutDeliveredArms($assets, $pages, $rootDocuments);
+        // Those views match few of its rules: they load a copy without the
+        // rules for elements only the captured documents hold.
+        $assets = RouteStylesheetDeliveries::withUnownedViewCopies($assets, $pages, $rootDocuments, $shared, $deliveredDeclarations['documents']);
         // Delivery has finished reading individual route gates. Adjacent copies
         // of the same shared control can now use one selector per rule.
         foreach ($assets as $index => $asset) {
