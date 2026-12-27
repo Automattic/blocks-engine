@@ -30,11 +30,7 @@ final class WholePageCandidates
         $bySource = array_column($pages, null, 'source_path');
         $candidates = array();
         foreach ($declarations as $declaration) {
-            $payload = $declaration['payload'] ?? array();
-            $entities = RuntimeEntityManifest::SCHEMA === ($payload['schema'] ?? null)
-                ? RuntimeEntityManifest::resolve($payload, $records) : ($payload['entities'] ?? array());
-            if (!is_array($entities)) continue;
-            foreach ($entities as $entity) {
+            foreach (self::entities($declaration, $records) as $entity) {
                 if (!is_array($entity) || !array_key_exists('whole_page_candidate', $entity)) continue;
                 $source = $entity['source_path'] ?? null;
                 $page = is_string($source) ? ($bySource[$source] ?? null) : null;
@@ -65,5 +61,29 @@ final class WholePageCandidates
         }
         unset($page);
         return $pages;
+    }
+
+    /**
+     * The source page of a collection's first candidate, in entity order.
+     *
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
+     */
+    public static function first(string $collection, array $declarations, array $records): ?string
+    {
+        foreach ($declarations as $declaration) {
+            if ('entity_collection' !== ($declaration['kind'] ?? null) || $collection !== ($declaration['type'] ?? null)) continue;
+            foreach (self::entities($declaration, $records) as $entity) if (isset($entity['whole_page_candidate'])) return $entity['source_path'];
+        }
+        return null;
+    }
+
+    /** @param array<string,mixed> $declaration @param array<int,array<string,mixed>> $records @return array<mixed> */
+    private static function entities(array $declaration, array $records): array
+    {
+        $payload = $declaration['payload'] ?? array();
+        $entities = RuntimeEntityManifest::SCHEMA === ($payload['schema'] ?? null)
+            ? RuntimeEntityManifest::resolve($payload, $records) : ($payload['entities'] ?? array());
+        return is_array($entities) ? $entities : array();
     }
 }
