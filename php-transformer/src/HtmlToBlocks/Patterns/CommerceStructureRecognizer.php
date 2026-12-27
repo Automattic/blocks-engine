@@ -11,12 +11,14 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceEle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\LetterCurrency;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SchemaProductEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use DOMDocument;
 use DOMElement;
+use DOMNode;
 use WeakMap;
 use SplObjectStorage;
 
@@ -92,8 +94,11 @@ final class CommerceStructureRecognizer
         return false;
     }
 
-    public function looksLikePriceText(string $text): bool
+    /** `$context` is the text's place in the document, whose cards vouch for a currency written in letters. */
+    public function looksLikePriceText(string $text, ?DOMNode $context = null): bool
     {
+        $text = LetterCurrency::asSign($text, $context);
+
         return (bool) preg_match('/(?:\p{Sc}[\s\x{a0}]?\d|\d[\d\s\x{a0}.,]*[\s\x{a0}]?\p{Sc}|\d+(?:[.,]\d{2})?[\s\x{a0}]?(?:usd|eur|gbp|cad|aud)\b)/iu', self::withoutAggregateAmounts(trim($text)));
     }
 
@@ -262,7 +267,7 @@ final class CommerceStructureRecognizer
 
     public function isPriceElement(DOMElement $element): bool
     {
-        return $this->classifier->hasCommerceToken($element, array( 'price', 'amount', 'cost' )) || $this->looksLikePriceText($element->textContent ?? '');
+        return $this->classifier->hasCommerceToken($element, array( 'price', 'amount', 'cost' )) || $this->looksLikePriceText($element->textContent ?? '', $element);
     }
 
     /**
@@ -425,7 +430,7 @@ final class CommerceStructureRecognizer
         // declared amounts remain valid with schema.org or purchase controls.
         $isCatalogImageCard = null !== $image
             && isset($prices['price'])
-            && $this->looksLikePriceText($prices['price'])
+            && $this->looksLikePriceText($prices['price'], $card)
             && ! $this->isRecurringPriceCard($card);
         if ( ! $isSchemaProduct && ! $hasCart && ! $isCatalogImageCard && ! $isDeclaredProduct ) {
             return null;
@@ -443,6 +448,7 @@ final class CommerceStructureRecognizer
             'url'              => $this->productLinkUrl($card, $name),
             'price'            => $prices['price'] ?? null,
             'price_presentation' => $prices['price_presentation'] ?? null,
+            'currency'         => str_contains($prices['price'] ?? '', '¤') ? LetterCurrency::code($card) : null,
             'sale_price'       => $prices['sale_price'] ?? null,
             'description'      => $this->productDescriptionText($card, $name),
             'image'            => $image,
@@ -538,7 +544,7 @@ final class CommerceStructureRecognizer
         // The first price-bearing element with no price-bearing child.
         $found = null;
         foreach ( $card->getElementsByTagName('*') as $element ) {
-            if ( $element instanceof DOMElement && $this->looksLikePriceText($this->collapsedText($element)) && ! $this->hasPriceChild($element) ) {
+            if ( $element instanceof DOMElement && $this->looksLikePriceText($this->collapsedText($element), $element) && ! $this->hasPriceChild($element) ) {
                 $found = $element;
                 break;
             }
@@ -563,7 +569,7 @@ final class CommerceStructureRecognizer
     private function hasPriceChild(DOMElement $element): bool
     {
         foreach ( $element->childNodes as $child ) {
-            if ( $child instanceof DOMElement && $this->looksLikePriceText($this->collapsedText($child)) ) {
+            if ( $child instanceof DOMElement && $this->looksLikePriceText($this->collapsedText($child), $child) ) {
                 return true;
             }
         }
@@ -1065,9 +1071,9 @@ final class CommerceStructureRecognizer
 
     private function productLinkUrl(DOMElement $card, string $name): ?string
     {
-        $links = $card->getElementsByTagName('a');
+        $links = $this->cardLinks($card);
         foreach ( $links as $link ) {
-            if ( 1 !== $links->length && $this->collapsedText($link) !== $name && SourceDom::attr($link, 'title') !== $name && ! $this->linkContainsProductName($link, $name) ) {
+            if ( 1 !== count($links) && $this->collapsedText($link) !== $name && SourceDom::attr($link, 'title') !== $name && ! $this->linkContainsProductName($link, $name) ) {
                 continue;
             }
             $href = trim(SourceDom::attr($link, 'href'));
@@ -1092,6 +1098,12 @@ final class CommerceStructureRecognizer
         }
 
         return null;
+    }
+
+    /** @return list<DOMElement> The card itself when it is the link, else the links it holds. */
+    private function cardLinks(DOMElement $card): array
+    {
+        return 'a' === strtolower($card->tagName) ? array( $card ) : array_values(iterator_to_array($card->getElementsByTagName('a')));
     }
 
     /**
@@ -1130,11 +1142,12 @@ final class CommerceStructureRecognizer
             return $this->leadingProductLinkText($candidate, $card) ?? $this->collapsedText($candidate);
         }
 
-        // A detail link may wrap a paragraph title alongside a price. Accept
-        // only an unambiguous, standalone text carrier inside a real link;
-        // arbitrary card prose is not evidence of a product name.
+        // A detail link may wrap a paragraph title alongside a price, or be
+        // the whole card. Accept only an unambiguous, standalone text carrier
+        // inside a real link: the only one, or the one the photo's alternative
+        // text repeats. Arbitrary card prose is not evidence of a product name.
         $linkedNames = array();
-        foreach ( $card->getElementsByTagName('a') as $link ) {
+        foreach ( $this->cardLinks($card) as $link ) {
             $href = trim(SourceDom::attr($link, 'href'));
             if ( '' === $href || preg_match('/^(?:#|javascript:|mailto:|tel:)/i', $href) ) {
                 continue;
@@ -1144,6 +1157,11 @@ final class CommerceStructureRecognizer
                     $linkedNames[$this->collapsedText($paragraph)] = true;
                 }
             }
+        }
+        if ( 1 < count($linkedNames) ) {
+            $photo = $card->getElementsByTagName('img')->item(0);
+            $alt = null === $photo ? '' : trim(preg_replace('/\s+/', ' ', SourceDom::attr($photo, 'alt')) ?? '');
+            return isset($linkedNames[$alt]) ? $alt : '';
         }
         return 1 === count($linkedNames) ? (string) array_key_first($linkedNames) : '';
     }
@@ -1355,7 +1373,7 @@ final class CommerceStructureRecognizer
                 if ( $priceScope instanceof DOMElement ) {
                     foreach ( array( 'del', 's' ) as $tag ) {
                         foreach ( $priceScope->getElementsByTagName($tag) as $struck ) {
-                            if ( $this->looksLikePriceText($struck->textContent ?? '') || $this->hasPriceDescendant($struck) ) {
+                            if ( $this->looksLikePriceText($struck->textContent ?? '', $struck) || $this->hasPriceDescendant($struck) ) {
                                 $hasStruckPrice = true;
                             }
                         }
@@ -1367,7 +1385,7 @@ final class CommerceStructureRecognizer
                 }
             }
             if (!$isSale && '' === $sale && ('' === $regular || SchemaProductEvidence::productPrice($regular) === SchemaProductEvidence::productPrice($formatted))) {
-                $presentation = $presentation ?: self::pricePresentation($text, $formatted);
+                $presentation = $presentation ?: self::pricePresentation(LetterCurrency::asSign($text, $descendant), $formatted);
                 $whole ??= self::showsWholeAmount($text, $formatted);
             }
             if ( $isSale ) {
@@ -1440,11 +1458,16 @@ final class CommerceStructureRecognizer
      */
     private function currencyFormattedText(string $text, DOMElement $element): string
     {
-        $text = trim(preg_replace('/\s+/', ' ', self::withoutAggregateAmounts($text)) ?? '');
+        $text = trim(preg_replace('/\s+/', ' ', self::withoutAggregateAmounts(LetterCurrency::asSign($text, $element))) ?? '');
         if ( '' === $text ) {
             return '';
         }
 
+        // Spaces group thousands ("$48 999,00") where the text is only the
+        // amount, it ends in decimals, or the spaces cannot break.
+        if ( preg_match('/\p{Sc}[\s\x{a0}]?\d{1,3}(?:(?:[\x{a0}\x{202f}]\d{3})+(?!\d)(?:[.,]\d{1,2}(?!\d))?|(?:\s\d{3})+(?:[.,]\d{1,2}(?!\d)|$))/uD', $text, $matches) ) {
+            return trim($matches[0]);
+        }
         if ( preg_match('/\p{Sc}[\s\x{a0}]?\d[\d.,]*|\d[\d\s\x{a0}.,]*[\s\x{a0}]?\p{Sc}|\d[\d.,]*[\s\x{a0}]?(?:usd|eur|gbp|cad|aud)\b/iu', $text, $matches) ) {
             return trim($matches[0]);
         }
@@ -1665,7 +1688,7 @@ final class CommerceStructureRecognizer
             if ( ! $descendant instanceof DOMElement || SourceDom::childElementCount($descendant) > 0 ) {
                 continue;
             }
-            if ( $this->looksLikePriceText($this->collapsedText($descendant)) ) {
+            if ( $this->looksLikePriceText($this->collapsedText($descendant), $descendant) ) {
                 ++$amounts;
             }
             if ( ! $hasTotal ) {
@@ -1681,7 +1704,7 @@ final class CommerceStructureRecognizer
     private function holdsAmount(DOMElement $row): bool
     {
         foreach ( $row->getElementsByTagName('*') as $descendant ) {
-            if ( $descendant instanceof DOMElement && 0 === SourceDom::childElementCount($descendant) && $this->looksLikePriceText($this->collapsedText($descendant)) ) {
+            if ( $descendant instanceof DOMElement && 0 === SourceDom::childElementCount($descendant) && $this->looksLikePriceText($this->collapsedText($descendant), $descendant) ) {
                 return true;
             }
         }
@@ -1867,7 +1890,7 @@ final class CommerceStructureRecognizer
             }
 
             $text = $this->collapsedText($paragraph);
-            if ( '' === $text || $text === $name || $this->looksLikePriceText($text) ) {
+            if ( '' === $text || $text === $name || $this->looksLikePriceText($text, $paragraph) ) {
                 continue;
             }
 

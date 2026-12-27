@@ -476,7 +476,7 @@ final class CommerceFallbackReporter
     {
         $text = SourceDom::renderedTextContent($element);
         if ( mb_strlen($text) > 48 || count(preg_split('/\s+/u', trim($text), -1, PREG_SPLIT_NO_EMPTY) ?: array()) > 6
-            || $this->recognizer->looksLikePriceText($text)
+            || $this->recognizer->looksLikePriceText($text, $element)
             || null !== $this->recognizer->cartControlElement($element)
         ) {
             return false;
@@ -486,7 +486,7 @@ final class CommerceFallbackReporter
                 || preg_match('/^h[1-6]$/i', $node->tagName)
                 || 'heading' === strtolower(SourceDom::attr($node, 'role'))
                 || preg_match('/(?:^|\s)(?:name|price)(?:\s|$)/i', SourceDom::attr($node, 'itemprop'))
-                || $this->recognizer->looksLikePriceText(SourceDom::renderedTextContent($node))
+                || $this->recognizer->looksLikePriceText(SourceDom::renderedTextContent($node), $node)
             ) {
                 return false;
             }
@@ -1209,7 +1209,9 @@ final class CommerceFallbackReporter
         if ( str_contains($shown, $price) ) {
             return mb_strlen($shown) <= 3 * mb_strlen($price) + 8;
         }
-        if ( ! preg_match('/^(?:\p{Sc}|[A-Z]{3})?\d[\d.,]*(?:\p{Sc}|[A-Z]{3})?$/u', $shown) || ! preg_match('/\p{Sc}|[A-Z]{3}/u', $shown) ) {
+        // A generic sign in the price stands for the document's currency letters.
+        $mark = str_contains($price, '¤') ? '\p{L}{1,4}[.\/]?' : '\p{Sc}|[A-Z]{3}';
+        if ( ! preg_match('/^(?:' . $mark . ')?\d[\d.,]*(?:' . $mark . ')?$/u', $shown) || ! preg_match('/' . $mark . '/u', $shown) ) {
             return false;
         }
         $amount = SchemaProductEvidence::productPrice($shown);

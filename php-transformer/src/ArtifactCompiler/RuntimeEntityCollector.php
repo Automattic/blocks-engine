@@ -299,6 +299,7 @@ final class RuntimeEntityCollector
             }
             $row = array('name' => $name, 'slug' => $productSlug) + ($priceOnRequest ? array('price_label' => $priceLabel) : ('' === $regularPrice ? array() : array('regular_price' => $regularPrice)));
             if (isset($product['price_presentation'])) $row['price_presentation'] = $product['price_presentation'];
+            if (is_string($product['currency'] ?? null)) $row['currency'] = $product['currency'];
             if (is_string($product['url'] ?? null)) $row['url'] = $product['url'];
             $salePrice = ($this->price)($product['sale_price'] ?? null); if ( '' !== $salePrice ) $row['sale_price'] = $salePrice;
             if ( is_scalar($product['description'] ?? null) && '' !== trim((string) $product['description']) ) $row['description'] = (string) $product['description'];
