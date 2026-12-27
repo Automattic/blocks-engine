@@ -82,6 +82,32 @@ $assert(0 === ($invalid['source_reports']['captured_interactions']['projected_ch
 $assert(! str_contains($invalidMarkup, 'inline-choice-site/captured-choice-group'), 'incomplete inline evidence keeps the current output');
 $assert(str_contains((string) json_encode($invalid['source_reports'] ?? array()), 'captured_choice_group_incomplete'), 'incomplete inline evidence emits the projector diagnostic');
 
+// Choices that scroll a row to one of its children move the native row; the
+// companion browser check is captured-choice-group-scroller-browser.mjs.
+$gallery = static function (?int $selected, string $device, string $children = '<figure class="slide"><img src="a.png" alt="First"></figure><figure class="slide"><img src="b.png" alt="Second"></figure>'): string {
+    $dots = '';
+    foreach (array(0, 1) as $index) $dots .= '<button type="button" aria-label="Photo ' . ($index + 1) . '" aria-current="' . ($index === ($selected ?? 0) ? 'true' : 'false') . '" data-blocks-engine-capture-choice-index="' . $index . '"></button>';
+    $dots = '<div class="dots"' . (null === $selected ? ' data-blocks-engine-capture-choice-group="0"' : '') . '>' . $dots . '</div>';
+    return null === $selected ? '<div class="photo ' . $device . '"><div class="row" data-blocks-engine-capture-choice-scroller="0">' . $children . '</div>' . $dots . '</div>' : $dots;
+};
+$scrollPage = static fn (array $scrollChildren, string $copies): string => str_replace($group(null), '', preg_replace('#<main>.*</main>#s', '<main>' . $copies . '</main>', $page(array(array('transitions' => array('0' => $gallery(0, ''), '1' => $gallery(1, '')), 'scrollChildren' => $scrollChildren)))));
+$bothCopies = $gallery(null, 'data-blocks-engine-capture-desktop-only') . $gallery(null, 'data-blocks-engine-capture-mobile-only');
+foreach (array(
+    'one gallery' => array(array(0, 1), $gallery(null, ''), 1),
+    'one copy per viewport' => array(array(0, 1), $bothCopies, 2),
+    'a child the row does not have' => array(array(0, 2), $bothCopies, 0),
+) as $name => [$scrollChildren, $copies, $expected]) {
+    $scrolled = $compile($scrollPage($scrollChildren, $copies));
+    $scrolledMarkup = (string) ($scrolled['serialized_blocks'] ?? '');
+    preg_match_all('/<!-- wp:[a-z]+ (\{.*?\}) -->/', $scrolledMarkup, $matches);
+    $metadata = array_column(array_map(static fn (string $json): array => json_decode($json, true), $matches[1]), 'metadata');
+    $rows = array_column(array_column($metadata, 'blocksEngineRuntimeAttributes'), 'data-blocks-engine-choice-scroller');
+    $scrollers = array_column(array_map(static fn (array $shell): array => json_decode($shell['attributes']['data-blocks-engine-choice-config'], true), array_column($metadata, 'blocksEngineChoiceGroup')), 'scroller');
+    $assert(array_fill(0, $expected, '0') === $rows, "{$name}: each native row carries the key of the group that scrolls it");
+    $assert(array_fill(0, $expected, array('key' => '0', 'children' => array(0, 1))) === $scrollers, "{$name}: each group names the child every choice scrolls to");
+    $assert(substr_count($copies, '<img') === substr_count($scrolledMarkup, '<!-- wp:image') && ! str_contains($scrolledMarkup, 'wp:html') && ! str_contains($scrolledMarkup, 'data-blocks-engine-capture-choice'), "{$name}: the photos stay core images and no capture marker ships");
+}
+
 // A valid producer runtime can still describe a group the engine cannot replay.
 require_once __DIR__ . '/../fixtures/captured-components.php';
 $ineligibleState = array(

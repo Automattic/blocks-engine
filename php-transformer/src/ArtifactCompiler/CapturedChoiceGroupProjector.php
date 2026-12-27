@@ -16,6 +16,9 @@ final class CapturedChoiceGroupProjector
 {
     use \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDocumentScopes;
 
+    /** On the native block of a scroll container: the key of the group whose choices scroll it. */
+    public const SCROLLER_ATTRIBUTE = 'data-blocks-engine-choice-scroller';
+
     private const KIND = 'choice-group';
     private const MAX_GROUPS_PER_PAGE = 8;
     private const MAX_CHOICES = 32;
@@ -110,14 +113,46 @@ final class CapturedChoiceGroupProjector
             $config = ctype_digit((string) $key) ? ($configs[(int) $key] ?? null) : null;
             $transitions = is_array($config) && is_array($config['transitions'] ?? null) ? $config['transitions'] : array();
             $groups = $this->groupedGroups($this->inlineStates($regions[0], $transitions), $sourcePath, $diagnostics);
-            $count = 1 === count($groups) ? $this->projectGroup(reset($groups), $regions, $sourcePath, $diagnostics) : 0;
+            $group = reset($groups);
+            if (is_array($group)) {
+                $group['scroller'] = $this->inlineScroller($xpath, (string) $key, is_array($config) ? ($config['scrollChildren'] ?? null) : null, count($group['choices']));
+            }
+            $count = 1 === count($groups) ? $this->projectGroup($group, $regions, $sourcePath, $diagnostics) : 0;
             if (0 === $count) {
                 return 0;
+            }
+            if (is_array($group['scroller'])) {
+                foreach ($this->markedScrollers($xpath, (string) $key) as $scroller) $scroller->setAttribute(self::SCROLLER_ATTRIBUTE, (string) $key);
             }
             $projected += $count;
         }
 
         return $projected;
+    }
+
+    /**
+     * The scroll container a group moves: its key and, per choice, the element
+     * child it scrolls to. The runtime reads both; the container stays native.
+     *
+     * @return array{key:string, children:list<int>}|null
+     */
+    private function inlineScroller(\DOMXPath $xpath, string $key, mixed $children, int $choiceCount): ?array
+    {
+        if (! is_array($children) || ! array_is_list($children) || count($children) !== $choiceCount) return null;
+        foreach ($children as $child) if (! is_int($child) || $child < 0) return null;
+        $scrollers = $this->markedScrollers($xpath, $key);
+        foreach ($scrollers as $scroller) if ($scroller->childElementCount <= max($children)) return null;
+
+        return array() === $scrollers ? null : array('key' => $key, 'children' => $children);
+    }
+
+    /** @return list<DOMElement> */
+    private function markedScrollers(\DOMXPath $xpath, string $key): array
+    {
+        return array_values(array_filter(
+            iterator_to_array($xpath->query('//*[@' . CaptureEvidence::CHOICE_SCROLLER . ']') ?: array()),
+            static fn(mixed $node): bool => $node instanceof DOMElement && $key === $node->getAttribute(CaptureEvidence::CHOICE_SCROLLER)
+        ));
     }
 
     /** Capture evidence is never retained as fallback site behavior. */
@@ -127,10 +162,11 @@ final class CapturedChoiceGroupProjector
         foreach (iterator_to_array($xpath->query('//script[@' . CaptureEvidence::CHOICE_RUNTIME . ']') ?: array()) as $script) {
             $script->parentNode?->removeChild($script);
         }
-        foreach (iterator_to_array($xpath->query('//*[@' . CaptureEvidence::CHOICE_GROUP . ' or @' . CaptureEvidence::CHOICE_INDEX . ']') ?: array()) as $element) {
+        foreach (iterator_to_array($xpath->query('//*[@' . CaptureEvidence::CHOICE_GROUP . ' or @' . CaptureEvidence::CHOICE_INDEX . ' or @' . CaptureEvidence::CHOICE_SCROLLER . ']') ?: array()) as $element) {
             if ($element instanceof DOMElement) {
                 $element->removeAttribute(CaptureEvidence::CHOICE_GROUP);
                 $element->removeAttribute(CaptureEvidence::CHOICE_INDEX);
+                $element->removeAttribute(CaptureEvidence::CHOICE_SCROLLER);
             }
         }
     }
@@ -406,6 +442,9 @@ final class CapturedChoiceGroupProjector
         foreach ($groups as $group) {
             $regions = $this->findRegions($document, (string) ($group['group']['selector'] ?? ''));
             if ('ambiguous' === $regions['status']) {
+                // Each viewport's copy of an unpaired group sits at the same
+                // address; the inline evidence already projected them all.
+                if ($this->allProjected($document, (string) ($group['group']['selector'] ?? ''))) continue;
                 $diagnostics[] = $this->diagnostic('captured_choice_group_ambiguous', 'warning', 'A captured choice-group selector matched multiple source elements.', array('source_path' => $sourcePath, 'selector' => $group['group']['selector'] ?? ''));
                 continue;
             }
@@ -467,9 +506,11 @@ final class CapturedChoiceGroupProjector
             'choices' => $group['choices'],
             'states' => $configStates,
         );
-        $encoded = json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
         foreach ($regions as $region) {
-            $this->markRegion($region, $encoded);
+            // The report repeats a group the inline evidence projected; only
+            // the latter names the container in this document.
+            $scroller = $group['scroller'] ?? json_decode($region->getAttribute('data-blocks-engine-choice-config'), true)['scroller'] ?? null;
+            $this->markRegion($region, json_encode($config + (null === $scroller ? array() : array('scroller' => $scroller)), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT));
         }
 
         return count($regions);
@@ -593,6 +634,17 @@ final class CapturedChoiceGroupProjector
             return array('status' => 'unmatched', 'elements' => array());
         }
         return $this->uniqueScopeMatches($document, static fn(DOMElement $scope): array => CapturedSelectorPath::matches($scope, $selector, skipsScopeTag: true));
+    }
+
+    private function allProjected(DOMDocument $document, string $selector): bool
+    {
+        foreach ($this->documentScopes($document) as $scope) {
+            foreach (CapturedSelectorPath::matches($scope, $selector, skipsScopeTag: true) as $region) {
+                if ('true' !== $region->getAttribute('data-blocks-engine-choice-group')) return false;
+            }
+        }
+
+        return true;
     }
 
     private function safeHtml(string $html): ?string
