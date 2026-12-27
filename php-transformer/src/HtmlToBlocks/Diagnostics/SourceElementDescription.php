@@ -121,7 +121,7 @@ final class SourceElementDescription
             $signals['featured_badge_like'] = true;
         }
         $priceText = 'div' === strtolower($element->tagName) ? $this->directTextContent($element) : ($element->textContent ?? '');
-        if ( $this->sourceElementClassifier->hasCommerceToken($element, array( 'price', 'pricing', 'amount', 'cost' )) || $this->commercePattern->looksLikePriceText($priceText) ) {
+        if ( $this->sourceElementClassifier->hasCommerceToken($element, array( 'price', 'pricing', 'amount', 'cost' )) || $this->commercePattern->looksLikePriceText($priceText, $element) ) {
             $signals['price_like'] = true;
         }
         if ( $this->sourceElementClassifier->hasCommerceToken($element, array( 'product', 'menu', 'dish', 'plan', 'tier', 'name', 'title' )) ) {

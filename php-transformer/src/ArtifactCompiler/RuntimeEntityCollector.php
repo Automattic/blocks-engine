@@ -41,7 +41,7 @@ final class RuntimeEntityCollector
     private array $compiledPages = array();
     /** @var array<string,array<string,mixed>> */
     private array $products = array();
-    /** @var array<string,list<string>> */
+    /** @var array<string,array<string,list<string>>> Linked page => listing page => its cards' products. */
     private array $cardPageProducts = array();
     /** @var array<string,true> Pages whose only heading is the product of the one card linking to them. */
     private array $cardDetailPages = array();
@@ -293,12 +293,13 @@ final class RuntimeEntityCollector
                         $this->routeActionKeys[$route][$product['purchase_action_key']] = true;
                     }
                     if (1 === count($this->compiledPages[$target] ?? array())) {
-                        $this->cardPageProducts[$this->compiledPages[$target][0]][] = $productSlug;
+                        $this->cardPageProducts[$this->compiledPages[$target][0]][$sourcePath][] = $productSlug;
                     }
                 }
             }
             $row = array('name' => $name, 'slug' => $productSlug) + ($priceOnRequest ? array('price_label' => $priceLabel) : ('' === $regularPrice ? array() : array('regular_price' => $regularPrice)));
             if (isset($product['price_presentation'])) $row['price_presentation'] = $product['price_presentation'];
+            if (is_string($product['currency'] ?? null)) $row['currency'] = $product['currency'];
             if (is_string($product['url'] ?? null)) $row['url'] = $product['url'];
             $salePrice = ($this->price)($product['sale_price'] ?? null); if ( '' !== $salePrice ) $row['sale_price'] = $salePrice;
             if ( is_scalar($product['description'] ?? null) && '' !== trim((string) $product['description']) ) $row['description'] = (string) $product['description'];
@@ -498,9 +499,23 @@ final class RuntimeEntityCollector
         // otherwise unclaimed compiled pages may inherit a unique card product.
         // Ownership includes every contributing schema page, not only the
         // chosen canonical row's source path after identity/language merging.
-        foreach ($this->cardPageProducts as $path => $claims) {
+        foreach (array_keys($this->cardPageProducts) as $path) {
+            $claims = $this->cardClaims($path);
             if (empty($this->pageProducts[$path]) && 1 === count($claims)) $this->pageProducts[$path] = $claims;
         }
+    }
+
+    /**
+     * The products whose cards link to a page. Every page that lists the same
+     * product repeats its claim; two cards on one page stay two claims.
+     *
+     * @return list<string>
+     */
+    private function cardClaims(string $path): array
+    {
+        $listings = array_values($this->cardPageProducts[$path] ?? array());
+        $claims = array_merge(...$listings);
+        return array() === $listings || max(array_map('count', $listings)) > 1 ? $claims : array_values(array_unique($claims));
     }
 
     /**
@@ -517,7 +532,7 @@ final class RuntimeEntityCollector
             $heading = is_array($fallback) ? ($fallback['_requires_card_product'] ?? null) : null;
             if (!is_string($heading)) return true;
             $sourcePath = $fallback['source'] ?? $this->entryPath;
-            $claims = $this->cardPageProducts[$sourcePath] ?? array();
+            $claims = $this->cardClaims($sourcePath);
             if (1 !== count($claims) || $claims !== ($this->pageProducts[$sourcePath] ?? null)) return false;
             $name = trim(preg_replace('/\s+/u', ' ', (string) ($this->products[$claims[0]]['name'] ?? '')) ?? '');
             if ('' === $name || mb_strtolower($name) !== mb_strtolower($heading)) return false;

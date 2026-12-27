@@ -14,7 +14,12 @@ $assert = static function (bool $condition, string $message): void {
 $catalog = '<!doctype html><html><head><title>Shop</title></head><body><main><h1>Shop</h1><div class="grid">' . implode('', array_map(static fn (string $name): string => '<article><h3>' . $name . '</h3><span>$10.00</span><button data-add-to-cart>Add to cart</button></article>', array('Alpha', 'Beta', 'Gamma'))) . '</div></main></body></html>';
 $view = static fn (string $title = '<h1>My Cart</h1>', string $message = '<p>Your cart is empty.</p>', string $class = 'cart-items'): string => '<div class="view"><div class="' . $class . '">' . $title . $message . '<div><a href="/index.html">Continue shopping</a></div></div></div>';
 $totals = '<div class="cart-totals"><div><span>Subtotal</span><span>$10.00</span></div><div><span>Total</span><span>$10.00</span></div><a href="/checkout">Checkout</a></div>';
+$linked = static fn (string $current, string $body): string => '<header><nav><a href="/index.html">Shop</a><a href="/cart/index.html"' . $current . '>Cart <span>(0)</span></a></nav></header><main><section><p>Cart</p><h1>Your selection</h1></section>' . $body . '</main>';
+$plain = '<div class="mx-auto"><p class="muted">Your cart is empty. <a href="/index.html">Start shopping</a></p></div>';
 foreach (array(
+    'current cart link' => array($linked(' aria-current="page"', $plain), 1),
+    'cart link on another page' => array($linked('', $plain), 0),
+    'current cart link without a message' => array($linked(' aria-current="page"', '<p>Delivery takes <b>two</b> days.</p>'), 0),
     'no main landmark' => array($view(), 1),
     'inside main' => array('<main>' . $view() . '</main>', 1),
     'basket wording' => array($view('<h1>Shopping basket</h1>', '<div><span>Your basket is currently empty</span></div>', 'basket'), 1),
