@@ -28,6 +28,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  * no longer propagates past it, so body's box covers every negative-z layer of
  * the root stacking context (a fixed `body::before` backdrop). The source body
  * stays transparent, on the frontend and on the editor's canvas body.
+ * Site planning drops this rule again when Global Styles can own that canvas
+ * (PresetThemeStyles::yieldCanvas()).
  *
  * The import nests a page's content in core/post-content, which core makes a
  * `flow-root` formatting context. The source has no such wrapper, so the post
@@ -106,6 +108,15 @@ final class EditorCanvasBodyBackground
         }
 
         return $css;
+    }
+
+    /**
+     * Whether a selector arm is the bare document root or body, also as engine
+     * support CSS and the editor canvas spell it.
+     */
+    public static function isCanvasArm(string $selector): bool
+    {
+        return 1 === preg_match('/^(?:html|:root|(?:(?:html|:root)\s+)?body(?:\.editor-styles-wrapper)?)$/i', trim($selector));
     }
 
     /** Whether a selector list contains a selector whose subject is the document body. */

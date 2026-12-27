@@ -10,11 +10,15 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\Css\EditorCanvasBodyBackground;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /** Tracks emitted Global Styles defaults and the author fonts that can compete with them. @internal */
 final class PresetThemeStyles
 {
+    /** Properties that paint the page canvas from `html` or `body`. */
+    private const CANVAS_PAINT = array('background', 'background-color', 'background-image');
+
     /** Elements whose user-agent style sets their own font-family instead of inheriting it. */
     private const FONT_RESET_TAGS = array('button', 'input', 'select', 'textarea', 'code', 'kbd', 'samp', 'pre');
 
@@ -76,6 +80,12 @@ final class PresetThemeStyles
     /** @var array<string,?string> Body text colour each document renders, as hex. */
     private array $documentBodyColors = array();
 
+    /** @var array<string,array{owner:?string,background:?string}> Element painting each document's canvas (null when its rules cannot all yield) and the colour, as hex. */
+    private array $documentCanvases = array();
+
+    /** Whether a rule may paint `html` or `body` in a way yieldCanvas() cannot drop. */
+    private bool $scopedCanvasPaint = false;
+
     /** The emitted link element text colour: a concrete colour or a CSS-wide keyword such as `inherit`. */
     private ?string $linkColorDefault = null;
 
@@ -132,7 +142,11 @@ final class PresetThemeStyles
     public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups, private readonly array $raisedRoot = array(), array $bodyClasses = array())
     {
         $this->bodyClasses = array_fill_keys($bodyClasses, true);
-        foreach ($usageBySource as $source => $usage) $this->documentBodyColors[(string) $source] = CssColor::hex((string) (ArrayField::array($usage, 'root')['color'] ?? ''));
+        foreach ($usageBySource as $source => $usage) {
+            $root = ArrayField::array($usage, 'root');
+            $this->documentBodyColors[(string) $source] = CssColor::hex((string) ($root['color'] ?? ''));
+            $this->documentCanvases[(string) $source] = array('owner' => $root['canvas_owner'] ?? null, 'background' => CssColor::hex((string) ($root['background'] ?? '')));
+        }
         if (null !== $markups) {
             $this->renderedOwnFontTags = array();
             foreach ($markups as $markup) {
@@ -230,6 +244,32 @@ final class PresetThemeStyles
         }
     }
 
+    /** Leaves `html` and `body` backgrounds to the source stylesheets. */
+    public function keepCanvasPaint(): void
+    {
+        $this->scopedCanvasPaint = true;
+    }
+
+    /**
+     * Records whether a screen rule paints `html` or `body` under a condition,
+     * a layer, a state or a scope, or with `!important`.
+     *
+     * @param list<string> $ancestors
+     */
+    public function indexCanvasPaint(string $prelude, string $body, array $ancestors): void
+    {
+        if ($this->scopedCanvasPaint || !str_contains(strtolower($body), 'background') || PresetCascade::offScreen($ancestors)) return;
+        $nested = str_contains($body, '{');
+        $paints = array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => in_array($pair[0], self::CANVAS_PAINT, true));
+        if (!$nested && array() === $paints) return;
+        $plain = !$nested && array() === $ancestors && array() === array_filter($paints, static fn(array $pair): bool => 1 === preg_match('/!\s*important\s*$/i', $pair[1]));
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+            if ($plain && EditorCanvasBodyBackground::isCanvasArm($selector)) continue;
+            $subject = PresetCascade::subjectCompound(trim($selector));
+            if (1 === preg_match('/^(?:html|:root|body)(?![\w-])/i', $subject) && !CssStylesheetTransformer::namesPseudoElement($subject)) $this->keepCanvasPaint();
+        }
+    }
+
     /**
      * Only the theme that will be written may own body paint and inherited
      * font defaults. Before projection, binding conservatively keeps them.
@@ -275,9 +315,41 @@ final class PresetThemeStyles
         }
     }
 
+    /**
+     * Whether Global Styles can paint a canvas the source paints on `html`:
+     * every document renders the emitted background, and all of its root and
+     * body backgrounds can yield.
+     */
+    private function ownsHtmlCanvas(): bool
+    {
+        $default = CssColor::hex($this->bodyColorDefaults['background-color'] ?? '');
+        $owners = array_column($this->documentCanvases, 'owner');
+        return null !== $default && !$this->scopedCanvasPaint && in_array('html', $owners, true)
+            && !in_array(null, $owners, true) && array($default) === array_values(array_unique(array_column($this->documentCanvases, 'background')));
+    }
+
+    /**
+     * Drops every background of `html` and `body`, together. Global Styles
+     * paints body, and only while `html` has no background does that reach
+     * the canvas, below negative z-index layers (`body::before`). One left on
+     * `html` would keep it on body's own box, which covers them.
+     */
+    private static function yieldCanvas(string $css, CssStylesheetTransformer $transformer): string
+    {
+        return $transformer->transform($css, static function (string $prelude, string $body, array $ancestors): string|array {
+            if (array() !== $ancestors || str_contains($body, '{')) return $prelude;
+            $declarations = PresetValues::declarationPairs($body);
+            $retained = array_values(array_filter($declarations, static fn(array $pair): bool => !in_array($pair[0], self::CANVAS_PAINT, true)));
+            $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude);
+            if (count($retained) === count($declarations) || array() === array_filter($selectors, EditorCanvasBodyBackground::isCanvasArm(...))) return $prelude;
+            return array_map(static fn(string $selector): array => array('prelude' => trim($selector), 'body' => EditorCanvasBodyBackground::isCanvasArm($selector) ? PresetValues::declarationText($retained) : $body), $selectors);
+        });
+    }
+
     /** @param list<string> $sources Source paths of the documents that load the stylesheet. */
     public function yieldDefaults(string $css, CssStylesheetTransformer $transformer, array $sources = array()): string
     {
+        if ($this->ownsHtmlCanvas()) $css = self::yieldCanvas($css, $transformer);
         $raised = $this->raisedProperties($sources);
         if (array() !== $raised) $css = self::raiseDeclarations($css, $transformer, $raised);
         $defaultColor = $this->rendersBodyColorDefault($sources);
