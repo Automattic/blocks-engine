@@ -1422,6 +1422,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // The popup that orders a product listing becomes a select a shop can wire.
         $commerce = $this->createCommercePattern();
         (new Elements\ListingSortPopupLowering($commerce, $authorDeclares))->lower($body, static fn (): bool => (bool) ($options['source_has_purchase_affordance'] ?? $commerce->hasPurchaseAffordance($body)));
+        Elements\DatePickerLowering::lower($body);
         $timer->start('transform.author_selector_preparation');
         $this->authorSelectorSemanticPreparer->prepare($html, $staticCss, $body, $options, $this->session);
         $this->session->fallbackEmitter()->configure($this->session->transformationProvenanceState()->fallback(), $this->session->runtimeBehaviorState()->runtimeScriptMetadata(), $this->session->runtimeSelectorState(), $this->session->authorSelectorProjectionState()->tagMarkers());
