@@ -15,4 +15,7 @@ interface EmptyVisualRetention
 
     /** Whether an element is an out-of-flow tree of empty boxes nobody can see, which is not saved. */
     public function isUnseenDecorationTree(DOMElement $element): bool;
+
+    /** Whether an element is unseen blank space after the page's footer, which is not saved. */
+    public function isBlankAfterPageFooter(DOMElement $element): bool;
 }
