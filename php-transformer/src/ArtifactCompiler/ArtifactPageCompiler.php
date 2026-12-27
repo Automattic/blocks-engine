@@ -584,6 +584,9 @@ final class ArtifactPageCompiler
         return preg_replace('/\s' . preg_quote(BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $markup) ?? $markup;
     }
 
+    /** A stylesheet link or inline style. Possessive: one inline style can exceed PCRE's backtrack limit. */
+    private const HEAD_STYLE = '/<(?:link\b[^>]*+|style\b[^>]*+>(?:[^<]++|<(?!\/style))*+<\/style\s*)>/i';
+
     private function membersSharingLandmarkStyles(array $members, string $area, int|string $variant, array $files, string $entryPath): array
     {
         $counts = array();
@@ -591,8 +594,8 @@ final class ArtifactPageCompiler
         foreach ($members as $path => $document) {
             // Only the landmark's own `id` attributes; `data-*-id` values (capture node ids) are not selectors.
             preg_match_all('/(?<![\w-])id="([^"]+)"/', (string) $document['rows'][$area][$variant]['markup'], $idMatches);
-            $head = preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $document['content'], $headMatch) ? $headMatch[1] : '';
-            preg_match_all('/<(?:link\b[^>]*|style\b[^>]*>.*?<\/style)\s*>/is', $head, $styleMatches);
+            $head = HtmlTagScanner::head($document['content']);
+            preg_match_all(self::HEAD_STYLE, $head, $styleMatches);
             $loaded[$path] = array();
             // Capture node ids on head elements are route-local evidence.
             foreach (array_unique(array_map(self::withoutBoxTreeNodeIds(...), $styleMatches[0])) as $style) {
@@ -808,12 +811,12 @@ final class ArtifactPageCompiler
                     }
                 }
                 $canonicalMarkup = SourceShells::identity($canonicalSource, false);
-                $head = preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $members[$sourcePath]['content'], $headMatch) ? $headMatch[1] : '';
+                $head = HtmlTagScanner::head($members[$sourcePath]['content']);
                 // A route-only stylesheet must not seed the shared part, even
                 // when that route is the entrypoint. Only style sources common
                 // to this source group shape the shell; carried CSS stays local.
                 $memberContents = array_map(static fn(array $document): string => self::withoutBoxTreeNodeIds($document['content']), $styleMembers);
-                $head = preg_replace_callback('/<(?:link\b[^>]*|style\b[^>]*>.*?<\/style)\s*>/is', static function (array $match) use ($memberContents): string {
+                $head = preg_replace_callback(self::HEAD_STYLE, static function (array $match) use ($memberContents): string {
                     $style = self::withoutBoxTreeNodeIds($match[0]);
                     foreach ($memberContents as $content) {
                         if (!str_contains($content, $style)) return '';
