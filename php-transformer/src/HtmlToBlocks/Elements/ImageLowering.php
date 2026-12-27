@@ -609,6 +609,32 @@ final class ImageLowering
         return $this->imageLinkOpensNativeLightbox($link);
     }
 
+    /**
+     * Link attributes for a gallery image from its slide's link. The link's
+     * own classes stay behind: they may lay an empty link over the tile, and
+     * core/image saves the link around the image instead.
+     *
+     * @return array<string, mixed>
+     */
+    public function slideLinkAttributes(DOMElement $link, DOMElement $image): array
+    {
+        if ( $this->imageLinkBecomesLightbox($link) ) {
+            return array('lightbox' => array('enabled' => true));
+        }
+        $href = LinkUrlSanitizer::sanitize(SourceDom::attr($link, 'href'));
+        if ( '' === $href ) {
+            return array();
+        }
+
+        return array_filter(array(
+            'alt'             => $this->linkedImageAlt($image, $link),
+            'href'            => $href,
+            'linkDestination' => 'custom',
+            'linkTarget'      => SourceDom::attr($link, 'target'),
+            'rel'             => SourceDom::attr($link, 'rel'),
+        ), static fn (string $value): bool => '' !== trim($value));
+    }
+
     /** Whether core/image saves the source link around the image. */
     private function imageKeepsLink(DOMElement $link): bool
     {
