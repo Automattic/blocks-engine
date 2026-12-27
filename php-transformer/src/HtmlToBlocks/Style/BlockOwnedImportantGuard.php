@@ -80,6 +80,12 @@ final class BlockOwnedImportantGuard
     /** @var array<string, list<DOMElement>>|null */
     private ?array $owners = null;
 
+    /** @var array<string, list<DOMElement>> Property => the blocks a device's captured inline style sets it on. */
+    private array $deviceStyled = array();
+
+    /** @var array<string, bool> */
+    private array $selects = array();
+
     /**
      * @param Closure(DOMElement, string): bool $restatesSource
      * @param bool $fragment Whether `$document` is a part its pages share. They load its
@@ -268,7 +274,28 @@ final class BlockOwnedImportantGuard
             return false;
         }
         $parsed = CssSelectorMatcher::parse($arm);
-        return ! ( $parsed['supported'] ?? false ) || array() !== CssSelectorMatcher::filterMatching($owners, $parsed);
+        return ! ( $parsed['supported'] ?? false ) || array() !== CssSelectorMatcher::filterMatching($owners, $parsed)
+            || $this->reachesDeviceStyledOwner($arm, $property);
+    }
+
+    /**
+     * Whether the arm can reach a device-styled block on that device. The capture's script also sets the
+     * device's class on the page root (`.phone #title h1`), so a leading compound that selects nothing in the
+     * markup may hold there, and the rest of the arm decides.
+     */
+    private function reachesDeviceStyledOwner(string $arm, string $property): bool
+    {
+        $spans = array() === ( $this->deviceStyled[$property] ?? array() ) ? array() : CssSelectorTokenizer::tokenize($arm)['compound_spans'];
+        if ( count($spans) < 2 ) {
+            return false;
+        }
+        $root = substr($arm, $spans[0]['start'], $spans[0]['end'] - $spans[0]['start']);
+        $this->selects[$root] ??= array() !== CssSelectorMatcher::filterMatching($this->document->getElementsByTagName('*'), CssSelectorMatcher::parse($root));
+        if ( $this->selects[$root] ) {
+            return false;
+        }
+        $rest = CssSelectorMatcher::parse(substr($arm, $spans[1]['start']));
+        return ( $rest['supported'] ?? false ) && array() !== CssSelectorMatcher::filterMatching($this->deviceStyled[$property], $rest);
     }
 
     /** @return list<DOMElement> */
@@ -277,10 +304,10 @@ final class BlockOwnedImportantGuard
         if ( null === $this->owners ) {
             $xpath = new DOMXPath($this->document);
             $this->owners = array();
-            $deviceStyled = $this->deviceStyled($xpath);
+            $this->deviceStyled = $this->deviceStyled($xpath);
             foreach ( self::OWNERS as $name => $query ) {
                 $nodes = $xpath->query($query);
-                $this->owners[$name] = $deviceStyled[$name] ?? array();
+                $this->owners[$name] = $this->deviceStyled[$name] ?? array();
                 foreach ( false === $nodes ? array() : $nodes as $node ) {
                     if ( $node instanceof DOMElement && ! ( isset(self::OWNED_BY[$name]) && ( $this->restatesSource )($node, $name) ) ) $this->owners[$name][] = $node;
                 }
