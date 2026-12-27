@@ -179,6 +179,25 @@ $assert(
     json_encode($trailingNameControls['format'] ?? null)
 );
 
+// An option named by aria-label paints the same name beside its input. That
+// copy is the option's caption; copy that says more stays its description.
+$optionControls = $controlsByName(
+    '<main><form method="post" action="/visit"><fieldset><legend>Visit length</legend>'
+    . '<div><input type="radio" name="half" value="Half day" aria-label="Half day"><span>Half day</span></div>'
+    . '<div><input type="radio" name="full" value="Full day" aria-label="Full day"><span>Includes lunch</span></div>'
+    . '</fieldset><button type="submit">Send</button></form></main>'
+);
+$assert(
+    'Half day' === ($optionControls['half']['label'] ?? null) && ! isset($optionControls['half']['description']),
+    'an option caption that repeats its accessible name is not its description',
+    json_encode($optionControls['half'] ?? null)
+);
+$assert(
+    'Includes lunch' === ($optionControls['full']['description'] ?? null),
+    'option copy that differs from its accessible name stays its description',
+    json_encode($optionControls['full'] ?? null)
+);
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "form field description FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);

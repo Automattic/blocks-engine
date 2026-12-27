@@ -600,6 +600,11 @@ final class FormControlMetadataBuilder
         $type = FormControlClassifier::controlType($control);
         $labelElement = $this->labelElement($control);
         $description = $this->describeControl($control, $labelElement);
+        // An option named by aria-label paints that name beside itself: the
+        // copy is its caption, not help text.
+        if ( in_array($type, array( 'checkbox', 'radio' ), true) && $description['description'] === $this->label($control) ) {
+            $description = array( 'description' => '', 'ambiguous' => array() );
+        }
         if ( 'button' === $type && FormControlClassifier::isSubmitLikeControl($control) ) {
             $type = 'submit';
         }
