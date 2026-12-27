@@ -273,6 +273,12 @@ final class ImageBoxResolver
                 )));
                 $overrides = $this->fluidCropOffsets($image, $declarations);
             }
+        } elseif ( 'relative' === CssValueInspector::declared($declarations, 'position')
+            && array() !== ($this->authorDeclaredValuesAtAnyViewport)($image, array( 'top', 'right', 'bottom', 'left', 'inset' ))
+        ) {
+            // The synthetic figure takes the inline position, but a stylesheet
+            // offset still reaches the image, where it needs that position too.
+            $placement[] = 'position';
         }
         if ( array() === $placement ) {
             return '';
