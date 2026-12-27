@@ -752,6 +752,7 @@ final class GeneratedBlockStyleProjector
     {
         $minWidth = null;
         $maxWidth = null;
+        $forcedColors = false;
         foreach ( $this->session->sourceStyleResolutionState()->matchingRules($sourceControl, 'conditional') as $rule ) {
             $hasPaint = false;
             foreach ( array('background', 'background-color') as $property ) {
@@ -762,6 +763,11 @@ final class GeneratedBlockStyleProjector
                 }
             }
             if ( ! $hasPaint ) continue;
+            // A fill for high-contrast mode says nothing about any other colors.
+            if ( array() !== preg_grep('/^@media\s*\(\s*forced-colors\s*:\s*active\s*\)$/i', array_map('trim', array_filter($rule['conditions'] ?? array(), 'is_string'))) ) {
+                $forcedColors = true;
+                continue;
+            }
             foreach ( $rule['conditions'] ?? array() as $condition ) {
                 if ( ! is_string($condition) || ! preg_match('/^@media\s*\(\s*(max|min)-width\s*:\s*(\d+(?:\.\d+)?)px\s*\)$/i', trim($condition), $matches) ) return null;
                 $value = (float) $matches[2];
@@ -769,12 +775,12 @@ final class GeneratedBlockStyleProjector
                 else $maxWidth = min($maxWidth ?? PHP_INT_MAX, (int) ceil($value) - 1);
             }
         }
-        if ( null === $minWidth && null === $maxWidth ) return '';
         if ( null !== $minWidth && null !== $maxWidth && $minWidth > $maxWidth ) return null;
-        return \Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition::combine(
+        return implode(' and ', array_filter(array(
             null !== $minWidth ? '(min-width:' . $minWidth . 'px)' : '',
-            null !== $maxWidth ? '(max-width:' . $maxWidth . 'px)' : ''
-        );
+            null !== $maxWidth ? '(max-width:' . $maxWidth . 'px)' : '',
+            $forcedColors ? '(forced-colors:none)' : '',
+        )));
     }
 
 
