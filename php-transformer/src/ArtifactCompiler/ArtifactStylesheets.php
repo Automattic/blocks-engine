@@ -112,7 +112,7 @@ final class ArtifactStylesheets
      *
      * @param list<array{path: string, content: string, source_hash: string}> $stylesheets
      * @param array<int, array<string, mixed>> $files
-     * @return list<array{content: string, source_hash: string, media: string}>
+     * @return list<array{content: string, source_hash: string, media: string, capture_devices: list<string>}>
      */
     public function linkedStylesheetPayloads(array $stylesheets, string $sourcePath, array $files): array
     {
@@ -127,6 +127,7 @@ final class ArtifactStylesheets
                     'content' => $this->artifactRelativeStylesheetContent($content, (string) ($stylesheet['source_path'] ?? $sourcePath), $files),
                     'source_hash' => hash('sha256', $content),
                     'media' => (string) ($stylesheet['media'] ?? ''),
+                    'capture_devices' => $stylesheet['capture_devices'] ?? array(),
                 );
             }
         }
