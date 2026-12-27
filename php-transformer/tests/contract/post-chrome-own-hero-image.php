@@ -73,14 +73,15 @@ foreach (array(array(), $second) as $insets) {
     foreach ($templates as $slug => $markup) {
         foreach ($heroes as $image) $assert(!str_contains($markup, $tokens[$image]), "{$slug} must not carry one post's photo");
     }
-    $assert(str_contains(ThemeTemplates::rendered($plan)['single'], $tokens['site.png']), 'a background every article repeats still renders in single, even if shared');
-    $assert(str_contains($templates['single'], '"anchor":"section-top"'), 'anchored site chrome stays in the hierarchy template');
+    $single = ThemeTemplates::rendered($plan)['single'];
+    $assert(str_contains($single, $tokens['site.png']), 'a background every article repeats still renders in single, even if shared');
+    $assert(str_contains($single, '"anchor":"section-top"'), 'anchored site chrome still renders in single, even if shared');
     foreach ($insets as $path => $image) {
         $assert(!str_contains($templates['single'], $tokens[$image]), 'a new post shows no other post\'s second photo');
         $assert(str_contains($templates[$posts[$path . '.html']['route_template']], $tokens[$image]), "{$path} keeps its second photo");
     }
     if (array() === $insets) {
-        $assert(str_contains($templates['single'], 'be-m-'), 'the fixture gives the anchored box a compiled class on one route');
+        $assert(str_contains($single, 'be-m-'), 'the fixture gives the anchored box a compiled class on one route');
         $assert('single' === ($posts['2024/gamma.html']['route_template'] ?? 'single'), 'the article the hierarchy template came from renders through it');
         $assert(3 === count(array_filter(array_keys($templates), static fn(string $slug): bool => str_starts_with($slug, 'single'))), 'no article template duplicates single');
     }

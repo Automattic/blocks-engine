@@ -80,10 +80,6 @@ final class ContextTextPaint
         if ( '' !== $everyWidthColor ) {
             $resting['color'] = $everyWidthColor;
         }
-        // A list item already takes the colour a resting rule gives it.
-        if ( $listItem && '' === $everyWidthColor ) {
-            return $attrs;
-        }
         // A `font` shorthand with a fluid size or a token (`clamp(…)/1.3
         // var(--serif)`) stays whole, so it has no family longhand.
         // The paragraphs made of a wrapper's loose text have no class to be
