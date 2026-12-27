@@ -127,16 +127,35 @@ $titled = array_values(array_filter($chains['blocks'], static fn (array $block):
 $assert(1 === count($titled) && 'div' === $titled[0]['attrs']['wrappers'][0]['tagName'], 'A paragraph a Group cannot carry is a shell saved as a div.');
 $assert(str_contains((string) $titled[0]['attrs']['wrappers'][0]['attributes']['class'], 'blocks-engine-form-paragraph-frame'), 'That shell keeps the paragraph\'s default margins.');
 
-// A span around an input and its icon draws one composite control: it stays the
-// shell a provider moves as a whole, also inside a paragraph.
-$pill = '<span class="pill"><div class="entry"><input id="e" type="text" name="e"></div><span class="trail"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 5l6 6 6-6"/></svg></span></span>';
-foreach (array('div', 'p') as $tag) {
-    $composite = $compile('.pill{display:flex;border:1px solid #333}.entry{flex:1}.trail{display:flex}', '<form action="/quote" method="post">'
+// A span around an input and its icon is that field's frame: a Group that
+// keeps the span's inline box, also inside a paragraph, and whether the icon
+// stands beside the input's own box or inside it.
+$icon = '<span class="trail"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 5l6 6 6-6"/></svg></span>';
+$pills = array(
+    'icon beside the entry' => '<span class="pill"><div class="entry"><input id="e" type="text" name="e"></div>' . $icon . '</span>',
+    'icon inside the entry' => '<span class="pill"><div class="entry" data-hook="input"><input id="e" type="text" name="e">' . $icon . '</div></span>',
+);
+foreach ($pills as $where => $pill) foreach (array('div', 'p') as $tag) {
+    $case = "$where, in $tag";
+    $framed = $compile('.pill{display:flex;border:1px solid #333}.entry{flex:1}.trail{display:flex}', '<form action="/quote" method="post">'
         . "<div class=\"field\"><div class=\"caption\"><label for=\"e\">E</label></div><$tag class=\"slot\">$pill</$tag></div><button type=\"submit\">Go</button></form>");
-    $assertNoParagraphHoldsBlocks($composite['blocks'], "composite control in $tag");
-    $pills = array_filter($composite['blocks'], static fn (array $block): bool => $isShell($block)
-        && str_contains((string) json_encode($block['attrs']['wrappers']), 'pill'));
-    $assert(1 === count($pills), "A composite control's span stays one shell in $tag.");
+    $assertNoParagraphHoldsBlocks($framed['blocks'], $case);
+    // An entry that frames the input alone is its control box, which the provider replaces.
+    $boxed = str_contains($where, 'beside');
+    $assert(($boxed ? array('entry') : array()) === array_values(array_map(static fn (array $block): string => $block['attrs']['wrappers'][0]['attributes']['class'], array_filter($framed['blocks'], $isShell))), "$case: no layout shell around the icon.");
+    $parents = array();
+    foreach ($boxed ? array('pill', 'trail') : array('pill', 'entry', 'trail') as $class) {
+        $found = array_filter($framed['blocks'], static fn (array $block): bool => in_array($class, explode(' ', (string) ($block['attrs']['className'] ?? '')), true));
+        $assert(1 === count($found) && 'core/group' === current($found)['blockName'], "$case: .$class is one Group.");
+        $parents[$class] = array(key($found), current($found)['parent']);
+    }
+    $assert(str_contains((string) $framed['blocks'][$parents['pill'][0]]['attrs']['className'], 'blocks-engine-form-inline-frame'), "$case: the frame keeps the span's inline box.");
+    $assert($parents['trail'][1] === $parents[$boxed ? 'pill' : 'entry'][0], "$case: the icon keeps its place.");
 }
+
+// A span around several controls draws one composite control, a shell.
+$composite = $compile('.pill{display:flex}', '<form action="/quote" method="post"><label for="n">N</label>'
+    . '<span class="pill"><button type="button" aria-label="Select a country code" aria-haspopup="listbox">+1</button><input id="n" name="n" type="tel"></span><button type="submit">Go</button></form>');
+$assert(1 === count(array_filter($composite['blocks'], $isShell)), 'A span around several controls stays a shell.');
 
 echo "Form paragraph wrappers import as core Groups.\n";
