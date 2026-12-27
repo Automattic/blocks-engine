@@ -816,6 +816,9 @@ final class ThemeTemplates
                 if (null !== $node['parent'] && 1 !== preg_match('~^(?:core/)?(?:group|column|cover|post-template)$|/layout-shell$~D', $nodes[$node['parent']]['name'])) continue;
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
                 if (str_starts_with($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box) || preg_match('~<!-- wp:(?:core/)?post-content[\s/]~', $box)) continue;
+                // Featured backgrounds depend on the viewed post, but are
+                // marked in block metadata rather than the binding records.
+                if (str_contains($box, '"' . FeaturedBackground::MARKER . '":true')) continue;
                 preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);
                 if (array() !== array_diff($references[1], array_keys($shells)) || substr_count($box, 'wp:template-part') !== count($references[1])) continue;
                 foreach ($bound as $range) if ($range['offset'] < $node['end'] && $node['offset'] < $range['offset'] + $range['length']) continue 2;
@@ -841,7 +844,8 @@ final class ThemeTemplates
             if (count($owners) < 2) continue;
             $slug = 'article-chrome';
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
-            if (!self::worthSharing($markup, $slug)) continue;
+            $copies = array_sum(array_map(count(...), $owners));
+            if (!self::worthSharing($markup, $slug, $copies)) continue;
             $reference = self::partReference($slug);
             $used[$slug] = true;
             foreach ($owners as $index => $ranges) foreach ($ranges as $range) {
@@ -903,10 +907,13 @@ final class ThemeTemplates
         return isset($template['source_path']) && (isset($template['taxonomy_archive']) || isset($template['shared_tag_archives']) || isset($template['author_archive']) || isset($template['date_archive']));
     }
 
-    /** A single short block is not worth its own file in the Site Editor. */
-    public static function worthSharing(string $markup, string $slug = 'article-chrome'): bool
+    /** Share only when the savings justify another file in the Site Editor. */
+    public static function worthSharing(string $markup, string $slug = 'article-chrome', int $copies = 2): bool
     {
-        return 4 * strlen(self::partReference($slug)) <= strlen($markup);
+        $referenceBytes = strlen(self::partReference($slug));
+        // Store one copy plus a reference at every original location. Require
+        // a surplus of two references' worth of bytes even after that cost.
+        return ($copies - 1) * strlen($markup) >= ($copies + 2) * $referenceBytes;
     }
 
     private static function partReference(string $slug): string

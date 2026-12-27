@@ -7,6 +7,7 @@ require __DIR__ . '/box-tree-evidence-fixture.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\FeaturedBackground;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
 // Each article opens with its own photo, painted as the background of a box.
 // The photo belongs to the post, so the template reads the post's featured
@@ -72,7 +73,7 @@ foreach (array(array(), $second) as $insets) {
     foreach ($templates as $slug => $markup) {
         foreach ($heroes as $image) $assert(!str_contains($markup, $tokens[$image]), "{$slug} must not carry one post's photo");
     }
-    $assert(str_contains($templates['single'], $tokens['site.png']), 'a background every article repeats stays in the template');
+    $assert(str_contains(ThemeTemplates::rendered($plan)['single'], $tokens['site.png']), 'a background every article repeats still renders in single, even if shared');
     $assert(str_contains($templates['single'], '"anchor":"section-top"'), 'anchored site chrome stays in the hierarchy template');
     foreach ($insets as $path => $image) {
         $assert(!str_contains($templates['single'], $tokens[$image]), 'a new post shows no other post\'s second photo');
