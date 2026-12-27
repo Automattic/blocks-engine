@@ -1147,13 +1147,13 @@ PHP, array(
         $units[] = array('source' => $source . "\n", 'report' => $report);
     }
 
-    /** @param list<array<string,mixed>> $documents */
     /** @param array<int,array<string,mixed>> ...$documents Templates, parts and pages. */
     public static function rendersAccordionIcons(array ...$documents): bool
     {
         return self::markupContains(array_merge(...$documents), 'blocksEngineIcon');
     }
 
+    /** @param list<array<string,mixed>> $documents */
     private static function markupContains(array $documents, string $marker): bool
     {
         foreach ($documents as $document) if (str_contains((string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? ''), $marker)) return true;
