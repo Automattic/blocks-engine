@@ -75,6 +75,7 @@
     "test:detached-auto-inset-backdrop-browser": "node tests/unit/detached-auto-inset-backdrop-browser.mjs",
     "test:social-profile-flex-cluster-browser": "node tests/unit/social-profile-flex-cluster-browser.mjs",
     "test:native-button-control-font-browser": "node tests/unit/native-button-control-font-browser.mjs",
+    "test:font-face-weight-range-browser": "node tests/unit/font-face-weight-range-browser.mjs",
     "test:stretched-button-box-sizing-browser": "node tests/unit/stretched-button-box-sizing-browser.mjs",
     "test:form-submit-centred-carrier-browser": "node tests/unit/form-submit-centred-carrier-browser.mjs",
     "test:inherited-alignment-lone-link-browser": "node tests/unit/inherited-alignment-lone-link-browser.mjs",
