@@ -105,7 +105,9 @@ final class ShellExtraction
                 if (null !== $artifact) $adoptable['primary'][$candidate['area']][$variant][$candidate['identity_markup'] ?? $candidate['markup']][(string) $artifact['source_path']] = $artifact;
             }
         }
-        foreach ($pages as &$page) {
+        $rested = RouteShellVariants::withRouteCurrentLinksAtRest($pages);
+        $joined = self::joinedSourceGroups($artifacts, $pages, $rested);
+        foreach ($pages as $pageIndex => &$page) {
             // Record identities against the original variant rows: primary-shell
             // removal can change offsets and authored positions before absorption.
             $page['_source_shared_variant_identities'] = array();
@@ -141,7 +143,7 @@ final class ShellExtraction
             }
             if (!is_array($page['shell_candidates'] ?? null)) continue;
             $areaVariants = array();
-            foreach ($page['shell_candidates'] as &$candidate) {
+            foreach ($page['shell_candidates'] as $candidateIndex => &$candidate) {
                 $variant = ($areaVariants[$candidate['area']] ?? 0) + 1;
                 $areaVariants[$candidate['area']] = $variant;
                 // Keep viewport-owned presentation and anchors on the primary
@@ -165,13 +167,21 @@ final class ShellExtraction
                     if ($bindings['blocked']) continue;
                     $bound = array() !== $bindings['refs'];
                 }
+                $atRest = $rested[$pageIndex]['shell_candidates'][$candidateIndex];
+                $own = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']);
+                $group = null === $own ? $joined['identities'][$candidate['area']][$variant][$atRest['identity_markup'] ?? $atRest['markup']] ?? null : $joined['groups'][(string) $own['source_path']] ?? null;
+                if (null !== $group && self::coversText($group['artifact'], $candidate)) {
+                    $candidate['identity_markup'] = ChromeIdentity::markup((string) $group['artifact']['canonical_block_markup']);
+                    if (!$bound) $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($group['presentation'] ?? $atRest['rest_markup'] ?? $atRest['markup']), $candidate['area']);
+                    continue;
+                }
                 $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant, $candidate['markup']) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
                 // extent: chrome detected around the landmark (an off-canvas
                 // drawer) is absent from a landmark-only artifact.
-                if (array() !== array_diff(RouteShellVariants::textRuns($candidate['markup']), RouteShellVariants::textRuns($markup))) continue;
+                if (!self::coversText($artifact, $candidate)) continue;
                 $candidate['identity_markup'] = ChromeIdentity::markup($markup);
                 if ($bound) continue;
                 // Source equality proves ownership, not presentation: isolated
@@ -267,6 +277,60 @@ final class ShellExtraction
         ));
         // Membership and authored position must identify exactly one group.
         return 1 === count($matches) && ShellCandidateDiscovery::deviceCopies($markup) === ShellCandidateDiscovery::deviceCopies((string) $matches[0]['canonical_block_markup']) ? $matches[0] : null;
+    }
+
+    /**
+     * Whether an isolated artifact holds all of a candidate's text.
+     *
+     * @param array<string,mixed> $artifact @param array<string,mixed> $candidate
+     */
+    private static function coversText(array $artifact, array $candidate): bool
+    {
+        return array() === array_diff(RouteShellVariants::textRuns($candidate['markup']), RouteShellVariants::textRuns((string) $artifact['canonical_block_markup']));
+    }
+
+    /**
+     * The isolated groups that hold one shell. The section of the current item
+     * can split one source shell into several groups. A group holds the shell a
+     * member compiles as captured, or the one all its members compile at rest:
+     * a single route can rest on a look only a different header shows.
+     *
+     * @param array<int,array<string,mixed>> $artifacts @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $rested
+     * @return array{groups:array<string,array<string,mixed>>,identities:array<string,array<int,array<string,array<string,mixed>>>>}
+     */
+    private static function joinedSourceGroups(array $artifacts, array $pages, array $rested): array
+    {
+        $rows = array(); $members = array();
+        foreach ($rested as $pageIndex => $page) {
+            $variants = array();
+            foreach ($page['shell_candidates'] ?? array() as $candidateIndex => $candidate) {
+                $area = $candidate['area'];
+                $variant = $variants[$area] = ($variants[$area] ?? 0) + 1;
+                if (null !== ShellCandidateDiscovery::responsiveVariantClass($candidate) || !empty($candidate['device_document_bundle'])) continue;
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant, $candidate['markup']);
+                if (null === $artifact || !self::coversText($artifact, $candidate)) continue;
+                $path = (string) $artifact['source_path'];
+                $rows[$path]['artifact'] = $artifact;
+                if ($page['source_path'] === ($artifact['placement']['evidence_source_path'] ?? null)) $rows[$path]['presentation'] = $candidate['rest_markup'] ?? $candidate['markup'];
+                $identity = $candidate['identity_markup'] ?? $candidate['markup'];
+                $captured = $pages[$pageIndex]['shell_candidates'][$candidateIndex];
+                $members[$area][$variant][$path][$identity] = ($members[$area][$variant][$path][$identity] ?? false) || $identity === ($captured['identity_markup'] ?? $captured['markup']);
+            }
+        }
+        $joined = array('groups' => array(), 'identities' => array());
+        foreach ($members as $area => $variants) foreach ($variants as $variant => $groups) {
+            $root = array_combine(array_keys($groups), array_keys($groups)); $holders = array();
+            foreach ($groups as $path => $identities) foreach ($identities as $identity => $captured) {
+                if (!$captured && count($identities) > 1) continue;
+                $first = $root[$holders[$identity] ??= $path];
+                $from = $root[$path];
+                foreach ($root as $other => $target) if ($target === $from) $root[$other] = $first;
+            }
+            $sizes = array_count_values($root);
+            foreach ($root as $path => $first) if ($sizes[$first] > 1) $joined['groups'][$path] = $rows[$first];
+            foreach ($holders as $identity => $path) if (isset($joined['groups'][$path])) $joined['identities'][$area][$variant][$identity] = $joined['groups'][$path];
+        }
+        return $joined;
     }
 
     /**
