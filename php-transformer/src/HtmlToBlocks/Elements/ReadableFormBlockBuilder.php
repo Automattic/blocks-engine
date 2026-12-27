@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwners
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormControlTopologyBuilder;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Closure;
 use DOMElement;
@@ -592,11 +593,13 @@ final class ReadableFormBlockBuilder
      * and classes, viewport entrance) are restored on render by the block
      * materializer. A valueless data attribute is a presence marker: when no
      * stylesheet, script or runtime selector tests for it, it is inert, so
-     * dropping it loses nothing. Any other static data or aria attribute, or
-     * a negative `tabindex`, by which only a script focuses the container, rides
+     * dropping it loses nothing. Any other static data or aria attribute, a
+     * role that only groups the children ({@see FormControlTopologyBuilder::GROUP_ROLES}),
+     * or a negative `tabindex`, by which only a script focuses the container, rides
      * in the block's runtime attribute metadata, which the render filter
      * restores on the Group's root, so the published element keeps exactly
-     * the attributes the shell would have saved. An inline style is
+     * the attributes the shell would have saved; `aria-label` is the Group's
+     * own `ariaLabel` ({@see nativeContainerGroup()}). An inline style is
      * presentation the Group's own attributes project, as they do for any
      * other styled container (a field's grid placement, a row's grid),
      * unless it would hand a grid to core's grid layout
@@ -634,7 +637,8 @@ final class ReadableFormBlockBuilder
             }
             $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
             $focus = 'tabindex' === $name && 1 === preg_match('/^-\d+$/D', trim($attribute->value));
-            if ((! $data && ! $focus && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
+            $grouping = 'role' === $name && in_array(strtolower(trim($attribute->value)), FormControlTopologyBuilder::GROUP_ROLES, true);
+            if ((! $data && ! $focus && ! $grouping && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
                 || strlen($attribute->value) > 300
                 || $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
                 return null;
@@ -760,8 +764,13 @@ final class ReadableFormBlockBuilder
     {
         FormFieldFrame::claimAuthorRules($element, $this->session);
         $attrs = FormFieldFrame::withBoxClass($this->nativeContainerAttributes($element), $element);
-        $group = $this->createBlock->createBlock('core/group', $attrs, $inner, $element);
         $rendered = $this->renderedContainerAttributes($element) ?? array();
+        // Core's block support saves the accessible name itself.
+        if ('' !== ($label = trim($rendered['aria-label'] ?? ''))) {
+            $attrs['ariaLabel'] = $label;
+        }
+        unset($rendered['aria-label']);
+        $group = $this->createBlock->createBlock('core/group', $attrs, $inner, $element);
         // A script-state wrapper comes back as a shell, which saves its own attributes.
         if (array() === $rendered || 'core/group' !== ($group['blockName'] ?? null)) {
             return $group;
