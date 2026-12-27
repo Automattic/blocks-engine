@@ -693,6 +693,12 @@ final class CapturedDialogProjector
 
             $identity = self::dialogIdentity(($state['trigger']['selector'] ?? '') . "\n" . self::identityHtml($dialogHtml));
             if ('listbox' === ($state['kind'] ?? '') || 'listbox' === strtolower(trim((string) ($dialog['role'] ?? '')))) {
+                // A trigger the capture already paired with its popup in place
+                // keeps that pair: a second key would orphan the popup.
+                $triggers = array_values(array_filter($triggers, fn (DOMElement $trigger): bool => ! $this->ownsCapturedListbox($trigger)));
+                if (array() === $triggers) {
+                    continue;
+                }
                 $key = 'blocks-engine-listbox-' . $identity;
                 foreach ($triggers as $trigger) {
                     $trigger->setAttribute(CaptureEvidence::LISTBOX_TRIGGER, $key);
@@ -1752,6 +1758,22 @@ final class CapturedDialogProjector
             if ($changed) $file = ArtifactNormalizer::withTextPayload($file, HtmlSerialization::documentHtml($document));
         }
         unset($file);
+    }
+
+    /** Whether the page itself carries the popup paired with this listbox trigger. */
+    private function ownsCapturedListbox(DOMElement $trigger): bool
+    {
+        $key = trim($trigger->getAttribute(CaptureEvidence::LISTBOX_TRIGGER));
+        if ('' === $key) {
+            return false;
+        }
+        foreach ($trigger->ownerDocument->getElementsByTagName('*') as $candidate) {
+            if ($candidate instanceof DOMElement && $key === trim($candidate->getAttribute(CaptureEvidence::LISTBOX_PANEL))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Evidence is complete when it is non-empty, bounded and exactly its declared size. */
