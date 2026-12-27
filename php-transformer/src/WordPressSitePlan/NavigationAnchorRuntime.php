@@ -68,9 +68,9 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
 PHP;
     }
 
-    public static function source(): string
+    public static function source(bool $hasDecorations = false): string
     {
-        return <<<'PHP'
+        $source = <<<'PHP'
 $blocks_engine_navigation_anchor = static function ( string $content, array $block ): string {
     $presentation = $block['attrs']['metadata']['blocksEngineNavigationAnchor'] ?? null;
     if ( ! is_array( $presentation ) ) return $content;
@@ -106,7 +106,7 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
             if ( null === $content ) return $original;
         }
     }
-    if ( is_string( $presentation['itemStyle'] ?? null ) && '' !== $presentation['itemStyle'] ) {
+__NAVIGATION_LABEL_DECORATIONS__    if ( is_string( $presentation['itemStyle'] ?? null ) && '' !== $presentation['itemStyle'] ) {
         $item = new WP_HTML_Tag_Processor( $content );
         if ( $item->next_tag( array( 'tag_name' => 'LI', 'class_name' => 'wp-block-navigation-item' ) ) ) {
             $existing = $item->get_attribute( 'style' );
@@ -138,6 +138,26 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
 add_filter( 'render_block_core/navigation-link', $blocks_engine_navigation_anchor, 10, 2 );
 add_filter( 'render_block_core/navigation-submenu', $blocks_engine_navigation_anchor, 10, 2 );
 unset( $blocks_engine_navigation_anchor );
+PHP;
+
+        return str_replace('__NAVIGATION_LABEL_DECORATIONS__', $hasDecorations ? self::decorationSource() . "\n" : '', $source);
+    }
+
+    private static function decorationSource(): string
+    {
+        return <<<'PHP'
+    if ( is_array( $presentation['decorations'] ?? null ) ) {
+        $before = ''; $after = '';
+        foreach ( $presentation['decorations'] as $decoration ) {
+            if ( ! is_array( $decoration ) || ! in_array( $decoration['tag'] ?? null, array( 'div', 'span' ), true ) ) continue;
+            $class = is_string( $decoration['className'] ?? null ) ? $decoration['className'] : '';
+            $style = is_string( $decoration['style'] ?? null ) ? safecss_filter_attr( $decoration['style'] ) : '';
+            $tag = $decoration['tag'];
+            $html = '<' . $tag . ' aria-hidden="true" class="' . esc_attr( $class ) . '"' . ( '' === $style ? '' : ' style="' . esc_attr( $style ) . '"' ) . '></' . $tag . '>';
+            if ( true === ( $decoration['after'] ?? null ) ) $after .= $html; else $before .= $html;
+        }
+        $content = preg_replace_callback( '/(<a\b[^>]*\bclass="[^"]*\bwp-block-navigation-item__content\b[^"]*"[^>]*>)(.*?)(<\/a>)/s', static fn ( array $match ): string => $match[1] . $before . $match[2] . $after . $match[3], $content, 1 ) ?? $content;
+    }
 PHP;
     }
 }

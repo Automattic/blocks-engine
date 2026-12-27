@@ -1047,7 +1047,7 @@ PHP, array(
         }
         self::serve($lines, $served, $units, 'alternate_language_links');
         if (self::markupContains($documentsWithMenus, 'blocksEngineNavigationAnchor')) {
-            $lines[] = NavigationAnchorRuntime::source();
+            $lines[] = NavigationAnchorRuntime::source(self::markupContains($documentsWithMenus, '"decorations":['));
         }
         // Gutenberg pads every saved block with newlines. Imported presentation can
         // set `white-space: break-spaces` on rich text, so that padding

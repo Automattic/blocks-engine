@@ -291,8 +291,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $label instanceof DOMElement
             ? $this->responsive->nestedLabeledNavigationAttributes($element, $presentationAttributes)
             : $this->responsive->navigationContainerAttributes($navigationSource, $presentationAttributes, $navigationContext);
-        $navigationAttrs = $this->responsive->withResolvedNonFlexNavigationLayout($navigationAttrs, $navigationSource, $navigationContext);
         $navigationAttrs = $this->responsive->withResolvedVerticalNavigationOrientation($navigationAttrs, $navigationSource, $navigationContext);
+        $navigationAttrs = $this->responsive->withResolvedNonFlexNavigationLayout($navigationAttrs, $navigationSource, $navigationContext);
         $navigationAttrs = $this->responsive->withNoWrapNavigationRow($navigationAttrs, $navigationSource, $listSource, $navigationContext);
         $navigationAttrs = $this->responsive->withCollapsedItemBand($navigationAttrs, $navigationSource, $navigationContext);
         if ( $splitLandmarkOwnership && $navigationContext->isOutOfFlow($element)
