@@ -10,6 +10,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/tools/shared-chrome-corpus/content-index.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
@@ -20,7 +21,7 @@ $assert = static function (bool $condition, string $message, mixed $context = nu
     }
 };
 $origin = 'https://example-bakery.test';
-$compile = static function (array $asides, array $options = array(), array $footers = array()) use ($origin): array {
+$compile = static function (array $asides, array $options = array(), array $footers = array(), array $cardAttributes = array()) use ($origin): array {
     $header = '<header><nav><a href="/">Home</a><a href="/rye.html">Rye</a></nav></header>';
     $footer = '<footer><p>Baked daily</p></footer>';
     $files = array(array('path' => 'website/index.html', 'content' => $header . '<main><h1>Example bakery</h1></main>' . $footer));
@@ -36,7 +37,8 @@ $compile = static function (array $asides, array $options = array(), array $foot
         $route = '/labels/' . strtolower($name);
         // Each capture's own sheet styles the control, so each marks it differently.
         $style = '<style>.frame{width:980px;margin:0 auto}button.share{padding:3px;color:#123456}main > button.share:hover{outline-offset:' . strlen($name) . 'px}</style>';
-        $files[] = array('path' => 'website' . $route . '/index.html', 'content' => '<html><head><title>' . $name . '</title>' . $style . '</head><body>' . $header . '<main class="frame"><p>Fresh from the oven.</p><section>' . implode('', $cards) . '</section><button type="button" class="share">Share</button>' . $aside . '</main>' . ($footers[$name] ?? $footer) . '</body></html>');
+        $listing = str_replace('<article>', '<article' . ($cardAttributes[$name] ?? '') . '>', implode('', $cards));
+        $files[] = array('path' => 'website' . $route . '/index.html', 'content' => '<html><head><title>' . $name . '</title>' . $style . '</head><body>' . $header . '<main class="frame"><p>Fresh from the oven.</p><section>' . $listing . '</section><button type="button" class="share">Share</button>' . $aside . '</main>' . ($footers[$name] ?? $footer) . '</body></html>');
         $terms[] = array('path' => $route . '/index.html', 'kind' => 'term-archive', 'sourceUrl' => $origin . $route, 'name' => $name);
     }
     $index = json_encode(array('schema' => 'capture/content-index/v1', 'posts' => $posts, 'terms' => $terms), JSON_THROW_ON_ERROR);
@@ -72,6 +74,14 @@ $plan = $compile(array('Rustic' => '', 'Wholemeal' => ''), array(), array('Rusti
 $templates = array_column($plan['templates'], null, 'slug');
 $assert(isset($templates['tag'], $templates['tag-rustic']) && !isset($templates['tag-wholemeal']), 'archives that differ only in the site footer provide the template of a new tag', array_keys($templates));
 $assert(array('wholemeal') === array_column($templates['tag']['shared_tag_archives'], 'slug') && str_contains($templates['tag']['canonical_block_markup'], '"slug":"footer"'), 'a new tag has the footer of the site', $templates['tag']['canonical_block_markup']);
+WordPressSitePlan::assertValid($plan);
+
+// The same listing design can carry extra device observations on one route.
+// These must not prevent a fallback or overwrite the observed archive's card.
+$device = ' ' . CaptureEvidence::DEVICE_INLINE . '="' . htmlspecialchars('{"tablet":"max-width: 36rem"}', ENT_QUOTES) . '"';
+$plan = $compile(array('Rustic' => '', 'Wholemeal' => ''), array(), array(), array('Wholemeal' => $device));
+$templates = array_column($plan['templates'], null, 'slug');
+$assert(isset($templates['tag'], $templates['tag-wholemeal']) && str_contains($templates['tag-wholemeal']['canonical_block_markup'], CaptureEvidence::DEVICE_INLINE), 'device observations in a listing card do not block a tag fallback or disappear from the route override', array_keys($templates));
 WordPressSitePlan::assertValid($plan);
 
 fwrite(STDOUT, "unlabelled tag archive template: passed\n");
