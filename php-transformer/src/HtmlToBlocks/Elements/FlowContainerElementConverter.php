@@ -312,6 +312,10 @@ final class FlowContainerElementConverter implements ElementConverter
                     return ConversionOutcome::handled($buttons);
                 }
             }
+            $iconLabel = $this->context->iconLabelRowParagraph($element);
+            if ( null !== $iconLabel ) {
+                return ConversionOutcome::handled($iconLabel);
+            }
             $block = $this->context->proofBackedWrapperCoalescing($element, $fallbacks);
             return ConversionOutcome::handled($block ?? $this->authorLayout->authorLayoutBlockFromElement($element, $fallbacks));
         }

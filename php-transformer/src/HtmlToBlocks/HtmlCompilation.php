@@ -557,7 +557,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $structuredInlineItemLowering,
             $this->authorLayoutOwnership,
             $this->emptyVisualRetention,
-            $this->runtime
+            $this->runtime,
+            $this->runtimeIslands
         );
         $inertElements = new Elements\InertElements($this->styleResolver, $this->sourceElementClassifier, $this->sourceVisibility, $this->runtimeIslands);
         $this->emptyInlineGeometry = new Elements\EmptyInlineGeometryLowering($this, $this->session, $this->sourceElementClassifier, $this->emptyElementFootprint, $authoredStateButtons, $this->layoutShells, $this->runtimeIslands);
@@ -889,6 +890,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             runtimeDomTargets: $this->runtimeIslands,
             sourceElementClassifier: $this->sourceElementClassifier,
             paragraphBlockFromInlineContentWrapper: $inlineTextWrappers->paragraphBlockFromInlineContentWrapper(...),
+            iconLabelRowParagraph: $inlineTextWrappers->iconLabelRowParagraph(...),
             inlineAddressableRunGroupBlock: $inlineTextWrappers->inlineAddressableRunGroupBlock(...),
             proofBackedWrapperCoalescing: $this->boundedProofBackedCoalescing(...),
             isInertEmptyElement: $this->emptyVisualRetention->isInertOutOfFlowEmptyElement(...),

@@ -577,6 +577,16 @@ final class SvgMaterializer implements SvgElementMaterializer
         $itemMinimum = $isFlexOrGridItem && ! $richTextImage && ! $fillsContainingBlockWidth && ! $this->declaresVisibleOverflow($element)
             ? ':where(.{carrier})>img,:where(.{carrier})>a>img{min-width:0;min-height:0}'
             : '';
+        // A rule that names the `svg` tag (`svg{flex-shrink:0}`) never reaches
+        // the image. Without specificity, any rule that does reach it wins.
+        $itemFlex = '';
+        if ( $richTextImage && in_array($parentDisplay, array( 'flex', 'inline-flex' ), true) ) {
+            $stated = array_map(
+                static fn (string $value): string => CssValueInspector::withoutImportant($value),
+                $this->styleResolver->authorViewport->reference($element, array( 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'order' ))
+            );
+            $itemFlex = array() === $stated ? '' : ':where(.{carrier}){' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($stated) . '}';
+        }
         $geometryClass = '';
         if ( $richTextImage || $preserveInlineGeometry || $preserveBlockDisplay || $fillsContainingBlockWidth ) {
             $imageDisplay = $preserveBlockDisplay ? 'block' : ('' === $sourceDisplay ? 'inline' : $sourceDisplay);
@@ -654,6 +664,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . $figureWidthRule . implode("\n", $conditionedBox) . implode("\n", $conditionedItemDisplay)
                 . (array() === $maxWidthImageRules ? '' : "\nmax-width:" . implode("\n", $maxWidthImageRules))
                 . ('' === $itemMinimum ? '' : "\n" . $itemMinimum)
+                . ('' === $itemFlex ? '' : "\n" . $itemFlex)
                 . (array() === $conditionedFills ? '' : "\nfill:" . implode("\n", array_map(static fn (array $conditions): string => implode('{', $conditions), $conditionedFills))));
             // The image rule must outrank the generic author image bridge
             // (`:where(figure):not(<type>).wp-block-image > img{display:block}`),
@@ -673,7 +684,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             foreach ( array_merge($conditionedItemDisplay, $conditionedBox, $maxWidthImageRules) as $conditionedRule ) {
                 $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $conditionedRule);
             }
-            $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $itemMinimum);
+            $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $itemMinimum . $itemFlex);
             foreach ( $conditionedFills as $conditions ) {
                 $geometryCss .= $this->wrapInConditions($this->parentFillCss($geometryClass, $fillFigureRule, $fillImgRule), $conditions);
             }

@@ -23,7 +23,7 @@ foreach (array('b01e1e', '1eb05a', 'b0961e', '7a1eb0', '1e9ab0', 'b01e84', '5c7a
     $swatches .= str_repeat("<div class=\"panel-$index\"><p class=\"swatch-$index\">Swatch</p></div>", 4);
 }
 $body = '<h1>Welcome</h1><p>Some words about the place.</p><div class="frame"><div class="tag">'
-    . '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3v18"/></svg><span>COVER PICTURE</span></div></div>'
+    . '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3v18"/></svg><span>COVER</span><span>PICTURE</span></div></div>'
     . '<p class="note">Small print</p>' . $swatches;
 
 /** @return array{0:array<string,mixed>,1:array<string,mixed>,2:array<string,string>,3:string} */
