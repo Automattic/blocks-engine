@@ -1245,6 +1245,12 @@ final class AuthorStyleAnalysis
                 } while ( 0 < $removed );
                 return $compound;
             }, $tokens['compounds']);
+            // Nothing precedes or contains the root element, so a selector
+            // that puts it after a combinator (`*:first-child+html .x`, an old
+            // browser hack) matches nothing, whatever folds.
+            if ( array() !== preg_grep('/^html(?![\w-])|:root(?![\w-])/i', array_slice($plain, 1)) ) {
+                return;
+            }
             foreach ( $tokens['compounds'] as $index => $compound ) {
                 $beside = array_intersect(array( $tokens['combinators'][$index - 1] ?? '', $tokens['combinators'][$index] ?? '' ), array( '+', '~' ));
                 if ( $all || array() !== $beside || 1 === preg_match(self::NEIGHBOUR_READER, $compound) ) {
