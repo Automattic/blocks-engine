@@ -53,4 +53,37 @@ if (1 !== substr_count($result['serialized_blocks'], '<!-- wp:search ')) throw n
 if (1 !== preg_match('/(?:^|[},\s])(:where\(body \.search-form\)\.wp-block-search\.blocks-engine-search-subject-[0-9a-f]+ :where\(\.wp-block-search__input\))[,{][^}]*\bcolor:red/', $stylesheet)) {
     throw new RuntimeException("where-wrapped host child: zero-specificity projection\n$stylesheet");
 }
+
+// Wrappers between the form's child and the input have no core/search element.
+// The custom properties they define are read by the input's own rules.
+$page = '<!doctype html><html><head><style>'
+    . '.field{--edge:0;--fill:transparent;--pad:8px 0}.field .inner{--fill:rgb(1,2,3)}'
+    . '@media(max-width:600px){.field{--pad:4px 0}}'
+    . '.entry{border:var(--edge,1px) solid #ccc;background:var(--fill,#fff);padding:var(--pad)}'
+    . '</style></head><body><form role="search" action="/"><div class="row"><div class="field"><div class="inner" style="--edge:2px">'
+    . '<input class="entry" type="search" name="q" placeholder="Search"></div></div></div></form></body></html>';
+$result = (new HtmlTransformer())->transform($page)->toArray();
+$stylesheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+$definitions = array();
+$readerAt = null;
+(new CssStylesheetTransformer())->visitStyleRules($stylesheet, static function (string $selector, string $body) use (&$definitions, &$readerAt): void {
+    if (!str_contains($selector, 'wp-block-search__input')) return;
+    if (str_contains($body, 'var(--edge')) $readerAt ??= count($definitions);
+    if (str_starts_with(trim($body), '--')) $definitions[] = str_replace(' ', '', trim($body, "; \n"));
+});
+$expected = array('--edge:0;--fill:transparent;--pad:8px0', '--pad:4px0', '--fill:rgb(1,2,3);--edge:2px');
+if ($expected !== $definitions || count($expected) !== $readerAt || !preg_match('/@media\s*\(max-width:\s*600px\)\s*\{[^{}]*wp-block-search__input\s*\{\s*--pad:\s*4px 0/', $stylesheet)) {
+    throw new RuntimeException("removed wrapper custom properties\n" . json_encode(array($definitions, $readerAt)) . "\n$stylesheet");
+}
+
+// A wrapper laid over its row item keeps the input out of the row's height.
+foreach (array('absolute' => true, 'relative' => false) as $position => $expected) {
+    $page = '<!doctype html><html><head><style>.row{display:flex}.field{position:relative;height:100%}.over{position:' . $position . ';inset:0}</style></head><body>'
+        . '<form role="search" action="/"><div class="row"><div class="field"><div class="over"><input type="search" name="q" placeholder="Search"></div></div></div></form></body></html>';
+    $result = (new HtmlTransformer())->transform($page)->toArray();
+    $stylesheet = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
+    if ($expected !== (1 === preg_match('/wp-block-search__input\s*\{[^}]*margin-bottom:\s*-100vh/', $stylesheet))) {
+        throw new RuntimeException("$position input wrapper\n$stylesheet");
+    }
+}
 echo "Search source inner presentation passed.\n";

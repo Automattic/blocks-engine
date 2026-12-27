@@ -59,6 +59,9 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
             public function hasPropertyValueAtEveryViewport(DOMElement $element, string $property, string $value): bool
             { return false; }
 
+            public function authoredControlPresentation(DOMElement $element, array $properties): array
+            { return array(); }
+
             public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
             { return false; }
         };
