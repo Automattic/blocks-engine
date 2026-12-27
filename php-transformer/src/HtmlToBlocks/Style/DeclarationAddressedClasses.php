@@ -201,13 +201,16 @@ final class DeclarationAddressedClasses
         $quote = '';
         $length = strlen($selector);
         for ($offset = 0; $offset < $length; ++$offset) {
+            // Only these bytes are structure; skip the run before the next one.
+            $offset += strcspn($selector, '' === $quote ? '\\"\'(),' : '\\' . $quote, $offset);
+            if ($offset >= $length) break;
             $character = $selector[$offset];
             if ('\\' === $character) {
                 ++$offset;
                 continue;
             }
             if ('' !== $quote) {
-                if ($character === $quote) $quote = '';
+                $quote = '';
                 continue;
             }
             if ('"' === $character || "'" === $character) {

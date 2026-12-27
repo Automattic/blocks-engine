@@ -28,6 +28,12 @@ final class NavigationDefaultLinkPresentation
     private const COLOR = array( 'all', 'color' );
     private const STATE_ORDER = array( 'hover' => 0, 'focus' => 1, 'focus-visible' => 2, 'active' => 3 );
 
+    /** @var list<array<string, mixed>>|null The rules {@see linkStateSelectors()} was read from. */
+    private ?array $linkStateSource = null;
+
+    /** @var list<array{0: string, 1: list<string>}> */
+    private array $linkStateSelectors = array();
+
     /** @param \Closure(DOMElement): string $labelColor The colour the boxes around a link's text paint it, or ''. */
     public function __construct(
         private readonly StyleResolver $styleResolver,
@@ -117,21 +123,44 @@ final class NavigationDefaultLinkPresentation
     private function linkStateProperties(DOMElement $anchor): array
     {
         $properties = array();
-        foreach ( $this->session->authorStyleAnalysis()->styleRules() as $rule ) {
-            if ( array() === array_intersect_key($rule['declarations'], array_flip(array_merge(self::DECORATION, self::COLOR))) ) {
-                continue;
-            }
-            foreach ( $rule['selectors'] as $record ) {
-                $selector = preg_replace('/:(?:any-)?link(?![\w-])/i', '', $record['selector'], -1, $count);
-                if ( 0 < $count && ! StyleResolver::selectorCarriesPseudoState((string) $selector)
-                    && $this->session->sourceStyleResolutionState()->matches($anchor, '' === trim((string) $selector) ? '*' : (string) $selector)
-                ) {
-                    array_push($properties, ...array_keys($rule['declarations']));
-                }
+        foreach ( $this->linkStateSelectors() as [ $selector, $declared ] ) {
+            if ( $this->session->sourceStyleResolutionState()->matches($anchor, $selector) ) {
+                array_push($properties, ...$declared);
             }
         }
 
         return $properties;
+    }
+
+    /**
+     * The author's `:link` and `:any-link` selectors without that state, each
+     * with the properties its rule declares. They depend on the stylesheet
+     * alone, so the menu's links share one read of it.
+     *
+     * @return list<array{0: string, 1: list<string>}>
+     */
+    private function linkStateSelectors(): array
+    {
+        $styleRules = $this->session->authorStyleAnalysis()->styleRules();
+        if ( $styleRules === $this->linkStateSource ) {
+            return $this->linkStateSelectors;
+        }
+        $selectors = array();
+        $restated = array_flip(array_merge(self::DECORATION, self::COLOR));
+        foreach ( $styleRules as $rule ) {
+            if ( array() === array_intersect_key($rule['declarations'], $restated) ) {
+                continue;
+            }
+            foreach ( $rule['selectors'] as $record ) {
+                $selector = (string) preg_replace('/:(?:any-)?link(?![\w-])/i', '', $record['selector'], -1, $count);
+                if ( 0 < $count && ! StyleResolver::selectorCarriesPseudoState($selector) ) {
+                    $selectors[] = array( '' === trim($selector) ? '*' : $selector, array_keys($rule['declarations']) );
+                }
+            }
+        }
+        $this->linkStateSource = $styleRules;
+
+        return $this->linkStateSelectors = $selectors;
     }
 
     /** The link of a sibling item that differs from the current one by its current state alone. */
@@ -165,13 +194,12 @@ final class NavigationDefaultLinkPresentation
     private function widths(DOMElement $anchor): array
     {
         $properties = array_flip(array_merge(self::DECORATION, self::COLOR));
-        foreach ( $this->session->authorStyleAnalysis()->subjectRuleCandidates($anchor) as $rule ) {
-            if ( array() !== ($rule['conditions'] ?? array()) && array() !== array_intersect_key($rule['declarations'], $properties) ) {
-                return $this->styleResolver->authorViewport->sampleWidths();
-            }
-        }
+        $deciding = array_values(array_filter(
+            $this->session->authorStyleAnalysis()->subjectRuleCandidates($anchor),
+            static fn (array $rule): bool => array() !== ($rule['conditions'] ?? array()) && array() !== array_intersect_key($rule['declarations'], $properties)
+        ));
 
-        return array( StyleResolver::DESKTOP_REFERENCE_WIDTH );
+        return array() === $deciding ? array( StyleResolver::DESKTOP_REFERENCE_WIDTH ) : $this->styleResolver->authorViewport->sampleWidths($deciding);
     }
 
     /**
