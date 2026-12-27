@@ -25,6 +25,19 @@ final class HtmlTagScanner
         }
     }
 
+    /**
+     * The markup between a document's head tags. Inline styles can make a head
+     * larger than PCRE's backtrack limit, so its end is searched for, not matched.
+     */
+    public static function head(string $html): string
+    {
+        if (!preg_match('/<head\b[^>]*>/i', $html, $open, PREG_OFFSET_CAPTURE)) return '';
+        $start = $open[0][1] + strlen($open[0][0]);
+        $end = stripos($html, '</head', $start);
+
+        return false === $end ? '' : substr($html, $start, $end - $start);
+    }
+
     /** Parse a start tag or its attribute text without treating quoted examples as attributes. @return array<string,string> */
     public static function attributes(string $tag): array
     {
