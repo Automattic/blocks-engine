@@ -495,6 +495,10 @@ final class PresetBlockBinding
             $supplemental = 'fontSize' === $key ? $this->system->fontSizes : $this->system->fontFamilies;
             foreach ($supplemental as $preset) {
                 if (0 !== $preset['weight'] || !is_string($literal) || isset($attributes->{$attribute})) continue;
+                // Bound by an earlier pass. A page is bound again once the theme
+                // is settled, while the markup a runtime binding quotes from it is
+                // bound once; a second pass must not write the size another way.
+                if ('fontSize' === $key && PresetValues::withoutImportant($literal) === 'var(--wp--preset--font-size--' . $preset['slug'] . ')') continue 2;
                 $value = 'fontSize' === $key ? $preset['size'] : $preset['fontFamily'];
                 if (PresetValues::withoutImportant($literal) !== $value) continue;
                 if ($this->cascade->safe($property, $tokens, array(), true) && $this->values->inlinePreset($style->typography, $key, $property, $preset['slug'], $d->declarations, $property, $literal)) ++$d->bound;

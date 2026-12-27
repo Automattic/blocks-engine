@@ -148,6 +148,27 @@ $verifyMedia = static function (array $result, array $plan, callable $assert, ar
     $assert(str_contains($grid['item_template']['block_markup'], 'wp:' . $namespace . '/gallery-') && str_contains($grid['item_template']['block_markup'], '/product-page/silky-oak-board/'), 'The lone single-image card does not displace the representative hover-image card.');
 };
 
+// Tab panels that repeat one card shape. Each card tints its own media area,
+// one has a badge before its icon-only add button, and the page has more font
+// sizes than its scale holds, so the price's 12px is a preset added for blocks.
+$tabbedCard = static fn (string $name, string $kind, string $price, string $badge = ''): string => '<article class="item"><div class="media"><div class="blank tint-' . strtolower($name[0]) . '"><span class="note">No photo yet</span></div>'
+    . ('' === $badge ? '' : '<span class="flag">' . $badge . '</span>')
+    . '<button class="add" aria-label="Add ' . $name . ' to bag"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>'
+    . '<div class="details"><div><p class="kind">' . $kind . '</p><h3>' . $name . '</h3></div><div class="foot"><span class="price">$' . $price . '</span><span class="unit">each</span></div></div></article>';
+$tabbedCards = array(
+    'ash-bowl' => $tabbedCard('Ash Bowl', 'Kitchen', '24.00', 'New'),
+    'birch-tray' => $tabbedCard('Birch Tray', 'Dining', '36.00'),
+    'cedar-cup' => $tabbedCard('Cedar Cup', 'Dining', '18.00'),
+);
+$tabbedShop = '<!doctype html><html><head><title>Shop</title><style>body{font-size:16px}.lede{font-size:19px}.fine{font-size:14px}.mid{font-size:22px}.large{font-size:26px}.larger{font-size:34px}.largest{font-size:44px}'
+    . '.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}.grid[hidden]{display:none}.media{position:relative}.blank{height:200px;background:#ddd}.blank.tint-a{background:#d9d0c0}.blank.tint-b{background:#bdc9b7}.blank.tint-c{background:#b4c7c7}.note{font-size:10px}'
+    . '.flag{position:absolute;top:14px;left:14px;padding:6px 8px;font-size:9px;background:#a54;color:#fff}.add{width:35px;height:35px;border:0;display:grid;place-items:center;position:absolute;bottom:14px;right:14px}'
+    . '.tag,.kind{font-weight:700;letter-spacing:.18em;margin:0 0 20px;font-size:10px}.kind{margin-bottom:8px;font-size:9px}.foot{display:flex;justify-content:space-between}.price{font-size:12px}</style></head><body><main><h1>Shop</h1><p class="tag">Small goods</p>'
+    . '<p class="lede">An introduction that sets the size of the page.</p><p class="fine">A line of smaller text.</p><p class="mid">A line of medium text.</p><p class="large">A line of large text.</p><p class="larger">A line of larger text.</p><p class="largest">A line of the largest text.</p>'
+    . '<div role="tablist"><button role="tab" id="t0" aria-controls="p0" aria-selected="true">All</button><button role="tab" id="t1" aria-controls="p1" aria-selected="false">Dining</button></div>'
+    . '<div class="grid" role="tabpanel" id="p0" aria-labelledby="t0">' . implode('', $tabbedCards) . '</div>'
+    . '<div class="grid" role="tabpanel" id="p1" aria-labelledby="t1" hidden="">' . $tabbedCards['birch-tray'] . $tabbedCards['cedar-cup'] . '</div></main></body></html>';
+
 // Rows: artifact files, compiler options, and the expected product/template contract.
 $cases = [
     'script-redrawn cards with optional chips' => [
@@ -392,6 +413,33 @@ $cases = [
                 }
             }
             $assert('120.00' === ($beta['regular_price'] ?? null) && ! isset($beta['price_label']), 'A published detail price replaces the label: ' . json_encode(array_diff_key($beta, array('bindings' => true))));
+        },
+    ],
+    'tabbed cards with their own tint and an optional badge' => [
+        ['shop.html' => $tabbedShop],
+        [],
+        static function (array $result, array $plan, callable $assert) use ($declaration): void {
+            $unanchored = array_filter($result['diagnostics'] ?? array(), static fn (array $diagnostic): bool => 'runtime_entity_binding_unanchored' === ($diagnostic['code'] ?? null));
+            $assert(array() === $unanchored, 'Every grid binding finds its page markup: ' . json_encode(array_values($unanchored)));
+            $grids = $declaration($plan, 'product_grids')['payload']['entities'] ?? array();
+            $assert(array(array('ash-bowl', 'birch-tray', 'cedar-cup'), array('birch-tray', 'cedar-cup')) === array_map(static fn (array $grid): array => array_column($grid['items'] ?? array(), 'product'), $grids), 'Each panel declares its own product grid: ' . json_encode(array_column($grids, 'items')));
+            $page = (string) ($plan['pages'][0]['canonical_block_markup'] ?? '');
+            foreach ($grids as $grid) {
+                $binding = $grid['bindings'][0] ?? array();
+                $assert('commerce_product_grid' === ($binding['role'] ?? null) && 1 === substr_count($page, (string) ($binding['search_block_markup'] ?? '')), 'The grid binding quotes the page as it is written: ' . json_encode($binding));
+                $assert(array() === array_diff(array('name', 'price', 'add_to_cart'), array_column($grid['item_template']['slots'] ?? array(), 'role')), 'Name, price and add button are live in every panel: ' . json_encode($grid['item_template']['slots'] ?? null));
+            }
+
+            $slots = $grids[0]['item_template']['slots'];
+            $items = array_column($grids[0]['items'], 'slots', 'product');
+            $button = array_column($slots, null, 'role')['add_to_cart'];
+            $assert(array(0, 2) === $button['path'] && ! isset($button['optional']), 'The add button is one slot on every card, with or without a badge before it: ' . json_encode($slots));
+            $byPath = array();
+            foreach ($slots as $slot) $byPath[implode('.', $slot['path'])] = $slot;
+            $assert(true === ($byPath['0.1']['optional'] ?? null) && str_contains($items['ash-bowl'][$byPath['0.1']['id']]['markup'] ?? '', 'New') && ! isset($items['birch-tray'][$byPath['0.1']['id']]), 'The whole badge belongs to the card that has it, so no other card keeps its empty box: ' . json_encode($slots));
+            foreach (array('ash-bowl' => 'tint-a', 'birch-tray' => 'tint-b', 'cedar-cup' => 'tint-c') as $product => $tint) {
+                $assert(str_contains($items[$product][$byPath['0.0']['id'] ?? '']['markup'] ?? '', $tint), 'Each card keeps its own tint: ' . json_encode($items[$product]));
+            }
         },
     ],
 ];

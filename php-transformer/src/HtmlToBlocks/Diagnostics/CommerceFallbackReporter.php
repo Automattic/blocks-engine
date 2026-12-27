@@ -659,6 +659,14 @@ final class CommerceFallbackReporter
                 $cards[$index] = $this->alignedLeaves($leaves, $cards[$templateIndex]);
             }
         }
+        // A wrapper only some cards have, or that each card classes its own way
+        // (a badge, a per-card tint), belongs to the product it is drawn for.
+        $wrapperPaths = $this->ownWrapperPaths($cards, $products);
+        if ( array() !== $wrapperPaths ) {
+            foreach ( $cards as $index => $leaves ) {
+                $cards[$index] = $this->mergedLeaves($leaves, $wrapperPaths);
+            }
+        }
         // A price one card draws as one block and another as several (a
         // "from " qualifier beside the amount) is one slot: every card reads
         // that block whole.
@@ -823,6 +831,54 @@ final class CommerceFallbackReporter
                     break;
                 }
             }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * The shallowest wrappers that are not the same in every card: absent from
+     * some, or carrying other source classes. Left as template literals they
+     * would draw one card's wrapper around every product, so each is read
+     * whole. A wrapper that holds a product field keeps its leaves, because
+     * the field must stay live. So does one a card draws as a single block.
+     *
+     * @param list<array<string,array<string,mixed>>> $cards
+     * @param list<array<string,mixed>> $products
+     * @return array<string,true>
+     */
+    private function ownWrapperPaths(array $cards, array $products): array
+    {
+        $signatures = array();
+        $leafPaths = array();
+        $fields = array();
+        foreach ( $cards as $index => $leaves ) {
+            foreach ( $leaves as $path => $leaf ) {
+                $path = (string) $path;
+                $leafPaths[$path] = true;
+                $isField = null !== $this->slotRole(array( $index => $leaf ), $products);
+                $steps = explode('.', $path);
+                for ( $depth = 1; $depth < count($steps); ++$depth ) {
+                    $wrapper = implode('.', array_slice($steps, 0, $depth));
+                    $signatures[$wrapper][$index] = $leaf['ancestors'][$depth]['signature'];
+                    if ( $isField ) {
+                        $fields[$wrapper] = true;
+                    }
+                }
+            }
+        }
+        $paths = array();
+        foreach ( $signatures as $path => $byCard ) {
+            $path = (string) $path;
+            if ( isset($fields[$path]) || isset($leafPaths[$path]) || ( count($byCard) === count($cards) && 1 === count(array_unique($byCard)) ) ) {
+                continue;
+            }
+            foreach ( array_keys($paths) as $outer ) {
+                if ( str_starts_with($path, $outer . '.') ) {
+                    continue 2;
+                }
+            }
+            $paths[$path] = true;
         }
 
         return $paths;
@@ -1003,21 +1059,59 @@ final class CommerceFallbackReporter
      * Each of a shorter child list's indexes paired, in order, with the
      * template child of the same signature; null unless every child pairs.
      *
+     * Cards often add a class of their own to a shared element (a tint, a
+     * state). When the signatures do not all pair, children of one block name
+     * that share a source class may, but only if that leaves one way to pair
+     * every child.
+     *
      * @param array<int,string> $own
      * @param array<int,string> $theirs
      * @return array<int,int>|null
      */
     private function matchedSiblings(array $own, array $theirs): ?array
     {
-        // Only a complete subsequence is accepted. Its earliest matching
-        // position is always safe and leaves the most room for later pairs.
+        $exact = static fn (string $left, string $right): bool => $left === $right;
+        $pairs = self::orderedPairs($own, $theirs, $exact);
+        if ( null !== $pairs ) {
+            return $pairs;
+        }
+        $related = static function (string $left, string $right): bool {
+            $left = explode(' ', trim($left));
+            $right = explode(' ', trim($right));
+
+            return $left === $right || ( $left[0] === $right[0] && array() !== array_intersect(array_slice($left, 1), array_slice($right, 1)) );
+        };
+        $pairs = self::orderedPairs($own, $theirs, $related);
+        if ( null === $pairs ) {
+            return null;
+        }
+        // The earliest and the latest pairing agree only when there is one.
+        $latest = self::orderedPairs(array_reverse($own, true), array_reverse($theirs, true), $related);
+        ksort($latest);
+
+        return $pairs === $latest ? $pairs : null;
+    }
+
+    /**
+     * Every child paired with the first template child, in order, it matches;
+     * null unless all pair. Only a complete subsequence is accepted, so the
+     * earliest matching position is always safe and leaves the most room for
+     * later pairs.
+     *
+     * @param array<int,string> $own
+     * @param array<int,string> $theirs
+     * @param \Closure(string,string):bool $matches
+     * @return array<int,int>|null
+     */
+    private static function orderedPairs(array $own, array $theirs, \Closure $matches): ?array
+    {
         $indexes = array_keys($own);
         $pairs = array();
         $next = 0;
         foreach ($theirs as $index => $signature) {
             if (!isset($indexes[$next])) break;
             $key = $indexes[$next];
-            if ($own[$key] === $signature) {
+            if ($matches($own[$key], $signature)) {
                 $pairs[$key] = $index;
                 ++$next;
             }
