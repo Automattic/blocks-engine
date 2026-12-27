@@ -39,7 +39,7 @@ $rows = array(
     'resting style excludes the header' => array($pair('header'), false, '.bar:not([tabindex="-1"]){color:red}', '', null),
     'escaped focus class excludes the header' => array($pair('header'), false, '.bar:not(.a\\:focus):not([tabindex="-1"]){color:red}', '', null),
     'script focuses the header' => array($pair('header'), false, '', 'document.getElementById("phone").focus();document.getElementById("desk").focus();', null),
-    'open dialog' => array($pair('div', 'role="dialog" aria-modal="true" tabindex="-1"'), false, '', '', null),
+    'dialog with an attribute outside the control box contract' => array($pair('div', 'role="dialog" aria-modal="true" tabindex="-1" lang="fr"'), false, '', '', null),
 );
 
 $failures = array();

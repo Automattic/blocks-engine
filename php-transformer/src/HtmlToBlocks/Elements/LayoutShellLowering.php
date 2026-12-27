@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
@@ -38,7 +39,9 @@ final class LayoutShellLowering
      * exact contract, so the surface stays core instead of a layout shell.
      * A captured dialog panel without a capture trigger (its opener was bound
      * to a projected dialog instead) only has to stay closed, which the same
-     * control box does. Any other script-state wrapper keeps its layout shell.
+     * control box does. A device-only modal can use the same published box
+     * without losing its role, focus target or device hooks. Other script-state
+     * wrappers keep their layout shells.
      *
      * @param list<array<string, mixed>> $innerBlocks
      * @return array<string, mixed>
@@ -57,7 +60,8 @@ final class LayoutShellLowering
     {
         $tagName = strtolower($element->tagName);
         if ( ! in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true) || in_array($tagName, array( 'form', 'fieldset' ), true)
-            || ( '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_TRIGGER)) && '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_PANEL)) && ! $this->isUnwiredDialogPanel($element) )
+            || ( '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_TRIGGER)) && '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_PANEL))
+                && ! $this->isUnwiredDialogPanel($element) && ! self::isDeviceOnlyModal($element) )
         ) {
             return null;
         }
@@ -75,6 +79,23 @@ final class LayoutShellLowering
             'className' => SourceDom::attr($element, 'class'),
             'metadata' => array( 'blocksEngineControlBox' => $box ),
         ), static fn (mixed $value): bool => '' !== $value), $innerBlocks, $element);
+    }
+
+    /** Only lower a device-only modal whose attributes the published box can restore. */
+    private static function isDeviceOnlyModal(DOMElement $element): bool
+    {
+        if ('dialog' !== $element->getAttribute('role') || 'true' !== $element->getAttribute('aria-modal')
+            || '' === trim($element->getAttribute(CaptureEvidence::DEVICE_ONLY)) || !EngineMarker::deviceVisibilityIsClassCarried($element)
+            || $element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) || $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) {
+            return false;
+        }
+        foreach (array_keys(SourceDom::htmlAttributes($element)) as $name) {
+            if (!in_array($name, array('class', 'style', 'id', 'title', 'tabindex', 'hidden', 'role'), true)
+                && 1 !== preg_match('/^(?:aria-[a-z0-9-]+|data-(?!wp-)[a-z0-9_.:-]+)$/D', $name)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** A closed captured dialog panel that no capture trigger on the page opens. */
