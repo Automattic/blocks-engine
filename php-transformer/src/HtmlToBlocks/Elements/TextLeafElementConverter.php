@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -26,6 +27,8 @@ final class TextLeafElementConverter implements ElementConverter
      * @var array<int, string>
      */
     private const TAGS = array('address', 'noscript', 'marquee', 'blink', 'pre', 'plaintext', 'hr', 'br');
+
+    public const SEPARATOR_INLINE_BORDER_STYLE_CLASS = 'blocks-engine-separator-inline-border-style';
 
     /** Source identities that must survive lowering to paragraph/group/pre. */
     public const LOWERED_TAGS = array('address', 'noscript', 'marquee', 'blink', 'plaintext');
@@ -193,9 +196,23 @@ final class TextLeafElementConverter implements ElementConverter
      */
     private function convertSeparator(DOMElement $element): ?array
     {
+        $attrs = $this->presentationResolver->presentationAttributes($element, array(), array( 'margin-left', 'margin-right' ));
+        $inline = SourceDeclarations::inline($element);
+        $borderStyles = array(
+            'border-style', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+            'border-block-style', 'border-block-start-style', 'border-block-end-style',
+            'border-inline-style', 'border-inline-start-style', 'border-inline-end-style',
+        );
+        foreach ( $borderStyles as $property ) {
+            if ( isset($inline[$property]) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SEPARATOR_INLINE_BORDER_STYLE_CLASS);
+                break;
+            }
+        }
+
         return $this->createBlock->createBlock(
             'core/separator',
-            $this->presentationResolver->presentationAttributes($element, array(), array( 'margin-left', 'margin-right' )),
+            $attrs,
             array(),
             $element
         );
