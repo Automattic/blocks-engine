@@ -701,8 +701,9 @@ final class SitePlanRun
         // What is left of a copied sheet dresses views no document owns.
         $assets = RouteStylesheetDeliveries::withoutDeliveredArms($assets, $pages, $rootDocuments);
         // Those views match few of its rules: they load a copy without the
-        // rules for elements only the captured documents hold.
-        $assets = RouteStylesheetDeliveries::withUnownedViewCopies($assets, $pages, $rootDocuments, $shared, $deliveredDeclarations['documents']);
+        // rules for elements only the captured documents hold. A store's own
+        // views borrow the identity of its first captured product.
+        $assets = RouteStylesheetDeliveries::withUnownedViewCopies($assets, $pages, $rootDocuments, $shared, $deliveredDeclarations['documents'], WholePageCandidates::first('products', $runtimeDeclarations, $runtimeEntityRecords));
         // Delivery has finished reading individual route gates. Adjacent copies
         // of the same shared control can now use one selector per rule.
         foreach ($assets as $index => $asset) {

@@ -89,11 +89,15 @@ final class RouteStylesheetDeliveries
      * when the theme is written, but it is never one route's copy.
      */
     private const UNOWNED_VIEWS = 2;
+    /** How many views borrow a document's identity: a store's cart, checkout and account. */
+    private const BORROWING_VIEWS = 3;
     /**
      * Classes a store plugin's blocks draw in the browser, where the request
      * cannot see them.
      */
     private const BROWSER_DRAWN_CLASS = '/^(?:wc-|woocommerce)/i';
+    /** Ends the {@see self::FIELD} key of the copy for views that borrow a document's identity. */
+    private const BORROWED = '#borrowed';
 
     private const ROUTE_CLASS = '/^be-rs?-[0-9a-f]+$/D';
     /**
@@ -686,14 +690,19 @@ final class RouteStylesheetDeliveries
      * Like a route's copy, it is written only when the views it serves save
      * more than it adds to the theme, or when one would exceed the CSS budget.
      *
+     * A view can also borrow a document's identity ($lent) and load that
+     * document's own sheets. Each of them gets such a copy when those
+     * views save more than it adds; the document itself keeps the sheet.
+     *
      * @param list<array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $rootDocuments
      * @param string $shared Everything any route renders beside its own document, as {@see self::specialize()} reads it.
      * @param array<string,string> $owned Per document source path, what only that document renders beside its markup.
+     * @param ?string $lent Source path of the document whose identity other views borrow.
      * @return list<array<string,mixed>>
      */
-    public static function withUnownedViewCopies(array $assets, array $pages, array $rootDocuments, string $shared, array $owned = array()): array
+    public static function withUnownedViewCopies(array $assets, array $pages, array $rootDocuments, string $shared, array $owned = array(), ?string $lent = null): array
     {
         $documents = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         $carried = self::carriedClasses($assets, $documents, $shared, $owned);
@@ -716,26 +725,54 @@ final class RouteStylesheetDeliveries
             if ($enqueue['fallback']) $fallbacks[$enqueue['target_path']] = true;
         }
         $copies = array();
-        foreach ($assets as $index => $asset) {
-            if (!isset($fallbacks[(string) ($asset['target_path'] ?? '')]) || !self::hasOwnBytes($asset, $stylesheets, $index, $partTargets)) continue;
+        $lighter = static function (array $asset, int $views, bool $overBudget) use ($carried, $roots, &$targets, &$copies): ?array {
             [$authored, $compiled] = self::routeClassCandidates($asset['content'], $carried);
             $keeps = static fn(string $class): bool => isset($roots[$class]) || 1 === preg_match(self::BROWSER_DRAWN_CLASS, $class);
             $authored = array_filter($authored, static fn(string $class): bool => !$keeps($class));
             $compiled = array_filter($compiled, static fn(int|string $class): bool => !$keeps((string) $class), ARRAY_FILTER_USE_KEY);
-            if (array() === $authored && array() === $compiled) continue;
+            if (array() === $authored && array() === $compiled) return null;
             $decision = array('required' => array_fill_keys(array_keys($authored), true), 'apart' => array(), 'excluded' => array(), 'unmatched' => $compiled, 'markers' => array(), 'ids' => array(), 'present' => array(), 'absent' => array());
             $content = self::routeCopyContent($asset['content'], $decision, true, array(), null, new AbsentClasses(self::CLASS_SPELLING, false), new AbsentClasses(self::CLASS_SPELLING, true), new AbsentClasses(self::ID_SPELLING, true));
-            if (!is_string($content)) continue;
-            if (self::UNOWNED_VIEWS * (strlen($asset['content']) - strlen($content)) <= strlen($content) && $weight <= self::ROUTE_CSS_BUDGET_BYTES) continue;
+            if (!is_string($content)) return null;
+            if ($views * (strlen($asset['content']) - strlen($content)) <= strlen($content) && !$overBudget) return null;
             $copy = self::copy($asset, $content, $targets, $copies);
-            if (null === $copy) continue;
+            if (null === $copy) return null;
             $copies[$copy]['scopes'] = array(array('kind' => 'global'));
             $classes = array_values(array_unique(array_merge(array_values($authored), array_map('strval', array_keys($compiled)))));
             sort($classes, SORT_STRING);
-            $assets[$index][self::FIELD][self::UNOWNED_VIEW] = $copy;
-            $assets[$index][self::UNOWNED_VIEW_CLASSES] = $classes;
+            $copies[$copy][self::UNOWNED_VIEW_CLASSES] = $classes;
+            return array($copy, $classes);
+        };
+        $byTarget = array_column($assets, null, 'target_path');
+        $twins = array();
+        foreach ($assets as $index => $asset) {
+            if (!self::hasOwnBytes($asset, $stylesheets, $index, $partTargets)) continue;
+            $copy = isset($fallbacks[(string) ($asset['target_path'] ?? '')]) ? $lighter($asset, self::UNOWNED_VIEWS, $weight > self::ROUTE_CSS_BUDGET_BYTES) : null;
+            if (null !== $copy) [$assets[$index][self::FIELD][self::UNOWNED_VIEW], $assets[$index][self::UNOWNED_VIEW_CLASSES]] = $copy;
+            if (null === $lent || !in_array($lent, array_column($asset['stylesheet_instances'], 'source_path'), true)) continue;
+            // The lent document loads its own copy of the sheet, or the sheet.
+            $own = $asset[self::FIELD][$lent] ?? null;
+            $sheet = $byTarget[$own ?? ''] ?? $asset;
+            // A capture can link one sheet twice, once per device.
+            $key = ArtifactPath::directory((string) ($sheet['reference_origin'] ?? $sheet['source_path'])) . "\0" . $sheet['content'];
+            if (null !== $own || null === $copy) $copy = $twins[$key] ??= $lighter($sheet, self::BORROWING_VIEWS, false);
+            if (null !== $copy) $assets[$index][self::FIELD][$lent . self::BORROWED] = $copy[0];
         }
         return array_merge($assets, array_values($copies));
+    }
+
+    /**
+     * The copy of $asset a view borrowing $source's identity loads in its
+     * place, and the classes it must not render for that.
+     *
+     * @param array<string,mixed> $asset
+     * @param array<string,array<string,mixed>> $byTarget
+     * @return array{target_path:string,classes:list<string>}|null
+     */
+    public static function borrowedCopy(array $asset, string $source, array $byTarget): ?array
+    {
+        $copy = $asset[self::FIELD][$source . self::BORROWED] ?? '';
+        return isset($byTarget[$copy]) ? array('target_path' => $copy, 'classes' => $byTarget[$copy][self::UNOWNED_VIEW_CLASSES]) : null;
     }
 
     /**
