@@ -21,18 +21,28 @@ $assert = static function (bool $condition, string $message, string $detail = ''
 
 $css = '.x1a{list-style:none}.x7k>.b2c{background-color:#fed}.x7k>.b2c>.s3d>.l4e{color:#a00}.b2c{display:flex}.l4e{color:#222}.m5f{display:none}.x9q>.m5f{display:block}';
 $routes = array('index.html' => 'Home', 'guides/index.html' => 'Guides', 'forest/index.html' => 'Forest', 'river/index.html' => 'River', 'about/index.html' => 'About', 'contact/index.html' => 'Contact');
-// $extra adds a class to the About item, which rests on that route.
-$compile = static function (array $routes, array $extra = array()) use ($css): array {
+// $extra adds a class to the About item, which rests on that route. $copies
+// prints the header twice, for phones and for wider screens, with a third page in
+// the submenu, and gives the home page a header of its own.
+$compile = static function (array $routes, array $extra = array(), bool $copies = false) use ($css): array {
     $files = array('style.css' => $css);
     foreach ($routes as $path => $title) {
         $item = static function (string $label, string $class, string $after = '') use ($title, $path, $extra): string {
-            $holds = 'Guides' === $label && in_array($title, array('Forest', 'River'), true);
+            $holds = 'Guides' === $label && in_array($title, array('Forest', 'River', 'Lake'), true);
             $class .= ($title === $label || $holds ? ' x7k' : '') . ($holds ? ' x9q' : '') . ('About' === $label ? ($extra[$path] ?? '') : '');
             $toggle = 'Guides' === $label ? '<button aria-expanded="' . ($holds ? 'true' : 'false') . '" aria-haspopup="true" aria-label="Guides"><svg viewBox="0 0 9 5"><path d="M0 0L4 4L8 0"></path></svg></button>' : '';
             return '<li' . ($title === $label ? ' aria-current="page"' : '') . ' class="' . $class . '"><div class="b2c"><span class="s3d"><a class="l4e" href="/' . ('Home' === $label ? '' : strtolower($label) . '/') . '">' . $label . '</a></span>' . $toggle . '</div>' . $after . '</li>';
         };
-        $menu = $item('Home', 'x1a') . $item('Guides', 'x1a h6g', '<ul class="m5f">' . $item('Forest', 'x1a n8j') . $item('River', 'x1a n8j') . '</ul>') . $item('About', 'x1a') . $item('Contact', 'x1a');
-        $files[$path] = '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/style.css"></head><body><div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-device-document="desktop" data-blocks-engine-capture-document-scope=""><header><p id="brand--data-blocks-engine-capture-mobile">Example Studio</p><nav aria-label="Site"><ul>' . $menu . '</ul></nav></header><main><h1>' . $title . '</h1><p>Body of ' . $title . '.</p></main><footer><p>Example Studio, Main Street</p></footer></div></body></html>';
+        $menu = $item('Home', 'x1a') . $item('Guides', 'x1a h6g', '<ul class="m5f">' . $item('Forest', 'x1a n8j') . $item('River', 'x1a n8j') . ($copies ? $item('Lake', 'x1a n8j') : '') . '</ul>') . $item('About', 'x1a') . $item('Contact', 'x1a');
+        $header = '<header><p id="brand--data-blocks-engine-capture-mobile">Example Studio</p><nav aria-label="Site"><ul>' . $menu . '</ul></nav></header>';
+        if ($copies) {
+            $copy = '<p>Example Studio</p><form role="search" action="/"><input type="search" name="s" placeholder="Search"><button type="submit">Search</button></form><nav aria-label="Site"><ul>' . $menu . '</ul></nav></header>';
+            $header = 'Home' === $title ? '<header><p>Welcome to Example Studio</p><nav><a href="/about/">About</a></nav></header>'
+                : '<header id="top--data-blocks-engine-capture-mobile" data-blocks-engine-capture-device-only="mobile">' . $copy . '<header id="top" data-blocks-engine-capture-device-hide="mobile">' . $copy;
+        }
+        $files[$path] = '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/style.css"></head><body><div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-device-document="desktop" data-blocks-engine-capture-document-scope="">' . $header . '<main><h1>' . $title . '</h1><p>Body of ' . $title . '.</p></main><footer><p>Example Studio, Main Street</p></footer></div>'
+            // A second page wrapper changes the search field's DOM path, and so its generated class.
+            . ($copies && 'Terms' === $title ? '<div><p>Terms notice</p></div>' : '') . '</body></html>';
     }
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
     WordPressSitePlan::assertValid($plan);
@@ -92,5 +102,24 @@ foreach (array('guides' => array(true, true), 'forest' => array(true, false), 'a
 // A class on an item that is not current is a different header.
 $different = $sharing($compile($routes, array('forest/index.html' => ' promo')));
 $assert(array_values(array_diff($all, array('forest/index.html'))) === $different, 'Only the route with a different header keeps its own.', implode(', ', $different));
+
+// With a phone and a desktop copy, routes whose source header is identical once
+// the served link rests are compiled as one group: one for the pages outside
+// the submenu, one for its children. Both groups hold the same header, so
+// neither the groups nor a route outside them (the submenu parent) may split it.
+$routes += array('lake/index.html' => 'Lake', 'prices/index.html' => 'Prices', 'terms/index.html' => 'Terms');
+$inner = array_values(array_diff(array_keys($routes), array('index.html')));
+sort($inner);
+$plan = $compile($routes, array(), true);
+$assert($inner === $sharing($plan), 'Every inner route shares the two-copy header.', implode(', ', $sharing($plan)));
+$headers = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === $part['area'] && str_contains($part['canonical_block_markup'], 'id="top"')));
+$assert(1 === count($headers), 'The two-copy header is one part.', implode(', ', array_column($headers, 'slug')));
+$chrome = $headers[0]['canonical_block_markup'] . implode('', array_column($plan['menus'], 'block_markup'));
+$assert(0 === preg_match('/\b(?:x7k|x9q)\b/', $chrome), 'The shared two-copy header rests.', $chrome);
+// One route with a different header, then two that form a group of their own.
+foreach (array(array('forest/index.html'), array('prices/index.html', 'terms/index.html')) as $own) {
+    $different = $sharing($compile($routes, array_fill_keys($own, ' promo'), true));
+    $assert(array_values(array_diff($inner, $own)) === $different, 'Only the routes with a different two-copy header keep their own: ' . implode(', ', $own), implode(', ', $different));
+}
 
 echo "device-copy-current-section-shared-header contract passed\n";
