@@ -742,10 +742,10 @@ final class ButtonsPattern
     {
         $surface = $this->staticAnchorButtonSurface($anchor);
         if ( $surface instanceof DOMElement ) {
-            return $buttons->richTextInnerHtml($surface);
+            return $buttons->richTextInnerHtml($surface, true);
         }
 
-        $html = $buttons->richTextInnerHtml($anchor);
+        $html = $buttons->richTextInnerHtml($anchor, true);
         return str_contains($html, 'data-blocks-engine-richtext-marker=') && $this->hasStandaloneButtonLabel($anchor)
             ? $buttons->richText($anchor)
             : $html;

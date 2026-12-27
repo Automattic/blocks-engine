@@ -239,14 +239,18 @@ final class ButtonPatternContext
         ));
     }
 
-    /** Inner markup as button RichText {@see StyleResolver::richTextSerializationSource()}. */
-    public function richTextInnerHtml(DOMElement $element): string
+    /**
+     * Inner markup as button RichText {@see StyleResolver::richTextSerializationSource()}.
+     * With `$ownsColors`, coloured label spans state their colour as an editor format.
+     */
+    public function richTextInnerHtml(DOMElement $element, bool $ownsColors = false): string
     {
         $source = $this->styleResolver?->richTextSerializationSource($element) ?? $element;
         $copy = $source->cloneNode(true);
         if ( $copy instanceof DOMElement ) {
             if ( in_array(strtolower($element->tagName), array( 'button', 'a' ), true) ) $this->lowerLabelDivs($element, $copy);
             $this->pruneUnpaintedHiddenLabels($element, $copy);
+            if ( $ownsColors ) $this->richTextMaterializer?->carryLabelColors($element, $copy);
             return SourceDom::innerHtml($copy);
         }
         return SourceDom::innerHtml($source);

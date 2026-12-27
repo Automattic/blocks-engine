@@ -29,4 +29,5 @@ final class RichTextMaterializationFixture implements RichTextMaterialization
     public function containsNativeSvgImageObject(string $content): bool { return isset($this->operations['containsNativeSvgImageObject']) && ($this->operations['containsNativeSvgImageObject'])($content); }
     public function stripDecorativeSvg(string $content): string { return $content; }
     public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string { return $includeElement ? SourceDom::outerHtml($element) : SourceDom::innerHtml($element); }
+    public function carryLabelColors(DOMElement $label, DOMElement $copy): void {}
 }
