@@ -5,6 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteStylesheetDeliveries;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
 $assert = static function (bool $ok, string $message): void {
@@ -34,7 +35,7 @@ $byTarget = array_column($plan['assets'], null, 'target_path');
 $shared = array_values(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind'] && str_contains($asset['source_path'], 'site') && str_contains((string) ($asset['content'] ?? ''), '--sample-') && !empty($asset['stylesheet_instances'])));
 $assert(1 === count($shared), 'Fixture keeps one shared author sheet');
 $shared = $shared[0];
-$assert(6 === count($shared['stylesheet_deliveries'] ?? array()), 'Fixture delivers every route its own copy');
+$assert(6 === count(array_diff_key($shared['stylesheet_deliveries'] ?? array(), array(RouteStylesheetDeliveries::UNOWNED_VIEW => true))), 'Fixture delivers every route its own copy');
 
 $armsMatching = static function (string $stylesheet, DOMElement $element): array {
     $matched = array();

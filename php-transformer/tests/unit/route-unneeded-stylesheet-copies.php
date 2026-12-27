@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteStylesheetDeliveries;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
 $assert = static function (bool $ok, string $message): void {
@@ -45,6 +46,9 @@ $compile = static function (int $mediaRules, int $formFields): array {
 foreach (array('within budget' => array(0, 0, false), 'over budget' => array(800, 0, true), 'just within budget' => array(540, 0, false), 'over budget with its form' => array(540, 20, true)) as $case => [$mediaRules, $formFields, $copied]) {
     $plan = $compile($mediaRules, $formFields);
     $sheets = array_values(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind'] && str_starts_with(basename($asset['target_path']), 'site.')));
+    // The one copy for views no captured document owns is no route's copy.
+    $unowned = array_filter(array_map(static fn(array $asset): ?string => $asset['stylesheet_deliveries'][RouteStylesheetDeliveries::UNOWNED_VIEW] ?? null, $sheets));
+    $sheets = array_filter($sheets, static fn(array $asset): bool => !in_array($asset['target_path'], $unowned, true));
     $copies = array_filter($sheets, static fn(array $asset): bool => str_contains($asset['target_path'], '.route-'));
     $shared = array_values(array_diff_key($sheets, $copies));
     $assert(1 === count($shared), $case . ': one shared author sheet');
