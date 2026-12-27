@@ -293,7 +293,7 @@ final class RuntimeEntityCollector
                         $this->routeActionKeys[$route][$product['purchase_action_key']] = true;
                     }
                     if (1 === count($this->compiledPages[$target] ?? array())) {
-                        $this->cardPageProducts[$this->compiledPages[$target][0]][] = $productSlug;
+                        $this->cardPageProducts[$this->compiledPages[$target][0]][$productSlug] = $productSlug;
                     }
                 }
             }
@@ -500,7 +500,7 @@ final class RuntimeEntityCollector
         // Ownership includes every contributing schema page, not only the
         // chosen canonical row's source path after identity/language merging.
         foreach ($this->cardPageProducts as $path => $claims) {
-            if (empty($this->pageProducts[$path]) && 1 === count($claims)) $this->pageProducts[$path] = $claims;
+            if (empty($this->pageProducts[$path]) && 1 === count($claims)) $this->pageProducts[$path] = array_values($claims);
         }
     }
 
@@ -518,7 +518,7 @@ final class RuntimeEntityCollector
             $heading = is_array($fallback) ? ($fallback['_requires_card_product'] ?? null) : null;
             if (!is_string($heading)) return true;
             $sourcePath = $fallback['source'] ?? $this->entryPath;
-            $claims = $this->cardPageProducts[$sourcePath] ?? array();
+            $claims = array_values($this->cardPageProducts[$sourcePath] ?? array());
             if (1 !== count($claims) || $claims !== ($this->pageProducts[$sourcePath] ?? null)) return false;
             $name = trim(preg_replace('/\s+/u', ' ', (string) ($this->products[$claims[0]]['name'] ?? '')) ?? '');
             if ('' === $name || mb_strtolower($name) !== mb_strtolower($heading)) return false;

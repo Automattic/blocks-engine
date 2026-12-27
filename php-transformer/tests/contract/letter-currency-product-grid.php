@@ -45,4 +45,24 @@ foreach ($cases as $name => [$prices, $expected]) {
     if ($expected !== $actual) throw new RuntimeException($name . ': ' . json_encode($actual, JSON_UNESCAPED_UNICODE));
 }
 if (array() !== $products(array('R 3 499,00', 'R 48 999,00'), '<b>%s %s</b>')) throw new RuntimeException('Letters beside amounts without photos are not a shop.');
+
+// A product page shows its price once, so the page's own heading and cart
+// button vouch for the letters, and a card that links to the page proves it. A
+// product listed on two pages still has one detail page.
+$card = static fn (string $slug, string $name, string $price): string => '<a class="card" href="/product/' . $slug . '/"><img src="/media/' . $slug . '.jpg" alt="' . $name . '" width="80" height="60"><div><p>Maker</p><p>' . $name . '</p><p>' . $price . '</p></div></a>';
+$cards = $card('cap', 'Cap', 'R 3 499,00') . $card('mug', 'Mug', 'R 48 999,00') . $card('pen', 'Pen', 'R 80,00') . $card('bag', 'Bag', 'R 90,00');
+$page = static fn (string $name): string => '<main><div class="detail"><h1>' . $name . '</h1><p>R 3 499,00</p><div><button>Add to cart</button><a href="/fit/">Book</a></div></div></main>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<main><h1>Shop</h1><div class="grid">' . $cards . '</div></main>',
+    'sale/index.html' => '<main><h1>Sale</h1><div class="grid">' . $cards . '</div></main>',
+    'product/cap/index.html' => $page('Cap'),
+    'visit/index.html' => $page('Visit us'),
+)))->toArray();
+$placements = array();
+foreach ($result['source_reports']['wordpress_site_plan']['runtime_declarations'] as $declaration) {
+    foreach ('products' === ($declaration['type'] ?? '') ? $declaration['payload']['entities'] : array() as $product) {
+        foreach ($product['bindings'] ?? array() as $binding) if ('commerce_add_to_cart_form' === $binding['role']) $placements[] = $product['slug'] . ' ' . $binding['source_path'];
+    }
+}
+if (array('cap product/cap/index.html') !== $placements) throw new RuntimeException('product page purchase: ' . json_encode($placements));
 echo "letter-currency-product-grid ok\n";

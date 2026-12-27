@@ -15,7 +15,8 @@ use WeakMap;
  * Letters beside a number are weaker evidence than a currency sign, so they
  * count only in a document whose cards repeat them: two sibling cards of one
  * kind, each with a photo, show the same currency letters and an amount in the
- * same place.
+ * same place. A page about one product has no such cards; there the letters
+ * count when that price shares a box with the page's only h1 and a button.
  */
 final class LetterCurrency
 {
@@ -100,7 +101,29 @@ final class LetterCurrency
             }
         }
 
-        return array_map('strval', array_keys($found));
+        return array() === $found ? self::purchaseLetters($document) : array_map('strval', array_keys($found));
+    }
+
+    /** @return list<string> The one kind of currency letters beside the page's only h1 and a button. */
+    private static function purchaseLetters(DOMDocument $document): array
+    {
+        $headings = $document->getElementsByTagName('h1');
+        $box = 1 === $headings->length ? $headings->item(0)->parentNode : null;
+        while ( $box instanceof DOMElement && 'body' !== $box->tagName && 0 === $box->getElementsByTagName('button')->length ) {
+            $box = $box->parentNode;
+        }
+        if ( ! $box instanceof DOMElement || in_array($box->tagName, array( 'body', 'html' ), true) ) {
+            return array();
+        }
+        $found = array();
+        foreach ( $box->getElementsByTagName('*') as $element ) {
+            $letters = 0 < $element->childElementCount ? null : self::lettersOf(trim($element->textContent ?? ''));
+            if ( null !== $letters ) {
+                $found[$letters] = true;
+            }
+        }
+
+        return 1 === count($found) ? array( (string) array_key_first($found) ) : array();
     }
 
     /** The currency letters of a text that is only a price, or null. */
