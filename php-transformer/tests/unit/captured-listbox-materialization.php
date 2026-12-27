@@ -16,27 +16,30 @@ $assert = static function (bool $condition, string $message): void {
 
 $source = '<html><body><main><button role="combobox" aria-expanded="false">Select country</button></main></body></html>';
 $dialog = '<div role="listbox"><div role="option" aria-selected="false">Afghanistan</div><div role="option" aria-selected="false">Canada</div></div>';
-$result = (new ArtifactCompiler())->compile(array(
-    'entrypoint' => 'website/registration/index.html',
-    'files' => array(
-        array('path' => 'website/registration/index.html', 'content' => $source),
-        array('path' => 'capture-receipt.json', 'content' => json_encode(array(
-            'schema' => 'blocks-engine-capture/capture-receipt/v1',
-            'routes' => array(array('url' => 'https://example.test/registration', 'path' => 'website/registration/index.html')),
-        ), JSON_UNESCAPED_SLASHES)),
-        array('path' => 'interaction-states.json', 'content' => json_encode(array(
-            'schema' => 'blocks-engine-capture/captured-interactions/v2',
-            'pages' => array(array(
-                'sourceUrl' => 'https://example.test/registration',
-                'components' => captured_components(array(array(
-                    'status' => 'captured',
-                    'trigger' => array('selector' => 'body > main > button', 'tag' => 'button', 'role' => 'combobox', 'label' => 'Select country'),
-                    'dialog' => array('role' => 'listbox', 'html' => $dialog, 'htmlBytes' => strlen($dialog), 'htmlTruncated' => false),
-                ))),
-            )),
-        ), JSON_UNESCAPED_SLASHES)),
-    ),
-))->toArray();
+$compile = static function (string $page, array $trigger, string $dialog): array {
+    return (new ArtifactCompiler())->compile(array(
+        'entrypoint' => 'website/registration/index.html',
+        'files' => array(
+            array('path' => 'website/registration/index.html', 'content' => $page),
+            array('path' => 'capture-receipt.json', 'content' => json_encode(array(
+                'schema' => 'blocks-engine-capture/capture-receipt/v1',
+                'routes' => array(array('url' => 'https://example.test/registration', 'path' => 'website/registration/index.html')),
+            ), JSON_UNESCAPED_SLASHES)),
+            array('path' => 'interaction-states.json', 'content' => json_encode(array(
+                'schema' => 'blocks-engine-capture/captured-interactions/v2',
+                'pages' => array(array(
+                    'sourceUrl' => 'https://example.test/registration',
+                    'components' => captured_components(array(array(
+                        'status' => 'captured',
+                        'trigger' => $trigger,
+                        'dialog' => array('role' => 'listbox', 'html' => $dialog, 'htmlBytes' => strlen($dialog), 'htmlTruncated' => false),
+                    ))),
+                )),
+            ), JSON_UNESCAPED_SLASHES)),
+        ),
+    ))->toArray();
+};
+$result = $compile($source, array('selector' => 'body > main > button', 'tag' => 'button', 'role' => 'combobox', 'label' => 'Select country'), $dialog);
 
 $markup = (string) ($result['serialized_blocks'] ?? '');
 $assert(in_array($result['status'] ?? null, array('success', 'success_with_warnings'), true), 'captured listbox artifact compiles successfully');
@@ -44,5 +47,20 @@ $assert(str_contains($markup, 'blocksEngineSelect'), 'projected listbox uses an 
 $assert(!str_contains($markup, 'wp:details'), 'projected listbox is not materialized as a disclosure');
 $assert(3 === substr_count($markup, 'blocksEngineSelectOption'), 'placeholder and captured options are retained');
 $assert(str_contains($markup, '"placeholder":true') && str_contains($markup, '>Select country</li>'), 'unselected trigger retains its placeholder state');
+
+// A capture that already keeps the popup beside its trigger pairs them itself.
+// The recorded opening of that trigger must not break the pair, or the popup's
+// options become page text and the trigger loses its label and native select.
+$popup = '<div role="listbox"><div role="option" aria-selected="false">Consultation</div><div role="option" aria-selected="false">Training</div></div>';
+$paired = '<html><body><main><form><div><label>Service of interest</label>'
+    . '<button type="button" role="combobox" data-blocks-engine-capture-listbox-trigger="0">Select a service</button>'
+    . '<div hidden data-blocks-engine-capture-listbox-panel="0">' . $popup . '</div>'
+    . '<select aria-hidden="true" tabindex="-1"><option value="c">Consultation</option><option value="t">Training</option></select></div>'
+    . '<label>Name<input name="name"></label><button type="submit">Send</button></form></main></body></html>';
+$plan = $compile($paired, array('selector' => 'body > main > form > div > button', 'tag' => 'button', 'role' => 'combobox', 'label' => 'Select a service'), $popup)['source_reports']['wordpress_site_plan'];
+$forms = array_values(array_filter($plan['runtime_declarations'], static fn (array $declaration): bool => 'forms' === ($declaration['type'] ?? '')));
+$trigger = array_values(array_filter($forms[0]['payload']['entities'][0]['controls'] ?? array(), static fn (array $control): bool => 'combobox' === ($control['role'] ?? '')))[0] ?? array();
+$assert('Service of interest' === ($trigger['label'] ?? null), 'a dropdown the capture paired keeps its field label');
+$assert('' !== ($trigger['choice_source_selector'] ?? '') && array('c', 't') === array_column($trigger['options'], 'value'), 'a dropdown the capture paired keeps its native select');
 
 fwrite(STDOUT, "Captured listbox materialization passed\n");

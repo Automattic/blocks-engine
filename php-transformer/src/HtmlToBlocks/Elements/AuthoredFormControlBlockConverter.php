@@ -319,8 +319,7 @@ final class AuthoredFormControlBlockConverter
             }
             foreach ($document->getElementsByTagName('*') as $candidate) {
                 if ($candidate instanceof DOMElement
-                    && $candidate->getAttribute(CaptureEvidence::LISTBOX_PANEL) === $key
-                    && 'listbox' === SourceDom::role($candidate)) {
+                    && $candidate->getAttribute(CaptureEvidence::LISTBOX_PANEL) === $key) {
                     $panel = $candidate;
                     break;
                 }
