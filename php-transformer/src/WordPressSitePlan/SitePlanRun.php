@@ -448,7 +448,7 @@ final class SitePlanRun
         $this->enterStage('theme_json');
         $assets = StylesheetScopes::assign($assets, StylesheetScopes::documentsBySource($assetPages, $rootDocuments));
         $projector = new ThemeJsonProjection();
-        $themeProjection = $projector->project($assets, array_column($pages, 'source_path'), $this->designSystem, array(), array_column(array_filter($pages, static fn(array $page): bool => true === ($page['synthetic'] ?? false)), 'source_path'), null === $this->designSystem ? array() : $this->unstyledSources);
+        $themeProjection = $projector->project($assets, array_column($pages, 'source_path'), $this->designSystem, array(), array_column(array_filter($pages, static fn(array $page): bool => true === ($page['synthetic'] ?? false)), 'source_path'), null === $this->designSystem ? array() : $this->unstyledSources, array_values(array_filter(array_merge(array_column($this->initialDocuments, 'html'), array_column($this->initialDocuments, 'block_markup')), 'is_string')));
         $assets = $themeProjection['assets'];
         $prevailingText = null;
         if (null !== $this->designSystem) {

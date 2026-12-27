@@ -63,9 +63,10 @@ final class ThemeJsonProjection
      * @param list<string> $evidenceDocumentPaths Documents that retire author stylesheets.
      * @param list<string> $syntheticDocumentPaths Generated route parents among $documentPaths: they have no source rendering to preserve, so they never veto a shared default.
      * @param list<string> $unstyledDocumentPaths Documents that author no styles: their routes restore the browser's root, link and heading typography and colour (UnstyledDocuments), so they do not veto those.
+     * @param list<string> $markups Markup whose inline styles can request font weights.
      * @return array{assets:array<int,array<string,mixed>>,theme:array<string,mixed>,provenance:array<int,array<string,mixed>>,presets:array<string,array<string,string>>,responsive_breakpoints:array<string,mixed>|null}
      */
-    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array(), array $unstyledDocumentPaths = array()): array
+    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array(), array $unstyledDocumentPaths = array(), array $markups = array()): array
     {
         $this->authorDefinitionsRetired = array() !== $evidenceDocumentPaths;
         $deliveryAssets = $assets;
@@ -198,7 +199,10 @@ final class ThemeJsonProjection
         $theme = $this->theme($selected, $presets, $this->fontFaces($assets, $documentPaths), $responsiveBreakpoints['viewport'], $system);
         if (null !== $system) $theme = $this->withSystem($theme, $system, $presets, array_replace($this->authoredElementProperties($deliveryAssets, $variables), $contestedProperties));
         $deliveryAssets = $this->withoutRegisteredFontFaces($deliveryAssets, $assets, $theme);
-        $theme = self::withCollapsedFontFaceWeights($theme);
+        $theme = self::withCollapsedFontFaceWeights($theme, static fn(): ?array => RequestedFontWeights::find(
+            array_values(array_filter(array_map(static fn(array $asset): mixed => 'css' === ($asset['kind'] ?? null) ? $asset['content'] ?? null : null, $deliveryAssets), 'is_string')),
+            $markups
+        ));
 
         return array('assets' => $deliveryAssets, 'theme' => $theme, 'provenance' => array_values(array_map(static fn(array $candidate): array => array('source_path' => $candidate['path'], 'source_hash' => $candidate['hash'], 'selector' => $candidate['selector'], 'property' => $candidate['property'], 'value' => $candidate['value']), $selected)), 'presets' => $presets, 'responsive_breakpoints' => $responsiveBreakpoints['report']);
     }
@@ -658,13 +662,18 @@ final class ThemeJsonProjection
      * a whole-hundred weight and every file/subset variant of it lists the
      * same unbroken run of weights. For any whole-hundred requested weight,
      * font matching then picks the same file at the same used weight as the
-     * separate faces did, including the clamped weight outside the run.
+     * separate faces did, including the clamped weight outside the run. A
+     * requested weight between two hundreds of the run (560) would render
+     * as itself instead of as one of those faces, so the run then stays
+     * separate, as it does when some requested weight is unknown.
      *
      * @param array<string,mixed> $theme
+     * @param callable(): (list<float>|null) $requestedWeights Read only when a run could collapse.
      * @return array<string,mixed>
      */
-    private static function withCollapsedFontFaceWeights(array $theme): array
+    private static function withCollapsedFontFaceWeights(array $theme, callable $requestedWeights): array
     {
+        $requested = false;
         foreach ($theme['settings']['typography']['fontFamilies'] ?? array() as $index => $family) {
             if (!is_array($family) || !is_array($family['fontFace'] ?? null) || count($family['fontFace']) < 2) continue;
             $typefaces = array();
@@ -689,6 +698,9 @@ final class ThemeJsonProjection
                     $run = $numbers;
                 }
                 if (null === $run || count($run) < 2) continue;
+                if (false === $requested) $requested = $requestedWeights();
+                if (null === $requested) return $theme;
+                foreach ($requested as $weight) if ($weight > $run[0] && $weight < $run[count($run) - 1] && 0.0 !== fmod($weight, 100)) continue 2;
                 foreach ($variants as $weights) {
                     $positions = array_keys($weights);
                     $collapsed[$positions[0]] = $run[0] . ' ' . $run[count($run) - 1];

@@ -287,6 +287,52 @@ $assert(
     (string) ( $variableProjection['assets'][0]['content'] ?? '' )
 );
 
+// 7i2. A range face renders a requested 560 as 560, where separate 500, 600 and
+//      700 faces render it at 600. The run collapses only while no stylesheet
+//      or inline style can request a weight between two of its hundreds.
+$runCss = '';
+foreach ( array( 500, 600, 700 ) as $weight ) $runCss .= $variableFace( 'Jost', 'normal', $weight, 'jost.woff2', 'U+0000-00FF' );
+$runWeights = static function ( string $css, string $markup = '' ) use ( $runCss, $cssAsset ): array {
+    $theme = ( new ThemeJsonProjection() )->project( array(
+        $cssAsset( $runCss . 'body{font-family:Jost,sans-serif}' . $css ),
+        array( 'kind' => 'font', 'source_path' => 'assets/fonts/jost.woff2', 'target_path' => 'assets/fonts/jost.woff2', 'mime_type' => 'font/woff2' ),
+    ), markups: array( $markup ) )['theme'];
+    return array_values( array_unique( array_column( array_merge( ...array_column( $theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFace' ) ), 'fontWeight' ) ) );
+};
+foreach ( array(
+    'literal' => array( 'h1{font-weight:560}' ),
+    'important in a condition' => array( '@media(min-width:600px){h1{font-weight:650 !important}}' ),
+    'nested rule' => array( '.a{color:red;& b{font-weight:560}}' ),
+    'one of several custom property values' => array( ':root{--w:600}.x{--w:560}h1{font-weight:var(--w)}' ),
+    'chained custom property' => array( ':root{--a:var(--b);--b:560}h1{font-weight:var(--a)}' ),
+    'fallback' => array( 'h1{font-weight:var(--w,560)}' ),
+    'registered initial value' => array( '@property --w{syntax:"<number>";inherits:true;initial-value:560}h1{font-weight:var(--w)}' ),
+    'undefined custom property' => array( 'h1{font-weight:var(--w)}' ),
+    'calculation' => array( 'h1{font-weight:calc(500 + 60)}' ),
+    'shorthand' => array( 'h1{font:italic 560 2rem/1.1 Jost,serif}' ),
+    'shorthand custom property' => array( ':root{--f:560 2rem/1.1 Jost}h1{font:var(--f)}' ),
+    'shorthand calculated weight' => array( 'h1{font:calc(560) 2rem Jost}' ),
+    'keyframes' => array( '@keyframes grow{from{font-weight:500}to{font-weight:700}}' ),
+    'weight transition' => array( 'a{transition:font-weight .2s}' ),
+    'style attribute' => array( '', '<p style="color:red;font-weight:560">A</p>' ),
+    'inline custom property' => array( 'h1{font-weight:var(--w,600)}', "<h1 style='--w:560'>A</h1>" ),
+    'SVG attribute' => array( '', '<svg><text font-weight="560">A</text></svg>' ),
+) as $name => $case ) {
+    $weights = $runWeights( ...$case );
+    $assert( array( '500', '600', '700' ) === $weights, "7i2: separate faces stay when a weight between them can be requested: {$name}", json_encode( $weights ) );
+}
+foreach ( array(
+    'whole hundreds and keywords' => array( 'h1{font-weight:600}b{font-weight:bolder}i{font-weight:inherit!important}', '<p style="font-weight:700">A</p>' ),
+    'weights outside the run' => array( 'h1{font-weight:450}h2{font-weight:850}' ),
+    'custom properties' => array( ':root{--w:600}.x{--w:700}h1{font-weight:var(--w,var(--v,500))}' ),
+    'shorthands' => array( ':root{--s:2rem}h1{font:600 var(--s)/1.15 Jost}h2{font:700 calc(1rem + 1vw)/1 Jost}h3{font:16px / 550 Jost}a{font:inherit}i{font:0/0 a}' ),
+    'variation settings' => array( 'h1{font-variation-settings:"wght" 560}' ),
+    'other transitions and unrelated text' => array( 'a{transition:color .2s,font-size .2s}/* h1{font-weight:560} */', '<p>font-weight:560</p>' ),
+) as $name => $case ) {
+    $weights = $runWeights( ...$case );
+    $assert( array( '500 700' ) === $weights, "7i3: the run still collapses: {$name}", json_encode( $weights ) );
+}
+
 // 7j. WordPress registers every fontFace of a preset under the preset stack's
 //     first family. A fallback family's face on that preset would load its file
 //     as the primary family: a weight the primary family's faces do not cover
