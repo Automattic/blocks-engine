@@ -47,7 +47,7 @@ foreach ( array(
     $assert(1 !== preg_match('#<ul[^>]*>(?:(?!</ul>).)*?<div#s', $serialized), $variant . ': no group is saved directly inside a list', $serialized);
     $assert(1 !== preg_match('#<li><strong>Material</strong>#', $serialized), $variant . ': a term is not merged into its description when a description holds block content', $serialized);
     $assert(1 === preg_match('#<p[^>]*>Style choices</p>#', $serialized), $variant . ': the term of the block-content description is its own block', $serialized);
-    $assert(1 === preg_match('#<p[^>]*>Color</p>(?:<!-- /wp:paragraph -->)?(?:<!-- wp:paragraph -->)?<p[^>]*>Taupe</p>#', $serialized), $variant . ': later terms and descriptions stay in source order as separate blocks', $serialized);
+    $assert(1 === preg_match('#<p[^>]*>Color</p>(?:<!-- /wp:paragraph -->)?(?:<!-- wp:paragraph [^>]*-->)?<p[^>]*>Taupe</p>#', $serialized), $variant . ': later terms and descriptions stay in source order as separate blocks', $serialized);
     if ( 'grid' === $variant ) {
         $assert(1 === preg_match('/<!-- wp:group \{[^}]*"className":"facts[^"]*blocks-engine-css-owned-grid/', $serialized), 'grid: the source grid stays author-owned on the block that carries the terms and descriptions', $serialized);
     }
