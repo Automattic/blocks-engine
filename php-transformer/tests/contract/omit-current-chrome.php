@@ -116,4 +116,35 @@ foreach (array('a different replacement' => array('two' => array('one', 'gone', 
     $negative = $capped(array_replace($lists, $override));
     $assert(!str_contains(implode('', array_column($negative['templates'], 'canonical_block_markup')), '"replaces":'), "No capped list is inferred from {$label}.");
 }
+// Posts whose surrounding chrome differs keep their own templates and share the
+// list through a template part, which needs the same runtime filter.
+$files = array(array('path' => 'index.html', 'content' => '<html><title>Home</title><body><p>Welcome</p></body></html>'));
+$names = array('one', 'two', 'three', 'four');
+foreach ($names as $i => $post) {
+    $items = array_values(array_diff($names, array($post)));
+    $notice = $i < 2 ? '<div class="offer"><p>Fresh rye every morning</p><p>Order before noon</p></div>' : '<div class="hours"><p>Closed on Mondays</p></div>';
+    $files[] = array('path' => $post . '/index.html', 'metadata' => array('post_type' => 'post'), 'content' => '<html><head><title>Article ' . $post . '</title></head><body><div class="layout">' . $notice . '<main><article><h1>Article ' . $post . '</h1><div class="entry-content"><p>Unique body for ' . $post . '.</p><p>More about ' . $post . '.</p></div></article></main><aside><h2>Latest</h2>' . $cards($items) . '</aside></div></body></html>');
+}
+$split = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+WordPressSitePlan::assertValid($split);
+$assert(!str_contains(implode('', array_column(array_merge($split['templates'], $split['pages']), 'canonical_block_markup')), 'blocksEngineOmitCurrent'), 'Templates with different chrome reference the shared list instead of holding it.');
+$markup = implode('', array_column($split['template_parts'], 'canonical_block_markup'));
+$assert(str_contains($markup, 'blocksEngineOmitCurrent'), 'The shared list part marks its omit-current items.');
+$GLOBALS['omitCurrentFilters'] = array();
+eval(substr(array_column($split['writes'], null, 'target_path')['functions.php']['payload']['data'], 5));
+$identities = array_column($split['pages'], 'reconciliation_identity', 'source_path');
+$index = new BlockMarkupIndex($markup);
+foreach ($names as $post) {
+    $GLOBALS['omitCurrentIdentity'] = $identities[$post . '/index.html'];
+    $GLOBALS['omitCurrentPermalink'] = 'https://example.test/' . $post . '/';
+    $shown = array();
+    foreach ($index->ranges() as $range) {
+        $block = substr($markup, $range['offset'], $range['length']);
+        $attrs = PostBlocks::sourceAttributes($block);
+        if (!isset($attrs['metadata']['blocksEngineOmitCurrent'])) continue;
+        foreach ($GLOBALS['omitCurrentFilters']['render_block'] ?? array() as $filter) $block = $filter($block, array('attrs' => $attrs));
+        if (preg_match('/Item (\w+)/', $block, $match)) $shown[] = $match[1];
+    }
+    $assert(array_values(array_diff($names, array($post))) === $shown, "{$post} omits itself from the shared part: " . implode(',', $shown));
+}
 echo "omit-current chrome contract passed\n";
