@@ -678,7 +678,17 @@ final class RichTextStylingHookNormalizer
         // Edge spaces still present here are painted; the serializer trims them.
         $newContent = $this->styleResolver->innerHtml($body);
         if ( '' !== $newContent ) {
-            $newContent = substr($content, 0, strspn($content, ' ')) . $newContent . substr($content, strlen(rtrim($content, ' ')));
+            $leading  = strspn($content, ' ');
+            $trailing = strlen($content) - strlen(rtrim($content, ' '));
+            // Unwrapping a hook span moves the spaces inside it to the edge of
+            // the block, where they still count if the source preserves them.
+            if ( $sourceElement instanceof DOMElement && $this->richTextMaterializer->preservesInlineSpaces($sourceElement) ) {
+                $first    = $body->firstChild instanceof \DOMText ? $body->firstChild->data : '';
+                $last     = $body->lastChild instanceof \DOMText ? $body->lastChild->data : '';
+                $leading  = max($leading, strspn($first, ' '));
+                $trailing = max($trailing, strlen($last) - strlen(rtrim($last, ' ')));
+            }
+            $newContent = str_repeat(' ', $leading) . $newContent . str_repeat(' ', $trailing);
         }
         if ( $newContent === $content && '' === $hoistedClasses && array() === $hoistedDeclarations ) {
             return $attrs;
