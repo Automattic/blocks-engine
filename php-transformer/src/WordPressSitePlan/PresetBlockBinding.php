@@ -247,6 +247,7 @@ final class PresetBlockBinding
                 else $this->tally->refuse($reason ?? 'inconsistent_source');
                 continue;
             }
+            if (null === $slug && null === $literal && 'text' === $key && $this->stateDerivedClassColor($d, $this->values->derivedBindingSlug($observation))) continue;
             if (null === $slug && null === $literal && 'text' === $key && 'no_matching_token' === $reason && $this->stateClassColor($d, (string) $observation)) continue;
             $safe = null !== $slug && $this->cascade->safe($property, $tokens, array_map(static fn(string $class): string => sprintf($class, $slug), $added), false, false, $reason);
             if (null === $slug && is_string($literal) && 'text' === $key && 'no_matching_token' === $reason && $this->ownsClassColor($d, $literal)) {
@@ -327,7 +328,26 @@ final class PresetBlockBinding
      */
     private function stateClassColor(PresetBlockDraft $d, string $color): bool
     {
-        if (array() !== array_filter($d->declarations, static fn(array $declaration): bool => 'color' === $declaration[0]) || !$this->ownsClassColor($d, $color)) return false;
+        return $this->ownsClassColor($d, $color) && $this->stateTextColor($d, $color);
+    }
+
+    /**
+     * State on any block the tint or near shade only its class paints and the
+     * palette has no room for (DesignSystem::withinOwnerScale()). It has no
+     * preset class, so the block holds its custom property, which still
+     * follows the palette colour. State and `!important` rules keep the
+     * colour in the stylesheet.
+     */
+    private function stateDerivedClassColor(PresetBlockDraft $d, ?string $slug): bool
+    {
+        return null !== $slug && $this->cascade->safe('color', $d->tokens, array('has-text-color'), false, true)
+            && $this->stateTextColor($d, 'var(--wp--custom--color--' . $slug . ')');
+    }
+
+    /** Add a text colour to a block that declares none. */
+    private function stateTextColor(PresetBlockDraft $d, string $color): bool
+    {
+        if (array() !== array_filter($d->declarations, static fn(array $declaration): bool => 'color' === $declaration[0])) return false;
         if (!($d->style->color ?? null) instanceof \stdClass) $d->style->color = new \stdClass();
         $d->style->color->text = $color;
         $d->declarations[] = array('color', $color);
