@@ -97,7 +97,7 @@ preg_match('/data:image\/svg\+xml,([^"\)]+)/', $iconCss, $vectorUrl);
 $vectorDocument = new DOMDocument();
 $assert(@$vectorDocument->loadXML(rawurldecode($vectorUrl[1] ?? '')), 'the standalone native vector is well-formed XML with one SVG namespace');
 $assert(str_contains($iconCss, 'width:18px') && str_contains($iconCss, 'height:18px'), 'the source icon box replaces the larger core default', $iconCss);
-$assert(1 === preg_match('/\[aria-expanded="true"\]>\.wp-block-accordion-heading__toggle-icon\{[^}]*transform:rotate\(135deg\)/', $iconCss), 'open presentation comes from the observed class state on the actual native slot, not an unused author rule or rotation guess', $iconCss);
+$assert(1 === preg_match('/\[aria-expanded="true"\]>\.wp-block-accordion-heading__toggle-icon:not\(:has\(>svg\)\)\{[^}]*transform:rotate\(135deg\)/', $iconCss), 'open presentation comes from the observed class state on the actual native slot, not an unused author rule or rotation guess', $iconCss);
 $assert(str_contains($iconCss, 'transition-property:transform;transition-duration:150ms'), 'observed transition presentation survives on the native slot');
 $assert('pass' === ($icons['source_reports']['wp_block_validity']['status'] ?? null), '135-degree source state keeps canonical Core block validity');
 $assert(!str_contains($icons['serialized_blocks'], '<svg') && str_contains($icons['serialized_blocks'], 'aria-hidden="true">+</span>'), 'core accordion save markup remains canonical', $icons['serialized_blocks']);
@@ -189,7 +189,7 @@ $assert($validSvg, 'emitted source icon asset is a well-formed standalone SVG do
 $assert(str_contains(rawurldecode($iconCss), 'm6 9 6 6 6-6'), 'retained icon uses observed shape rather than a guessed icon family');
 $assert(str_contains(rawurldecode($iconCss), 'color:#345678'), 'standalone currentColor artwork retains authored source paint', rawurldecode($iconCss));
 $assert(str_contains($iconCss, 'width:18px;height:18px'), 'native icon uses source dimensions');
-$assert(str_contains($iconCss, '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon{transform:none;rotate:180deg}'), 'expanded rotation comes from observed source classes', $iconCss);
+$assert(str_contains($iconCss, '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon:not(:has(>svg)){transform:none;rotate:180deg}'), 'expanded rotation comes from observed source classes', $iconCss);
 $assert(str_contains((string) $iconResult['serialized_blocks'], '<span class="wp-block-accordion-heading__toggle-icon" aria-hidden="true">+</span>'), 'core icon save markup remains valid and unchanged');
 preg_match('/<!-- wp:accordion-heading (\{.*?\}) -->/', (string) $iconResult['serialized_blocks'], $headingComment);
 $headingAttrs = json_decode($headingComment[1] ?? 'null', true);
@@ -204,7 +204,7 @@ $assert(str_contains(Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\Th
 $variableIcon = $transform('<style>.scope{--shift:0px;--angle:0deg}.expanded-mark{--angle:180deg;transform:translateX(var(--shift)) rotate(var(--angle))}</style><main class="scope"><section>'
     . $iconItem('Scoped one') . $iconItem('Scoped two') . '</section></main>');
 $variableCss = $supportCss($variableIcon);
-$assert(str_contains($variableCss, '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon{transform:translateX(0px) rotate(180deg);rotate:none}'), 'expanded transform resolves state-local and ancestor custom properties before source classes disappear', $variableCss);
+$assert(str_contains($variableCss, '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon:not(:has(>svg)){transform:translateX(0px) rotate(180deg);rotate:none}'), 'expanded transform resolves state-local and ancestor custom properties before source classes disappear', $variableCss);
 
 // A grid summary whose own text is the question, beside an index prefix and
 // an aria-hidden `<i>+</i>` icon in their own tracks (#7869).

@@ -764,9 +764,12 @@ final class GeneratedSupportStylesheetState
             // An indicator the source control generated itself has no slot: the
             // toggle generates it again.
             $slot = isset($states['closed']) ? '>.wp-block-accordion-heading__toggle-icon' : '';
+            // A rendered source SVG owns the state transform; the slot keeps
+            // only its box. Where nothing renders one, the slot paints it.
+            $rendered = isset($states['artwork'], $states['vector_closed'], $states['vector_open']);
             if ( '' !== $slot ) {
                 $icons['closed'][] = $toggle . $slot . '{' . $states['closed'] . '}';
-                $icons['open'][] = $toggle . '[aria-expanded="true"]' . $slot . '{' . $states['open'] . '}';
+                $icons['open'][] = $toggle . '[aria-expanded="true"]' . ( $rendered ? RenderedAccordionIcon::EMPTY_SLOT : $slot ) . '{' . $states['open'] . '}';
             }
             if ( '' !== ( $states['heading'] ?? '' ) ) {
                 $icons['heading'][] = '.wp-block-accordion-heading.' . $className . '{' . $states['heading'] . '}';
@@ -784,13 +787,11 @@ final class GeneratedSupportStylesheetState
                     $icons[$pseudo . '_heading'][] = '.wp-block-accordion-heading.' . $className . '::' . $pseudo . '{' . $states[ $pseudo . '_heading' ] . '}';
                 }
             }
-            if ( isset($states['artwork'], $states['vector_closed'], $states['vector_open']) ) {
-                // A rendered source SVG owns the state transform; the slot keeps
-                // only its box. Where nothing renders one, the slot paints it.
+            if ( $rendered ) {
                 $icons['artwork'][] = $toggle . RenderedAccordionIcon::EMPTY_SLOT . '{' . $states['artwork'] . '}';
                 $icons['slot'][] = $toggle . '[aria-expanded]>.wp-block-accordion-heading__toggle-icon:has(>svg){transform:none;rotate:none;translate:none;scale:none;transition:none}';
                 $icons['vector_closed'][] = $toggle . '>.wp-block-accordion-heading__toggle-icon>svg{' . $states['vector_closed'] . '}';
-                $icons['vector_open'][] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon>svg{' . $states['vector_open'] . '}';
+                if ( ! str_ends_with($states['vector_closed'], ';' . $states['vector_open']) ) $icons['vector_open'][] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon>svg{' . $states['vector_open'] . '}';
             }
         }
         array_push($parts, ...array_merge(...array_values($icons)));

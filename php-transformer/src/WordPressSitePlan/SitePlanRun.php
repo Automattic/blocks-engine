@@ -1002,12 +1002,12 @@ final class SitePlanRun
             // Inline source sheets are projected like linked ones: a motion
             // or state rule restated per subject ships its block once.
             if (in_array($asset['source'] ?? null, array('files', 'inline-style'), true)) $compacted = $compactor->mergeRepeatedDeclarationRules($compacted);
-            // Fold independent support carriers and the parts inside one native
-            // block, not structural roots whose standalone rules are consumed
+            // Fold independent support carriers and the saved parts of native
+            // blocks, not structural roots whose standalone rules are consumed
             // by other stages.
             if ('engine-support' === ($asset['source'] ?? null)) $compacted = $compactor->transform(
                 $compactor->mergeRepeatedDeclarationRules($compacted, false, true),
-                static fn (string $prelude): string => str_starts_with(ltrim($prelude), '.wp-block-') && str_contains($prelude, '>') ? CssSelectorListCompactor::compact($prelude) : $prelude
+                static fn (string $prelude): string => str_contains($prelude, '.wp-block-') && ! str_contains($prelude, ':root') ? CssSelectorListCompactor::nativeParts($prelude) : $prelude
             );
             // Compatibility replays use :root only as a specificity shim,
             // not as a document reset. Their repeated native-host arms can
@@ -1025,6 +1025,7 @@ final class SitePlanRun
             // the selector whitespace that separates no tokens ships once
             // per arm. Declaration values are left byte for byte.
             $compacted = CssSelectorListCompactor::withoutRedundantSelectorWhitespaceInStylesheet($compacted);
+            if ('engine-support' === ($asset['source'] ?? null)) $compacted = CssSelectorListCompactor::factorClassPairs($compacted);
             // Projection restates each source rule under its own copy of a
             // long carrier selector list (`.blocks-engine-subject-…>:where(…)`),
             // only final once shims and whitespace are settled above. Ship a

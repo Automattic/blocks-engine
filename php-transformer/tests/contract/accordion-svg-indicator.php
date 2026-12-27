@@ -36,7 +36,7 @@ $convert = static function (string $css, string $summary, string $open = ' open'
     preg_match('/__toggle>\.wp-block-accordion-heading__toggle-icon\{([^}]*)\}/', $styles, $closed);
     // Artwork a theme also renders as an SVG is painted only in an empty slot.
     preg_match('/__toggle>\.wp-block-accordion-heading__toggle-icon:not\(:has\(>svg\)\)\{([^}]*)\}/', $styles, $artwork);
-    preg_match('/__toggle\[aria-expanded="true"\]>\.wp-block-accordion-heading__toggle-icon\{([^}]*)\}/', $styles, $opened);
+    preg_match('/__toggle\[aria-expanded="true"\]>\.wp-block-accordion-heading__toggle-icon(?::not\(:has\(>svg\)\))?\{([^}]*)\}/', $styles, $opened);
 
     return array(
         'blocks' => (string) $result['serialized_blocks'],
