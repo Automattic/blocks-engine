@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\Css\EditorCanvasBodyBackground;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use DOMElement;
@@ -188,8 +189,10 @@ final class DesignUsageCollector
         $bodyDeclarations = $this->declarations($body);
 
         // The canvas paints the body background when it has one, else the
-        // root element's, else the user agent's white.
-        $rootBackground = $this->backgroundColor($bodyDeclarations) ?? $this->backgroundColor($htmlDeclarations);
+        // root element's, else the user agent's white. `transparent` is none.
+        $bodyBackground = self::painted($this->backgroundColor($bodyDeclarations));
+        $htmlBackground = self::painted($this->backgroundColor($htmlDeclarations));
+        $rootBackground = $bodyBackground ?? $htmlBackground;
         $canvas = null !== $rootBackground && CssColor::opaque($rootBackground) ? (string) CssColor::hex($rootBackground) : '#ffffff';
         $rootContext = array(
             'color' => '#000000',
@@ -234,6 +237,7 @@ final class DesignUsageCollector
         $root = array(
             'background' => $canvas,
             'background_authored' => null !== $rootBackground,
+            'canvas_owner' => null !== $html && (null === $bodyBackground) !== (null === $htmlBackground) && $this->plainCanvas($html) && $this->plainCanvas($body) ? (null === $bodyBackground ? 'html' : 'body') : null,
             'color' => $bodyContext['color'],
             'font_family' => $wrapperFamily ?? $bodyContext['family'],
             'font_size_px' => self::number($bodyContext['size']),
@@ -1524,6 +1528,30 @@ final class DesignUsageCollector
             if (null !== CssColor::parse($token)) return $token;
         }
         return null;
+    }
+
+    /** A colour that paints something: null for a fully transparent one. */
+    private static function painted(?string $color): ?string
+    {
+        return null !== $color && 0.0 === (float) (CssColor::parse($color)[3] ?? 1.0) ? null : $color;
+    }
+
+    /**
+     * Whether only bare, unconditional rules (EditorCanvasBodyBackground::isCanvasArm())
+     * give this root element a background, each a plain colour or none, so
+     * dropping them all leaves its background to Global Styles.
+     */
+    private function plainCanvas(DOMElement $element): bool
+    {
+        if (str_contains(strtolower($element->getAttribute('style')), 'background') || $this->conditionalRootFamily($element, 'background') || $this->readsConditionalVariable($element, 'background-color')) return false;
+        foreach (array('background', 'background-color', 'background-image') as $property) {
+            foreach ($this->resolver->conditionalStyle()->declaringRules($element, $property) as $rule) {
+                $value = strtolower(trim($this->resolver->customProperties->resolve($rule['value'], $element)));
+                if ($rule['important'] || self::schemeDependent($value) || array() !== $rule['queries'] || null !== $rule['layer'] || !EditorCanvasBodyBackground::isCanvasArm($rule['selector'])) return false;
+                if (!in_array($value, array('none', 'initial', 'unset'), true) && ('background-image' === $property || null === CssColor::parse($value))) return false;
+            }
+        }
+        return true;
     }
 
     /**

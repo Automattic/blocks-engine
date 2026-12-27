@@ -165,6 +165,8 @@ final class PresetBinding
         $visitor = new CssStylesheetTransformer();
         $this->devices = $deviceSheets['devices'] ?? array();
         foreach ($assets as $index => $asset) {
+            // A stylesheet kept by payload reference ships as it is.
+            if ('css' === ($asset['kind'] ?? null) && isset($asset['payload_reference'])) $this->theme->keepCanvasPaint();
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
             $devices = $deviceSheets['sheets'][$index] ?? null;
             $conditional = !in_array(strtolower(trim((string) ($asset['media'] ?? ''))), array('', 'all'), true);
@@ -180,6 +182,7 @@ final class PresetBinding
                 $this->values->indexVariables($prelude, $body, $conditional && null === $devices ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors, $asset['scopes'] ?? array(array('kind' => 'global')), $devices);
                 $this->theme->indexFonts($prelude, $body, $ancestors);
                 $this->theme->indexColors($prelude, $body, $ancestors);
+                if (!$printOnly) $this->theme->indexCanvasPaint($prelude, $body, $conditional ? array_merge($ancestors, array('@media ' . $asset['media'])) : $ancestors);
                 $this->cascade->indexClassColors($prelude, $body, $ancestors);
                 if (null !== $devices) $this->cascade->indexDeviceClassColors($prelude, $body, $ancestors, $devices);
             });
