@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderedAccordionIcon;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
@@ -676,6 +677,15 @@ final class SitePlanRun
         // Bytes are final: arms only the editor canvas can match move from
         // each sheet visitors load into an editor-only extract after it.
         $known = array_column($assets, 'target_path');
+        // The theme renders each accordion icon's SVG, so visitors do not need
+        // the artwork that stands in for it in the editor.
+        if (ThemeBootstrap::rendersAccordionIcons($templates, $parts, $pages)) {
+            foreach ($assets as $index => $asset) {
+                if ('engine-support' !== ($asset['source'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+                $content = RenderedAccordionIcon::paintedInEditorOnly($asset['content']);
+                if ($content !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $content);
+            }
+        }
         $assets = EditorCanvasStylesheets::split($assets);
         // Two devices' sheets are both downloaded on every view: the rules they
         // state alike ship once, in a sheet each of them loads.
@@ -992,9 +1002,13 @@ final class SitePlanRun
             // Inline source sheets are projected like linked ones: a motion
             // or state rule restated per subject ships its block once.
             if (in_array($asset['source'] ?? null, array('files', 'inline-style'), true)) $compacted = $compactor->mergeRepeatedDeclarationRules($compacted);
-            // Fold independent support carriers, not structural roots or native
-            // descendants whose standalone rules are consumed by other stages.
-            if ('engine-support' === ($asset['source'] ?? null)) $compacted = $compactor->mergeRepeatedDeclarationRules($compacted, false, true);
+            // Fold independent support carriers and the parts inside one native
+            // block, not structural roots whose standalone rules are consumed
+            // by other stages.
+            if ('engine-support' === ($asset['source'] ?? null)) $compacted = $compactor->transform(
+                $compactor->mergeRepeatedDeclarationRules($compacted, false, true),
+                static fn (string $prelude): string => str_starts_with(ltrim($prelude), '.wp-block-') && str_contains($prelude, '>') ? CssSelectorListCompactor::compact($prelude) : $prelude
+            );
             // Compatibility replays use :root only as a specificity shim,
             // not as a document reset. Their repeated native-host arms can
             // share a declaration body after preset binding has settled it.

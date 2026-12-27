@@ -805,10 +805,11 @@ final class CssStylesheetTransformer
                 continue;
             }
             [$lead, $prelude, $body] = $parts;
-            // Support rules also own structural roots and native descendants.
-            // Only independent class carriers may share a declaration body;
-            // keep those structural rules standalone for later consumers.
-            if ($classCarriersOnly && 1 !== preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*$/D', $prelude)) {
+            // Support rules also own structural roots. Only independent class
+            // carriers, and the saved children of a carrier on one native
+            // block, may share a declaration body; keep structural rules
+            // standalone for later consumers.
+            if ($classCarriersOnly && 1 !== preg_match('/^(?:\.[a-zA-Z_][a-zA-Z0-9_-]*(?:\s*,\s*\.[a-zA-Z_][a-zA-Z0-9_-]*)*|\.wp-block-[\w-]+\.[\w-]+>\.wp-block-[^\s,+~]+)$/D', $prelude)) {
                 continue;
             }
             $key = implode("\0", array_map(self::normalizedCss(...), $unit['context'])) . "\0" . self::normalizedCss($body) . "\0" . implode(',', self::uncommonPseudoNames($prelude));
