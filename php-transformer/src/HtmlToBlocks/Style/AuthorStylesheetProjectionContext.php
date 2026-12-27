@@ -17,6 +17,9 @@ final class AuthorStylesheetProjectionContext
     /** @var array<string, bool> Text => whether the emitted markup holds it. */
     private array $emitted = array();
 
+    /** @var \WeakMap<\DOMElement, string> */
+    private \WeakMap $paths;
+
     public function __construct(
         public readonly AuthorStyleAnalysis $authorStyles,
         public readonly SourceStyleResolutionState $sourceStyles,
@@ -32,7 +35,19 @@ final class AuthorStylesheetProjectionContext
         // Site plans restore route-owned body attributes; standalone block
         // fragments have no native document metadata consumer.
         public readonly bool $nativeDocumentContext = false
-    ) {}
+    ) {
+        $this->paths = new \WeakMap();
+    }
+
+    /**
+     * The element's node path, the key of every source-path fact. Projection
+     * never changes the source document, and rules ask for the same elements
+     * over and over, so libxml walks each element's ancestors once.
+     */
+    public function pathOf(\DOMElement $element): string
+    {
+        return $this->paths[$element] ??= $element->getNodePath() ?? '';
+    }
 
     /**
      * Whether the emitted markup holds this text, scanned once: every rule
