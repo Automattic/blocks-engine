@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 
 $failures = 0;
@@ -277,8 +278,10 @@ $assert(! $identityCache->matches($identitySecond, '.first', CssSelectorMatcher:
 $identitySelectors = array_column($identityCache->styleRuleCandidates($identitySecond, 'identity', $identityIndex), 'selector');
 $assert(array( '.second' ) === $identitySelectors, 'candidate-rule cache does not alias a distinct element with a recycled wrapper ID');
 
+$candidateBound = 64;
+$boundedCandidateCache = new CssSelectorMatchCache(null, $candidateBound);
 $largeUniversalRules = array();
-for ( $index = 0; $index < intdiv(CssSelectorMatchCache::MAX_CANDIDATE_RULES, 2); ++$index ) {
+for ( $index = 0; $index < intdiv($candidateBound, 2); ++$index ) {
     $largeUniversalRules[] = array( 'order' => $index, 'rule' => array( 'selector' => '*' ) );
 }
 $largeCandidateIndex = array(
@@ -288,24 +291,36 @@ $largeCandidateIndex = array(
     'tags' => array(),
     'total' => count($largeUniversalRules),
 );
-$candidateCache->styleRuleCandidates($byId('one'), 'large', $largeCandidateIndex);
-$candidateCache->styleRuleCandidates($byId('two'), 'large', $largeCandidateIndex);
-$candidateCache->styleRuleCandidates($byId('target'), 'large', $largeCandidateIndex);
-$assert(CssSelectorMatchCache::MAX_CANDIDATE_RULES === $candidateCache->candidateRulesRetained, 'candidate cache retains rule references up to the bound after pressure');
+$boundedCandidateCache->styleRuleCandidates($byId('one'), 'large', $largeCandidateIndex);
+$boundedCandidateCache->styleRuleCandidates($byId('two'), 'large', $largeCandidateIndex);
+$boundedCandidateCache->styleRuleCandidates($byId('target'), 'large', $largeCandidateIndex);
+$assert($candidateBound === $boundedCandidateCache->candidateRulesRetained, 'candidate cache retains rule references up to the bound after pressure');
 $oversizedUniversalRules = array();
-for ( $index = 0; $index <= CssSelectorMatchCache::MAX_CANDIDATE_RULES; ++$index ) {
+for ( $index = 0; $index <= $candidateBound; ++$index ) {
     $oversizedUniversalRules[] = array( 'order' => $index, 'rule' => array( 'selector' => '*' ) );
 }
-$candidateCache->styleRuleCandidates($byId('control'), 'oversized', array(
+$boundedCandidateCache->styleRuleCandidates($byId('control'), 'oversized', array(
     'universal' => $oversizedUniversalRules,
     'ids' => array(),
     'classes' => array(),
     'tags' => array(),
     'total' => count($oversizedUniversalRules),
 ));
-$assert(CssSelectorMatchCache::MAX_CANDIDATE_RULES === $candidateCache->candidateRulesRetained, 'a single oversized candidate list is returned without retention');
-$candidateCache->clear();
-$assert(0 === $candidateCache->candidateRulesRetained, 'clearing the immutable revision cache resets retained candidate accounting');
+$assert($candidateBound === $boundedCandidateCache->candidateRulesRetained, 'a single oversized candidate list is returned without retention');
+$boundedCandidateCache->clear();
+$assert(0 === $boundedCandidateCache->candidateRulesRetained, 'clearing the immutable revision cache resets retained candidate accounting');
+
+// Candidates come back in cascade order whether or not entries carry a
+// sequence, and an entry filed under two of the element's keys comes back once.
+$orderElement = $byId('one');
+$orderElement->setAttribute('class', 'z a');
+$ordered = static fn (array $z, array $a): array => array_column(CssSubjectIndex::entries($orderElement, array(
+    'universal' => array(), 'ids' => array(), 'classes' => array('z' => $z, 'a' => $a), 'tags' => array(), 'attributes' => array(), 'total' => 0,
+)), 'rule');
+$entry = static fn (string $rule, int $order, ?int $sequence = null): array => array('order' => $order, 'rule' => $rule) + (null === $sequence ? array() : array('sequence' => $sequence));
+$assert(array('first', 'second', 'third') === $ordered(array($entry('third', 9), $entry('first', 1)), array($entry('second', 2), $entry('first', 1))), 'candidates without a sequence are ordered by position and listed once');
+$assert(array('first', 'second', 'third') === $ordered(array($entry('second', 1, 7), $entry('third', 2, 3)), array($entry('first', 1, 6), $entry('second', 1, 7))), 'a sequence orders candidates that share a position');
+$assert(array('first', 'second', 'third') === $ordered(array($entry('third', 5), $entry('second', 4, 9)), array($entry('first', 4, 1))), 'candidates that mix both forms keep the full order');
 
 // Eviction is bound behaviour, not bound arithmetic, so it is proven at a
 // small capacity rather than by filling the production bound. The bound is in

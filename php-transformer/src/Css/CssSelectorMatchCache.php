@@ -71,10 +71,11 @@ final class CssSelectorMatchCache
      *
      * Retained lists hold the index's own rule arrays, which PHP shares by
      * reference count, so a retained entry costs one array slot. The entry
-     * bound caps that at a few megabytes while fitting thousands of lists of
-     * the 50 or so candidates a typical element collects.
+     * bound caps that at 16 megabytes. Site-builder pages whose rules mostly
+     * have a universal subject average 466 candidates per list, and a bound of
+     * 262,144 evicted 25,160 lists on one such page.
      */
-    public const MAX_CANDIDATE_RULES = 262144;
+    public const MAX_CANDIDATE_RULES = 1048576;
 
     public const MAX_CANDIDATE_LISTS = 16384;
 
@@ -250,8 +251,11 @@ final class CssSelectorMatchCache
 
     private int $maxMatchBytes;
 
-    /** @param int|null $maxMatchBytes Byte bound for retained results; the most recently written row is always kept. */
-    public function __construct(?int $maxMatchBytes = null)
+    /**
+     * @param int|null $maxMatchBytes Byte bound for retained results; the most recently written row is always kept.
+     * @param int $maxCandidateRules Bound for retained candidate rule references.
+     */
+    public function __construct(?int $maxMatchBytes = null, private int $maxCandidateRules = self::MAX_CANDIDATE_RULES)
     {
         if ( null !== $maxMatchBytes && $maxMatchBytes < 1 ) {
             throw new \InvalidArgumentException('A selector match cache must retain at least one result.');
@@ -559,11 +563,11 @@ final class CssSelectorMatchCache
         $this->candidateRulesSkipped += $index['total'] - count($rules);
 
         $ruleCount = count($rules);
-        if ( $ruleCount > self::MAX_CANDIDATE_RULES ) {
+        if ( $ruleCount > $this->maxCandidateRules ) {
             return $rules;
         }
         while (
-            $this->candidateRulesRetained + $ruleCount > self::MAX_CANDIDATE_RULES
+            $this->candidateRulesRetained + $ruleCount > $this->maxCandidateRules
             || count($this->ruleCandidates) >= self::MAX_CANDIDATE_LISTS
         ) {
             $oldestKey = array_key_first($this->ruleCandidates);
