@@ -152,6 +152,11 @@ final class PseudoFormAnalyzer
             if ( self::submitsWithNamedForm($control) ) {
                 continue;
             }
+            // A dropdown button chooses a value; it never closes the group.
+            if ( 'combobox' === SourceDom::role($control) && FormControlClassifier::isNativeButton($control) ) {
+                $fieldFollowsAction = $fieldFollowsAction || 0 < $actionControls;
+                continue;
+            }
             if ( FormControlClassifier::isPseudoFormDataEntryControl($control) && ! $this->hasStandaloneSearchSignal($element, $control) ) {
                 $hasDataEntry = true;
                 $fieldFollowsAction = $fieldFollowsAction || 0 < $actionControls;
