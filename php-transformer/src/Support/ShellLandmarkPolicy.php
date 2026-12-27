@@ -54,7 +54,7 @@ final class ShellLandmarkPolicy
     private const INLINE_TOKEN_CONTAINER_TAGS = array( 'div', 'footer', 'header', 'main', 'nav', 'section' );
 
     /** @var array<int, string> */
-    private const INLINE_CONTENT_WRAPPER_TAGS = array( 'article', 'div', 'footer', 'header', 'main', 'section' );
+    private const INLINE_CONTENT_WRAPPER_TAGS = array( 'article', 'center', 'div', 'footer', 'header', 'main', 'section' );
 
     public static function isGlobalShellLandmarkTag(string $tagName): bool
     {
