@@ -25,9 +25,9 @@ $hash = hash('sha256', json_encode($strip($result), JSON_THROW_ON_ERROR));
 // inner-blocks carrier is marked) and carrier rule in the artifact report.
 // Also includes the shared helpers in the input and button scripts, and the
 // native submit's UA chrome in the presentation graph (stated as paint values,
-// not reverts), the input script's size attribute, and what each wrapper
-// holds besides controls.
-if ('fce611e29772776a7d15c3959c28ebd0212d7be6dfb65f186e07dd2d89e1dc9a' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
+// not reverts), the input script's size attribute, what each wrapper
+// holds besides controls, and the field rows' own text colour.
+if ('534edccec65553e2f3c611dac8ff24314b6e1ad0d45522cad18b18d2831ec0cf' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
 $invalid = $graph;
 $invalid['diagnostics'][] = 'unsupported_selector::host(.extra)';
 try {
