@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
 // Pages that share the article layout of their posts (Blogger static pages)
 // own their title, byline and body like posts do, and their design owns the
@@ -50,7 +51,9 @@ if (array('page') !== $used) $failures[] = 'both pages render through the page h
 foreach (array('post-title', 'post-author-name', 'post-content') as $block) {
     if (!str_contains($template, '<!-- wp:' . $block)) $failures[] = 'the page template renders core/' . $block;
 }
-if (!str_contains($template, 'Sidebar') || !str_contains($template, 'Share') || str_contains($template, 'About Me') || str_contains($template, 'Ada Lovelace')) $failures[] = 'the page template keeps the layout chrome and no page values';
+// Shared article chrome may be stored in an unwrapped part instead of inline.
+$rendered = ThemeTemplates::rendered($plan)['page'] ?? '';
+if (!str_contains($rendered, 'Sidebar') || !str_contains($rendered, 'Share') || str_contains($rendered, 'About Me') || str_contains($rendered, 'Ada Lovelace')) $failures[] = 'the page template renders the layout chrome and no page values';
 if (!in_array('p/about.html', array_column($plan['author_entities'], 'membership_source_paths')[0] ?? array(), true)) $failures[] = 'the byline author owns the pages';
 if (array() !== $failures) {
     fwrite(STDERR, 'FAIL: ' . implode("\nFAIL: ", $failures) . "\n");
