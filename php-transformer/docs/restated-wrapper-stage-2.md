@@ -2,11 +2,19 @@
 
 Refs #7471. Implements the conservative relative-position and selector cases of #7521.
 
-A relative wrapper with inert offsets can move onto an unpositioned child when
+A relative wrapper can move onto an unpositioned child when
 expanding the child's border box by the wrapper padding exactly reproduces the
 wrapper box at every viewport. Descendant position evidence is required. Absolute,
 fixed and sticky wrapper positioning remains unproven. Child position declarations
-still contest the transfer. Missing evidence and nonzero offsets retain wrappers.
+still contest the transfer. Missing evidence retains wrappers. A nonzero offset
+moves with the position onto a child that no rule, at any width, offsets or
+positions other than `static` or `relative`.
+
+A wrapper's own `width` or `height` moves onto a block-level child that fills it
+with `100%`: the child's `100%` is excluded and the wrapper's size takes its
+place. The two border boxes must coincide at every viewport, and no rule may give
+the child another size on that axis, a margin along it, a ratio, or an
+out-of-flow or inline box. `restated-wrapper-fold-positioned-size.php` covers both.
 
 The child may be any block-level box: block, flow-root, flex or grid. One that
 clips takes the position only when no absolute box escapes it to the wrapper. An

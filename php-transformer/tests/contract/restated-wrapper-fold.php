@@ -252,7 +252,8 @@ rwf_assert($folded($compile($html, $insetCss . '.col{position:relative}', $relat
 rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative}.inner{position:relative}', $relative)['markup']), 'a child position declaration must contest transfer');
 $offset = $relative;
 $offset['w']['styles']['left'] = '4px';
-rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative;left:4px}', $offset)['markup']), 'nonzero relative offsets must refuse');
+rwf_assert($folded($compile($html, $insetCss . '.col{position:relative;left:4px}', $offset)['markup']), 'a nonzero relative offset should transfer with the position');
+rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative;left:4px}.inner{left:2px}', $offset)['markup']), 'a child offset must contest a nonzero relative offset');
 // A relative wrapper with no padding over a padded child that shares its
 // border box: the child's padding lies inside its padding box, which is the
 // wrapper's, so positioned descendants keep their containing block. A child
@@ -284,12 +285,13 @@ foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active', 'active-v
 
 // A page frame named for view transitions, relative with zero offsets, folds:
 // while one runs is a state like any other, the name lands on the box the
-// child shares, and a zero offset moves nothing in the flow. An offset or a
+// child shares, and the offset shifts it as far. An offset or a
 // placement some rule gives the child, or a box of another size, keeps it.
 $frame = $neutral;
 $frame['w']['styles'] = array('position' => 'relative', 'left' => '0px', 'right' => '0px');
 $frameCss = '.col{position:relative;left:0}:root:active-view-transition .col{view-transition-name:page-group}';
 rwf_assert($folded($compile($html, $frameCss, $frame)['markup']), 'a relative page frame named for view transitions should fold');
+rwf_assert($folded($compile($html, str_replace('left:0', 'left:1px', $frameCss), $frame)['markup']), 'an offset the child does not contest moves with the frame');
 $narrowed = $frame;
 $narrowed['c']['box'] = array(8, 120, 712, 200);
 $placed = $frame;
@@ -301,7 +303,6 @@ foreach (array(
     'the child is out of flow' => array($frameCss, $placed),
     'the child has another box' => array($frameCss, $narrowed),
     'the child has a transition name' => array($frameCss . '.inner{view-transition-name:card}', $frame),
-    'the offset is not zero' => array(str_replace('left:0', 'left:1px', $frameCss), $frame),
 ) as $case => [$caseCss, $nodes]) {
     $markup = $compile($html, $caseCss, $nodes)['markup'];
     rwf_assert($wrapperKept($markup), "page frame where {$case} should be kept: " . $markup);

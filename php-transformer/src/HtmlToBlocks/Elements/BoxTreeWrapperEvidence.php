@@ -306,7 +306,8 @@ final class BoxTreeWrapperEvidence
             if ('relative' === $position) {
                 foreach (array('top', 'right', 'bottom', 'left') as $side) {
                     $offset = self::style($styles, $side);
-                    if ('auto' !== $offset && ! self::zeroLength($offset)) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
+                    // The offset moves with the position, from the same containing block.
+                    if ('auto' !== $offset && ! self::zeroLength($offset) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'inset:' . $side);
                 }
                 if ($this->containsOutOfFlowFor($wrapper, $viewport) && (! $restate || ! $this->positionTransfersTo($wrapper, $child))) return self::answer(self::LOAD_BEARING, 'containing_block');
             } elseif ('static' !== $position) {
@@ -1123,18 +1124,17 @@ final class BoxTreeWrapperEvidence
         return 'expanded_box_mismatch';
     }
 
-    /** A relative containing block moves only onto an unpositioned equal padding box. */
+    /**
+     * A relative containing block moves only onto an unpositioned equal
+     * padding box. The wrapper's own offsets may move with it: they shifted
+     * both boxes alike, and shift the child as far from the same place.
+     */
     public function positionTransfersTo(DOMElement $wrapper, DOMElement $child): bool
     {
         if (! $this->insetTransfersTo($wrapper, $child) && ! $this->paddingBoxIsShared($wrapper, $child)) return false;
         $positions = $this->usedValues($wrapper, 'position');
         if (null === $positions) return false;
         foreach ($positions as $position) if ('relative' !== $position) return false;
-        foreach (array('top', 'right', 'bottom', 'left') as $side) {
-            $values = $this->usedValues($wrapper, $side);
-            if (null === $values) return false;
-            foreach ($values as $value) if ('auto' !== $value && ! self::zeroLength($value)) return false;
-        }
         // Observe descendants too: missing evidence must not silently establish a
         // new containing block. One enclosed by an observed positioned element
         // below the child has its containing block there, observed or not.
@@ -1422,6 +1422,17 @@ final class BoxTreeWrapperEvidence
     private static function outOfFlow(array $styles): bool
     {
         return 'none' === self::style($styles, 'display') || in_array(self::style($styles, 'position'), array('absolute', 'fixed'), true);
+    }
+
+    /** Whether both elements have the same border box at every captured viewport. */
+    public function sharesBorderBox(DOMElement $wrapper, DOMElement $child): bool
+    {
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+        }
+        return array() !== $this->viewports;
     }
 
     /**

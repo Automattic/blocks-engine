@@ -843,10 +843,11 @@ final class WrapperCoalescer
 
         $projections = $this->session->authorSelectorProjectionState();
         // A projected attribute becomes an engine-owned class on the child;
-        // the arms that read it name that class.
+        // the arms that read it name that class. The values are part of the
+        // name: two wrappers told apart by a value keep separate rules.
         $projectedClass = array() === $decision['projected_attributes']
             ? ''
-            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold');
+            : $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-fold:' . json_encode($decision['projected_attributes'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         foreach ($decision['arms'] as $selector => $arms) {
             foreach ($arms as $arm) $projections->addRestatedSelectorArm($selector, '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass));
         }
@@ -871,6 +872,11 @@ final class WrapperCoalescer
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
         $childAttrs = ArrayField::array($childBlock, 'attrs');
+        // The wrapper's zero padding would erase padding the child has from
+        // CSS alone; the child's block already states its own.
+        foreach (ArrayField::array(ArrayField::array(ArrayField::array($decision['attrs'], 'style'), 'spacing'), 'padding') as $side => $value) {
+            if (is_string($value) && CssValueInspector::isZeroLength($value)) unset($decision['attrs']['style']['spacing']['padding'][$side]);
+        }
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
