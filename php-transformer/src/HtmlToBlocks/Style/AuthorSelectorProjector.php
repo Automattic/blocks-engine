@@ -1598,6 +1598,16 @@ final class AuthorSelectorProjector
             } elseif ( $typeSubject && $context->selectorProjections->isSupersededControlPath($path) ) {
                 $supersededToggles = true;
             } elseif ( $context->selectorProjections->isInlineLayoutCarrierPath($path) ) {
+                // The carrier is only a candidate: paragraph lowering can keep
+                // the leaf as a RichText run instead (a flex `<p>` whose card
+                // link was pushed down around its children, a block span
+                // nested in another carrier's text). That run answers to its
+                // marker, not to the carrier's topology or source tag, and the
+                // authored arm excludes it once any match has a marker.
+                $marker = $context->selectorProjections->richTextMarker($path);
+                if ( '' !== $marker && 1 === preg_match('/' . preg_quote($marker, '/') . '(?!\d)/', $context->emittedMarkup) ) {
+                    $richTextLeaves[] = $marker;
+                }
                 // Structured card lowering unwraps the fragment and hoists
                 // its styling hook onto the paragraph it emits, so the class
                 // lands on that paragraph instead of inside a carrier.
@@ -1608,14 +1618,6 @@ final class AuthorSelectorProjector
                     continue;
                 }
                 $inlineLayoutCarriers = true;
-                // The carrier is only a candidate: paragraph lowering can keep
-                // the leaf as a RichText run instead (a flex `<p>` whose card
-                // link was pushed down around its children). That run answers
-                // to its marker, not to the carrier's topology or source tag.
-                $marker = $context->selectorProjections->richTextMarker($path);
-                if ( '' !== $marker && 1 === preg_match('/' . preg_quote($marker, '/') . '(?!\d)/', $context->emittedMarkup) ) {
-                    $richTextLeaves[] = $marker;
-                }
                 // Source analysis may add its own markers before stylesheet
                 // projection. Only the emitted paragraph can own this ID;
                 // unpromoted leaves make the additional selector inert.
