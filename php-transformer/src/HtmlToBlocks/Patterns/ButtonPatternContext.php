@@ -242,11 +242,20 @@ final class ButtonPatternContext
         $source = $this->styleResolver?->richTextSerializationSource($element) ?? $element;
         $copy = $source->cloneNode(true);
         if ( $copy instanceof DOMElement ) {
-            if ( 'button' === strtolower($element->tagName) ) $this->lowerLabelDivs($element, $copy);
+            if ( in_array(strtolower($element->tagName), array( 'button', 'a' ), true) ) $this->lowerLabelDivs($element, $copy);
             $this->pruneUnpaintedHiddenLabels($element, $copy);
             return SourceDom::innerHtml($copy);
         }
         return SourceDom::innerHtml($source);
+    }
+
+    /** Whether another width or an interaction state gives the element a visible display. */
+    private function isShownElsewhere(DOMElement $element): bool
+    {
+        foreach ( $this->session?->sourceStyleResolutionState()->matchingRevealStateRules($element) ?? array() as $rule ) {
+            if ( ! in_array(CssValueInspector::declared($rule['declarations'] ?? array(), 'display'), array( '', 'none' ), true) ) return true;
+        }
+        return $this->styleResolver?->conditionalStyle()->hasConditionalVisibleDisplay($element) ?? false;
     }
 
     /** Keep hidden, text-bearing DIV labels on RichText-safe carriers. */
@@ -265,7 +274,9 @@ final class ButtonPatternContext
             foreach ( $target->attributes as $attribute ) {
                 $span->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
             }
-            if ( 'none' === $display && 'none' !== CssValueInspector::declared(SourceDeclarations::inline($span), 'display') ) {
+            // A label another width or a state shows keeps its class rules; an inline value would hide it there too.
+            if ( ! $this->isShownElsewhere($node)
+                && 'none' !== CssValueInspector::declared(SourceDeclarations::inline($span), 'display') ) {
                 $span->setAttribute('style', ltrim(rtrim($span->getAttribute('style'), '; ') . ';display:none', ';'));
             }
             while ( null !== $target->firstChild ) $span->appendChild($target->firstChild);
