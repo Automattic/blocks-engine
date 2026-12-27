@@ -70,4 +70,10 @@ interface RichTextMaterialization
      * each text run an author rule paints owning that colour inline.
      */
     public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string;
+
+    /**
+     * Restate each coloured span of a link label, in `$copy`, as the
+     * text-colour format the editor saves, so its colour has a control.
+     */
+    public function carryLabelColors(DOMElement $label, DOMElement $copy): void;
 }

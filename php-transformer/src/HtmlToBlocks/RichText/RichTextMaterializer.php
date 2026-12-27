@@ -829,6 +829,57 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
     }
 
+    /**
+     * core/button keeps a label as RichText, which has no control for a colour
+     * a theme rule paints on a span. The span becomes the text-colour format's
+     * `<mark>` and keeps its marker, so its other rules still reach it. A span
+     * around the whole label is left alone: its colour is the button's own.
+     */
+    public function carryLabelColors(DOMElement $label, DOMElement $copy): void
+    {
+        $text = trim($label->textContent ?? '');
+        foreach ( $label->getElementsByTagName('span') as $span ) {
+            $marker = trim(SourceDom::attr($span, 'data-blocks-engine-richtext-marker'));
+            $color = '' === $marker || $text === trim($span->textContent ?? '') ? null : $this->ownedTextColor($span);
+            if ( null === $color || $this->paintsBackground($span) ) {
+                continue;
+            }
+            foreach ( iterator_to_array($copy->getElementsByTagName('span')) as $target ) {
+                $names = array_map(static fn (\DOMAttr $attribute): string => $attribute->name, iterator_to_array($target->attributes, false));
+                if ( $marker !== $target->getAttribute('data-blocks-engine-richtext-marker')
+                    || array() !== array_diff($names, array( 'class', 'style', 'data-blocks-engine-richtext-marker' )) ) {
+                    continue;
+                }
+                $mark = $target->ownerDocument->createElement('mark');
+                $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(
+                    array( 'background-color' => 'rgba(0, 0, 0, 0)', 'color' => $color ) + SourceDeclarations::inline($target) + array( '--blocks-engine-richtext-marker' => $marker )
+                ));
+                $mark->setAttribute('class', SourceDom::mergeClassNames('has-inline-color', $target->getAttribute('class')));
+                $mark->setAttribute('role', 'none');
+                while ( null !== $target->firstChild ) {
+                    $mark->appendChild($target->firstChild);
+                }
+                $target->parentNode?->replaceChild($mark, $target);
+            }
+        }
+    }
+
+    /** Whether any rule, at any width or in any state, paints a background the format would clear. */
+    private function paintsBackground(DOMElement $element): bool
+    {
+        if ( $this->styleResolver->hasStateStyleFamily($element, 'background') ) {
+            return true;
+        }
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'background', 'background-color', 'background-image' )) as $values ) {
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::backgroundPaints($value) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Gives a copied text run the colour an author rule paints on its source. */
     public function carryRunColor(DOMElement $source, DOMElement $target): void
     {

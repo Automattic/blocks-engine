@@ -567,7 +567,7 @@ final class PresetBinding
     }
 
     /**
-     * Binds inline colours in paragraph and heading rich text to core's
+     * Binds inline colours in paragraph, heading and button label rich text to core's
      * text-colour format: a `<mark>` (or a `<span>`, which becomes one)
      * whose colour is a token turns into
      * `<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-{slug}-color …">`,
@@ -595,7 +595,10 @@ final class PresetBinding
      */
     private function bindInlineColors(string $markup): string
     {
-        if (!str_contains($markup, ' style="') || !preg_match('/<!-- wp:(?:' . implode('|', self::RICH_TEXT_BLOCKS) . ')\b/', $markup)) return $markup;
+        if (!str_contains($markup, ' style="')) return $markup;
+        // A button's label is the RichText inside its link; the link's own style belongs to the block's attributes.
+        $markup = (string) preg_replace_callback('/(<(a|button)\b[^>]*\bwp-block-button__link\b[^>]*>)(.*?)(<\/\2>)/s', fn(array $match): string => $match[1] . $this->bindInlineContent($match[3]) . $match[4], $markup);
+        if (!preg_match('/<!-- wp:(?:' . implode('|', self::RICH_TEXT_BLOCKS) . ')\b/', $markup)) return $markup;
         $pattern = '/(<!-- wp:(' . implode('|', self::RICH_TEXT_BLOCKS) . ')(?: \{(?:(?!-->).)*\})? -->)(.*?)(<!-- \/wp:\2 -->)/s';
         return (string) preg_replace_callback($pattern, fn(array $match): string => $match[1] . $this->bindInlineLiterals($this->bindInlineContent($match[3])) . $match[4], $markup);
     }
@@ -664,7 +667,7 @@ final class PresetBinding
                 continue;
             }
             $classes = preg_split('/\s+/', trim((string) ($values['class'] ?? ''))) ?: array();
-            if (in_array('has-inline-color', $classes, true) && !self::isEmptyMark($html, $name, $tag[0][1] + strlen($tag[0][0]))) continue;
+            if (in_array('has-inline-color', $classes, true) && !str_contains($values['style'], '--blocks-engine-richtext-marker:') && !self::isEmptyMark($html, $name, $tag[0][1] + strlen($tag[0][0]))) continue;
             $close = null !== $attributes && 'span' === $name ? self::closingTag($html, 'span', $tag[0][1] + strlen($tag[0][0])) : null;
             $bound = null === $attributes ? null : $this->inlineFormat($name, $values, $html, $tag[0][1] + strlen($tag[0][0]), $reason);
             if (null !== $background) $this->tally->refuse('inline_format_unsupported');
