@@ -99,6 +99,27 @@ $painted = array_replace($neutral, array('w' => array('box' => $box, 'styles' =>
 rwf_assert($wrapperKept($compile($html, $css, $painted)['markup']), 'a painted wrapper should be kept');
 rwf_assert($wrapperKept($compile($html, '.col{margin-top:4px}.inner{margin-top:8px}', $neutral)['markup']), 'a contested box declaration should keep the wrapper');
 
+// A full-width child borrows the centered frame's width. Its percentage
+// must stop applying to the survivor, but the frame's sizing rules must stay.
+$centered = array_replace_recursive($neutral, array(
+    'w' => array('styles' => array('width' => '1424px', 'max-width' => '1424px')),
+    'c' => array('styles' => array('width' => '1424px', 'display' => 'grid')),
+));
+$centeredCss = '.col{width:90%;max-width:1424px;margin-inline:auto}.inner{width:100%;display:grid}';
+$centeredResult = $compile($html, $centeredCss, $centered);
+rwf_assert($folded($centeredResult['markup']), 'a full-width grid should take over its centered frame');
+rwf_assert(1 === preg_match('/\.inner:where\(:not\([^{}]*\{width:100%/', $centeredResult['styles']), 'the percentage width must be excluded from the folded block');
+rwf_assert(str_contains($centeredResult['styles'], 'width:90%') && str_contains($centeredResult['styles'], 'max-width:1424px')
+    && str_contains($centeredResult['styles'], 'margin-inline:auto'), 'the frame must keep its width and centering rules');
+foreach (array(
+    'competing responsive width' => array($centeredCss . '@media(max-width:300px){.inner{width:70%}}', $centered),
+    'conditional-only width' => array(str_replace('.inner{width:100%;display:grid}', '.inner{display:grid}@media(min-width:300px){.inner{width:100%}}', $centeredCss), $centered),
+    'child paint' => array($centeredCss . '.inner{background-color:red}', array_replace_recursive($centered, array('c' => array('styles' => array('background-color' => 'rgb(255, 0, 0)'))))),
+    'different mobile box' => array($centeredCss, array_replace_recursive($centered, array('c' => array('viewports' => array('mobile' => array('box' => array(8, 120, 300, 200))))))),
+) as $refusal => [$frameCss, $frameNodes]) {
+    rwf_assert($wrapperKept($compile($html, $frameCss, $frameNodes)['markup']), $refusal . ' must keep the frame');
+}
+
 // 6. The capture node-id carrier never reaches an emitted artifact, and a
 //    route whose wrappers do not fold emits what it emits without evidence.
 $emitted = static function (string $html, string $css, ?array $nodes): array {

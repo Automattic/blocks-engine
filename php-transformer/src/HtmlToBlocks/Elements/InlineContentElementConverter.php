@@ -446,6 +446,12 @@ final class InlineContentElementConverter implements ElementConverter
     /** @param array<int, array<string, mixed>> $children @return array<string, mixed> */
     private function group(DOMElement $element, array $children): array
     {
+        // Media-only phrasing runs can produce a native block too. Give them
+        // the same evidence-backed fold as spans with flow-content children.
+        if ('span' === strtolower($element->tagName) && 1 === count($children) && null !== $this->foldedInlineWrapper) {
+            $folded = ($this->foldedInlineWrapper)($element, $children[0]);
+            if (null !== $folded) return $folded;
+        }
         return $this->createBlock->createBlock('core/group', $this->styleResolver->presentationAttributes($element), $children, $element);
     }
 }

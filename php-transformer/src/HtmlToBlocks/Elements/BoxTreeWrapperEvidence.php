@@ -1424,6 +1424,26 @@ final class BoxTreeWrapperEvidence
         return 'none' === self::style($styles, 'display') || in_array(self::style($styles, 'position'), array('absolute', 'fixed'), true);
     }
 
+    /** The full-width child already occupies the unpadded wrapper's box. */
+    public function sharesUnpaintedSizingBox(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ($child->parentNode !== $wrapper || $this->soleRenderedChild($wrapper) !== $child
+            || ! $this->generatedBoxesAreEmpty($wrapper) || ! $this->bordersAndPaddingAreZero($wrapper)
+            || ! $this->bordersAndPaddingAreZero($child)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+            $inner = self::observation($this->node($child) ?? array(), $viewport);
+            if (null === $outer || null === $inner || $outer['border_box']['width'] <= 0
+                || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+            $styles = $inner['used_styles'];
+            if (null !== self::paintReason($styles) || 'none' !== self::style($styles, 'float')) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
+            }
+        }
+        return array() !== $this->viewports;
+    }
+
     /**
      * Whether `$leaf` resolves a moved size declaration to the border box it
      * already has: it sizes its border box, or has no padding or border at any
@@ -2076,6 +2096,35 @@ final class BoxTreeWrapperEvidence
             }
         }
         return true;
+    }
+
+    /** A flex row around one fixed-size item, with identical boxes at all captured widths. */
+    public function isRowOfOneFixedItem(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if ('span' !== strtolower($wrapper->tagName) || $child->parentNode !== $wrapper
+            || $this->soleRenderedChild($wrapper) !== $child || ! $this->bordersAndPaddingAreZero($wrapper)
+            || ! $this->bordersAndPaddingAreZero($child) || ! $this->generatedBoxesAreEmpty($wrapper)) return false;
+        $outerNode = $this->node($wrapper);
+        $innerNode = $this->node($child);
+        if (null === $outerNode || null === $innerNode) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($outerNode, $viewport);
+            $inner = self::observation($innerNode, $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])
+                || $inner['border_box']['width'] <= 0 || $inner['border_box']['height'] <= 0) return false;
+            $styles = $outer['used_styles'];
+            $item = $inner['used_styles'];
+            if ('flex' !== self::style($styles, 'display') || 'row' !== self::style($styles, 'flex-direction')
+                || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')
+                || 'block' !== self::style($item, 'display') || 'none' !== self::style($item, 'float')
+                || ! in_array(self::style($item, 'position'), array('static', 'relative'), true)) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::zeroLength(self::style($item, 'margin-' . $side))) return false;
+                $offset = self::style($item, $side);
+                if ('auto' !== $offset && ! self::zeroLength($offset)) return false;
+            }
+        }
+        return array() !== $this->viewports;
     }
 
     /**
