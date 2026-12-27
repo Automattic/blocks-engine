@@ -38,7 +38,8 @@ final class CapturedDialogProjector
     // Data Liberation emits at most 8 trigger dialogs plus 8 initially-open dialogs per page.
     private const MAX_DIALOG_STATES_PER_PAGE = 16;
     private const MAX_GALLERY_STATES_PER_PAGE = 8;
-    private const MAX_DIALOG_BYTES = 65536;
+    // Data Liberation keeps up to this much of a captured dialog.
+    private const MAX_DIALOG_BYTES = 512 * 1024;
     /** The viewport overlay the capture disclosure runtime opens a modal panel as. */
     private const MODAL_OVERLAY_STYLE = 'display:block;position:fixed;inset:0;z-index:2147483646;overflow:auto;background:#fff';
     private const MODAL_OVERLAY_BOX_STYLE = 'width:auto;height:auto;max-width:none;max-height:none;margin:0;transform:none';
