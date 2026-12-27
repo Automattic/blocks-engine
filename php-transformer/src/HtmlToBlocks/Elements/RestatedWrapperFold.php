@@ -185,15 +185,22 @@ final class RestatedWrapperFold
     /** Matches in the folded document, for the proof under way. */
     private ?CssSelectorMatchCache $foldedMatches = null;
 
+    /** @var array<int, array<string, array{string, bool}>> Per state assignment, {@see self::elementSelector()} and whether it read a state. */
+    private array $elementSelectors = array();
+
     /** @var array<string, array<int|string, mixed>> Per author selector, the dynamic states it names and its {@see self::matchable()} form under each truth assignment read so far. */
     private array $matchables = array();
 
     private function elementSelector(string $selector): string
     {
-        $selector = self::withoutPseudoElement($selector)[0];
-        $selector = (string) preg_replace(self::statePattern(), $this->stateSatisfied ? ':not(:not(*))' : ':not(*)', $selector, -1, $states);
-        if ($states > 0) $this->stateRead = true;
-        return $selector;
+        $truth = (int) $this->stateSatisfied;
+        if (! isset($this->elementSelectors[$truth][$selector])) {
+            $text = (string) preg_replace(self::statePattern(), $this->stateSatisfied ? ':not(:not(*))' : ':not(*)', self::withoutPseudoElement($selector)[0], -1, $states);
+            $this->elementSelectors[$truth][$selector] = array($text, $states > 0);
+        }
+        [$text, $readsState] = $this->elementSelectors[$truth][$selector];
+        if ($readsState) $this->stateRead = true;
+        return $text;
     }
 
     /** @var array<string, array{0: string, 1: array<string, mixed>}> The projected-attribute form of each rule reading one, for the proof under way. */
