@@ -25,6 +25,10 @@ $assert(str_contains($buttons[0]['attrs']['className'] ?? '', 'blocks-engine-nat
 $assert(1 === preg_match('/blocks-engine-native-button-(?!alignment-)[^"\s]+/', $fixture['candidate'], $guardMarker), 'transparent fallback emits a unique per-control marker');
 $assert(str_contains($fixture['css'], '.' . $guardMarker[0] . '.' . $guardMarker[0] . '>.wp-block-button__link:not([style*="background"])') && str_contains($fixture['css'], 'background-color:transparent!important'), 'transparent reset is attached only to the brand control marker');
 $assert(str_contains($fixture['css'], '.responsive:not(:where(') && str_contains($fixture['css'], ':hover{background-color:rgb(0,170,0)}') && str_contains($fixture['css'], '@media(max-width:600px)'), 'responsive source hover and breakpoint fills stay in projected stylesheet rules');
+// A fill stated only for high-contrast mode leaves the button unfilled in every
+// other: core's dark default must not show there.
+$highContrast = (new HtmlTransformer())->transform('<a class="cta-button" href="/x">Follow</a>', array('static_css' => '.cta-button{display:inline-block;padding:12px 24px;border-radius:4px;color:#111}@media (forced-colors:active){.cta-button{background:buttonface!important}}'))->toArray();
+$assert(1 === preg_match('/@media \(forced-colors:none\)\{[^{}]*\.wp-block-button__link[^{}]*\{background-color:transparent!important\}/', implode("\n", array_column($highContrast['assets'], 'content'))), 'a high-contrast fill keeps the transparent fallback in normal colors');
 $nativeButton = array_values(array_filter($buttons, static fn (array $block): bool => 'button' === ($block['attrs']['tagName'] ?? '')))[0] ?? array();
 $assert(array() !== $nativeButton, 'source <button> lowers to a button-tag core/button');
 $assert(! isset($nativeButton['attrs']['style']['border']['radius']), 'user-agent painted button is not given an author corner radius');
