@@ -115,6 +115,14 @@ final class RestatedWrapperFold
 
     private const ZERO_INSET = '/^(?:0(?:[a-z]+|%)?\s*){1,4}$/';
 
+    /** Elements an automatic size does not make fill what they are given, whatever their display. */
+    private const SELF_SIZED_TAGS = array(
+        'audio', 'button', 'canvas', 'embed', 'fieldset', 'iframe', 'img', 'input', 'meter', 'object', 'progress', 'select', 'svg', 'table', 'textarea', 'video',
+    );
+
+    /** Offsets in lengths and percentages: nothing in them reads the element they are declared on but its font. */
+    private const PLAIN_OFFSET = '/^(?:(?:auto|[-+]?[\d.]+(?:[a-z]+|%)?|calc\([-+*\/\d.a-z%\s()]+\))\s*){1,4}$/';
+
     private const INSET_PROPERTIES = array(
         'top', 'right', 'bottom', 'left', 'inset', 'inset-block', 'inset-inline',
         'inset-block-start', 'inset-block-end', 'inset-inline-start', 'inset-inline-end',
@@ -866,6 +874,7 @@ final class RestatedWrapperFold
             }
         }
         $containingBlock = $frame || $transparent ? true : null;
+        $fills = array();
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
             if ($inset && in_array($property, self::SIZE_PROPERTIES, true) && ! ($insetContainer && self::isInitialSize($other['value']))
@@ -875,7 +884,8 @@ final class RestatedWrapperFold
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
             if (! $this->isInherited($property) && 1 !== preg_match(self::OWN_BOX_PERCENTAGES, $property) && str_contains($other['value'], '%') && ! ($containingBlock ??= $evidence->containingBlockTransfers($wrapper, $child))
-                && ! (in_array($property, array('width', 'min-width', 'max-width'), true) && $evidence->containingBlockTransfers($wrapper, $child, true))) {
+                && ! (in_array($property, array('width', 'min-width', 'max-width'), true) && $evidence->containingBlockTransfers($wrapper, $child, true))
+                && ! (in_array($property, array('width', 'height'), true) && ! $inset && ($fills[$property] ??= $this->fullSizeYields($property, $wrapperRules, $childRules, $sharedRules, $competitors, $wrapper, $child, $evidence)))) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property);
             }
         }
@@ -988,6 +998,9 @@ final class RestatedWrapperFold
                 // nowhere, and that rule lands on the child with it: what the
                 // child declares competes with the winner, not with this.
                 if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property) && $this->isOverruled($property, $value, $entry, $wrapperRules)) continue;
+                // The child's `100%` was this size: the child takes it in its place.
+                if (in_array($property, array('width', 'height'), true) && ! $inset && array() !== $overlapping && ! self::declaresSameValue($property, $value, $overlapping)
+                    && ($fills[$property] ??= $this->fullSizeYields($property, $wrapperRules, $childRules, $sharedRules, $competitors, $wrapper, $child, $evidence))) $overlapping = array();
                 if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (('position' === $property && $evidence->bordersAndPaddingAreZero($wrapper)) || in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::zeroSpacingChangesNothing($property, $value, $precedence, $overlapping, $child)
                     && ! ($marginBox && self::yieldsZeroSides($property, $value, $precedence, $overlapping))
@@ -1668,6 +1681,56 @@ final class RestatedWrapperFold
     }
 
     /**
+     * Whether the child's `width: 100%` or `height: 100%` can be excluded
+     * from it, because the child is as large without it: the wrapper's own
+     * size, or the one its parent's layout gave the wrapper, lands on the
+     * child in its place.
+     *
+     * The child is a block-level box on the wrapper's own box, with no other
+     * size on the axis and no margin along it, under any condition, so it
+     * filled the wrapper at every width. A ratio would size it from the
+     * other axis instead, and an element the browser sizes itself, like a
+     * button or an image, does not fill what it is given.
+     *
+     * Records the exclusion for every child rule declaring the size.
+     *
+     * @param 'width'|'height' $size
+     * @param array<string, array<string, mixed>> $wrapperRules
+     * @param array<string, array<string, mixed>> $childRules
+     * @param array<string, bool> $sharedRules
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
+     */
+    private function fullSizeYields(string $size, array $wrapperRules, array $childRules, array $sharedRules, array $competitors, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
+    {
+        if (in_array(strtolower($child->tagName), self::SELF_SIZED_TAGS, true) || ! $evidence->sharesBorderBox($wrapper, $child)
+            || ! $evidence->bordersAndPaddingAreZero($wrapper) || ! $evidence->sizeTransfersTo($child)) return false;
+        $sizes = array_filter($this->declared($wrapper, $size), static fn (array $declared): bool => ! self::isInitialSize($declared[0]));
+        if (array() === $sizes) return false;
+        $allowed = array('display' => array('block', 'flow-root', 'flex', 'grid'), 'position' => array('static', 'relative'), 'float' => array('none'));
+        foreach ($allowed as $property => $values) {
+            if (! self::observedEverywhere($evidence, $child, $property, $values)) return false;
+        }
+        $allowed['display'][] = 'none';
+        $margins = 'width' === $size ? '(?:left|right|inline(?:-start|-end)?)' : '(?:top|bottom|block(?:-start|-end)?)';
+        foreach ($competitors as $other) {
+            $property = strtolower($other['property']);
+            $value = self::plainValue($other['value']);
+            if (in_array($property, array('all', 'inline-size', 'block-size', 'aspect-ratio'), true)
+                || ($size === $property && ($other['inline'] || '100%' !== $value))
+                || (isset($allowed[$property]) && ! in_array($value, $allowed[$property], true))
+                || (1 === preg_match('/^margin(?:-' . $margins . ')?$/', $property) && 1 !== preg_match('/^(?:0(?:px)?\s*){1,4}$/', $value))) return false;
+        }
+        $selectors = array();
+        foreach ($childRules as $key => $entry) {
+            if (! isset($entry['declarations'][$size]) || isset($wrapperRules[$key]) || isset($sharedRules[$key]) || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+            if (! self::isPlainSelector((string) $entry['selector'])) return false;
+            $selectors[] = (string) $entry['selector'];
+        }
+        foreach ($selectors as $selector) $this->exclusions[$selector][$size] = true;
+        return array() !== $selectors;
+    }
+
+    /**
      * Whether a box declaration the child does not contest lands on the child without changing what it renders.
      *
      * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
@@ -1687,6 +1750,16 @@ final class RestatedWrapperFold
                 foreach ($this->declared($child, $inset) as [$declared]) {
                     if ('auto' !== $declared && 1 !== preg_match(self::ZERO_INSET, $declared)) return false;
                 }
+            }
+            return true;
+        }
+        // Any other offset moves with the relative position it shifts, onto a
+        // child no rule positions or offsets itself, at any width.
+        if (in_array($property, self::INSET_PROPERTIES, true) && 'auto' !== $value && 1 === preg_match(self::PLAIN_OFFSET, $value)) {
+            if (! $evidence->positionTransfersTo($wrapper, $child)
+                || array() !== array_diff(array_column($this->declared($child, 'position'), 0), array('static', 'relative'))) return false;
+            foreach (self::INSET_PROPERTIES as $inset) {
+                if (array() !== array_diff(array_column($this->declared($child, $inset), 0), array('auto'))) return false;
             }
             return true;
         }
