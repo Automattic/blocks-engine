@@ -33,7 +33,7 @@ final class PresetCascade
 
     /** Element-token marker: the element's start-tag attributes are listed as `attr:` tokens. */
     private const KNOWN_ATTRIBUTES = 'attrs:known';
-    private const STATE_PSEUDO = '/:(?:hover|focus-visible|focus-within|focus|active)\b/i';
+    private const STATE_PSEUDO = '/:(?:hover|focus-visible|focus-within|focus|active)\b|(?<!:not\(|\\\\):disabled\b/i';
 
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool,values:list<string>}>> `!important` rules per property family, with the values they declare. */
     private array $importantRules = array();
