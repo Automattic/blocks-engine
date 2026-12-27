@@ -44,7 +44,8 @@ $hash   = hash('sha256', serialize($output));
 // The theme's h2 element states the look its headings render (#9573).
 // Links without a decoration rule keep the browser's underline (#9810).
 // Block style variations enqueue after Global Styles: one functions.php line (#6053).
-if ('43c0a5ba692baa769474de61623de51d47cd5a048a64a622adec44109b2ad8d2' !== $hash) {
+// Generated navigation rules no longer state what a later rule always overrides.
+if ('cc2b05dab2251bae665a77de051548f9339fc737ea04e183571eda4983b495b4' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");
