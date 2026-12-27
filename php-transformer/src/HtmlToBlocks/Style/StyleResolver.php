@@ -995,6 +995,8 @@ final class StyleResolver implements ElementPresentationResolver
      * source's stated intent for it, and losing it silently drops the element
      * to the destination default.
      *
+     * A selector the matcher does evaluate only counts where it matches.
+     *
      * Later rules win, matching declaration order, since specificity cannot be
      * compared for a selector that was never parsed.
      */
@@ -1003,7 +1005,11 @@ final class StyleResolver implements ElementPresentationResolver
         $value = '';
         foreach ( $this->unsupportedSelectorRuleCandidates($element) as $rule ) {
             $selector = (string) ( $rule['selector'] ?? '' );
-            if ( ! $this->unsupportedSelectorReferencesElement($selector, $element) ) {
+            if ( ! $this->unsupportedSelectorReferencesElement($selector, $element)
+                // The matcher reads this one, and it names the element only as
+                // part of another subject's path (`.item .label`).
+                || ( $this->stylesheetRuleAnalyzer()->isSupportedCssSelector($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector) )
+            ) {
                 continue;
             }
             $declared = trim((string) ( $rule['declarations'][$property] ?? '' ));
