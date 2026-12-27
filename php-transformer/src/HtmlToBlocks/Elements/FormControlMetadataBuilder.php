@@ -795,6 +795,12 @@ final class FormControlMetadataBuilder
                 $metadata['required'] = true;
             }
         }
+        // A button that opens a list of choices is a field, not an action, so
+        // the same holds for its accessible name: the page shows any text that
+        // aria-labelledby points to on its own.
+        if ( 'button' === $type && isset($metadata['options'], $metadata['label']) && null === $this->labelElement($control) ) {
+            $metadata['label_visible'] = false;
+        }
 
         return $metadata;
     }

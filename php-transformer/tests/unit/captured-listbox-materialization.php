@@ -63,4 +63,21 @@ $trigger = array_values(array_filter($forms[0]['payload']['entities'][0]['contro
 $assert('Service of interest' === ($trigger['label'] ?? null), 'a dropdown the capture paired keeps its field label');
 $assert('' !== ($trigger['choice_source_selector'] ?? '') && array('c', 't') === array_column($trigger['options'], 'value'), 'a dropdown the capture paired keeps its native select');
 
+// A dropdown named by a separate caption and aria-label has no label box of its
+// own: the caption stays on the page, so a provider must not print it again.
+$named = str_replace(
+    array('<label>Service of interest</label>', '>Select a service<'),
+    array('<div id="caption">Service of interest<span aria-hidden="true">*</span></div>', ' aria-label="Service of interest" aria-labelledby="caption"><span>Select a service</span><'),
+    $paired
+);
+$controls = static function (string $page) use ($compile, $popup): array {
+    $plan = $compile($page, array('selector' => 'body > main > form > div > button', 'tag' => 'button', 'role' => 'combobox', 'label' => 'Service of interest'), $popup)['source_reports']['wordpress_site_plan'];
+    $forms = array_values(array_filter($plan['runtime_declarations'], static fn (array $declaration): bool => 'forms' === ($declaration['type'] ?? '')));
+    return array_values(array_filter($forms[0]['payload']['entities'][0]['controls'] ?? array(), static fn (array $control): bool => 'combobox' === ($control['role'] ?? '')))[0] ?? array();
+};
+$trigger = $controls($named);
+$assert('Service of interest' === ($trigger['label'] ?? null) && 'Select a service' === ($trigger['visible_text'] ?? null), 'a dropdown named by aria-label reports its name and what it shows');
+$assert(false === ($trigger['label_visible'] ?? null), 'a dropdown named by aria-label has no label box of its own');
+$assert(! isset($controls($paired)['label_visible']), 'a dropdown with a label element keeps its label box');
+
 fwrite(STDOUT, "Captured listbox materialization passed\n");
