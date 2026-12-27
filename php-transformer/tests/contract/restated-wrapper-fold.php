@@ -412,6 +412,39 @@ foreach (array(
     $markup = $compile($caseHtml, str_replace('width:100%', $gridItem[3] ?? 'width:100%', $gridCss), $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "grid item wrapper ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+// A child drawn smaller by its own transform, which a negative bottom margin
+// makes up for, is still laid out as the grid item's whole content: the item
+// is the child's margin box, although the captured (drawn) boxes differ. Its
+// own percentages (`transform-origin`) read its own box. A margin box or a
+// drawn box that does not add up, or a rule that would size or inset the child
+// differently on its own, at any width, keeps the wrapper.
+$drawnNodes = $neutral + array('g' => array('box' => array(8, 120, 1424, 300), 'styles' => array('display' => 'grid', 'grid-template-columns' => '712px 712px', 'align-items' => 'start')));
+$drawnNodes['w'] = array('box' => array(8, 120, 400, 200), 'styles' => array('position' => 'relative', 'width' => '400px', 'height' => '200px', 'box-sizing' => 'border-box'));
+$drawnNodes['c'] = array('box' => array(48, 120, 320, 200), 'styles' => array(
+    'position' => 'relative', 'width' => '400px', 'height' => '250px', 'margin-bottom' => '-50px', 'box-sizing' => 'border-box',
+    'transform' => 'matrix(0.8, 0, 0, 0.8, 0, 0)', 'transform-origin' => '200px 0px',
+));
+$drawnCss = '.g{display:grid;grid-template-columns:1fr 1fr;align-items:start}.col{position:relative;min-width:0}'
+    . '@media(max-width:899px){.col{width:100%;max-width:420px;margin:0 auto}}'
+    . '.inner{position:relative;height:250px;transform:scale(.8);transform-origin:50% 0;margin-bottom:-50px}';
+$drawnCase = static function (string $id, array $styles) use ($drawnNodes): array {
+    $nodes = $drawnNodes;
+    $nodes[$id]['styles'] = $styles + $nodes[$id]['styles'];
+    return $nodes;
+};
+foreach (array(
+    'child drawn by its transform' => array($drawnCss, $drawnNodes, true),
+    'margin box shorter than the wrapper' => array($drawnCss, $drawnCase('c', array('margin-bottom' => '-80px')), false),
+    'drawn box the transform does not explain' => array($drawnCss, $drawnCase('c', array('transform' => 'matrix(0.9, 0, 0, 0.9, 0, 0)')), false),
+    'transform in depth' => array($drawnCss, $drawnCase('c', array('transform' => 'matrix3d(0.8, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)')), false),
+    'block parent, where margins collapse' => array($drawnCss, $drawnCase('g', array('display' => 'block')), false),
+    'wrapper bottom margin at another width' => array($drawnCss . '@media(max-width:599px){.col{margin:0 auto 20px}}', $drawnNodes, false),
+    'wrapper height at another width' => array($drawnCss . '@media(max-width:599px){.col{min-height:300px}}', $drawnNodes, false),
+    'child side margin at another width' => array($drawnCss . '@media(max-width:599px){.inner{margin-left:20px}}', $drawnNodes, false),
+) as $case => [$caseCss, $nodes, $expectFold]) {
+    $markup = $compile($gridHtml(), $caseCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "grid item of its child's margin box ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
 // A child taking `box-sizing: inherit` contests the wrapper's `box-sizing`.
 // After the fold its `inherit` reads the wrapper's parent. When every
 // declaration that could win yields the value the child used, the child and
@@ -647,12 +680,13 @@ rwf_assert($otherSubject <= 10 * 50 * 2, "a rule naming the wrapper should not b
 // 18. The child takes the wrapper's place among its siblings (#9254). A
 //     rule that would read them through the child's names keeps the wrapper,
 //     whether it would start to match (`+`) or stop (`:only-child`), and the
-//     refusal names it. Rules that read the same before and after do not.
+//     refusal names it. Rules that read the same before and after do not, nor
+//     do rules that match nothing because they put a box before the root.
 foreach (array('.inner + p', 'p + .inner', '.inner:only-child', '.inner:last-child', 'main > .inner ~ p', '.inner:has(+ p)') as $selector) {
     $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
     rwf_assert($wrapperKept($markup), "a rule reading the child's neighbours ({$selector}) should keep the wrapper: {$markup}");
 }
-foreach (array('.other + p', '.other:only-child', '.col + p', '.inner p + p', '.other > .inner + p') as $selector) {
+foreach (array('.other + p', '.other:only-child', '.col + p', '.inner p + p', '.other > .inner + p', '*:first-child+html .other', '* ~ :root .other') as $selector) {
     $markup = $compile($page('', ''), $css . $selector . '{outline:3px solid red}', $neutral)['markup'];
     rwf_assert($folded($markup), "a sibling rule the fold cannot change ({$selector}) should not keep the wrapper: {$markup}");
 }

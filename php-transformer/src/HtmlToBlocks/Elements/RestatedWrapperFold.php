@@ -110,6 +110,9 @@ final class RestatedWrapperFold
         'inline-size', 'block-size', 'min-inline-size', 'max-inline-size', 'min-block-size', 'max-block-size',
     );
 
+    /** Properties whose percentages read the element's own box, not its containing block. */
+    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius)$/';
+
     private const ZERO_INSET = '/^(?:0(?:[a-z]+|%)?\s*){1,4}$/';
 
     private const INSET_PROPERTIES = array(
@@ -850,6 +853,18 @@ final class RestatedWrapperFold
                 }
             }
         }
+        // A grid item that is its child's margin box hands the child its grid
+        // area. A height it set would exclude the child's bottom margin, and a
+        // width it set the child's side margins.
+        $marginBox = $evidence->isGridItemOfMarginBox($wrapper, $child);
+        if ($marginBox) {
+            foreach (self::boxDeclarations($wrapperRules, $wrapper) as [$property, $value]) {
+                if (1 === preg_match('/^(?:min-|max-)?height$/', $property) && ! self::isInitialSize($value, $property)) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property . ':margin_box');
+            }
+            foreach ($competitors as $other) {
+                if (1 === preg_match('/^margin(?!-(?:top|bottom)$)/i', $other['property']) && 1 !== preg_match('/^(?:0(?:px)?\s*){1,4}$/', self::plainValue($other['value']))) return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $other['property'] . ':margin_box');
+            }
+        }
         $containingBlock = $frame || $transparent ? true : null;
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
@@ -859,7 +874,7 @@ final class RestatedWrapperFold
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset_sizing');
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
-            if (! $this->isInherited($property) && str_contains($other['value'], '%') && ! ($containingBlock ??= $evidence->containingBlockTransfers($wrapper, $child))
+            if (! $this->isInherited($property) && 1 !== preg_match(self::OWN_BOX_PERCENTAGES, $property) && str_contains($other['value'], '%') && ! ($containingBlock ??= $evidence->containingBlockTransfers($wrapper, $child))
                 && ! (in_array($property, array('width', 'min-width', 'max-width'), true) && $evidence->containingBlockTransfers($wrapper, $child, true))) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property);
             }
@@ -975,6 +990,7 @@ final class RestatedWrapperFold
                 if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property) && $this->isOverruled($property, $value, $entry, $wrapperRules)) continue;
                 if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (('position' === $property && $evidence->bordersAndPaddingAreZero($wrapper)) || in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::zeroSpacingChangesNothing($property, $value, $precedence, $overlapping, $child)
+                    && ! ($marginBox && self::yieldsZeroSides($property, $value, $precedence, $overlapping))
                     && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
                 $comparable = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
                 if (self::isBorderProperty($property) && 1 !== preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $comparable)) {
@@ -2036,6 +2052,26 @@ final class RestatedWrapperFold
         }
         foreach ($overlapping as $other) {
             if (! $zero($other['value']) && ! (str_starts_with($property, 'padding') && self::outranks($other, $precedence, $value))) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether a wrapper `margin` is zero on every side the child sets, each
+     * by a declaration that wins: those sides keep the child's margin, to
+     * which the wrapper added nothing, and the others take the wrapper's.
+     *
+     * @param array{0: int, 1: int} $precedence
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $overlapping
+     */
+    private static function yieldsZeroSides(string $property, string $value, array $precedence, array $overlapping): bool
+    {
+        $values = preg_split('/\s+/', self::plainValue($value)) ?: array();
+        if ('margin' !== $property || count($values) > 4) return false;
+        $sides = array('top' => $values[0], 'right' => $values[1] ?? $values[0], 'bottom' => $values[2] ?? $values[0], 'left' => $values[3] ?? $values[1] ?? $values[0]);
+        foreach ($overlapping as $other) {
+            if (1 !== preg_match('/^margin-(top|right|bottom|left)$/', strtolower($other['property']), $side)
+                || 1 !== preg_match('/^0(?:px)?$/', $sides[$side[1]]) || ! self::outranks($other, $precedence, $value)) return false;
         }
         return true;
     }
