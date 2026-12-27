@@ -79,6 +79,13 @@ final class CssSelectorMatchCache
 
     public const MAX_CANDIDATE_LISTS = 16384;
 
+    /**
+     * Bound for remembered ancestor-walk answers. Reaching it drops them all.
+     * They are cheap to find again, so the bound is small enough to keep the
+     * memory they take a fraction of what the retained results take.
+     */
+    public const MAX_ANCESTOR_WALKS = 16384;
+
     /** @var array<string, list<string>> */
     private array $classTokens = array();
 
@@ -129,6 +136,23 @@ final class CssSelectorMatchCache
 
     /** @var array<int, bool> Selector id to whether its result depends only on the subject and its ancestors. */
     private array $ancestorOnlySelectors = array();
+
+    /** @var array<int, int> Selector id to the id of everything left of its subject, or -1 without an ancestor walk. */
+    private array $selectorContexts = array();
+
+    /** @var array<string, int> Serialized selector context to its interned id. */
+    private array $contextIds = array();
+
+    /**
+     * Ancestor-walk answers by selector context. Most rules of a stylesheet
+     * share a few contexts (`.scope a`, `.scope p`), and siblings share every
+     * ancestor, so one walk answers for all of them.
+     *
+     * @var array<int, array{found?: array<int, array<int, bool>>, nodes?: array<int, DOMElement>}>
+     */
+    private array $ancestorWalks = array();
+
+    private int $ancestorWalksRetained = 0;
 
     /** @var array<string, int> Element key or subject signature to its interned match element id. */
     private array $matchElementIds = array();
@@ -254,8 +278,9 @@ final class CssSelectorMatchCache
     /**
      * @param int|null $maxMatchBytes Byte bound for retained results; the most recently written row is always kept.
      * @param int $maxCandidateRules Bound for retained candidate rule references.
+     * @param int $maxAncestorWalks Bound for remembered ancestor-walk answers.
      */
-    public function __construct(?int $maxMatchBytes = null, private int $maxCandidateRules = self::MAX_CANDIDATE_RULES)
+    public function __construct(?int $maxMatchBytes = null, private int $maxCandidateRules = self::MAX_CANDIDATE_RULES, private int $maxAncestorWalks = self::MAX_ANCESTOR_WALKS)
     {
         if ( null !== $maxMatchBytes && $maxMatchBytes < 1 ) {
             throw new \InvalidArgumentException('A selector match cache must retain at least one result.');
@@ -530,7 +555,20 @@ final class CssSelectorMatchCache
 
         ++$this->matchMisses;
         ++$this->matchExecutions;
-        $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $inputs ?? $this);
+        $context = $this->selectorContexts[$selectorId] ??= $this->selectorContext($selector);
+        if ( null !== $inputs || $context < 0 ) {
+            // The shared cache must not hold nodes of the documents it serves.
+            $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $inputs ?? $this);
+        } else {
+            $this->ancestorWalks[$context] ??= array();
+            $before = count($this->ancestorWalks[$context]['nodes'] ?? array());
+            $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $this, $this->ancestorWalks[$context]);
+            $this->ancestorWalksRetained += (count($this->ancestorWalks[$context]['nodes'] ?? array()) - $before) * count($selector['combinators']);
+            if ( $this->ancestorWalksRetained > $this->maxAncestorWalks ) {
+                $this->ancestorWalks = array();
+                $this->ancestorWalksRetained = 0;
+            }
+        }
         $state = $match['supported'] ? ($match['matches'] ? 2 : 1) : 3;
         $this->storeMatch($selectorId, $elementId, $state);
         return self::RESULTS[$state];
@@ -666,6 +704,10 @@ final class CssSelectorMatchCache
         $this->suffixSelectorIds = array();
         $this->subjectOnlySelectors = array();
         $this->ancestorOnlySelectors = array();
+        $this->selectorContexts = array();
+        $this->contextIds = array();
+        $this->ancestorWalks = array();
+        $this->ancestorWalksRetained = 0;
         $this->matchElementIds = array();
         $this->matchBytes = 0;
         $this->matchEntries = 0;
@@ -742,6 +784,22 @@ final class CssSelectorMatchCache
             return $this->suffixSelectorIds[$selectorText] = $selectorId;
         }
         return $this->selectorIds[$selectorText] = $selectorId;
+    }
+
+    /**
+     * The interned id of a selector without its subject compound, for
+     * selectors whose match walks up the ancestors.
+     *
+     * @param array<string, mixed> $selector
+     */
+    private function selectorContext(array $selector): int
+    {
+        $combinators = $selector['combinators'] ?? array();
+        if ( ! in_array(' ', $combinators, true) ) {
+            return -1;
+        }
+        $context = serialize(array( array_slice($selector['compounds'], 0, -1), array_slice($combinators, 0, -1) ));
+        return $this->contextIds[$context] ??= count($this->contextIds);
     }
 
     /**

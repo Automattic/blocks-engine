@@ -558,9 +558,13 @@ final class CssSelectorMatcher
      * are detachable dynamic suffixes; callers must explicitly account for them.
      *
      * @param array<string, mixed> $selector Result of parse().
+     * @param array{found?: array<int, array<int, bool>>, nodes?: array<int, DOMElement>} $walks
+     *        Ancestor-walk results to reuse and extend. Pass the same array
+     *        only for selectors that differ in nothing but their subject, on
+     *        a document that has not changed.
      * @return array{supported: bool, matches: bool}
      */
-    public static function matches(DOMElement $element, array $selector, bool $accountForPseudoStateSuffix = false, ?CssSelectorMatchCache $cache = null): array
+    public static function matches(DOMElement $element, array $selector, bool $accountForPseudoStateSuffix = false, ?CssSelectorMatchCache $cache = null, array &$walks = array()): array
     {
         if ( ! ($selector['supported'] ?? false) ) {
             return array( 'supported' => false, 'matches' => false );
@@ -568,9 +572,8 @@ final class CssSelectorMatcher
         if ( null !== ($selector['pseudo_state_suffix_span'] ?? null) && ! $accountForPseudoStateSuffix ) {
             return array( 'supported' => false, 'matches' => false );
         }
-        $memo = array();
         $steps = self::MAX_MATCH_STEPS;
-        $matches = self::matchesAt($element, $selector['compounds'], $selector['combinators'], count($selector['compounds']) - 1, $cache, $memo, $steps);
+        $matches = self::matchesAt($element, $selector['compounds'], $selector['combinators'], count($selector['compounds']) - 1, $cache, $walks, $steps);
         if ( $steps < 0 ) {
             return array('supported' => false, 'matches' => false);
         }
@@ -1370,9 +1373,10 @@ final class CssSelectorMatcher
 
     /** @param list<array<string, mixed>> $compounds @param list<string> $combinators */
     /**
-     * @param array<string, array{bool, DOMElement}> $memo Ancestor-walk
-     *        results for one selector, keyed by compound index and element
-     *        id; each entry holds its element so the id stays unique.
+     * @param array{found?: array<int, array<int, bool>>, nodes?: array<int, DOMElement>} $memo
+     *        Ancestor-walk results for the compounds left of the subject,
+     *        keyed by compound index and element id, and the elements those
+     *        ids name.
      * @param int $steps Remaining work. A negative value aborts matching,
      *        including when a false result would otherwise satisfy a negation.
      */
@@ -1409,23 +1413,25 @@ final class CssSelectorMatcher
         $visited = array();
         $found = false;
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
-            $key = ($index - 1) . ':' . spl_object_id($parent);
-            if ( isset($memo[ $key ]) ) {
-                $found = $memo[ $key ][0];
+            $id = spl_object_id($parent);
+            if ( isset($memo['found'][ $index - 1 ][ $id ]) ) {
+                $found = $memo['found'][ $index - 1 ][ $id ];
                 break;
             }
-            if ( self::matchesAt($parent, $compounds, $combinators, $index - 1, $cache, $memo, $steps) ) {
-                $found = true;
-                $memo[ $key ] = array( true, $parent );
-                break;
-            }
+            $matches = self::matchesAt($parent, $compounds, $combinators, $index - 1, $cache, $memo, $steps);
             if ( $steps < 0 ) return false;
-            $visited[ $key ] = $parent;
+            $visited[ $id ] = $parent;
+            if ( $matches ) {
+                $found = true;
+                break;
+            }
         }
         // An ancestor above a visited one answers for it too: true when one
-        // matched, false when none did up to the root.
-        foreach ( $visited as $key => $node ) {
-            $memo[ $key ] = array( $found, $node );
+        // matched, false when none did up to the root. The memo holds each
+        // node, so PHP cannot give its object id to another one.
+        foreach ( $visited as $id => $node ) {
+            $memo['found'][ $index - 1 ][ $id ] = $found;
+            $memo['nodes'][ $id ] = $node;
         }
         return $found;
     }
