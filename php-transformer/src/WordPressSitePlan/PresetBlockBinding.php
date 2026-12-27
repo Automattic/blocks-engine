@@ -41,6 +41,7 @@ final class PresetBlockBinding
         'heading' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
         'group' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
         'list' => array('text', 'background', 'fontSize', 'fontFamily', 'padding'),
+        'list-item' => array('text'),
         'quote' => array('text', 'background', 'fontSize', 'fontFamily'),
         'columns' => array('text', 'background', 'padding'),
         'column' => array('text', 'background', 'padding'),
