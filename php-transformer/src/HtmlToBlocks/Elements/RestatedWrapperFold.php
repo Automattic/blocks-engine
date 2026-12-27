@@ -110,8 +110,8 @@ final class RestatedWrapperFold
         'inline-size', 'block-size', 'min-inline-size', 'max-inline-size', 'min-block-size', 'max-block-size',
     );
 
-    /** Properties whose percentages read the element's own box, not its containing block. */
-    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius)$/';
+    /** Properties whose percentages read the element's own box, including grid tracks sized against its content box. */
+    private const OWN_BOX_PERCENTAGES = '/^(?:-webkit-)?(?:transform|transform-origin|translate|perspective-origin|clip-path|border(?:-(?:top|bottom)-(?:left|right))?-radius|grid-template-(?:columns|rows))$/';
 
     private const ZERO_INSET = '/^(?:0(?:[a-z]+|%)?\s*){1,4}$/';
 
