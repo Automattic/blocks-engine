@@ -11,12 +11,14 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // class, a static aria state, builder data hooks and a capture
 // responsive-fragment hook. Each frame is still an ordinary container: the
 // readable form lowers it to a native core/group. Its static data and aria
-// attributes, and the tabindex of a box that takes the focus itself,
-// render from the block's runtime metadata, and author rules
+// attributes, its grouping role, and the tabindex of a box that takes the
+// focus itself, render from the block's runtime metadata, its accessible name
+// is core's own ariaLabel, and author rules
 // reading them also address the selector marker the group carries.
 $css = '<style>'
     . '[data-mesh-id=f-grid]{display:grid;gap:8px}'
     . '.submit-box[aria-disabled=false] .send{color:rgb(1,2,3)}'
+    . '.visits[role=group]{display:flex;gap:6px}'
     . '</style>';
 $field = static fn (string $id, string $label, string $name, string $type): string =>
     '<div id="' . $id . '" class="field ' . $id . '" data-blocks-engine-capture-responsive-fragment="' . $id . '">'
@@ -29,6 +31,9 @@ $html = '<html><head>' . $css . '</head><body><form id="news" class="news-form" 
     . $field('first', 'First name', 'first-name', 'text')
     . $field('mail', 'Email', 'email', 'email')
     . '<div class="choices" tabindex="-1"><p>Pick a day</p><label><input type="checkbox" name="day" value="mon"> Monday</label></div>'
+    . '<div class="visits" role="group" aria-label="Visit &amp; tour options"><button type="button">Short visit</button><button type="button">Long visit</button></div>'
+    . '<div class="sizes" role="radiogroup" aria-label="Party size"><label><input type="radio" name="size" value="2"> Two</label><label><input type="radio" name="size" value="4"> Four</label></div>'
+    . '<div class="picker" role="listbox" aria-label="Rooms"><button type="button">Garden</button><button type="button">Hall</button></div>'
     . '<div id="submit-box" class="submit-box" aria-disabled="false" data-blocks-engine-capture-responsive-fragment="submit-box">'
     . '<button class="send" type="submit">Subscribe</button></div>'
     . '</div></div></form></body></html>';
@@ -65,8 +70,9 @@ $walk = static function (array $tree) use (&$walk, &$byClass, &$shells): void {
 };
 $walk($readable);
 
-// Only the provider-replaced control frames remain shells.
-$assert(array('frame', 'frame') === $shells, 'No field box, submit box or layout frame is a layout shell: ' . json_encode($shells));
+// Only the provider-replaced control frames and a widget role, whose behavior
+// no Group has, remain shells.
+$assert(array('frame', 'frame', 'picker') === $shells, 'No field box, submit box or layout frame is a layout shell: ' . json_encode($shells));
 
 foreach (array('first', 'mail') as $id) {
     $box = $byClass[$id] ?? array();
@@ -83,6 +89,16 @@ foreach (array('first', 'mail') as $id) {
 $choices = $byClass['choices'] ?? array();
 $assert('core/group' === ($choices['blockName'] ?? null) && array('tabindex' => '-1') === ($choices['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), 'A focusable box is a native group that renders its tabindex: ' . json_encode($choices['attrs'] ?? null));
 
+// A role that only groups its children is container identity: the Group saves
+// the name as core does and renders the role.
+foreach (array('visits' => array('group', 'Visit & tour options'), 'sizes' => array('radiogroup', 'Party size')) as $class => [$role, $name]) {
+    $box = $byClass[$class] ?? array();
+    $assert('core/group' === ($box['blockName'] ?? null) && $name === ($box['attrs']['ariaLabel'] ?? null)
+        && array('role' => $role) === ($box['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), 'A labelled ' . $role . ' is a native group that keeps its name and role: ' . json_encode($box['attrs'] ?? null));
+    $assert(str_contains($box['innerContent'][0] ?? '', ' aria-label="' . htmlspecialchars($name) . '"') && ! str_contains($box['innerContent'][0] ?? '', 'role='), 'A labelled ' . $role . ' saves exactly what core/group saves: ' . ($box['innerContent'][0] ?? ''));
+    $assert(2 <= count($box['innerBlocks'] ?? array()), 'A labelled ' . $role . ' keeps its children as blocks.');
+}
+
 $submit = $byClass['submit-box'] ?? array();
 $assert('core/group' === ($submit['blockName'] ?? null), 'The submit box is a native group.');
 $runtime = $submit['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? array();
@@ -92,12 +108,15 @@ $assert(str_contains(json_encode($submit['innerBlocks'] ?? array()) ?: '', 'subm
 // The grid frame keeps its author layout through the attribute marker.
 $grid = null;
 foreach ($byClass as $class => $block) {
-    if (str_starts_with($class, 'blocks-engine-attribute-') && 'core/group' === ($block['blockName'] ?? null) && 4 === count($block['innerBlocks'] ?? array())) $grid = array($class, $block);
+    if (str_starts_with($class, 'blocks-engine-attribute-') && 'core/group' === ($block['blockName'] ?? null) && 7 === count($block['innerBlocks'] ?? array())) $grid = array($class, $block);
 }
 $assert(null !== $grid, 'The grid frame is a native group carrying its attribute marker.');
 [$marker, $gridBlock] = $grid;
 $assert(array('data-mesh-id' => 'f-grid', 'data-testid' => 'mesh-container-content') === ($gridBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), 'The grid frame renders its builder data hooks from runtime metadata.');
 $css = json_encode($result, JSON_UNESCAPED_SLASHES) ?: '';
 $assert(1 === preg_match('/\.' . preg_quote($marker, '/') . '\)?(?::not\([^)]*\))?\{display:grid;gap:8px\}/', $css), 'The grid rule addresses the marker the native group carries.');
+
+$assert(1 === preg_match('/\.visits(?::where\()?\.(blocks-engine-attribute-[a-z0-9-]+)\)?(?::not\([^)]*\))?\{display:flex;gap:6px\}/', $css, $match)
+    && str_contains((string) ($byClass['visits']['attrs']['className'] ?? ''), $match[1]), 'The rule reading the role addresses the marker the native group carries.');
 
 echo "Attributed form wrapper group contract passed.\n";
