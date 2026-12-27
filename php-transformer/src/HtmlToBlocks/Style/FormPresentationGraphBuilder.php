@@ -151,6 +151,11 @@ final class FormPresentationGraphBuilder
         'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
         'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
     );
+    /** A painted container's own padding: it sets its control off from its border, but paints nothing itself. */
+    private const CONTROL_CONTAINER_PADDING = array(
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-inline',
+        'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
+    );
     private const PROPERTIES = array(
         'appearance', 'background', 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size',
         'border', 'border-color', 'border-style', 'border-width',
@@ -1035,7 +1040,7 @@ final class FormPresentationGraphBuilder
         $labelRowOwners = array_key_exists('label_rows', $graph) ? self::assertLabelRows($graph['label_rows']) : array();
         $containerIndexes = array();
         foreach ( $v2 ? $graph['control_containers'] : array() as $container ) {
-            if ( ! is_array($container) || array_diff(array_keys($container), array( 'index', 'source_selector', 'styles', 'provenance' )) || ! is_int($container['index'] ?? null) || $container['index'] < 0 || $container['index'] >= self::MAX_CONTROLS || isset($containerIndexes[$container['index']]) || ! is_string($container['source_selector'] ?? null) || '' === trim($container['source_selector']) || strlen($container['source_selector']) > 2048 || ! is_array($container['styles'] ?? null) || array_diff(array_keys($container['styles']), array_map(self::key(...), self::CONTROL_CONTAINER_PROPERTIES)) || ! is_array($container['provenance'] ?? null) ) throw new InvalidArgumentException('Form presentation control container is invalid.');
+            if ( ! is_array($container) || array_diff(array_keys($container), array( 'index', 'source_selector', 'styles', 'provenance' )) || ! is_int($container['index'] ?? null) || $container['index'] < 0 || $container['index'] >= self::MAX_CONTROLS || isset($containerIndexes[$container['index']]) || ! is_string($container['source_selector'] ?? null) || '' === trim($container['source_selector']) || strlen($container['source_selector']) > 2048 || ! is_array($container['styles'] ?? null) || array_diff(array_keys($container['styles']), array_map(self::key(...), array(...self::CONTROL_CONTAINER_PROPERTIES, ...self::CONTROL_CONTAINER_PADDING))) || ! is_array($container['provenance'] ?? null) ) throw new InvalidArgumentException('Form presentation control container is invalid.');
             self::assertStyles($container['styles']); self::assertProvenance($container['provenance'], $container['styles'], null);
             $containerIndexes[$container['index']] = array() !== $container['styles'];
         }
@@ -2120,18 +2125,20 @@ final class FormPresentationGraphBuilder
     private function controlContainer(int $index, array $ancestors, array $rules, array $customPropertyRules): ?array
     {
         $painted = array();
-        $properties = array_flip(self::CONTROL_CONTAINER_PROPERTIES);
+        $properties = array_flip(array(...self::CONTROL_CONTAINER_PROPERTIES, ...self::CONTROL_CONTAINER_PADDING));
+        $padding = array_flip(array_map(self::key(...), self::CONTROL_CONTAINER_PADDING));
         foreach ( $ancestors as $ancestor ) {
             $matched = $this->matched($ancestor, $rules);
             $facts = array_intersect_key($matched['base'], $properties);
             $styles = $this->styles($facts, $ancestor, null, $customPropertyRules);
+            $paintsBase = $this->hasContainerPaint($styles);
             $variants = array();
             foreach ( $this->effectiveConditional($matched['conditional'], $matched['base']) as $encoded => $conditionalFacts ) {
                 $condition = json_decode($encoded, true); $conditionalFacts = array_intersect_key($conditionalFacts, $properties);
                 $patch = $this->styles($conditionalFacts, $ancestor, $condition, $customPropertyRules);
-                if ($this->hasContainerPaint($patch)) $variants[] = array( 'index' => $index, 'role' => 'control_container', 'condition' => $condition, 'style_patch' => $patch, 'precedence' => $this->precedence($conditionalFacts), 'provenance' => $this->provenance($conditionalFacts, $condition) );
+                if ($this->hasContainerPaint($patch) || ($paintsBase && array() !== array_intersect_key($patch, $padding))) $variants[] = array( 'index' => $index, 'role' => 'control_container', 'condition' => $condition, 'style_patch' => $patch, 'precedence' => $this->precedence($conditionalFacts), 'provenance' => $this->provenance($conditionalFacts, $condition) );
             }
-            if ($this->hasContainerPaint($styles) || array() !== $variants) $painted[] = array( 'element' => $ancestor, 'facts' => $this->hasContainerPaint($styles) ? $facts : array(), 'matched' => $matched, 'styles' => $this->hasContainerPaint($styles) ? $styles : array(), 'variants' => $variants );
+            if ($paintsBase || array() !== $variants) $painted[] = array( 'element' => $ancestor, 'facts' => $paintsBase ? $facts : array(), 'matched' => $matched, 'styles' => $paintsBase ? $styles : array(), 'variants' => $variants );
         }
         if ( count($painted) > 1 ) { $this->diagnostics[] = 'control_container_multiple_painted_wrappers'; return null; }
         if ( array() === $painted ) return null;
