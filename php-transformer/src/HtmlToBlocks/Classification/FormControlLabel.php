@@ -39,6 +39,40 @@ final class FormControlLabel
     }
 
     /**
+     * The visible caption of a radio or checkbox that has no label element and
+     * names itself by `aria-label`: the element beside it, within the wrappers
+     * it owns alone, whose text is exactly that name. It labels no control in
+     * the source; it is the text a provider's option replaces.
+     */
+    public static function unlabelledChoiceCaption(DOMElement $control): ?DOMElement
+    {
+        $name = self::collapsedText(SourceDom::attr($control, 'aria-label'));
+        if ( '' === $name || ! in_array(FormControlClassifier::controlType($control), array( 'checkbox', 'radio' ), true) || null !== self::element($control) ) {
+            return null;
+        }
+        $held = $control;
+        for ( $depth = 0; $depth < self::FIELD_WRAPPER_DEPTH; ++$depth ) {
+            $wrapper = $held->parentNode;
+            if ( ! $wrapper instanceof DOMElement || in_array(strtolower($wrapper->tagName), array( 'form', 'fieldset', 'body', 'html' ), true)
+                || 1 !== count(FormControlClassifier::controlElements($wrapper)) ) {
+                return null;
+            }
+            foreach ( $wrapper->childNodes as $child ) {
+                if ( $child instanceof DOMElement && ! $child->isSameNode($held) && $name === self::collapsedText($child->textContent) ) {
+                    return $child;
+                }
+            }
+            $held = $wrapper;
+        }
+        return null;
+    }
+
+    private static function collapsedText(string $text): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', $text));
+    }
+
+    /**
      * A field whose only label wraps the control as its click target (a file
      * drop zone's "Add a file") is named by an unassociated title label that
      * precedes it in a wrapper the control owns alone.
