@@ -18,9 +18,11 @@ $extras = array(
     'third' => '<section class="extra"><h2>Notice</h2><form action="https://example.com/join" method="post"><label>Email <input type="email" name="email" required></label><button type="submit">Join</button></form></section>',
 );
 $style = '<style>.shell{display:block}.top{display:flex;padding:12px;background:#eee}.brand{font-weight:700;padding:4px}.hero{padding:80px 0;background:#123;color:#fff}.legal{padding:40px;background:#222;color:#fff}.legal .cols{display:flex;gap:24px}</style>';
-$page = static function (string $title, string $extra, string $main, string $head = '') use ($style): string {
+// This note is small but appears in all three article layouts.
+$note = '<p class="edition-note">The weekend edition is printed on recycled paper and delivered to independent bookshops. You can also pick up a copy at the library, the station, or the Sunday market. Back issues are available from the reading room during opening hours.</p>';
+$page = static function (string $title, string $extra, string $main, string $head = '') use ($style, $note): string {
     return '<!doctype html><html><head><title>' . $title . '</title>' . $style . $head . '</head><body><div class="shell">'
-        . '<div class="top"><div class="brand"><p>North <strong>Journal</strong> of everyday reading</p></div>' . $extra . '</div>'
+        . '<div class="top"><div class="brand"><p>North <strong>Journal</strong> of everyday reading</p></div>' . $extra . ('' !== $extra ? $note : '') . '</div>'
         . $main
         . '<div class="legal"><footer><div class="cols"><p>North Journal contact details</p><p>12 Example Street, Exampleton</p></div><p>All rights reserved by North Journal</p></footer></div>'
         . '</div></body></html>';
@@ -44,7 +46,7 @@ $holding = array_filter($plan['pages'], static fn(array $page): bool => str_cont
 if (array('topics/index.html') !== array_values(array_column($holding, 'source_path'))) $fail('the topics page keeps its own copy of the box in its content');
 if (getenv('SHOW')) { foreach ($templates as $s => $m) echo "== $s\n$m\n"; foreach ($parts as $s => $p) echo "-- $s\n{$p['canonical_block_markup']}\n"; foreach ($plan['pages'] as $p) echo $p['post_type'], ' ', $p['slug'] ?? '', ' ', $p['route_template'] ?? '-', "\n"; }
 if (count($templates) < 3) $fail('the fixture should keep one template per article layout, found ' . count($templates));
-foreach (array('everyday reading', 'Browse all topics') as $text) {
+foreach (array('everyday reading', 'Browse all topics', 'The weekend edition is printed') as $text) {
     $holders = array_keys(array_filter($parts, static fn(array $part): bool => str_contains($part['canonical_block_markup'], $text)));
     if (1 !== count($holders)) $fail("'{$text}' should be stored in exactly one part, found " . count($holders));
     if (true !== ($parts[$holders[0]]['placement']['unwrap_frontend'] ?? null)) $fail("the part holding '{$text}' renders without a transport wrapper");
