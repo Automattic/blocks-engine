@@ -231,6 +231,8 @@ final class ButtonLabelInset
             $expanded = CssValueInspector::expandBoxShorthand($value);
             foreach ( $sidesOf as $index => $side ) {
                 $length = strtolower($expanded[$index]);
+                // Neither property inherits, and both start at zero.
+                if ( in_array($length, array( 'initial', 'unset' ), true) ) $length = '0';
                 if ( 'margin' === $family && 'auto' === $length ) {
                     $sides[$side] = $keepAuto ? 'auto' : '0';
                     continue;
