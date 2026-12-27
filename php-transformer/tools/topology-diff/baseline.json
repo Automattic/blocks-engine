@@ -230,7 +230,7 @@
             "retagged a>div [blocks-engine-semantic]": 4,
             "retagged div>p [blocks-engine-lowered-paragraph]": 26,
             "retagged p>div [wp-block-group]": 1,
-            "retagged span>mark": 16,
+            "retagged span>mark": 24,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 30,
             "retagged svg>figure [blocks-engine-synthetic-image-figure]": 4,
             "retagged svg>img": 13
@@ -322,7 +322,7 @@
             "retagged button>div [wp-block-group]": 10,
             "retagged div>p [blocks-engine-synthetic-paragraph]": 4,
             "retagged span>div [blocks-engine-semantic]": 18,
-            "retagged span>mark": 5,
+            "retagged span>mark": 17,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 38,
             "retagged svg>img": 1
         },
@@ -639,7 +639,7 @@
             "retagged div>p [blocks-engine-synthetic-paragraph]": 3,
             "retagged div>span": 12,
             "retagged span>div [blocks-engine-semantic]": 31,
-            "retagged span>mark": 7,
+            "retagged span>mark": 19,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 26,
             "retagged svg>img": 1
         },
