@@ -1258,8 +1258,9 @@ final class SitePlanRun
         $folded = $this->shellExtraction->foldFrameTrailingChrome($shellFrames['frames'], $parts, $pages);
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations'], $stylesheets);
-        $shellFrames['frames'] = $folded['frames'];
-        $parts = $folded['parts'];
+        $sharedBoxes = $shellFrames['shared_boxes'] ?? array();
+        $shellFrames['frames'] = RouteFrameIdentities::withSharedBoxes($folded['frames'], $sharedBoxes);
+        $parts = RouteFrameIdentities::withSharedBoxes($folded['parts'], $sharedBoxes);
         // The generic page template is shared by routes that did not author it,
         // so the rules aimed at its markers are site-wide chrome rules.
         $frameParts = isset($shellFrames['frames']['page']) ? array(array('slug' => 'page-frame', 'placement' => array('kind' => 'shared_shell'), 'canonical_block_markup' => $shellFrames['frames']['page']['opening'] . '<!-- wp:post-content /-->' . $shellFrames['frames']['page']['closing'])) : array();

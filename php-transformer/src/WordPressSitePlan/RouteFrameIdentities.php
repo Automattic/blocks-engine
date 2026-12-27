@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 
 /**
  * Route frames that differ only by a route's own identity.
@@ -30,6 +31,13 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * match where no route class exists, as a page made later in WordPress.
  * The shared frame carries every member's hooks; a hook's selectors are
  * gated off the members that lacked it. The entry route keeps its frame.
+ *
+ * Frames that stay apart can still repeat a painted box that differs only by
+ * those identities, such as a page backdrop. withSharedBoxes() gives it one
+ * route's identifiers in all of them, gated the same way, so
+ * ThemeTemplates::shareFrameChrome() can store it once. An entry frame that
+ * matches another one whole takes its identifiers too, never the reverse: a
+ * page made later must not take the entry's look.
  */
 final class RouteFrameIdentities
 {
@@ -46,18 +54,17 @@ final class RouteFrameIdentities
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $assets
-     * @return array{frames:array<int,array<string,mixed>>,aliases:list<array{renames:array<string,string>,gate:string}>}
+     * @return array{frames:array<int,array<string,mixed>>,aliases:list<array{renames:array<string,string>,gate:string}>,boxes:array<string,string>}
      */
     public static function shared(array $frames, array $pages, array $parts, array $assets = array()): array
     {
-        if (count($frames) < 2) return array('frames' => $frames, 'aliases' => array());
+        if (count($frames) < 2) return array('frames' => $frames, 'aliases' => array(), 'boxes' => array());
         $scripts = '';
         foreach ($assets as $asset) if ('js' === ($asset['kind'] ?? null)) $scripts .= "\0" . (string) ($asset['content'] ?? '');
         $layouts = array();
         $identities = array();
+        $entries = array();
         foreach ($frames as $index => $frame) {
-            // The entry route keeps its own frame: it owns the entry template.
-            if (!empty($pages[$index]['entrypoint'])) continue;
             $routeClass = DocumentRootContext::stampedRouteClass($pages[$index] ?? array());
             if (null === $routeClass) continue;
             $chrome = (string) $frame['opening'] . "\0" . (string) $frame['closing'];
@@ -86,29 +93,115 @@ final class RouteFrameIdentities
             foreach ($own as $position => $anchor) $placeholders[$anchor] = "\x01" . $position . "\x01";
             $hooks = array();
             foreach (array('opening', 'closing') as $side) $hooks[$side] = self::hooks(self::renamed((string) $frame[$side], $placeholders));
+            $identities[$index] = array('anchors' => $own, 'route_class' => $routeClass, 'hooks' => $hooks, 'placeholders' => $placeholders);
+            // The entry route keeps its own frame: it owns the entry template.
+            if (!empty($pages[$index]['entrypoint'])) {
+                $entries[] = array($index);
+                continue;
+            }
             // Exactly what mergedHooks() can merge: a looser key lets one frame
             // that only looks alike keep every other member of its group apart.
             $layouts[hash('sha256', $hooks['opening']['bare'] . "\0" . $hooks['closing']['bare'])][] = $index;
-            $identities[$index] = array('anchors' => $own, 'route_class' => $routeClass, 'hooks' => $hooks, 'placeholders' => $placeholders);
         }
-        $aliases = array();
+        $lacking = array();
+        $units = array();
         foreach ($layouts as $members) {
-            if (count($members) < 2) continue;
-            $merged = self::mergedHooks($members, $identities, $frames, $parts);
-            if (null === $merged) continue;
-            $canonical = array_keys($identities[$members[0]]['placeholders']);
-            $restore = array_combine(array_values($identities[$members[0]]['placeholders']), $canonical);
-            $others = array();
-            foreach ($members as $position => $index) {
-                foreach (array('opening', 'closing') as $side) $frames[$index][$side] = strtr($merged['frame'][$side], $restore);
-                if (0 === $position) continue;
-                $aliases[] = array('renames' => array_combine(array_keys($identities[$index]['placeholders']), $canonical), 'gate' => ':where(:root:is(.' . $identities[$index]['route_class'] . ') *)');
-                $others[] = '.' . $identities[$index]['route_class'];
+            $merged = count($members) < 2 ? null : self::mergedHooks($members, $identities, $frames, $parts);
+            if (null === $merged) {
+                foreach ($members as $index) $units[] = array($index);
+                continue;
             }
-            $aliases[] = array('renames' => array_combine($canonical, $canonical), 'gate' => ':where(:root:not(' . implode(',', $others) . ') *)');
-            foreach ($merged['lacking'] as $hook => $routeClasses) $aliases[] = array('renames' => array($hook => $hook), 'gate' => ':where(:root:not(.' . implode(',.', $routeClasses) . ') *)');
+            $restore = array_flip($identities[$members[0]]['placeholders']);
+            foreach ($members as $index) foreach (array('opening', 'closing') as $side) $frames[$index][$side] = strtr($merged['frame'][$side], $restore);
+            foreach ($merged['lacking'] as $hook => $routeClasses) $lacking[] = array('renames' => array($hook => $hook), 'gate' => ':where(:root:not(.' . implode(',.', $routeClasses) . ') *)');
+            $units[] = $members;
         }
-        return array('frames' => $frames, 'aliases' => $aliases);
+        // The layout most routes share names the boxes the others repeat.
+        usort($units, static fn(array $left, array $right): int => count($right) <=> count($left));
+        $units = array_merge($units, $entries);
+        $boxes = self::sharedBoxes($units, $identities, $frames);
+        $aliases = array();
+        $joined = array();
+        foreach ($units as $members) {
+            $canonical = array_keys($identities[$members[0]]['placeholders']);
+            foreach ($members as $position => $index) {
+                $renames = array_combine(array_keys($identities[$index]['placeholders']), array_map(static fn(string $name): string => $boxes[$name] ?? $name, $canonical));
+                if (0 === $position) $renames = array_intersect_key($renames, $boxes);
+                if (array() === $renames) continue;
+                $aliases[] = array('renames' => $renames, 'gate' => ':where(:root:is(.' . $identities[$index]['route_class'] . ') *)');
+                foreach ($renames as $name) $joined[$name][] = '.' . $identities[$index]['route_class'];
+            }
+        }
+        $kept = array();
+        foreach ($joined as $name => $routeClasses) $kept[':where(:root:not(' . implode(',', $routeClasses) . ') *)'][$name] = $name;
+        foreach ($kept as $gate => $renames) $aliases[] = array('renames' => $renames, 'gate' => $gate);
+        return array('frames' => $frames, 'aliases' => array_merge($aliases, $lacking), 'boxes' => $boxes);
+    }
+
+    /**
+     * Frames and parts with the identifiers shared() chose for repeated boxes.
+     *
+     * Runs after templates are assigned and shells folded, which compare
+     * frames: sharing a box moves no chrome and joins no routes.
+     *
+     * @template T of array<array-key,array<string,mixed>>
+     * @param T $rows
+     * @param array<string,string> $boxes
+     * @return T
+     */
+    public static function withSharedBoxes(array $rows, array $boxes): array
+    {
+        if (array() === $boxes) return $rows;
+        foreach ($rows as &$row) foreach (array('opening', 'closing', 'canonical_block_markup') as $field) {
+            if (!is_string($row[$field] ?? null)) continue;
+            $markup = self::renamed($row[$field], $boxes);
+            if ($markup === $row[$field]) continue;
+            $row[$field] = $markup;
+            if (isset($row['content_hash'])) $row['content_hash'] = WordPressSitePlan::contentHash($markup);
+        }
+        unset($row);
+        return $rows;
+    }
+
+    /**
+     * The identifiers a layout gives up for those of an earlier layout whose
+     * frame holds the same painted box, or is the same frame.
+     *
+     * @param list<list<int>> $units Page indexes by layout, the member that names it first.
+     * @param array<int,array<string,mixed>> $identities
+     * @param array<int,array<string,mixed>> $frames
+     * @return array<string,string>
+     */
+    private static function sharedBoxes(array $units, array $identities, array $frames): array
+    {
+        $known = array();
+        $renames = array();
+        foreach ($units as $members) {
+            $own = array();
+            $found = array();
+            $frame = $frames[$members[0]];
+            $slot = strlen((string) $frame['opening']);
+            $markup = $frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'];
+            $boxes = array($markup);
+            foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
+                if ($node['offset'] <= $slot && $node['end'] > $slot) continue;
+                $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                if (str_contains($box, 'blocks-engine-empty-visual-group') && !str_contains($box, 'wp:template-part')) $boxes[] = $box;
+            }
+            foreach ($boxes as $box) {
+                $names = array_values(array_filter(array_keys($identities[$members[0]]['placeholders']), static fn(string $name): bool => 1 === preg_match(self::segment($name), $box)));
+                if (array() === $names) continue;
+                $key = self::renamed($box, array_combine($names, array_map(static fn(int $position): string => "\x01" . $position . "\x01", array_keys($names))));
+                $found[$key] = $names;
+                // A box inside one already matched follows it, and one name
+                // stands for one element in a frame.
+                if (!isset($known[$key]) || array() !== array_intersect_key($own, array_flip($names)) || array() !== array_intersect($own, $known[$key])) continue;
+                $own += array_combine($names, $known[$key]);
+            }
+            foreach ($found as $key => $names) $known[$key] ??= array_map(static fn(string $name): string => $own[$name] ?? $name, $names);
+            $renames += $own;
+        }
+        return $renames;
     }
 
     /**
