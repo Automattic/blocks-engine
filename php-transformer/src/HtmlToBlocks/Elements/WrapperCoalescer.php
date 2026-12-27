@@ -168,17 +168,14 @@ final class WrapperCoalescer
             && array() !== array_filter($ancestorChain, static fn (array $entry): bool => 'nav' === $entry['descriptor']['tagName'])
             && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'], array('div', 'nav'), true))
             && $depth - 1 + $this->nativeBlockHeight($block) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
-        // Semantic-only ancestry is a local region, not a reason to lower
-        // otherwise editable ancestors before its descendants normalize.
-        $semanticRegion = 2 <= count($ancestorChain)
-            && array() === array_filter($ancestorChain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true));
-        $wrapperHeight = ($semanticRegion ? 0 : $depth - 1) + $this->nativeBlockHeight($block);
+        $semanticRegion = $this->isSemanticRegionChain($ancestorChain);
+        $wrapperHeight = $depth - 1 + $this->nativeBlockHeight($block);
         // A shell is only worth its non-core block when folding every chain
         // below could bring this branch within the budget it exceeds.
         // Depth is measured over the document, so a branch no deeper than
         // the deepest one stays with everything folded needs no fold.
         $fewestLevels = $depth - 1 + $compressedHeight;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain || $semanticRegion, count($ancestorChain), fn (): bool => $fewestLevels <= self::MAX_NATIVE_WRAPPER_DEPTH
                 && $wrapperHeight > $this->documentFloor
                 && ($wrapperHeight > self::MAX_NATIVE_WRAPPER_DEPTH || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH))->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
@@ -194,7 +191,8 @@ final class WrapperCoalescer
         $terminalName = (string) ($terminal['blockName'] ?? '');
         // A branch that stays over budget once every chain in it folds, or is
         // no deeper than the document then stays, gains nothing from a shell.
-        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
+        $withinDepthBudget = $this->isSemanticRegionChain($chain)
+            || $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= max($this->documentFloor, EditabilityPolicy::THRESHOLDS['max_nesting_depth'])
             || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
@@ -239,6 +237,18 @@ final class WrapperCoalescer
         // children serialize in place, just as nativeBlockHeight accounts for.
         if (is_array($block['innerBlocks'] ?? null)) $block['innerBlocks'] = $this->compressGroupChains($block['innerBlocks'], $depth + ('core/freeform' === ($block['blockName'] ?? null) ? 0 : 1));
         return $block;
+    }
+
+    /**
+     * Nested landmarks (`main`, `article`, `section`, `aside`) stay core Groups
+     * at any depth: a shell would save a level by hiding them from the editor.
+     *
+     * @param array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}> $chain
+     */
+    private function isSemanticRegionChain(array $chain): bool
+    {
+        return 2 <= count($chain)
+            && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, array('main', 'section', 'article', 'aside'), true));
     }
 
     /** @param array<string,mixed> $block */
