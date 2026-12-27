@@ -1630,6 +1630,12 @@ final class NavigationToggleSuppressor
                 }
             }
 
+            // Sharing a page wrapper does not relate a header toggle to a menu
+            // in the footer, even when that is the only menu left there.
+            if ( $this->isInsideLandmark($navigation, 'footer', 'contentinfo') && ! $this->isInsideLandmark($toggle, 'footer', 'contentinfo') ) {
+                continue;
+            }
+
             for ( $container = $toggle->parentNode; $container instanceof DOMElement && 'body' !== strtolower($container->tagName); $container = $container->parentNode ) {
                 if ( SourceDom::elementContains($container, $navigation) && $this->isUniqueNavigationInScope($container, $navigation) ) {
                     return array($recognition, $mirror ?? $recognition);
