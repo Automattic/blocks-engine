@@ -453,8 +453,10 @@ markers or skip controls as `frame-chrome`) via an uncategorized
 and a subtree holding a template part, the content slot, a main, header,
 footer or navigation landmark, or an inert holder stays in its template. This
 happens after stylesheet delivery and selector pruning, so those passes still
-see each box in its original template context. Each reference stays in the
-original box position, and `unwrap_frontend` tells the generated bootstrap to
+see each box in its original template context. A template can reference the
+same part at multiple positions when it repeats the subtree outside chrome
+already shared as a larger part. Each reference stays in its original box
+position, and `unwrap_frontend` tells the generated bootstrap to
 remove the transport element so child and sibling selectors still see the
 original frontend structure. A `page-shared-*` template keeps its member
 pages' captured frame, so it references the same parts.

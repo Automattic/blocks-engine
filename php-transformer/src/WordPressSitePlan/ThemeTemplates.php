@@ -756,13 +756,15 @@ final class ThemeTemplates
         $claimed = array();
         $edits = array();
         foreach ($occurrences as $markup => $owners) {
-            // Each template may reference a shared part only once, and never
-            // from inside chrome it already references.
-            $owners = array_filter($owners, static fn(array $ranges): bool => 1 === count($ranges));
-            $owners = array_filter($owners, static function (array $ranges, int $index) use ($claimed): bool {
-                foreach ($claimed[$index] ?? array() as [$start, $end]) if ($ranges[0][0] >= $start && $ranges[0][1] <= $end) return false;
-                return true;
-            }, ARRAY_FILTER_USE_BOTH);
+            // A frame may repeat chrome (for example in device variants).
+            // Keep each occurrence unless a larger shared part already holds it.
+            foreach ($owners as $index => $ranges) {
+                $owners[$index] = array_filter($ranges, static function (array $range) use ($claimed, $index): bool {
+                    foreach ($claimed[$index] ?? array() as [$start, $end]) if ($range[0] >= $start && $range[1] <= $end) return false;
+                    return true;
+                });
+            }
+            $owners = array_filter($owners);
             // Markup a page also carries is that page's content, not frame chrome.
             if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
             $decoration = 1 === preg_match('~^<!-- wp:group \{[^>]*blocks-engine-empty-visual-group[^>]*--><div\b[^<>]*></div><!-- /wp:group -->$~D', $markup);
@@ -774,13 +776,15 @@ final class ThemeTemplates
             if (strlen($reference) >= strlen($markup)) continue;
             $used[$slug] = true;
             $ownerSlugs = array();
-            foreach ($owners as $index => [$range]) {
-                $claimed[$index][] = $range;
+            foreach ($owners as $index => $ranges) {
                 $ownerSlugs[] = $templates[$index]['slug'];
+                foreach ($ranges as $range) {
+                    $claimed[$index][] = $range;
+                    $edits[$index][$range[0]] = array($reference, $range[1] - $range[0]);
+                }
             }
             $parts[] = self::sharedContentPart($slug, $title, $markup, $ownerSlugs, true);
             $theme['templateParts'][] = array('name' => $slug, 'title' => $title, 'area' => 'uncategorized');
-            foreach (array_keys($owners) as $index) $edits[$index][$owners[$index][0][0]] = array($reference, strlen($markup));
         }
         foreach ($edits as $index => $replacements) {
             krsort($replacements);
