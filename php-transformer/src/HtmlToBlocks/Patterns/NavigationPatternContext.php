@@ -2108,6 +2108,22 @@ final class NavigationPatternContext
         return $result;
     }
 
+    /**
+     * Whether a menu child shows nothing: it is childless and textless, no
+     * script fills it, and its styles neither draw it nor give it any space.
+     */
+    public function isEmptyMenuChild(DOMElement $element): bool
+    {
+        return null !== $this->emptyElementFootprint
+            && in_array(strtolower($element->tagName), array( 'div', 'span', 'p' ), true)
+            && 0 === $element->childElementCount && '' === trim($element->textContent ?? '')
+            && ! $element->hasAttribute('role') && ! $element->hasAttribute('tabindex')
+            && ! ( $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false )
+            && ! $this->emptyElementFootprint->occupiesInFlowSpace($element)
+            && ! $this->emptyElementFootprint->reservesLayoutSlot($element)
+            && ! $this->emptyElementFootprint->subtreeIsDrawnByStyles($element);
+    }
+
     /** Empty item siblings still own flex gaps and authored divider paint. */
     public function navigationItemEmptySiblings(DOMElement $anchor, DOMElement $item): array
     {

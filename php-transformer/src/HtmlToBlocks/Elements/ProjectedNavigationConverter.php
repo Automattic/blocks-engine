@@ -639,7 +639,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 $openPanel = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
                 // The passive panel is below the retained header row. Keep Core's
                 // close icon in the replacement host, the source burger's slot.
-                $extraRules .= $host . '{position:relative!important}'
+                $extraRules .= ( array() === $placement ? $host . '{position:relative!important}' : '' )
                     . $this->passivePanelFrameCss($host, $openPanel, true)
                     . $openPanel . ' .wp-block-navigation__responsive-container-content{position:fixed!important;inset:0!important;box-sizing:border-box!important;background:' . $paint . '!important;z-index:-1!important}'
                     . $openPanel . ' .wp-block-navigation__responsive-container-close{position:absolute!important;inset:0!important;display:flex!important;align-items:center!important;justify-content:center!important;' . implode(';', $declarations) . '}'
@@ -1774,6 +1774,11 @@ final class ProjectedNavigationConverter implements ElementConverter
                 }
                 return $portable;
             }
+        }
+        // A navigation projected into the toggle's own slot renders there, not
+        // in the panel that held it in the source.
+        if ( true === $this->navigationToggleSuppressor->projectedNavigationTargetForControl($toggle)?->isSameNode($navigation) ) {
+            return $portable;
         }
         if ( $toggleContainingBlock !== $navigationContainingBlock
             && ! ( $toggleContainingBlock instanceof DOMElement && $navigationContainingBlock instanceof DOMElement && $toggleContainingBlock->isSameNode($navigationContainingBlock) ) ) {

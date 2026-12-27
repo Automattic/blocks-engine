@@ -2127,7 +2127,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->styleResolver,
                 $this->session,
                 publishesSubjects: false,
-                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true)
+                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true),
+                emptyElementFootprint: $this->emptyElementFootprint
             ),
             markupContext: new MarkupPatternContext(
                 $this->session,
