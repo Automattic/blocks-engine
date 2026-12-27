@@ -262,6 +262,12 @@ final class NavigationItemExtractor
                 continue;
             }
 
+            // A device's copy of a menu can keep the box of an item whose link
+            // it leaves out (an account link). That box shows nothing.
+            if ( $child instanceof DOMElement && 'nav' === strtolower($element->tagName) && ($navigationContext?->isEmptyMenuChild($child) ?? false) ) {
+                continue;
+            }
+
             if ( $child instanceof DOMElement ) {
                 if ( $hasListBackedMenu ) {
                     // Once a list established the menu, a sibling wrapper is
