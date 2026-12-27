@@ -49,6 +49,7 @@ $reaches = static function (string $rule, string $label, string $tag) use ($asse
 $label = '<strong>First</strong><span>Ask</span>';
 $assert($reaches('.offer strong{font-size:.98rem}', $label, 'strong'), 'A descendant rule reaches the label format');
 $assert($reaches('.offer>strong{font-size:.98rem}', $label, 'strong'), 'A child rule reaches the label format');
+$assert($reaches('.offer>span{font-size:.98rem}', $label, 'span'), 'A child rule reaches a bare label span');
 $assert($reaches('.wrap .offer strong{font-size:.98rem}', $label, 'strong'), 'A rule through an outer ancestor reaches the label format');
 $assert($reaches('.offer,.pick{gap:2px}.offer strong,.pick strong{font-size:.98rem}', $label, 'strong'), 'A shared selector list reaches the label format');
 $assert($reaches('.offer em{font-size:.98rem}', '<em>First</em><span>Ask</span>', 'em'), 'The rule holds for other formats');

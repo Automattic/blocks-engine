@@ -25,8 +25,8 @@ final class ButtonPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
 
-    /** Tags a saved label renders as themselves. A `span` or `font` a rule names has a RichText marker instead. */
-    private const LABEL_FORMAT_TAGS = array( 'strong', 'b', 'em', 'i', 'mark', 'small', 'sub', 'sup', 'u', 's', 'del', 'ins', 'abbr', 'cite', 'code', 'kbd', 'samp', 'time', 'var' );
+    /** Tags a saved label renders as themselves, unless a RichText marker carries their rules. */
+    private const LABEL_FORMAT_TAGS = array( 'span', 'strong', 'b', 'em', 'i', 'mark', 'small', 'sub', 'sup', 'u', 's', 'del', 'ins', 'abbr', 'cite', 'code', 'kbd', 'samp', 'time', 'var' );
 
     public function __construct(
         private readonly ?StyleResolver $styleResolver = null,
@@ -426,9 +426,9 @@ final class ButtonPatternContext
     }
 
     /**
-     * A format tag the saved label renders bare (`<strong>` in `.card strong`)
-     * is its source element: it has no marker, so a rule naming it through the
-     * anchor must follow the anchor onto the emitted link.
+     * A tag the saved label renders bare (`<strong>` in `.card strong`, `<span>`
+     * in `.card>span`) is its source element: it has no marker, so a rule naming
+     * it through the anchor must follow the anchor onto the emitted link.
      */
     public function retainLabelFormats(DOMElement $anchor, DOMElement $projectedSurface, string $labelHtml): void
     {
