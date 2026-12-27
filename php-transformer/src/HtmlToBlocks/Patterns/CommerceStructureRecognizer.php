@@ -377,8 +377,11 @@ final class CommerceStructureRecognizer
         }
 
         // Walk down to independent qualifying cards, not their nested wrappers.
+        // A row whose name is plain text qualifies as no card, yet its own photo,
+        // price and purchase control still sell something apart from its siblings.
         $count = 0;
-        $visit = function (DOMElement $node) use (&$visit, &$count): void {
+        $photos = array();
+        $visit = function (DOMElement $node) use (&$visit, &$count, &$photos): void {
             $before = $count;
             foreach ( $node->childNodes as $child ) {
                 if ( $child instanceof DOMElement ) {
@@ -388,8 +391,15 @@ final class CommerceStructureRecognizer
                     }
                 }
             }
-            if ( $count === $before && null !== $this->singleProductCardData($node) ) {
+            if ( $count !== $before ) {
+                return;
+            }
+            if ( null !== $this->singleProductCardData($node) ) {
                 ++$count;
+            } elseif ( 0 < $node->getElementsByTagName('img')->length && $this->hasCartControl($node) && array() !== $this->productPriceTexts($node) ) {
+                $photo = SourceDom::attr($node->getElementsByTagName('img')->item(0), 'src');
+                $count += isset($photos[$photo]) ? 0 : 1;
+                $photos[$photo] = true;
             }
         };
         foreach ( $card->childNodes as $child ) {

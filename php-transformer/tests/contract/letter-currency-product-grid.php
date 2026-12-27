@@ -65,4 +65,13 @@ foreach ($result['source_reports']['wordpress_site_plan']['runtime_declarations'
     }
 }
 if (array('cap product/cap/index.html') !== $placements) throw new RuntimeException('product page purchase: ' . json_encode($placements));
+// Rows named by plain text are a list, not one product named by their heading.
+$rows = '';
+foreach (array('Mini A' => '$10.90', 'Mini B' => '$11.90', 'Mini C' => '$12.90') as $name => $price) {
+    $rows .= '<div class="flex row"><div><img src="/media/' . $name . '.jpg" alt="' . $name . '"></div><div><span>' . $name . '</span><span>' . $price . '</span><button type="button">Add to Order</button></div></div>';
+}
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<main><h1>Menu</h1><section class="grid"><div><h2>Combo Menus</h2>' . $rows . '</div></section></main>',
+)))->toArray();
+if (in_array('products', array_column($result['source_reports']['wordpress_site_plan']['runtime_declarations'], 'type'), true)) throw new RuntimeException('A menu section became one product.');
 echo "letter-currency-product-grid ok\n";
