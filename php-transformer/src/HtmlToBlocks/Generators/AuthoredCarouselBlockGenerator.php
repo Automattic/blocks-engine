@@ -1099,7 +1099,7 @@ JS;
                             $children = null === $slide ? array() : array($slide);
                         } else {
                             $children = $tree->children($item, $slideFallbacks, true);
-                            $slide = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), $children, $item);
+                            $slide = $createBlock->createBlock('core/group', $this->slidePresentationAttributes($item, $styleResolver), $children, $item);
                         }
                         if ( array() === $children || array() !== $slideFallbacks ) {
                             if ( $temporary ) {
@@ -3519,16 +3519,19 @@ JS;
             // A responsive crop holder owns the image even when all of its
             // geometry is conditional. Recognize it at any viewport; the
             // preserved source classes keep those conditions stylesheet-owned.
-            $geometry = $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($container, array('width', 'max-width', 'height', 'min-height', 'aspect-ratio', 'padding', 'padding-top', 'padding-bottom', 'position'));
+            $geometry = $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($container, array('width', 'max-width', 'height', 'min-height', 'aspect-ratio', 'padding', 'padding-top', 'padding-bottom', 'position', 'container-type'));
             if ( array() === $geometry ) {
                 continue;
             }
             $block = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($container), array($block), $container);
         }
-        if ( $block === $imageBlock ) {
+        // An image can be cropped in units of the slide it fills (`100cqw`).
+        // Without that box they would resolve against the page instead.
+        $sizesItsImage = array() !== $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('container-type'));
+        if ( $block === $imageBlock && ! $sizesItsImage ) {
             return $outOfFlow ? $this->withoutSourceAttributeMarkers($imageBlock, $image, $styleResolver, $createBlock) : $imageBlock;
         }
-        return $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), array($block), $item);
+        return $createBlock->createBlock('core/group', $this->slidePresentationAttributes($item, $styleResolver), array($block), $item);
     }
 
     /**
@@ -3623,6 +3626,24 @@ JS;
             $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
         return $snapshot;
+    }
+
+    /**
+     * A slideshow runtime hides the slides that are not current inline. The
+     * carousel owns which slide shows, so carrying that state onto the slide's
+     * block would keep it hidden after the carousel moves to it.
+     *
+     * @return array<string, mixed>
+     */
+    private function slidePresentationAttributes(DOMElement $item, StyleResolver $styleResolver): array
+    {
+        $inline = SourceDeclarations::inline($item);
+        $resting = array_keys(array_filter(
+            array( 'opacity' => '0', 'visibility' => 'hidden' ),
+            static fn (string $hidden, string $property): bool => $hidden === CssValueInspector::declared($inline, $property),
+            ARRAY_FILTER_USE_BOTH
+        ));
+        return $styleResolver->presentationAttributes($item, $resting);
     }
 
     /**
