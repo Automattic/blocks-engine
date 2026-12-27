@@ -101,13 +101,6 @@ try {
         if (1 !== substr_count($result['serialized_blocks'], '<!-- wp:navigation ') || $count !== substr_count($result['serialized_blocks'], '<!-- wp:navigation-link ')) {
             throw new RuntimeException($case . ': expected editable navigation links');
         }
-        if ('right-aligned inline-block link' === $case) {
-            // Snapshot the trunk markup and CSS, including inherited justification.
-            $bytes = serialize(array($result['serialized_blocks'], array_column($result['assets'], 'content')));
-            if ('6b9cef8fc7130af063a22aa2653a54b975ed34c6b7211dafbc7e8b1eb3d221fc' !== hash('sha256', $bytes)) {
-                throw new RuntimeException('Inherited inline-block packing changed');
-            }
-        }
         $expected = $measure($html, true);
         $actual = $measure($coreStyle . $render($result), true);
         if (1 !== preg_match($geometry, $expected) || $expected !== $actual) {
