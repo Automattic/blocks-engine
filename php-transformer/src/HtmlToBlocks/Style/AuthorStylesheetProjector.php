@@ -754,7 +754,7 @@ final class AuthorStylesheetProjector
                 return $body;
             }
             foreach ( $subjects as $element ) {
-                if ( ! $context->selectorProjections->consumedCoverBackground($element->getNodePath() ?? '') ) {
+                if ( ! $context->selectorProjections->consumedCoverBackground($context->pathOf($element)) ) {
                     return $body;
                 }
             }
@@ -860,7 +860,7 @@ final class AuthorStylesheetProjector
         }
         $subjects = $this->selectors->matchingSourceElements($selector, $parsed, $context);
         foreach ( $subjects as $element ) {
-            $path = $element->getNodePath() ?? '';
+            $path = $context->pathOf($element);
             if ( $context->selectorProjections->isInnerTextLink($path) ) {
                 continue;
             }
@@ -877,7 +877,7 @@ final class AuthorStylesheetProjector
     {
         foreach ( $selectors as $selector ) {
             foreach ( $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context) as $element ) {
-                if ( $context->selectorProjections->isInnerColorSubject($element->getNodePath() ?? '') ) {
+                if ( $context->selectorProjections->isInnerColorSubject($context->pathOf($element)) ) {
                     return true;
                 }
             }
@@ -921,7 +921,7 @@ final class AuthorStylesheetProjector
         }
         $subjects = $this->selectors->matchingSourceElements($selector, $context->sourceStyles->parsedSelector($selector), $context);
         foreach ( $subjects as $element ) {
-            if ( $value !== $context->selectorProjections->containerOwnedLinkColor($element->getNodePath() ?? '') ) {
+            if ( $value !== $context->selectorProjections->containerOwnedLinkColor($context->pathOf($element)) ) {
                 return false;
             }
         }
@@ -1758,7 +1758,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $table ) {
-                $marker = $context->selectorProjections->tableMarker($table->getNodePath() ?? '');
+                $marker = $context->selectorProjections->tableMarker($context->pathOf($table));
                 if ( '' === $marker ) {
                     continue;
                 }
@@ -1866,7 +1866,7 @@ final class AuthorStylesheetProjector
                         }
                         $projected = null === $controls ? $this->rewriteSelectorPrelude($prelude, $context, false, false, true) : '';
                         $nonControls = $this->withoutButtonPresentationProjectionSelectors($projected, implode(',', array_map(
-                            static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
+                            static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($context->pathOf($element)) . ')',
                             $subjects
                         )));
                         if ( '' !== $nonControls ) {
@@ -1895,7 +1895,7 @@ final class AuthorStylesheetProjector
                 }
                 $projected = null === $controls ? $this->rewriteSelectorPrelude($prelude, $context, false, false, true) : '';
                 $nonControls = $this->withoutButtonPresentationProjectionSelectors($projected, implode(',', array_map(
-                    static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
+                    static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($context->pathOf($element)) . ')',
                     $subjects
                 )));
                 if ( '' !== $nonControls ) {
@@ -1906,7 +1906,7 @@ final class AuthorStylesheetProjector
                 return $partitioned . ( array() === $rest ? '' : $this->rewriteStyleRule($prelude, implode(';', $rest), $context, $inConditional, $controls) );
             }
         }
-        $markers = null === $controls ? null : array_map(static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')', $controls);
+        $markers = null === $controls ? null : array_map(static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($context->pathOf($element)) . ')', $controls);
         $selectControls = static function (string $projected) use ($markers): string {
             if ( null === $markers ) {
                 return $projected;
@@ -2073,7 +2073,7 @@ final class AuthorStylesheetProjector
             $markers = array();
             $hasLabelProjection = false;
             foreach ( $sourceElements as $element ) {
-                $path = $element->getNodePath() ?? '';
+                $path = $context->pathOf($element);
                 if ( $context->selectorProjections->isButtonLabelPath($path) ) {
                     $marker = $context->selectorProjections->richTextMarker($path);
                     if ( '' === $marker ) {
@@ -2183,7 +2183,7 @@ final class AuthorStylesheetProjector
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
                 if ( $tagName === strtolower($element->tagName)
-                    && '' !== $context->selectorProjections->controlMarker($element->getNodePath() ?? '') ) {
+                    && '' !== $context->selectorProjections->controlMarker($context->pathOf($element)) ) {
                     return true;
                 }
             }
@@ -2287,7 +2287,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
-                $path = $element->getNodePath() ?? '';
+                $path = $context->pathOf($element);
                 $marker = $context->selectorProjections->controlMarker($path);
                 if ( 'button' !== strtolower($element->tagName) || '' === $marker || $this->isSpecializedNativeButton($element, $body) ) {
                     continue;
@@ -2651,7 +2651,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
-                if ( $context->selectorProjections->isMergedDeviceNavigationSource($element->getNodePath() ?? '') ) {
+                if ( $context->selectorProjections->isMergedDeviceNavigationSource($context->pathOf($element)) ) {
                     $hidesMergedNavigation = true;
                     break 2;
                 }
@@ -2773,7 +2773,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
-                $marker = $context->selectorProjections->controlMarker($element->getNodePath() ?? '');
+                $marker = $context->selectorProjections->controlMarker($context->pathOf($element));
                 if ( '' !== $marker ) {
                     $rewritten[] = ('*' === trim($selector) ? ':where(.blocks-engine-role-control)' : ':where(.' . $marker . ')') . ':where(.wp-block-buttons):not(.'
                         . $context->authorStyles->classSpecificityShim() . ')'
@@ -2817,7 +2817,7 @@ final class AuthorStylesheetProjector
             }
             $markers = array();
             foreach ( $matches as $element ) {
-                $path = $element->getNodePath() ?? '';
+                $path = $context->pathOf($element);
                 $marker = $context->selectorProjections->isButtonPresentationPath($path)
                     ? $context->selectorProjections->controlMarker($path)
                     : '';
@@ -2899,7 +2899,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $matches as $element ) {
-                $path = $element->getNodePath() ?? '';
+                $path = $context->pathOf($element);
                 $marker = $context->selectorProjections->controlMarker($path);
                 if ( '' === $marker || $context->selectorProjections->isButtonPresentationPath($path) ) {
                     continue;
@@ -3441,7 +3441,7 @@ final class AuthorStylesheetProjector
         ) {
             return '';
         }
-        return $context->selectorProjections->attributeMarker($element->getNodePath() ?? '', $selector);
+        return $context->selectorProjections->attributeMarker($context->pathOf($element), $selector);
     }
 
     /** @param array<string, string> $declarations */
@@ -3460,12 +3460,12 @@ final class AuthorStylesheetProjector
             $matches = $this->selectors->matchingSourceElements($selector, $parsed, $context);
             $imageMatches = array_values(array_filter($matches, fn (DOMElement $element): bool =>
                 $tagName === strtolower($element->tagName)
-                && '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '')
+                && '' === ($context->selectorProjections->imageFigure($context->pathOf($element))['leafMarker'] ?? '')
                 && ('svg' !== $tagName
                     || ($flexBox && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element))
                     || $this->isProjectableFillSvg($element, $declarations)
                     || (! $flexBox
-                        && ! $context->selectorProjections->isSupersededControlPath($element->getNodePath() ?? '')
+                        && ! $context->selectorProjections->isSupersededControlPath($context->pathOf($element))
                         && array() !== $this->imageApplicableSvgDeclarations($declarations)))
             ));
             if ( array() === $imageMatches ) {
@@ -3473,7 +3473,7 @@ final class AuthorStylesheetProjector
             }
             if ( AuthorSelectorSemanticPreparer::isRootChildSelector($parsed) ) {
                 foreach ( $imageMatches as $element ) {
-                    $marker = $context->selectorProjections->rootChildMarker($element->getNodePath() ?? '');
+                    $marker = $context->selectorProjections->rootChildMarker($context->pathOf($element));
                     if ( '' !== $marker ) {
                         $projected[] = NativeImageLeafPresentation::selectors($this->selectors->projectSemanticLeafSelector($selector, $parsed, $marker, $context) . '.wp-block-image');
                     }
@@ -3507,12 +3507,12 @@ final class AuthorStylesheetProjector
             ));
             $hasUnmarkedImage = false;
             foreach ( $ordinaryImages as $element ) {
-                $marker = $context->selectorProjections->imageWrapperMarker($element->getNodePath() ?? '');
+                $marker = $context->selectorProjections->imageWrapperMarker($context->pathOf($element));
                 if ( '' === $marker ) {
                     // The image's figure stands in for the paragraph or heading
                     // that held it, so ancestry naming that element ends at the
                     // figure: reach the leaf through the figure's marker.
-                    $marker = $context->selectorProjections->unwrappedImageCarrierMarker($element->getNodePath() ?? '');
+                    $marker = $context->selectorProjections->unwrappedImageCarrierMarker($context->pathOf($element));
                 }
                 if ( '' === $marker ) {
                     // A static data predicate is not carried to the native image;
@@ -3628,7 +3628,7 @@ final class AuthorStylesheetProjector
     private function mediaTextImageMarkerForElement(DOMElement $element, AuthorStylesheetProjectionContext $context): string
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $marker = $context->selectorProjections->mediaTextImageMarker($node->getNodePath() ?? '');
+            $marker = $context->selectorProjections->mediaTextImageMarker($context->pathOf($node));
             if ( '' !== $marker ) {
                 return $marker;
             }
@@ -3806,7 +3806,7 @@ final class AuthorStylesheetProjector
             $controls = $this->buttonDeclarationRouting->buttonSizeSubjects($prelude, $context);
             if ( array() !== $controls ) {
                 $original = array_filter(array( $this->withoutButtonPresentationProjectionSelectors(implode(',', $original), implode(',', array_map(
-                    static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($element->getNodePath() ?? '') . ')',
+                    static fn (DOMElement $element): string => ':where(.' . $context->selectorProjections->controlMarker($context->pathOf($element)) . ')',
                     $controls
                 ))) ));
                 $rules = $this->rewriteStyleRule($prelude, $css, $context, false, $controls);
@@ -4486,7 +4486,7 @@ final class AuthorStylesheetProjector
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if ( ! $parsed['supported'] || null !== ( CssSelectorCompoundInspector::rightmost($parsed['compounds'])['type'] ?? null ) ) continue;
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
-                $path = $element->getNodePath() ?? '';
+                $path = $context->pathOf($element);
                 $target = $context->selectorProjections->navigationSubject($path);
                 if ( '' === $target || ! $context->selectorProjections->isNavigationToggleRowItem($path) ) continue;
                 $state = null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']);
@@ -4597,7 +4597,7 @@ final class AuthorStylesheetProjector
             $matches = $this->selectors->matchingSourceElements($selector, $parsed, $context);
             // A rule can also reach a copy of the menu that stays plain
             // groups (a mobile panel); its own projection keeps those.
-            $items = array_values(array_filter($matches, static fn (DOMElement $match): bool => $context->selectorProjections->isNavigationSourcePath($match->getNodePath() ?? '', AuthorSelectorProjectionState::NAVIGATION_ITEM)));
+            $items = array_values(array_filter($matches, static fn (DOMElement $match): bool => $context->selectorProjections->isNavigationSourcePath($context->pathOf($match), AuthorSelectorProjectionState::NAVIGATION_ITEM)));
             if ( array() === $items ) {
                 continue;
             }
@@ -4650,14 +4650,14 @@ final class AuthorStylesheetProjector
     private function subjectAddressedNavigationItems(array $items, string $rewritten, AuthorStylesheetProjectionContext $context): ?array
     {
         $list = $items[0]->parentNode;
-        $container = $list instanceof DOMElement ? $context->selectorProjections->navigationItemContainer($list->getNodePath() ?? '') : '';
+        $container = $list instanceof DOMElement ? $context->selectorProjections->navigationItemContainer($context->pathOf($list)) : '';
         if ( '' === $container ) {
             return null;
         }
         $subjects = array();
         $submenus = false;
         foreach ( $items as $match ) {
-            $subject = $context->selectorProjections->navigationSubject($match->getNodePath() ?? '');
+            $subject = $context->selectorProjections->navigationSubject($context->pathOf($match));
             if ( '' !== $subject ) {
                 $subjects[$subject] = true;
             } else {
@@ -4804,8 +4804,8 @@ final class AuthorStylesheetProjector
     private function sourceItemsAreSpaceSeparated(array $items, AuthorStylesheetProjectionContext $context): bool
     {
         $declared = array();
-        $own = function (DOMElement $element) use (&$declared): array {
-            return $declared[$element->getNodePath() ?? ''] ??= array_map(
+        $own = function (DOMElement $element) use (&$declared, $context): array {
+            return $declared[$context->pathOf($element)] ??= array_map(
                 static fn (string $value): string => CssValueInspector::comparable($value),
                 $this->styleResolver->authorViewport->reference($element, self::NAVIGATION_ITEM_SPACE_PROPERTIES)
             );
@@ -4827,12 +4827,12 @@ final class AuthorStylesheetProjector
 
         $matched = array();
         foreach ( $items as $item ) {
-            $matched[$item->getNodePath() ?? ''] = true;
+            $matched[$context->pathOf($item)] = true;
         }
         $lists = array();
         foreach ( $items as $item ) {
             $list = $item->parentNode;
-            if ( ! $list instanceof DOMElement || ! $context->selectorProjections->navigationListItemRendersSourceSiblings($item->getNodePath() ?? '') ) {
+            if ( ! $list instanceof DOMElement || ! $context->selectorProjections->navigationListItemRendersSourceSiblings($context->pathOf($item)) ) {
                 return false;
             }
             $itemDeclarations = $own($item);
@@ -4847,7 +4847,7 @@ final class AuthorStylesheetProjector
                     return false;
                 }
             }
-            $lists[$list->getNodePath() ?? ''] = $list;
+            $lists[$context->pathOf($list)] = $list;
         }
 
         $spaced = false;
@@ -4862,7 +4862,7 @@ final class AuthorStylesheetProjector
             $whitespace = '';
             foreach ( $list->childNodes as $node ) {
                 if ( $node instanceof DOMElement ) {
-                    if ( ! isset($matched[$node->getNodePath() ?? '']) ) {
+                    if ( ! isset($matched[$context->pathOf($node)]) ) {
                         return false;
                     }
                     if ( $previous ) {
