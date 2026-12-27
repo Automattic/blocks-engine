@@ -60,6 +60,8 @@ try {
         await page.locator('.strip').evaluate((el, value) => { el.style.width = value; }, `${width}px`);
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     };
+    await resize(280);
+    assert.equal((await state()).left, 220, 'an item first clamped to the end follows the end as the range grows');
     await resize(500);
     await resize(250);
     assert.equal((await state()).left, 250, 'a narrower view shows the item again');
