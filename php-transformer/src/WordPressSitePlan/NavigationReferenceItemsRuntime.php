@@ -132,7 +132,8 @@ add_filter( 'block_core_navigation_render_inner_blocks', static function ( $inne
         $url = is_string( $attrs['url'] ?? null ) ? trim( $attrs['url'] ) : '';
         $current = ( is_string( $attrs['className'] ?? null ) && str_contains( $attrs['className'], 'blocks-engine-current-navigation-item' ) )
             || ( null !== $served && '' !== $url && '/' === $url[0] && ( 1 === strlen( $url ) || '/' !== $url[1] ) && ! str_contains( $url, '#' ) && '/' . trim( (string) parse_url( $url, PHP_URL_PATH ), '/' ) === $served );
-        // An item recorded as its reference's own pre-fold entity presentation renders in either state.
+        // An item recorded as its reference's own pre-fold entity presentation, or
+        // as current by the one page holding its reference, renders in either state.
         if ( $current !== ! empty( $own['current'] ) && empty( $own['entity'] ) ) {
             // The display of a wrapper this reference flattened is no item
             // state: its items stay hidden and shown with it in either state.
