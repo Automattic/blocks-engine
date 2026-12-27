@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
 /** Converts description lists and their term/detail children. */
@@ -50,9 +52,14 @@ final class DescriptionListElementConverter implements ElementConverter
             return ConversionOutcome::handled(null);
         }
 
+        // <dt> and <dd> have no user-agent block margins; the emitted <p> would
+        // gain the paragraph's 1em on any side the author left unset.
+        $attrs = $this->presentationResolver->presentationAttributes($element);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+
         return ConversionOutcome::handled($this->createBlock->createBlock(
             'core/paragraph',
-            array_merge($this->presentationResolver->presentationAttributes($element), array( 'content' => $content )),
+            array_merge($attrs, array( 'content' => $content )),
             array(),
             $element
         ));
