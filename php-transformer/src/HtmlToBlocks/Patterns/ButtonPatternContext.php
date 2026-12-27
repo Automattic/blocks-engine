@@ -25,6 +25,9 @@ final class ButtonPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
 
+    /** Tags a saved label renders as themselves. A `span` or `font` a rule names has a RichText marker instead. */
+    private const LABEL_FORMAT_TAGS = array( 'strong', 'b', 'em', 'i', 'mark', 'small', 'sub', 'sup', 'u', 's', 'del', 'ins', 'abbr', 'cite', 'code', 'kbd', 'samp', 'time', 'var' );
+
     public function __construct(
         private readonly ?StyleResolver $styleResolver = null,
         private readonly ?RichTextMaterialization $richTextMaterializer = null,
@@ -419,6 +422,24 @@ final class ButtonPatternContext
                 continue;
             }
             $projections?->markRetainedSourcePath($path);
+        }
+    }
+
+    /**
+     * A format tag the saved label renders bare (`<strong>` in `.card strong`)
+     * is its source element: it has no marker, so a rule naming it through the
+     * anchor must follow the anchor onto the emitted link.
+     */
+    public function retainLabelFormats(DOMElement $anchor, DOMElement $projectedSurface, string $labelHtml): void
+    {
+        $projections = $this->session?->authorSelectorProjectionState();
+        foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
+            $tag = strtolower($descendant->tagName);
+            $path = $descendant->getNodePath() ?? '';
+            if ( $descendant !== $projectedSurface && in_array($tag, self::LABEL_FORMAT_TAGS, true)
+                && 1 === preg_match('/<' . $tag . '\\b/i', $labelHtml) && '' === ( $projections?->richTextMarker($path) ?? '' ) ) {
+                $projections?->markRetainedSourcePath($path);
+            }
         }
     }
 
