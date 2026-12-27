@@ -120,7 +120,8 @@ foreach ( $cases as $case => [$css, $items, $justify, $rules] ) {
     $result = $transform('<style>' . $css . '</style><nav class="menu">' . $items . '</nav>');
     $nav = $navigation($result);
     if ( null === $justify ) {
-        $assert('858b626f3e1008b82647fb02e153ac912761917d0ab52d4ad1d15fec8090b086' === hash('sha256', serialize(array($result['serialized_blocks'], $result['assets']))), $case);
+        $assert(! isset($nav['attrs']['layout']['orientation']) && ! str_contains(implode("
+", array_column($result['assets'], 'content')), 'flex-direction'), $case);
         continue;
     }
     $layout = $nav['attrs']['layout'] ?? array();

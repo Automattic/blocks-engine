@@ -264,7 +264,8 @@ final class AuthorSelectorSemanticPreparer
                     $marker = $projections->ensureRichTextMarker($path);
                     $element->setAttribute('data-blocks-engine-richtext-marker', $marker);
                 } elseif ( $directAuthorLayoutItem
-                    || ($structuralListItem && self::richTextSelectorNeedsHook($parsed))
+                    || ($structuralListItem && self::richTextSelectorNeedsHook($parsed)
+                        && ! ( $this->sourceElementClassifier->hasOnlyPhrasingChildren($element) && $this->context->staysOnParentLine($element) ))
                     || $this->context->requiresIndependentSemanticWrapper($element)
                 ) {
                     $projections->ensureSemanticMarker($path);

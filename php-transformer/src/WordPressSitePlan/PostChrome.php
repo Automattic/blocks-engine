@@ -1713,6 +1713,9 @@ final class PostChrome
             }
             // Factoring must not change the order the article reads in.
             if (!empty($transformed['reordered'])) return array('pages' => $pages, 'single' => null);
+            // One slot cannot hold the bodies of several device copies: it
+            // renders only where its own copy shows. Each copy is cut in place.
+            if ($this->joinsDeviceCopies($post, $transformed['retained'])) return array('pages' => $pages, 'single' => null);
             // A runtime entity binding anchors one exact block of the document
             // its declaration still owns. Factoring keeps only post-content
             // there, so when an anchored region would move into the single
@@ -1784,6 +1787,20 @@ final class PostChrome
             if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
         }
         return array('pages' => $pages, 'single' => $single, 'post_templates' => $postTemplates, 'leads' => $leads);
+    }
+
+    /**
+     * Whether a post's body was gathered from more than one device copy of its article.
+     *
+     * @param array<string,mixed> $post
+     * @param array<int,array{offset:int,length:int}> $retained
+     */
+    private function joinsDeviceCopies(array $post, array $retained): bool
+    {
+        if (count($retained) < 2) return false;
+        $copies = PostDeviceDocuments::articleCopies(new BlockMarkupIndex($post['canonical_block_markup']), static fn(string $slice): bool => self::headingMatchesPostTitle($slice, $post));
+        $held = array_filter($copies, static fn(array $copy): bool => array() !== array_filter($retained, static fn(array $range): bool => $range['offset'] < $copy['offset'] + $copy['length'] && $copy['offset'] < $range['offset'] + $range['length']));
+        return count($held) > 1;
     }
 
     /**

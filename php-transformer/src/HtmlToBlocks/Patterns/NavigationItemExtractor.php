@@ -1382,7 +1382,6 @@ final class NavigationItemExtractor
             ? ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item, array() !== $decorations) ?? '')
             : '';
         if ('' !== $subjectMarker) {
-            $navigationContext->observeItemBoxOn($anchor, $item);
             // Boxes that render again undo their folds before the anchor reads its box.
             $boxes = $navigationContext->navigationAnchorBoxes($anchor, $item, null !== $submenuContainer);
             $anchorClassName = SourceDom::mergeClassNames((string) ($anchorAttrs['className'] ?? $anchor->getAttribute('class')));
@@ -1418,7 +1417,9 @@ final class NavigationItemExtractor
                 if (array() !== $siblings) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['siblings'] = $siblings;
             }
             if (!$item->isSameNode($anchor)) {
-                $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $navigationContext->navigationItemSubjectMarker($item));
+                $itemMarker = $navigationContext->navigationItemSubjectMarker($item);
+                if (null === $submenuContainer) $navigationContext->observeItemBoxOn($anchor, $item, $itemMarker, $subjectMarker);
+                $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $itemMarker);
             }
         }
         if ( $submenuContainer instanceof DOMElement ) {
