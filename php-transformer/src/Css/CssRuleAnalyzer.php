@@ -90,6 +90,9 @@ final class CssRuleAnalyzer
      * megabytes. The streams' serialized size bounds the cache too. Their
      * nested entries take about twice that size in heap: a 32 MiB budget
      * held about 66 MB of a device-selected capture's 512 MB import (#8039).
+     * A stylesheet over this budget with its parsed selectors is cached
+     * without them when that fits: walking it again for every analysis costs
+     * far more than parsing the selectors an analysis reads.
      */
     private const STREAM_CACHE_BYTE_BUDGET = 8388608;
     private static int $streamEntries = 0;

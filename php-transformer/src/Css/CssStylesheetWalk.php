@@ -14,8 +14,9 @@ final class CssStylesheetWalk
     private array $stream = array();
     /** @var array<string, int> */
     private array $layerRanks = array();
-    /** Serialized size of the stream's entries, parsed selectors included. */
+    /** Serialized size of the stream's entries as it holds them. */
     private int $bytes = 0;
+    private bool $holdsParsed = true;
 
     /**
      * @param list<string> $properties
@@ -164,25 +165,30 @@ final class CssStylesheetWalk
 
     /**
      * A parsed selector takes many times its text in heap. A stream too large
-     * to cache is read once, so it holds the text alone and its reader parses
-     * each selector as it reaches it.
+     * to cache with them holds the text alone, and its reader parses each
+     * selector as it reaches it.
      *
      * @param array<string, mixed> $entry
      */
     private function append(array $entry): void
     {
-        $held = $this->bytes <= $this->maxParsedBytes;
-        $this->bytes += strlen(serialize($entry));
-        if ( $this->bytes > $this->maxParsedBytes ) {
-            if ( $held ) {
-                foreach ( $this->stream as $index => $earlier ) {
-                    if ( isset($earlier['selectors']) ) {
-                        $this->stream[ $index ] = self::withoutParsedSelectors($earlier);
-                    }
+        if ( ! $this->holdsParsed ) {
+            $entry = self::withoutParsedSelectors($entry);
+        }
+        $size = strlen(serialize($entry));
+        if ( $this->holdsParsed && $this->bytes + $size > $this->maxParsedBytes ) {
+            $this->holdsParsed = false;
+            $this->bytes = 0;
+            foreach ( $this->stream as $index => $earlier ) {
+                if ( isset($earlier['selectors']) ) {
+                    $this->stream[ $index ] = self::withoutParsedSelectors($earlier);
+                    $this->bytes += strlen(serialize($this->stream[ $index ]));
                 }
             }
             $entry = self::withoutParsedSelectors($entry);
+            $size = strlen(serialize($entry));
         }
+        $this->bytes += $size;
         $this->stream[] = $entry;
     }
 
