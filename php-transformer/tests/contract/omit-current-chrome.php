@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PostBlocks;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 function add_action(...$args): void {}
@@ -115,5 +116,13 @@ foreach ($lists + array('six' => array('one', 'two', 'gone')) as $post => $expec
 foreach (array('a different replacement' => array('two' => array('one', 'gone', 'four')), 'another order' => array('two' => array('gone', 'one', 'three'))) as $label => $override) {
     $negative = $capped(array_replace($lists, $override));
     $assert(!str_contains(implode('', array_column($negative['templates'], 'canonical_block_markup')), '"replaces":'), "No capped list is inferred from {$label}.");
+}
+// Sharing article chrome can move the whole list out of the template into a
+// part. The theme still has to ship the filter that drops the current post.
+$document = static fn(string $slug, string $markup): array => array('slug' => $slug, 'source_path' => $slug . '.html', 'canonical_block_markup' => $markup, 'metadata' => array());
+$template = $document('single', '<!-- wp:template-part {"slug":"article-chrome"} /-->');
+foreach (array('blocksEngineOmitCurrent' => true, 'other' => false) as $key => $ships) {
+    $source = ThemeBootstrap::functionsPhp(array(), parts: array($document('article-chrome', '<!-- wp:group {"metadata":{"' . $key . '":"/one"}} --><div class="wp-block-group"></div><!-- /wp:group -->')), templates: array($template));
+    $assert($ships === str_contains($source, "['metadata']['blocksEngineOmitCurrent']"), 'A list in a shared part ' . ($ships ? 'ships' : 'without the marker does not ship') . ' the omit-current filter.');
 }
 echo "omit-current chrome contract passed\n";

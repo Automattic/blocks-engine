@@ -837,7 +837,7 @@ PHP, array(
         if ('' !== $archivePageSizes) $lines[] = $archivePageSizes;
         // Route-owned single chrome fills slots in the shared template frame.
         if (self::markupContains($templates, 'blocksEngineSingleChrome')) $lines[] = EntryContentTemplates::bootstrap();
-        if (self::markupContains(array_merge($templates, $pages), SelfExcludingChrome::MARKER)) $lines[] = SelfExcludingChrome::bootstrap();
+        if (self::markupContains($documents, SelfExcludingChrome::MARKER)) $lines[] = SelfExcludingChrome::bootstrap();
         if (self::markupContains(array_merge($templates, $parts), FeaturedBackground::MARKER)) $lines[] = FeaturedBackground::bootstrap();
         self::serve($lines, $served, $units, 'template_frame');
         if (self::markupContains($documentsWithMenus, 'data-blocks-engine-route-state')) {
