@@ -135,7 +135,29 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         // its rules carry no condition of their own. Margins and paddings are
         // read per side, so a side every device agrees on stays native.
         foreach ($this->authorViewport->propertiesDifferingByCaptureDevice($element, array_keys($declarations)) as $property) {
-            if (1 === preg_match('/^(?:margin|padding)-(?:top|right|bottom|left)$/', $property)) {
+            if (1 === preg_match('/^(margin|padding)-(top|right|bottom|left)$/', $property, $spacing)) {
+                // Removing the longhand alone exposes the shorthand beneath it.
+                // Keep its other sides without reintroducing this device-owned side.
+                $box = $spacing[1];
+                $shorthand = $declarations[$box] ?? '';
+                $value = CssValueInspector::withoutImportant($shorthand);
+                if ('' !== $value && CssValueInspector::hasPositionalSides($value)) {
+                    $sides = array_combine(array('top', 'right', 'bottom', 'left'), CssValueInspector::expandBoxShorthand($value));
+                    $expanded = array();
+                    foreach ($declarations as $name => $declaration) {
+                        if ($name !== $box) {
+                            $expanded[$name] = $declaration;
+                            continue;
+                        }
+                        foreach ($sides as $side => $part) {
+                            $longhand = $box . '-' . $side;
+                            if (! isset($declarations[$longhand])) {
+                                $expanded[$longhand] = $part . (CssValueInspector::isImportant($shorthand) ? ' !important' : '');
+                            }
+                        }
+                    }
+                    $declarations = $expanded;
+                }
                 unset($declarations[$property]);
             } else {
                 $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
