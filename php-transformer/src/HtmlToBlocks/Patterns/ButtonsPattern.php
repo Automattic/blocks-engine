@@ -776,7 +776,9 @@ final class ButtonsPattern
     {
         // An icon-only core/button has no visible accessible name. `title` is
         // its supported content attribute and retains the source aria label.
-        return '' === $this->normalizedAccessibleText($this->plainText($text))
+        // A label the page never shows gives it no name either.
+        $visible = preg_replace('/<span\b[^>]*\bstyle="[^"]*display:\s*none[^"]*"[^>]*>[^<]*<\/span>/i', '', $text) ?? $text;
+        return '' === $this->normalizedAccessibleText($this->plainText($visible))
             ? $this->buttonAccessibleTitle($anchor)
             : $this->buttonTitle($anchor);
     }
