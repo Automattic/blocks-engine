@@ -272,12 +272,13 @@ final class FormControlMetadataBuilder
         // A honeypot's label and field-container copy are decoys, not context.
         $claimedLabels = FormControlClassifier::honeypotCopyElements($form);
         $inferredLabels = array();
+        $renderedForms = new \SplObjectStorage();
         $claimedTexts = array();
         foreach ( $form->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement || ! FormControlClassifier::isControlElement($node) ) {
                 continue;
             }
-            if ( FormControlClassifier::isNonAuthoredControl($node) ) {
+            if ( FormControlClassifier::isNonAuthoredControl($node, $renderedForms) ) {
                 continue;
             }
             ++$totalControls;
@@ -327,7 +328,7 @@ final class FormControlMetadataBuilder
                 continue;
             }
             if ( FormControlClassifier::isControlElement($node) ) {
-                if ( ! FormControlClassifier::isNonAuthoredControl($node) ) {
+                if ( ! FormControlClassifier::isNonAuthoredControl($node, $renderedForms) ) {
                     ++$seenControls;
                     $precedingControl = $node;
                 }

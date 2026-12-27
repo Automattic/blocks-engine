@@ -13,8 +13,10 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 $assert = static function (bool $condition, string $message, string $detail = ''): void {
     if ( ! $condition ) {
@@ -56,5 +58,26 @@ foreach ( array( array( 40, 80 ), array( 80, 160 ) ) as [ $small, $large ] ) {
     $ratio = $visits[$large] / max(1, $visits[$small]);
     $assert($ratio < 2.5, 'Doubling the controls at most about doubles the control-scan visits (' . $small . ' -> ' . $large . ').', json_encode($visits) . ' ratio ' . round($ratio, 2));
 }
+
+// A closed configurator: capture saw none of its fields rendered, so each one
+// asks whether the form has a rendered field and no field answers early.
+$unrendered = static function (int $controls): int {
+    $state = htmlspecialchars((string) json_encode(array( 'version' => 1, 'kind' => 'input', 'type' => 'text', 'value' => '', 'defaultValue' => '', 'checked' => false, 'defaultChecked' => false, 'indeterminate' => false, 'rendered' => false )), ENT_QUOTES);
+    $fields = '';
+    for ( $i = 0; $i < $controls; ++$i ) {
+        $fields .= '<label>Option ' . $i . ' <input type="text" name="o' . $i . '" ' . CaptureEvidence::NATIVE_CONTROL_STATE . '="' . $state . '"></label>';
+    }
+    $document = HtmlSerialization::parseDocument('<form action="/quote" method="post">' . $fields . '</form>');
+    $form = $document->getElementsByTagName('form')->item(0);
+    $before = FormControlClassifier::controlScanVisits();
+    $kept = FormControlClassifier::controlElements($form);
+    if ( $controls !== count($kept) ) {
+        throw new RuntimeException('Fields stay authored when no peer rendered: ' . count($kept) . ' of ' . $controls);
+    }
+
+    return FormControlClassifier::controlScanVisits() - $before;
+};
+$ratio = $unrendered(160) / $unrendered(80);
+$assert($ratio < 2.5, 'Doubling the unrendered controls at most about doubles the control-scan visits.', 'ratio ' . round($ratio, 2));
 
 echo "form-conversion-linear-control-scans: ok\n";
