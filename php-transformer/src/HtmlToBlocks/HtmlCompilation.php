@@ -1992,7 +1992,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->svgMaterializer,
                 $this->projectedNavigation,
                 isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true),
-                emptyElementFootprint: $this->emptyElementFootprint
+                emptyElementFootprint: $this->emptyElementFootprint,
+                withDeviceVisibility: fn (array $attrs, DOMElement $element): array => $this->blockMaterializer->withDeviceVisibility($attrs, $element)
             ),
             new MediaPatternContext($this->styleResolver, $this->imageUrls, $this->imageDimensions, $this->session),
             new ColumnsPatternContext($this->styleResolver),
