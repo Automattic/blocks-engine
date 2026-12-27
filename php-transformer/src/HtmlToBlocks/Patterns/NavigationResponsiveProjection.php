@@ -593,20 +593,20 @@ final class NavigationResponsiveProjection
      */
     public function withResolvedVerticalNavigationOrientation(array $attrs, DOMElement $element, NavigationPatternContext $navigationContext): array
     {
-        if ( is_array($attrs['layout'] ?? null) ) {
+        if ( is_array($attrs['layout'] ?? null) && 'flex' !== ($attrs['layout']['type'] ?? null) ) {
             return $attrs;
         }
 
-        $style = $navigationContext->resolvedStyle($element);
-        if ( ! CssValueInspector::isFlexColumn(SourceDeclarations::parse($style)) ) {
+        $column = $navigationContext->navigationColumn($element);
+        if ( array() === $column ) {
             return $attrs;
         }
 
         $attrs['layout'] = array(
             'type' => 'flex',
             'orientation' => 'vertical',
-            'justifyContent' => $this->verticalNavigationJustification($style),
-        );
+            'justifyContent' => $this->verticalNavigationJustification($column),
+        ) + ($attrs['layout'] ?? array());
         $marker = 'blocks-engine-navigation-direction-' . substr(hash('sha256', SourceDom::elementSelector($element)), 0, 12);
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
         $navigationContext->projectNavigationDirection($element, $marker);
@@ -690,10 +690,10 @@ final class NavigationResponsiveProjection
         return 0 < $items;
     }
 
-    /** The source column's cross-axis alignment, in core's vertical-flex vocabulary. */
-    private function verticalNavigationJustification(string $style): string
+    /** @param array<string, string> $column The source column's cross-axis alignment, in core's vocabulary. */
+    private function verticalNavigationJustification(array $column): string
     {
-        $value = CssValueInspector::declared(SourceDeclarations::parse($style), 'align-items');
+        $value = CssValueInspector::declared($column, 'align-items');
         if ( '' !== $value ) {
             if ( str_contains($value, 'flex-end') || preg_match('/(?:^|\s|,)(?:end|self-end)(?:\s|$|,)/', $value) ) {
                 return 'right';
@@ -722,6 +722,9 @@ final class NavigationResponsiveProjection
      */
     public function withResolvedListPackingJustification(array $attrs, DOMElement $list, NavigationPatternContext $navigationContext): array
     {
+        if ( str_contains((string) ($attrs['className'] ?? ''), 'blocks-engine-navigation-direction-') ) {
+            return $attrs;
+        }
         $style = $navigationContext->resolvedStyle($list);
         if ( ! in_array($navigationContext->styleResolver()->conditionalStyle()->resolvedConditionalDisplay($list), array( 'flex', 'inline-flex' ), true)
             && $this->isResolvedNavigationRow($list, $navigationContext) ) {

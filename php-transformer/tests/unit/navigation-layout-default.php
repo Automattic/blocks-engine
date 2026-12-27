@@ -42,7 +42,7 @@ $assert(
 
 $vertical = ( new HtmlTransformer() )->transform('<nav style="display:flex;flex-direction:column"><ul><li><a href="/">Home</a></li></ul></nav>')->toArray();
 $assert(
-    array( 'type' => 'flex', 'orientation' => 'vertical' ) === ($vertical['blocks'][0]['attrs']['layout'] ?? null),
+    array( 'type' => 'flex', 'orientation' => 'vertical', 'justifyContent' => 'left' ) === ($vertical['blocks'][0]['attrs']['layout'] ?? null),
     'an explicit vertical flex navigation retains its native flex intent'
 );
 

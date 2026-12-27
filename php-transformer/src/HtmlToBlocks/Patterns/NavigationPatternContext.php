@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAn
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\SourceTargetProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EmptyElementFootprint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationRowLayout;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationDefaultLinkPresentation;
@@ -54,7 +55,8 @@ final class NavigationPatternContext
         // A probe recognizes a menu only to classify its source element; the
         // conversion that emits the menu publishes its subjects.
         private readonly bool $publishesSubjects = true,
-        private readonly ?Closure $isHiddenPresentationScaffolding = null
+        private readonly ?Closure $isHiddenPresentationScaffolding = null,
+        private readonly ?EmptyElementFootprint $emptyElementFootprint = null
     ) {
     }
 
@@ -1666,7 +1668,7 @@ final class NavigationPatternContext
     }
 
     /** The source anchor remains a distinct CSS subject inside Core's item. */
-    public function navigationAnchorSubjectMarker(DOMElement $anchor, ?DOMElement $item = null): string
+    public function navigationAnchorSubjectMarker(DOMElement $anchor, ?DOMElement $item = null, bool $retainsDecorations = false): string
     {
         if ($this->runtimeIslands?->isRuntimeDomTarget($anchor) ?? false) return '';
         $presented = $this->hasNavigationSubjectPresentation($anchor) || ($item instanceof DOMElement && $this->hasNavigationSubjectPresentation($item));
@@ -1679,7 +1681,7 @@ final class NavigationPatternContext
         foreach ($anchor->getElementsByTagName('*') as $label) {
             if ('div' === strtolower($label->tagName) && 0 === $label->childElementCount && '' !== trim($label->getAttribute('class'))) $labelSubjects[] = $label;
         }
-        if (!$presented && array() === $labelSubjects) return '';
+        if (!$retainsDecorations && !$presented && array() === $labelSubjects) return '';
         $marker = $this->navigationSubjectMarker($anchor, 'anchor');
         $target = self::itemContentTarget('.wp-block-navigation .wp-block-navigation-item.' . $marker);
         $this->pendingNavigationSubjects[$anchor->getNodePath() ?? ''] = array('marker' => $marker, 'target' => $target, 'source' => SourceDom::elementSelector($anchor));
@@ -2052,6 +2054,45 @@ final class NavigationPatternContext
         }
 
         return $chain;
+    }
+
+    /** @return list<array{tag: string, after: bool, className: string, style: string}> */
+    public function navigationLabelDecorations(DOMElement $anchor): array
+    {
+        if ( null === $this->emptyElementFootprint || '' === trim($anchor->textContent) || ! $this->isInNavigationColumn($anchor) ) {
+            return array();
+        }
+        $result = array();
+        $after = false;
+        foreach ( $anchor->childNodes as $child ) {
+            if ( '' !== trim($child->textContent) ) {
+                $after = true;
+                continue;
+            }
+            if ( ! $child instanceof DOMElement || ! in_array(strtolower($child->tagName), array( 'span', 'div' ), true)
+                || $child->childElementCount || $child->hasAttribute('role') || $child->hasAttribute('tabindex')
+                || $this->emptyElementFootprint->rendersNothing($child) ) {
+                continue;
+            }
+            for ( $next = $child->nextSibling; $after && null !== $next; $next = $next->nextSibling ) {
+                if ( '' !== trim($next->textContent) ) {
+                    continue 2;
+                }
+            }
+            $marker = $this->navigationSubjectMarker($child, 'artwork');
+            $this->pendingNavigationSubjects[$child->getNodePath() ?? ''] = array(
+                'marker' => $marker,
+                'target' => '.wp-block-navigation .wp-block-navigation-item__content>.' . $marker,
+            );
+            $result[] = array(
+                'tag' => strtolower($child->tagName),
+                'after' => $after,
+                'className' => SourceDom::mergeClassNames($child->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($child)), $marker),
+                'style' => $this->serializedInlineStyle($child),
+            );
+        }
+
+        return $result;
     }
 
     /** Empty item siblings still own flex gaps and authored divider paint. */
@@ -2811,14 +2852,60 @@ final class NavigationPatternContext
         }
     }
 
-    /** Core's vertical layout must still follow authored breakpoint changes. */
+    public function isInNavigationColumn(DOMElement $item): bool
+    {
+        for ( $host = $item->parentNode; $host instanceof DOMElement; $host = $host->parentNode ) {
+            $tag = strtolower($host->tagName);
+            if ( in_array($tag, array( 'nav', 'ul', 'ol' ), true) && array() !== $this->navigationColumn($host) ) {
+                return true;
+            }
+            if ( 'nav' === $tag ) {
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<string, string> The visible column's resolved layout, if it has one. */
+    public function navigationColumn(DOMElement $element): array
+    {
+        $properties = array( 'display', 'flex-direction', 'align-items' );
+        $reference = $this->styleResolver->authorViewport->reference($element, $properties);
+        if ( CssValueInspector::isFlexColumn($reference) ) {
+            return $reference;
+        }
+        foreach ( $this->styleResolver->conditionalStyle()->propertyViewportWidths($element, $properties) as $width ) {
+            $declarations = $this->styleResolver->authorViewport->atViewport($element, $properties, $width);
+            if ( CssValueInspector::isFlexColumn($declarations) ) {
+                return $declarations;
+            }
+        }
+
+        return array();
+    }
+
+    /** Core's saved orientation is vertical; the author cascade still owns the live axes. */
     public function projectNavigationDirection(DOMElement $element, string $marker): void
     {
-        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'flex-direction');
-        if (!$direction->isConditional()) return;
-        $target = ':root .wp-block-navigation.' . $marker . ' .wp-block-navigation__container';
-        foreach ($direction->conditional() as $queries => $value) {
-            $this->sourceTargetProjection?->record(SourceDom::elementSelector($element), $target, 'flex-direction:' . preg_replace('/\s*!important\s*$/i', '', $value) . '!important', explode('{', $queries));
+        $conditional = $this->styleResolver->conditionalStyle();
+        $source = SourceDom::elementSelector($element);
+        $host = ':root .wp-block-navigation.' . $marker;
+        $target = $host . ',' . $host . ' .wp-block-navigation__container';
+        $inline = SourceDeclarations::inline($element);
+        // Neutralize Core's axis defaults where the source is silent. An
+        // unconditional column can still change either axis at a breakpoint.
+        foreach ( array( 'flex-direction' => 'row', 'align-items' => 'normal', 'justify-content' => 'normal' ) as $property => $default ) {
+            $presentation = $conditional->declaredPresentation($element, $property);
+            $base = $presentation->base();
+            $variants = $presentation->conditional();
+            if ( isset($inline[$property]) && (!CssValueInspector::isImportant($base) || CssValueInspector::isImportant($inline[$property])) ) {
+                $base = $inline[$property];
+                $variants = CssValueInspector::isImportant($base) ? array() : array_filter($variants, CssValueInspector::isImportant(...));
+            }
+            foreach ( array( '' => $base ?: $default ) + $variants as $queries => $value ) {
+                $this->sourceTargetProjection?->record($source, $target, $property . ':' . CssValueInspector::withoutImportant($value) . '!important', '' === $queries ? array() : explode('{', $queries));
+            }
         }
     }
 
