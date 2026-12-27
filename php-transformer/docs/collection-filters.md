@@ -6,10 +6,11 @@ observed category membership, rather than a site-wide WordPress search.
 
 Captured interaction HTML is normalized before projection: absolute `href`,
 `action`, and `src` URLs matching the page's `sourceUrl` origin (scheme, host,
-and port) become root-relative capture paths. Collections, choice groups,
-selectable sets, and other captured-state consumers share this normalization;
-cross-origin URLs and query/fragment suffixes are unchanged. The sidecar itself
-is not rewritten.
+and port) become root-relative capture paths. When the capture receipt lists the
+captured pages, a link to a page it leaves out keeps its source URL. Collections,
+choice groups, selectable sets, and other captured-state consumers share this
+normalization; cross-origin URLs and query/fragment suffixes are unchanged. The
+sidecar itself is not rewritten.
 
 ## Projection and authoring
 
