@@ -108,14 +108,17 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
     }
     $attributes = $block['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null;
     if ( ! is_array( $attributes ) || array() === $attributes || '' === $content ) return $content;
-    // A button's accessible name belongs to its control, not core's wrapper.
-    if ( 'core/button' === ( $block['blockName'] ?? '' ) && is_string( $attributes['aria-label'] ?? null ) ) {
+    // A button's accessible name and disabled state belong to its control, not
+    // core's wrapper.
+    if ( 'core/button' === ( $block['blockName'] ?? '' ) && ( is_string( $attributes['aria-label'] ?? null ) || isset( $attributes['disabled'] ) ) ) {
         $link = new WP_HTML_Tag_Processor( $content );
         if ( $link->next_tag( array( 'class_name' => 'wp-block-button__link' ) ) ) {
-            if ( null === $link->get_attribute( 'aria-label' ) ) $link->set_attribute( 'aria-label', $attributes['aria-label'] );
+            if ( is_string( $attributes['aria-label'] ?? null ) && null === $link->get_attribute( 'aria-label' ) ) $link->set_attribute( 'aria-label', $attributes['aria-label'] );
+            // A link an author gave the button in the editor makes it usable.
+            if ( isset( $attributes['disabled'] ) && null === $link->get_attribute( 'href' ) ) $link->set_attribute( 'disabled', true );
             $content = $link->get_updated_html();
         }
-        unset( $attributes['aria-label'] );
+        unset( $attributes['aria-label'], $attributes['disabled'] );
     }
     $processor = new WP_HTML_Tag_Processor( $content );
     if ( ! $processor->next_tag() ) return $content;

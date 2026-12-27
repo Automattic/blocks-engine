@@ -1133,7 +1133,7 @@ final class CssSelectorMatcher
                     $hasSimple = true;
                     continue;
                 }
-                if ( '(' === ($source[ $offset ] ?? '') || ! $isRightmost || ! in_array($lowerName, array( 'hover', 'focus', 'active', 'visited' ), true) ) {
+                if ( '(' === ($source[ $offset ] ?? '') || ! $isRightmost || ! in_array($lowerName, array( 'hover', 'focus', 'active', 'visited', 'disabled' ), true) ) {
                     return null;
                 }
                 if ( null === $suffix ) {

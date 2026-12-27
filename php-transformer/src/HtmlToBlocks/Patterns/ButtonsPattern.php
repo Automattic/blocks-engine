@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedSelectableSetProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -28,6 +29,13 @@ final class ButtonsPattern
     public const HOST_FLOATS = array( 'left', 'right', 'inline-start', 'inline-end' );
 
     private const BLOCK_LEVEL_LABEL_TAGS = 'address|article|aside|blockquote|div|dl|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|main|nav|ol|p|pre|section|table|ul';
+
+    /** Attributes of a control one of the engine's own view scripts operates. */
+    private const ENGINE_OPERATED_CONTROLS = array(
+        CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_CLOSE, CaptureEvidence::LISTBOX_TRIGGER,
+        CaptureEvidence::GALLERY_DIRECTION, CaptureEvidence::SCROLL_DIRECTION, CaptureEvidence::CHOICE_INDEX,
+        CapturedSelectableSetProjector::TRIGGER_ATTRIBUTE, 'data-blocks-engine-collection-choice',
+    );
 
     private readonly ButtonStyleResolver $styleResolver;
     private readonly ButtonSignalClassifier $signalClassifier;
@@ -187,6 +195,10 @@ final class ButtonsPattern
         // accessible name: core/button saves the label only as a title.
         if ( '' !== trim($button->getAttribute('aria-label')) && SourceDom::isNamedDialogCloseControl($button) && $this->hasMateriallyDifferentAccessibleLabel($button, $text) ) {
             $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['aria-label'] = $accessibleTitle;
+        }
+
+        if ( $this->staysDisabled($button) ) {
+            $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['disabled'] = '';
         }
 
         return $createBlock('core/button', array_filter(array_merge(
@@ -1247,6 +1259,38 @@ final class ButtonsPattern
         }
 
         return array( 'type' => 'input' === strtolower($button->tagName) ? FormControlClassifier::controlType($button) : $button->getAttribute('type') );
+    }
+
+    /**
+     * Whether a control disabled in the source keeps that state for good.
+     *
+     * A control the engine operates itself (a dialog's opener or closer, a
+     * tab, a choice, a filter, a form's submit) would ship dead: no source
+     * script is left to enable it. Those keep rendering enabled.
+     */
+    private function staysDisabled(DOMElement $button): bool
+    {
+        if ( ! $button->hasAttribute('disabled')
+            || $button->hasAttribute('form')
+            || $this->hasRuntimeBehaviorSignal($button)
+            || SourceDom::hasAncestorTag($button, array( 'form' ))
+            || SourceDom::isBoundCapturedDialogTrigger($button)
+            || SourceDom::isBoundCapturedDialogCloser($button)
+            || SourceDom::isNamedDialogCloseControl($button) ) {
+            return false;
+        }
+        foreach ( self::ENGINE_OPERATED_CONTROLS as $attribute ) {
+            if ( $button->hasAttribute($attribute) ) {
+                return false;
+            }
+        }
+        for ( $node = $button->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'true' === SourceDom::attr($node, 'data-blocks-engine-choice-group') ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function hasRuntimeBehaviorSignal(DOMElement $element): bool

@@ -2791,7 +2791,7 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public static function selectorCarriesPseudoState(string $selector): bool
     {
-        return 1 === preg_match('/:{1,2}(?:hover|focus-visible|focus-within|focus|active|visited|before|after)\b/i', $selector);
+        return 1 === preg_match('/:{1,2}(?:hover|focus-visible|focus-within|focus|active|visited|before|after)\b|(?<!:not\(|\\\\):disabled\b/i', $selector);
     }
 
     public function presentationClassName(string $className): string

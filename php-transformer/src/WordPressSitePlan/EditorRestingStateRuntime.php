@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+
 /**
  * The front end applies some resting state that the block editor's own edit
  * components never render, so the editor canvas paints content the visitor
@@ -19,7 +21,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
  *    overrides the author's image height;
  *  - a captured device document group keeps its document gate
  *    ({@see DeviceDocumentGroups}) in the same runtime metadata, and every
- *    rule scoped to that document names the gate.
+ *    rule scoped to that document names the gate;
+ *  - a core/button disabled at rest renders `disabled` on its control, but
+ *    the editor's control is a rich-text box `:disabled` never matches, so it
+ *    carries DISABLED_ATTRIBUTE and the stylesheets match either.
  *
  * The editor module restates that resting state on the editor's block
  * elements. A hidden block shows again while it or a descendant is selected,
@@ -30,6 +35,29 @@ final class EditorRestingStateRuntime
     /** Markers in saved markup that make the module apply. */
     public const MARKERS = array('blocksEngineRuntimeAttributes', 'blocksEngineDialog', '<!-- wp:image');
 
+    /** On the editor's rich-text control of a button that renders disabled. */
+    private const DISABLED_ATTRIBUTE = 'data-blocks-engine-disabled';
+
+    /**
+     * `:disabled` arms also match the editor's stand-in for a disabled
+     * button, at the same specificity, where the markup has such a button.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @return list<array<string,mixed>>
+     */
+    public static function withDisabledButtons(array $assets, string $markup): array
+    {
+        if (1 !== preg_match('/"blocksEngineRuntimeAttributes":\{[^{}]*"disabled":/', $markup)) return $assets;
+        $transformer = new CssStylesheetTransformer();
+        foreach ($assets as $index => $asset) {
+            $css = $asset['content'] ?? null;
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($css) || isset($asset['payload_reference']) || false === stripos($css, ':disabled')) continue;
+            $matched = $transformer->transformStyleRules($css, static fn(string $selector, string $body): string => (string) preg_replace('/(?<!\\\\):disabled(?![\w-])/i', ':is(:disabled,[' . self::DISABLED_ATTRIBUTE . '])', $selector) . '{' . $body . '}');
+            if ($matched !== $css) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $matched);
+        }
+        return $assets;
+    }
+
     public static function source(): string
     {
         return "add_action( 'enqueue_block_editor_assets', static function (): void { wp_add_inline_script( 'wp-block-editor', " . var_export(self::script(), true) . ", 'after' ); } );";
@@ -37,7 +65,7 @@ final class EditorRestingStateRuntime
 
     public static function script(): string
     {
-        return str_replace('__DEVICE_GATE__', (string) json_encode(DeviceDocumentGroups::GATE_ATTRIBUTES), <<<'JS'
+        return str_replace(array('__DEVICE_GATE__', '__DISABLED__'), array((string) json_encode(DeviceDocumentGroups::GATE_ATTRIBUTES), self::DISABLED_ATTRIBUTE), <<<'JS'
 ( function( hooks, element, data, compose ) {
     if ( ! hooks || ! element || ! data || ! compose ) return;
     var createElement = element.createElement;
@@ -126,8 +154,11 @@ final class EditorRestingStateRuntime
             var image = 'core/image' === props.name;
             var linkClasses = image && attributes.href ? String( attributes.linkClass || '' ).split( /\s+/ ).filter( Boolean ) : [];
             var autoHeight = image && ( undefined === attributes.height || null === attributes.height || '' === attributes.height );
+            // A link given to the button makes it usable, as on the front end.
+            var runtime = attributes.metadata && attributes.metadata.blocksEngineRuntimeAttributes || {};
+            var disabled = 'core/button' === props.name && 'string' === typeof runtime.disabled && ! attributes.url;
             element.useEffect( function() {
-                if ( ! linkClasses.length && ! autoHeight ) return;
+                if ( ! linkClasses.length && ! autoHeight && ! disabled ) return;
                 var node = blockElement( props.clientId );
                 if ( ! node ) return;
                 var apply = function() {
@@ -135,11 +166,21 @@ final class EditorRestingStateRuntime
                     if ( link ) linkClasses.forEach( function( name ) { if ( ! link.classList.contains( name ) ) link.classList.add( name ); } );
                     var img = autoHeight ? node.querySelector( 'img' ) : null;
                     if ( img && 'auto' === img.style.height ) img.style.removeProperty( 'height' );
+                    var control = disabled ? node.querySelector( '.wp-block-button__link' ) : null;
+                    if ( control && ! control.hasAttribute( '__DISABLED__' ) ) control.setAttribute( '__DISABLED__', '' );
+                    // Its label stays editable under an authored `pointer-events: none`.
+                    if ( control && 'auto' !== control.style.pointerEvents ) control.style.setProperty( 'pointer-events', 'auto', 'important' );
                 };
                 apply();
                 var observer = new node.ownerDocument.defaultView.MutationObserver( apply );
                 observer.observe( node, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'style' ] } );
-                return function() { observer.disconnect(); };
+                return function() {
+                    observer.disconnect();
+                    var control = disabled ? node.querySelector( '[__DISABLED__]' ) : null;
+                    if ( ! control ) return;
+                    control.removeAttribute( '__DISABLED__' );
+                    control.style.removeProperty( 'pointer-events' );
+                };
             } );
             var gate = deviceGate( attributes );
             var resting = hidden && ! editing;
