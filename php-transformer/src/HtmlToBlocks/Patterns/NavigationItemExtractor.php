@@ -1377,7 +1377,6 @@ final class NavigationItemExtractor
         // stays on the plain linked-submenu path.
         $subjectMarker = $item->isSameNode($anchor) || (null !== $submenuContainer && ! $this->isSubmenuToggleControl($anchor) && $anchor->parentNode?->isSameNode($item)) ? '' : ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item) ?? '');
         if ('' !== $subjectMarker) {
-            $navigationContext->observeItemBoxOn($anchor, $item);
             // Boxes that render again undo their folds before the anchor reads its box.
             $boxes = $navigationContext->navigationAnchorBoxes($anchor, $item, null !== $submenuContainer);
             $anchorClassName = SourceDom::mergeClassNames((string) ($anchorAttrs['className'] ?? $anchor->getAttribute('class')));
@@ -1409,7 +1408,9 @@ final class NavigationItemExtractor
                 $siblings = $navigationContext->navigationItemEmptySiblings($anchor, $item);
                 if (array() !== $siblings) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['siblings'] = $siblings;
             }
-            $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $navigationContext->navigationItemSubjectMarker($item));
+            $itemMarker = $navigationContext->navigationItemSubjectMarker($item);
+            if (null === $submenuContainer) $navigationContext->observeItemBoxOn($anchor, $item, $itemMarker, $subjectMarker);
+            $itemAttrs['className'] = trim((string) ($itemAttrs['className'] ?? '') . ' ' . $itemMarker);
         }
         if ( $submenuContainer instanceof DOMElement ) {
             $navigationContext?->recordSubmenuDisclosure($item, $submenuContainer, $this->separateSubmenuToggle($item, $anchor, $submenuContainer), $isCurrentNavigationItem);
