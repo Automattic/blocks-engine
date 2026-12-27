@@ -180,6 +180,8 @@ final class FormLayoutGraphBuilder
         // rightmost compound's key.
         $scopeIndex = $selectorCache->subjectElementIndex($scopeElements);
         $ancestorIndex = $selectorCache->subjectElementIndex(array_values($ancestorVisits));
+        $deviceClasses = new DeviceClassLayout($ancestorVisits);
+        $deviceIndexes = array_map(static fn (CssSelectorMatchCache $matches): array => $matches->subjectElementIndex($scopeElements), $deviceClasses->matchesByDevice());
         $analysis = (new CssRuleAnalyzer())->analyze(
             $stylesheets,
             $inlineCss,
@@ -188,7 +190,17 @@ final class FormLayoutGraphBuilder
             self::MAX_RULES,
             self::MAX_SELECTORS,
             self::MAX_CONDITION_DEPTH,
-            static fn (array $selector, string $selectorText): bool => $selectorCache->anySubjectMatches($scopeIndex, $selectorText, $selector, true),
+            static function (array $selector, string $selectorText) use ($selectorCache, $scopeIndex, $deviceClasses, $deviceIndexes): bool {
+                if ( $selectorCache->anySubjectMatches($scopeIndex, $selectorText, $selector, true) ) {
+                    return true;
+                }
+                foreach ( $deviceClasses->matchesByDevice() as $device => $matches ) {
+                    if ( $matches->anySubjectMatches($deviceIndexes[$device], $selectorText, $selector, false) ) {
+                        return true;
+                    }
+                }
+                return false;
+            },
             CssAnalysisLimits::MAX_SCANNED_SELECTORS
         );
         $this->diagnostics = array_merge($this->diagnostics, $analysis['diagnostics']);
@@ -372,6 +384,9 @@ final class FormLayoutGraphBuilder
                     $nodes[$entry['id']]['layout']['height'] = $height;
                     if ( isset($nodes[$entry['id']]['presentation']['styles']['height']) ) $nodes[$entry['id']]['presentation']['styles']['height'] = $height;
                 }
+                foreach ( $this->deviceClassReferences($deviceClasses, $resolved[$entry['id']][0]['base'], $entry['element'], $analysis['rules']) as $property => $reference ) {
+                    if ( isset($nodes[$entry['id']]['layout'][self::layoutKey($property)]) ) $nodes[$entry['id']]['layout'][self::layoutKey($property)] = $reference;
+                }
             }
         }
 
@@ -405,6 +420,34 @@ final class FormLayoutGraphBuilder
         // A media condition that changes the value is already a variant of it.
         return null === $value || array() !== $this->customProperties->conditionsChanging($value, $element, $customPropertyRules) ? null
             : $this->customProperties->deviceReference($value, $element, $customPropertyRules);
+    }
+
+    /**
+     * The base tracks and gaps that the classes the box has on another captured
+     * device change, kept live so the provider's box follows the source's.
+     *
+     * @param array<string, array<string, mixed>> $base
+     * @param list<array<string, mixed>> $rules
+     * @return array<string, string>
+     */
+    private function deviceClassReferences(DeviceClassLayout $deviceClasses, array $base, DOMElement $element, array $rules): array
+    {
+        if ( ! $element->hasAttribute(CaptureEvidence::DEVICE_CLASS) ) {
+            return array();
+        }
+        // The reads below answer for another device, not for this graph's evidence.
+        $state = array( $this->selectorCache, $this->ruleCandidates, $this->diagnostics, $this->truncated );
+        $deviceBases = array();
+        foreach ( $deviceClasses->matchesByDevice() as $device => $matches ) {
+            $this->selectorCache = $matches;
+            $this->ruleCandidates = new CssRuleListCandidates($matches);
+            $deviceBases[$device] = $this->matched($element, array_values(array_filter(
+                $rules,
+                static fn (array $rule): bool => ! isset($rule['capture_devices']) || in_array($device, $rule['capture_devices'], true)
+            )))['base'];
+        }
+        [ $this->selectorCache, $this->ruleCandidates, $this->diagnostics, $this->truncated ] = $state;
+        return $deviceClasses->references($base, $deviceBases);
     }
 
     /**

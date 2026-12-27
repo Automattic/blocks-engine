@@ -458,6 +458,9 @@ entry that repeats the element's own `style` therefore counts as no entry.
 `data-blocks-engine-capture-device-class` holds per-device class lists, keyed by
 device; the overlay swaps the selected device's tokens in. Native blocks retain
 it the same way, and the author rules for those tokens stay in the theme CSS.
+A form's layout graph states grid tracks and gaps that those tokens change as
+`var(--blocks-engine-device-…,<desktop value>)`; the author rule also declares
+that property for its device, so a provider box inside the source box follows it.
 
 ### Published for downstream importers
 
