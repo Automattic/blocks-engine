@@ -88,6 +88,18 @@ $assert('nowrap' === ($menuRow['attrs']['layout']['flexWrap'] ?? null), 'a menu 
 $menuRowWraps = $compileHtml($menuRowPage('.row{flex-wrap:wrap}'));
 $assert(is_array($menuRowWraps['attrs']) && !isset($menuRowWraps['attrs']['layout']['flexWrap']), 'a wrapping menu row keeps core\'s wrap', json_encode($menuRowWraps['attrs']));
 
+// 7. A list of inline-block items is one unbreakable line under
+// `white-space:nowrap`. In a box narrower than the menu it overflows from the
+// start edge, so the flex row must not wrap, shrink or centre its overflow.
+$inlineList = static fn (string $css): array => $navigation('.links{position:relative;width:0}.menu{position:absolute;width:100%;margin:0;padding:0;text-align:center}.menu li{display:inline-block}' . $css, $list);
+$unbreakable = $inlineList('.menu{white-space:nowrap}');
+$assert('nowrap' === ($unbreakable['attrs']['layout']['flexWrap'] ?? null) && 'center' === ($unbreakable['attrs']['layout']['justifyContent'] ?? null), 'an unbreakable inline row is carried as nowrap', json_encode($unbreakable['attrs']));
+$assert(str_contains($unbreakable['css'], '{text-align:center;justify-content:safe center!important}'), 'an overflowing centred row starts at its box and its items keep centred text', $unbreakable['css']);
+$assert(str_contains($unbreakable['css'], '.wp-block-navigation-item{flex-shrink:0}'), 'items keep their widths in an overflowing row', $unbreakable['css']);
+foreach (array('', '.menu{white-space:nowrap}@media (max-width:900px){.menu{white-space:normal}}') as $breakable) {
+    $assert(!isset($inlineList($breakable)['attrs']['layout']['flexWrap']), 'an inline row that may break keeps core\'s wrap', $breakable);
+}
+
 // The responsive list container's wrap rule is asserted in
 // tests/unit/engine-support-css-asset.php.
 
