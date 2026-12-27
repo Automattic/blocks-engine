@@ -1775,6 +1775,12 @@ final class ShellExtraction
                 $candidate = $candidates[$index][0];
                 if (!isset($cluster['candidate']) || (!empty($pages[$index]['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $cluster['candidate'])) $cluster['candidate'] = $candidate;
             }
+            // Source equality can group routes whose own rules paint the shell
+            // apart; the part states only the colours all of them show.
+            $copies = array_map(static fn(int $index): string => (string) ($candidates[$index][0]['markup'] ?? ''), $cluster['indexes']);
+            foreach (array('template_part_markup', 'inline_template_part_markup') as $field) {
+                if (is_string($cluster['candidate'][$field] ?? null)) $cluster['candidate'][$field] = RouteVaryingPaint::without($cluster['candidate'][$field], $copies);
+            }
         }
         unset($cluster);
         uasort($clusters, static fn(array $left, array $right): int => count($right['indexes']) <=> count($left['indexes']) ?: strcmp($left['candidate']['source_path'], $right['candidate']['source_path']));

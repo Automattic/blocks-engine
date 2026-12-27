@@ -180,6 +180,11 @@ final class RichTextStylingHookNormalizer
         $hasStyling = false;
         foreach ( $element->attributes ?? array() as $attribute ) {
             $attributeName = strtolower($attribute->nodeName);
+            // A data attribute (a fitted-text script's bookkeeping) stays on
+            // the format tag and leaves its paint to the nested carrier.
+            if ( str_starts_with($attributeName, 'data-') && 'data-blocks-engine-richtext-marker' !== $attributeName ) {
+                continue;
+            }
             if ( ! in_array($attributeName, array( 'class', 'style', 'data-blocks-engine-richtext-marker' ), true) ) {
                 return false;
             }
@@ -465,6 +470,9 @@ final class RichTextStylingHookNormalizer
 
         $mark = $document->createElement('mark');
         foreach ( $sourceIsLink ? array() : $this->richTextSafeIdentityAttributes($element) as $name => $value ) {
+            if ( ! $carrierReplacesSource && str_starts_with($name, 'data-') ) {
+                continue;
+            }
             $mark->setAttribute($name, $value);
         }
         $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
@@ -505,6 +513,11 @@ final class RichTextStylingHookNormalizer
             $element->removeAttribute('class');
         }
         $element->removeAttribute('style');
+        if ( '' !== $marker && in_array(strtolower($element->tagName), array( 'em', 'i', 'strong', 'b' ), true) ) {
+            // The marker's rules paint the carrier. Matching the kept tag too
+            // draws a border twice and multiplies an `em` size by itself.
+            $element->removeAttribute('data-blocks-engine-richtext-marker');
+        }
         $element->appendChild($mark);
         return true;
     }
