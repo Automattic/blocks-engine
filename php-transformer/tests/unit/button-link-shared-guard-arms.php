@@ -31,11 +31,12 @@ $cases = array(
     ),
     'a later rule still wins on the carriers it names' => array(
         'css' => '.s{padding:4px}.t{padding:9px}.u{padding:5px}', 'buttons' => array('s', 's t', 'u', 't u'),
-        'declaration' => 'padding:9px', 'lists' => array(2), 'property' => 'padding', 'winners' => array('4px', '9px', '5px', '5px'),
+        // `.u` always wins on the last button's carrier, so it is not named here.
+        'declaration' => 'padding:9px', 'lists' => array(1), 'property' => 'padding', 'winners' => array('4px', '9px', '5px', '5px'),
     ),
     'a more specific carrier stays separate and still wins' => array(
         'css' => '.s{line-height:16px}.w .t{line-height:16px}.a{line-height:20px}.b{padding:6px}', 'buttons' => array('s', 's a', 't', 't a b'),
-        'declaration' => 'line-height:16px', 'lists' => array(2, 2), 'property' => 'line-height', 'winners' => array('16px', '20px', '16px', '16px'),
+        'declaration' => 'line-height:16px', 'lists' => array(1, 2), 'property' => 'line-height', 'winners' => array('16px', '20px', '16px', '16px'),
     ),
     'carriers with different state guards stay separate' => array(
         'css' => '.s:hover{color:red}.t:focus{color:red}', 'buttons' => array('s', 't'),

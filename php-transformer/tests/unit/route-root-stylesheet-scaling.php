@@ -12,10 +12,11 @@ $assert = static function (bool $ok, string $message): void {
 $css = '';
 // Eight rule pairs keep first, middle and last samples distinct; no route or
 // rule count threshold applies, so the doubling check needs only 4 -> 8 routes.
+// A `calc()` a browser might drop overrides no earlier rule, so each rule ships.
 $samples = array(0, 3, 7);
 for ($i = 0; $i < 8; ++$i) {
     foreach (array('listing', 'detail') as $variant) {
-        foreach (array('body.', '.') as $prefix) $css .= $prefix . 'tweak-' . $variant . ' .foo{--sample-' . $variant . '-' . $i . ':' . $i . ';padding-bottom:' . ($i + 1) . 'px}';
+        foreach (array('body.', '.') as $prefix) $css .= $prefix . 'tweak-' . $variant . ' .foo{--sample-' . $variant . '-' . $i . ':' . $i . ';padding-bottom:calc(' . ($i + 1) . 'px)}';
     }
 }
 // Native subjects exercise identical arms; lowered navigation subjects also

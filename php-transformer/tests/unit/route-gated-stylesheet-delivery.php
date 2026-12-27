@@ -16,11 +16,12 @@ $assert = static function (bool $ok, string $message): void {
 // arms gated on other routes' classes (issue #6145, theme_css_weight): each
 // route loads only arms its root can match, and matches what the source
 // sheet matches there.
+// A `calc()` a browser might drop overrides no earlier rule, so all 80 ship.
 $css = 'p{--sample-text:1}';
 $rules = array();
 for ($i = 0; $i < 80; ++$i) {
     foreach (array('listing', 'detail') as $variant) {
-        $rules[$variant][] = $rule = '--sample-' . $variant . '-' . $i . ':' . $i . ';padding-bottom:' . ($i + 1) . 'px';
+        $rules[$variant][] = $rule = '--sample-' . $variant . '-' . $i . ':' . $i . ';padding-bottom:calc(' . ($i + 1) . 'px)';
         $css .= 'body.tweak-' . $variant . ' .foo{' . $rule . '}';
     }
 }
