@@ -279,6 +279,12 @@ final class CssSelectorMatchCache
         $this->classTokens[$this->elementKey($element)] = array_values(array_unique(array_merge($this->classTokens($element), $classes)));
     }
 
+    /** Match the element as if it had this attribute value. Use a dedicated cache, before its first match. */
+    public function assumeAttribute(DOMElement $element, string $name, string $value): void
+    {
+        $this->attributes[$this->elementKey($element)][$name] = $value;
+    }
+
     /** @return list<string> */
     public function classTokens(DOMElement $element): array
     {
