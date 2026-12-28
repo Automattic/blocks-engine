@@ -37,6 +37,32 @@ final class CssValueInspector
             || in_array(self::declared($declarations, 'visibility'), array( 'hidden', 'collapse' ), true);
     }
 
+    /**
+     * Whether declarations make an absolutely positioned box whose extent is
+     * its containing block's: all four insets pinned to zero, or a full width
+     * and height from a pinned top-left corner.
+     *
+     * @param array<string, string> $declarations
+     */
+    public static function coversContainingBlock(array $declarations): bool
+    {
+        if ( ! in_array(self::declared($declarations, 'position'), array( 'absolute', 'fixed' ), true) ) {
+            return false;
+        }
+        $sides = self::expandBoxShorthand(self::declared($declarations, 'inset'));
+        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $index => $side ) {
+            $value = self::declared($declarations, $side);
+            $sides[ $index ] = '' === $value ? $sides[ $index ] : $value;
+        }
+        $zero = static fn (string $value): bool => '' !== $value && self::isZeroLength($value);
+        if ( 4 === count(array_filter($sides, $zero)) ) {
+            return true;
+        }
+        return $zero($sides[0]) && $zero($sides[3])
+            && '100%' === self::declared($declarations, 'width')
+            && '100%' === self::declared($declarations, 'height');
+    }
+
     /** Whether a comparable `display` value is a block box that stacks its block-level children. */
     public static function isBlockLevelFlow(string $display): bool
     {
