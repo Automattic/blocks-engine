@@ -1524,7 +1524,8 @@ JS;
                 array_filter(array($this->playbackToggleElement($element)))
             ));
             if ( $owner instanceof DOMElement && $owner !== $element && $this->containsNode($element, $owner)
-                && $this->hasAuthoredContentOutside($element, $owner, $list, $items)
+                && ($this->hasAuthoredContentOutside($element, $owner, $list, $items)
+                    || ($this->ownsCarouselIdentity($owner, $list) && $this->hasPaintedLayerAround($element, $owner)))
             ) {
                 return null;
             }
@@ -2590,6 +2591,36 @@ JS;
                 $pending[] = $child;
             }
         }
+        return false;
+    }
+
+    /**
+     * Whether an empty, absolutely positioned layer between $root and $owner
+     * paints a background, such as a section's fill behind an inset gallery.
+     */
+    private function hasPaintedLayerAround(DOMElement $root, DOMElement $owner): bool
+    {
+        $styleResolver = $this->styleResolver;
+        if ( null === $styleResolver ) {
+            return false;
+        }
+        for ( $inner = $owner; $inner !== $root && $inner->parentNode instanceof DOMElement; $inner = $inner->parentNode ) {
+            foreach ( SourceDom::elementElementChildren($inner->parentNode) as $layer ) {
+                if ( $layer === $inner || $layer->hasChildNodes() ) {
+                    continue;
+                }
+                $style = $styleResolver->authorViewport->atViewport($layer, array( 'position', 'background-color', 'background-image' ), 1440);
+                if ( 'absolute' !== CssValueInspector::declared($style, 'position') ) {
+                    continue;
+                }
+                $color = trim($styleResolver->customProperties->resolveAtViewport(CssValueInspector::declared($style, 'background-color'), $layer, 1440));
+                $image = trim($styleResolver->customProperties->resolveAtViewport(CssValueInspector::declared($style, 'background-image'), $layer, 1440));
+                if ( ! in_array($image, array( '', 'none' ), true) || ('' !== $color && ! str_contains($color, 'var(') && ! CssValueInspector::isTransparentColor($color)) ) {
+                    return true;
+                }
+            }
+        }
+
         return false;
     }
 
