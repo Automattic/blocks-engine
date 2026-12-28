@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
@@ -50,6 +51,8 @@ final class AuthorStyleAnalysis
     private array $styleRules = array();
     /** @var list<array<string, mixed>>|null */
     private ?array $stateStyleRules = null;
+    /** @var list<string>|null */
+    private ?array $openedPanelClasses = null;
     /** @var array<string, list<array{0: string, 1: array<string, mixed>}>> */
     private array $swappedClassRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
@@ -333,12 +336,22 @@ final class AuthorStyleAnalysis
 
     /**
      * Whether the selector could match if its subject gained one class the
-     * document does not use (`.panel.active`).
+     * document does not use (`.panel.active`), or if a captured panel had the
+     * classes it was observed to open with (`nav.open ul`).
      *
      * @param array<string, mixed> $parsed
      */
     public function selectorAwaitsClass(array $parsed): bool
     {
+        if ( array() !== $this->openedPanelClasses() ) {
+            $opened = $parsed;
+            foreach ( $parsed['compounds'] ?? array() as $index => $compound ) {
+                $opened['compounds'][$index]['classes'] = array_values(array_diff($compound['classes'] ?? array(), $this->openedPanelClasses()));
+            }
+            if ( $opened !== $parsed && $this->selectorCanMatch($opened) ) {
+                return true;
+            }
+        }
         $last = count($parsed['compounds'] ?? array()) - 1;
         $classes = $parsed['compounds'][$last]['classes'] ?? array();
         $absent = array_filter($classes, fn (string $class): bool => ! isset($this->sourceClasses[$class]));
@@ -348,6 +361,21 @@ final class AuthorStyleAnalysis
         $parsed['compounds'][$last]['classes'] = array_values(array_diff($classes, $absent));
 
         return $this->selectorCanMatch($parsed);
+    }
+
+    /** @return list<string> Classes the document's captured panels gain by opening. */
+    private function openedPanelClasses(): array
+    {
+        if ( null === $this->openedPanelClasses ) {
+            $this->openedPanelClasses = array();
+            foreach ( $this->sourceElements as $element ) {
+                if ( ! $element->hasAttribute('data-blocks-engine-resting-state') ) continue;
+                $state = CapturedDialogBlockContract::restingState(json_decode($element->getAttribute('data-blocks-engine-resting-state'), true));
+                array_push($this->openedPanelClasses, ...array_diff(SourceDom::tokens((string) ($state['opened']['class'] ?? '')), SourceDom::tokens((string) ($state['closed']['class'] ?? ''))));
+            }
+        }
+
+        return $this->openedPanelClasses;
     }
 
     /** @return list<string> Captured devices that some author sheet is limited to. */
