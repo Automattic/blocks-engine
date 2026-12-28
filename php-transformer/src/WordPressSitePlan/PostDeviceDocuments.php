@@ -92,7 +92,7 @@ final class PostDeviceDocuments
      * @param array<string,mixed> $attrs
      * @return array{only:?string,hide:list<string>}
      */
-    private static function deviceVisibility(array $attrs): array
+    public static function deviceVisibility(array $attrs): array
     {
         $attributes = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
         foreach ($attrs['wrappers'] ?? array() as $wrapper) $attributes += $wrapper['attributes'] ?? array();
