@@ -30,4 +30,14 @@ foreach (array('flex column' => '.stack{display:flex;flex-direction:column;gap:1
     if (!str_contains($markup, '+')) $fail("{$label}: the icon glyph is kept", $markup);
 }
 
+// A wrapper with a `display` of its own keeps its box: as one block its rule
+// would replace the list's flex column and drop the gap between the items.
+$list = '<div class="faq stack">' . $item(1, 'How much does it cost?', 'Fixed quotes.') . $item(2, 'Do I own it?', 'Yes.') . '</div>';
+foreach (array('#faq{display:block}' => 2, '' => 1) as $wrapperCss => $boxes) {
+    $markup = (string) (new HtmlTransformer())->transform('<html><head><style>.stack{display:flex;flex-direction:column;gap:16px}' . $wrapperCss . '</style></head><body><main><section><h2>Questions</h2><div id="faq">' . $list . '</div></section></main></body></html>')->toArray()['serialized_blocks'];
+    if (1 !== substr_count($markup, '<!-- wp:accordion {')) $fail('the wrapped list becomes one accordion', $markup);
+    $own = 1 === preg_match('/<div[^>]*id="faq"[^>]*wp-block-group|<div[^>]*wp-block-group[^>]*id="faq"/', $markup) ? 2 : 1;
+    if ($boxes !== $own) $fail("'{$wrapperCss}': the wrapper and the list are {$boxes} block(s)", $markup);
+}
+
 fwrite(STDOUT, "accordion flex list with sibling tests: passed\n");

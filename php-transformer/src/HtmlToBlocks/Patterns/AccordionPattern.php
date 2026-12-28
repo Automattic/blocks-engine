@@ -42,10 +42,12 @@ final class AccordionPattern implements PatternRecognizerInterface
         // A flex or grid wrapper lays the item container out as one item. Folding
         // the two would lay out the rows instead, so the container converts alone.
         // Neither can one block hold the padding of both on the same side.
+        // Nor can one block be both the box and the flex or grid list inside it.
         $container = $itemElements[0]->parentNode;
         if ( $container instanceof DOMElement
             && $element->isSameNode($container->parentNode)
             && ( $this->isFlexOrGridItem($container, $context)
+                || $this->displaysConflict($element, $container, $context)
                 || array() !== array_intersect_key($this->paddedSides($element, $context), $this->paddedSides($container, $context)) )
             && array() !== $this->accordionItemElements($container)
         ) {
@@ -157,6 +159,16 @@ final class AccordionPattern implements PatternRecognizerInterface
         }
 
         return $padded;
+    }
+
+    /** Whether the author gives the wrapper a `display` of its own that would replace the container's flex or grid. */
+    private function displaysConflict(DOMElement $element, DOMElement $container, PatternContext $context): bool
+    {
+        return isset($context->spacerAuthoredValues($element)['display'])
+            && array() !== array_intersect(
+                array( 'flex', 'grid', 'inline-flex', 'inline-grid' ),
+                array_map(CssValueInspector::comparable(...), $context->spacerAuthoredValues($container)['display'] ?? array())
+            );
     }
 
     /** Follows `display:inherit` up, which makes a wrapper the flex or grid its own parent is. */
