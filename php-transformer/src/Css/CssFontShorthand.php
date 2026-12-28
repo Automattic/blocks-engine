@@ -7,10 +7,41 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
 final class CssFontShorthand
 {
     /**
+     * Whether browsers drop the declaration for naming a CSS-wide keyword as a
+     * family (`600 13px/1.4 inherit`): the keyword is only valid as the whole
+     * value. A value with var() is not checked until it is substituted.
+     */
+    public static function isInvalid(string $value): bool
+    {
+        if (preg_match('/\bvar\s*\(/i', $value)) return false;
+        $family = self::longhands($value, true)['font-family'] ?? '';
+
+        return '' !== $family && self::namesCssWideKeyword($family);
+    }
+
+    private static function namesCssWideKeyword(string $stack): bool
+    {
+        foreach (CssValueSplitter::splitTopLevel(preg_replace('/\s*!\s*important\s*$/i', '', $stack) ?? $stack, array(',')) as $family) {
+            if (preg_match('/^(?:inherit|initial|unset|revert|revert-layer|default)$/i', trim($family))) return true;
+        }
+        return false;
+    }
+
+    /**
      * @param int|null $familyOffset Receives the family start in the original value.
      * @return array<string, string> Empty when the value cannot safely be expanded.
      */
     public static function expand(string $value, bool $allowFluidSize = false, ?int &$familyOffset = null): array
+    {
+        $longhands = self::longhands($value, $allowFluidSize, $familyOffset);
+        if (!self::namesCssWideKeyword($longhands['font-family'] ?? '')) return $longhands;
+        $familyOffset = null;
+
+        return array();
+    }
+
+    /** @return array<string, string> */
+    private static function longhands(string $value, bool $allowFluidSize, ?int &$familyOffset = null): array
     {
         $familyOffset = null;
         $leading = strlen($value) - strlen(ltrim($value));

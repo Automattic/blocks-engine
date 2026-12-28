@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -24,7 +25,9 @@ use DOMXPath;
  * The condition sits in `:where()`, so specificity is unchanged, and the
  * imported link carries no colour when its label owns one
  * ({@see SourceBlockAttributeProjector}), so the import renders as before. The
- * editor sets a resting colour, so interaction rules keep theirs.
+ * editor sets a resting colour, so interaction rules keep theirs. An unowned
+ * button label also follows a containing block's text colour. The link must
+ * inherit in that case, too: core gives button links their own theme colour.
  *
  * A control lowered to core groups has no colour setting that publishes, so
  * the text colour of a block around it colours its label. There the rule is
@@ -37,9 +40,18 @@ final class ButtonLabelColorGuard
      * A form's native button becomes a core/button once a form provider renders
      * it. An accordion's toggle is a button too, but never a core/button.
      */
-    private const LINK = '//*[self::button[not(contains(concat(" ", normalize-space(@class), " "), " wp-block-accordion-heading__toggle "))] or contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")]';
+    private const LINK = '//*[self::button[not(contains(concat(" ", normalize-space(@class), " "), " wp-block-accordion-heading__toggle "))] or ' . self::BLOCK_LINK . ']';
 
     private const GUARD = ':where(:not(.wp-block-button__link.has-text-color *))';
+
+    /** On a core/button whose label paints its own colour. */
+    public const GROUP_COLOR_CLASS = 'blocks-engine-button-label-color';
+
+    private const GROUP_GUARD = ':where(:not(.wp-block-button__link:is(.has-text-color,.has-text-color *) *))';
+
+    private const MARKER_GROUP_GUARD = ':where(:not(.has-text-color *))';
+
+    private const BLOCK_LINK = 'contains(concat(" ", normalize-space(@class), " "), " wp-block-button__link ")';
 
     /** On the outer group of a control lowered to core groups. */
     public const LOWERED_CONTROL_CLASS = 'blocks-engine-lowered-control';
@@ -53,8 +65,9 @@ final class ButtonLabelColorGuard
      * @param list<DOMElement> $owned  Those whose link already has a text colour.
      * @param list<DOMElement> $lowered Emitted elements with text in a lowered control, itself included.
      * @param list<DOMElement> $loweredOwned Those already inside a block with a text colour.
+     * @param list<DOMElement> $groupSpared Labels without the inheritance bridge or already inside a coloured block.
      */
-    private function __construct(private readonly array $labels, private readonly array $owned, private readonly array $lowered, private readonly array $loweredOwned)
+    private function __construct(private readonly array $labels, private readonly array $owned, private readonly array $lowered, private readonly array $loweredOwned, private readonly array $groupSpared)
     {
     }
 
@@ -68,11 +81,14 @@ final class ButtonLabelColorGuard
             return $css;
         }
         $colored = 'contains(concat(" ", normalize-space(@class), " "), " has-text-color ")';
+        $bridge = 'parent::*[contains(concat(" ", normalize-space(@class), " "), " ' . self::GROUP_COLOR_CLASS . ' ")]';
         $guard = new self(
             $labels,
             self::elements($xpath, self::LINK . '[' . $colored . ']//*[normalize-space(.) != ""]'),
             $lowered,
-            array() === $lowered ? array() : self::elements($xpath, self::LOWERED . '[ancestor::*[' . $colored . ']]')
+            array() === $lowered ? array() : self::elements($xpath, self::LOWERED . '[ancestor::*[' . $colored . ']]'),
+            self::elements($xpath, self::LINK . '[not(' . self::BLOCK_LINK . ' and ' . $bridge . ')]//*[normalize-space(.) != ""]'
+                . ' | ' . self::LINK . '//*[normalize-space(.) != "" and ancestor::*[' . $colored . ']]')
         );
         return ( new CssStylesheetTransformer() )->transformStyleRules($css, static fn (string $prelude, string $body): string => $guard->rule($prelude, $body));
     }
@@ -117,39 +133,62 @@ final class ButtonLabelColorGuard
             . implode(',', $guarded) . '{' . implode(';', $colors) . '}' . $inherit;
     }
 
-    /** The arm yielding to the link's own colour, or unchanged when it paints no label at rest. */
+    /** The arm yielding to the link or group colour, or unchanged when it paints no label at rest. */
     private function guardedArm(string $arm): string
     {
         // An imported link colour under this label rule lost to it and still must.
-        return $this->paintsOnly($arm, $this->labels, $this->owned) ? self::qualified($arm, self::GUARD) : $arm;
+        $parsed = $this->restingSelector($arm, $this->labels);
+        if ( null === $parsed || ! self::paintsOnly($parsed, $this->labels, $this->owned) ) {
+            return $arm;
+        }
+        $condition = self::GUARD;
+        if ( array() === $this->groupSpared || array() === CssSelectorMatcher::filterMatching($this->groupSpared, $parsed) ) {
+            // Marker subjects identify the converted label already; repeating its
+            // button ancestry on every marker arm just inflates the sheet.
+            $marker = CssSelectorListCompactor::RICHTEXT_CARRIER;
+            $subject = CssSelectorTokenizer::tokenize($arm)['rightmost_compound'];
+            $condition = preg_match('/^:where\(' . $marker . '(?:,' . $marker . ')*\)/', $subject)
+                ? self::MARKER_GROUP_GUARD : self::GROUP_GUARD;
+        }
+        return self::qualified($arm, $condition);
     }
 
     /** The arm for a lowered control inside a block with a text colour, or null when it paints none at rest. */
     private function inheritingArm(string $arm): ?string
     {
         // So does an imported colour of a block around the control.
-        return $this->paintsOnly($arm, $this->lowered, $this->loweredOwned) ? self::qualified($arm, self::INSIDE_COLORED_BLOCK) : null;
+        $parsed = $this->restingSelector($arm, $this->lowered);
+        return null !== $parsed && self::paintsOnly($parsed, $this->lowered, $this->loweredOwned) ? self::qualified($arm, self::INSIDE_COLORED_BLOCK) : null;
     }
 
     /**
-     * Whether a resting arm paints one of `$subjects` and none of `$owned`.
-     *
      * @param list<DOMElement> $subjects
-     * @param list<DOMElement> $owned
+     * @return array<string, mixed>|null
      */
-    private function paintsOnly(string $arm, array $subjects, array $owned): bool
+    private function restingSelector(string $arm, array $subjects): ?array
     {
         if ( array() === $subjects ) {
-            return false;
+            return null;
         }
         $tokens = CssSelectorTokenizer::tokenize($arm);
         if ( ! $tokens['supported'] || array() === $tokens['compound_spans'] || str_contains($arm, '&')
             || 1 === preg_match('/::|:(?:before|after|first-line|first-letter|hover|focus|focus-visible|focus-within|active|visited|target|checked|disabled)(?![\w-])/i', $arm) ) {
-            return false;
+            return null;
         }
-        $parsed = CssSelectorMatcher::parse($arm);
+        // This pass sees page-local projected selectors. Don't retain new parses
+        // of them in the shared cache across route compiles.
+        $parsed = CssSelectorMatcher::parse($arm, false);
+        return $parsed['supported'] ? $parsed : null;
+    }
 
-        return ( $parsed['supported'] ?? false ) && array() !== CssSelectorMatcher::filterMatching($subjects, $parsed)
+    /**
+     * @param array<string, mixed> $parsed A resting selector.
+     * @param list<DOMElement> $subjects
+     * @param list<DOMElement> $owned
+     */
+    private static function paintsOnly(array $parsed, array $subjects, array $owned): bool
+    {
+        return array() !== CssSelectorMatcher::filterMatching($subjects, $parsed)
             && ( array() === $owned || array() === CssSelectorMatcher::filterMatching($owned, $parsed) );
     }
 

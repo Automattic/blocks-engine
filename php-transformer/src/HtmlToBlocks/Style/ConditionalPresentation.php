@@ -19,6 +19,15 @@ interface ConditionalPresentation
      */
     public function authoredControlPresentation(DOMElement $element, array $properties): array;
 
+    /**
+     * The property's conditional values a rule restating the element has to state.
+     *
+     * @param list<string> $carried Properties the restating rule carries.
+     * @param callable|null $excludeSelector
+     * @return array<string, string> Condition stack => value.
+     */
+    public function restatableConditionalValues(DOMElement $element, string $property, array $carried, ?callable $excludeSelector = null): array;
+
     /** Recognition only: whether the resolved author value matches at every viewport. */
     public function hasPropertyValueAtEveryViewport(DOMElement $element, string $property, string $value): bool;
 
@@ -27,4 +36,12 @@ interface ConditionalPresentation
 
     /** The same, also reading a `display` the source states through a custom property. */
     public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool;
+
+    /**
+     * Every value the author states for these properties (null: all) on the resting element, at any viewport.
+     *
+     * @param array<int, string>|null $properties
+     * @return array<string, list<string>>
+     */
+    public function authorDeclaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array;
 }

@@ -1386,7 +1386,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
         $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
         if ( QuirksModeSource::isQuirksMode($html) ) {
-            QuirksModeSource::normalize($body, $authorDeclares);
+            QuirksModeSource::normalize($body, $this->styleResolver->authorDeclaredPropertyValues(...));
         }
         Support\PageLayoutBlockquote::normalize($body, $authorDeclares);
 
@@ -2036,7 +2036,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private function tabTriggerPresentation(): \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation
     {
-        return $this->tabTriggerPresentation ??= new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation($this->styleResolver, $this->session);
+        return $this->tabTriggerPresentation ??= new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation($this->styleResolver, $this->session, $this->styleResolver->authorViewport);
     }
 
     /**

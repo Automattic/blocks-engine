@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderedAccordionIcon;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
@@ -598,7 +599,8 @@ final class SitePlanRun
         ['pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources] = $this->materializedPages($pages, $assets, $taxonomyProjection);
         $authoredPostColumn = AuthoredPostColumn::shared($pages, $this->initialDocuments);
         $measuredPostColumn = $this->measuredPostColumn($pages);
-        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $this->authoredPage($pages), isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments), $this->headingStyles?->pageTitle($pages));
+        $authoredPage = $this->authoredPage($pages);
+        $templates = ThemeTemplates::build($this->links, $pages, $parts, $this->surfaces, $tokens, $this->references, $singleContent, $taxonomyProjection['entities'], $shellFrames['frames'], $documentChrome, $blockThemeChrome['templates'], $authoredPage, isset($themeProjection['theme']['styles']['blocks']['core/paragraph']['spacing']['margin']), HeaderClearance::byPart($parts, $pages, $this->initialDocuments), PageGutter::phoneTexts($pages, $this->initialDocuments), $this->headingStyles?->pageTitle($pages), isset($themeProjection['theme']['settings']['layout']['contentSize']));
         $templates = ThemeTemplates::withBlockThemeShellFrames($templates, $blockThemeChrome);
         $sharedTemplateTitles = ThemeTemplates::shareOverrides($pages, $parts, $templates, null, $shellFrames['frames']);
         $lifecycleMarkup = array_column($templates, 'canonical_block_markup', 'slug');
@@ -607,6 +609,11 @@ final class SitePlanRun
         $templates = $articleChrome['templates'];
         // Templates that now render an article's own captured chrome.
         $articleTemplates = array_fill_keys(array_column(array_filter($templates, static fn(array $template): bool => ($lifecycleMarkup[$template['slug']] ?? null) !== $template['canonical_block_markup']), 'slug'), true);
+        // The article layout captured pages share is a new page's too, where no
+        // column was measured for one.
+        if (isset($articleTemplates['page']) && !isset($authoredPage['prose_width']) && empty($authoredPage['prose_columns'])) {
+            $templates = array_values(array_filter($templates, static fn(array $template): bool => ThemeTemplates::AUTHORED_PAGE !== $template['slug']));
+        }
         // So do the per-route templates of entries laid out by microformats.
         $articleTemplates += array_intersect_key($blockThemeChrome['microformats'], array_flip(array_column($templates, 'slug')));
         $articlePages = array_filter($pages, static fn(array $page): bool => isset($articleTemplates[TemplateSlugs::forPage($page)]));
@@ -676,6 +683,15 @@ final class SitePlanRun
         // Bytes are final: arms only the editor canvas can match move from
         // each sheet visitors load into an editor-only extract after it.
         $known = array_column($assets, 'target_path');
+        // The theme renders each accordion icon's SVG, so visitors do not need
+        // the artwork that stands in for it in the editor.
+        if (ThemeBootstrap::rendersAccordionIcons($templates, $parts, $pages)) {
+            foreach ($assets as $index => $asset) {
+                if ('engine-support' !== ($asset['source'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+                $content = RenderedAccordionIcon::paintedInEditorOnly($asset['content']);
+                if ($content !== $asset['content']) $assets[$index] = CompiledAssets::withRewrittenTextContent($asset, $content);
+            }
+        }
         $assets = EditorCanvasStylesheets::split($assets);
         // Two devices' sheets are both downloaded on every view: the rules they
         // state alike ship once, in a sheet each of them loads.
@@ -782,7 +798,7 @@ final class SitePlanRun
         $taxonomyProjection = TaxonomyProjection::withSharedTagPresentation($taxonomyProjection, $templates);
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
-        ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array(), $pages);
+        ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array());
         ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = ThemeTemplates::shareArticleChrome($templates, $parts, $articleTemplates, $themeProjection['theme'], $runtimeDeclarations, $runtimeEntityRecords);
         $taxonomyProjection = TaxonomyProjection::withFinalPresentation($taxonomyProjection, $templates);
         // Template markup is final: the slot now holds what each post keeps.
@@ -1006,9 +1022,13 @@ final class SitePlanRun
             // Inline source sheets are projected like linked ones: a motion
             // or state rule restated per subject ships its block once.
             if (in_array($asset['source'] ?? null, array('files', 'inline-style'), true)) $compacted = $compactor->mergeRepeatedDeclarationRules($compacted);
-            // Fold independent support carriers, not structural roots or native
-            // descendants whose standalone rules are consumed by other stages.
-            if ('engine-support' === ($asset['source'] ?? null)) $compacted = $compactor->mergeRepeatedDeclarationRules($compacted, false, true);
+            // Fold independent support carriers and the saved parts of native
+            // blocks, not structural roots whose standalone rules are consumed
+            // by other stages.
+            if ('engine-support' === ($asset['source'] ?? null)) $compacted = $compactor->transform(
+                $compactor->mergeRepeatedDeclarationRules($compacted, false, true),
+                static fn (string $prelude): string => str_contains($prelude, '.wp-block-') && ! str_contains($prelude, ':root') ? CssSelectorListCompactor::nativeParts($prelude) : $prelude
+            );
             // Compatibility replays use :root only as a specificity shim,
             // not as a document reset. Their repeated native-host arms can
             // share a declaration body after preset binding has settled it.
@@ -1025,6 +1045,7 @@ final class SitePlanRun
             // the selector whitespace that separates no tokens ships once
             // per arm. Declaration values are left byte for byte.
             $compacted = CssSelectorListCompactor::withoutRedundantSelectorWhitespaceInStylesheet($compacted);
+            if ('engine-support' === ($asset['source'] ?? null)) $compacted = CssSelectorListCompactor::factorClassPairs($compacted);
             // Projection restates each source rule under its own copy of a
             // long carrier selector list (`.blocks-engine-subject-…>:where(…)`),
             // only final once shims and whitespace are settled above. Ship a

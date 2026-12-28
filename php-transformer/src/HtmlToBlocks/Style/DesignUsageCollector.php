@@ -217,16 +217,20 @@ final class DesignUsageCollector
         if ('' !== $this->rootFontKey) $this->observeOtherFonts($body, self::primaryFamily((string) $bodyContext['family']), array());
         ksort($this->otherFontFamilies, SORT_STRING);
         $mass = $this->walkChildren($body, $bodyContext);
+        // Text in the cells of a row gives no column, but still shows where the
+        // page sets text on a phone.
+        $cells = array_filter($this->proseColumnCandidates, static fn(array $column): bool => !empty($column['cell']));
+        $this->phoneText = array() === $cells ? null : self::phoneText($this->proseColumnCandidates);
         // Neither a max-width nor a resolvable layout described the column:
         // the boxes the capture observed for body text still prove it.
         if (null === $this->proseWidth && array() === $this->proseColumns && null !== ($captured = $this->capturedProseColumns($body))) {
             ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = $captured;
         }
         if (array() === $this->proseColumns) $this->proseWidth ??= $centeredProse;
-        $this->phoneText = self::phoneText($this->proseColumnCandidates);
+        $this->phoneText ??= self::phoneText($this->proseColumnCandidates);
         // The text of listed entries says where the page sets text on a phone,
         // not which column a page's own text is in.
-        $this->proseColumnCandidates = array_filter($this->proseColumnCandidates, static fn(array $column): bool => empty($column['listed']));
+        $this->proseColumnCandidates = array_filter($this->proseColumnCandidates, static fn(array $column): bool => empty($column['listed']) && empty($column['cell']));
         $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
@@ -545,8 +549,10 @@ final class DesignUsageCollector
      * what renders as a paragraph: a `p` or `address`, or a `div` holding
      * only a run of text, outside page chrome, forms and controls. A box
      * outside its viewport, or only as wide as its text, is not a column, and
-     * the box of a listed entry is only a candidate. A column
-     * also names the content box of each named element around it, outermost
+     * the box of a listed entry is only a candidate. So is one in a cell that
+     * stands beside another and holds no more than half of the body text
+     * ({@see DeclarativeProseColumns::collect()}). A page whose widest viewport
+     * shows no column has none. A column also names the content box of each named element around it, outermost
      * first (`wrappers`).
      *
      * @return array{columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
@@ -554,7 +560,8 @@ final class DesignUsageCollector
     private function capturedProseColumns(DOMElement $body): ?array
     {
         if (null === $this->capture || ! $this->capture->hasEvidence()) return null;
-        $columns = $candidates = array();
+        $columns = $candidates = $texts = array();
+        $held = new \SplObjectStorage();
         $page = $this->capture->renderedContentBoxes($body) ?? array();
         foreach ($body->getElementsByTagName('*') as $element) {
             if (! $element instanceof DOMElement || ! self::isBodyText($element) || $this->sizedByItsText($element)) continue;
@@ -570,18 +577,51 @@ final class DesignUsageCollector
                     if (null !== ($wrapper = DeclarativeProseColumns::wrapper($ancestor, $box['left'], $box['width']))) $wrappers[$viewport][] = $wrapper;
                 }
             }
+            $boxes = $this->capture->renderedBoxes($element) ?? array();
+            foreach (array($element, ...$ancestors) as $holder) {
+                $lengths = $held->offsetExists($holder) ? $held[$holder] : array();
+                foreach ($boxes as $box) $lengths[(int) round($box['viewport'])] = ($lengths[(int) round($box['viewport'])] ?? 0) + mb_strlen(trim($element->textContent), 'UTF-8');
+                $held[$holder] = $lengths;
+            }
+            $texts[] = array($element, $ancestors, $wrappers, $boxes);
+        }
+        foreach ($texts as [$element, $ancestors, $wrappers, $boxes]) {
             $listed = DeclarativeProseColumns::isListed($element);
-            foreach ($this->capture->renderedBoxes($element) ?? array() as $box) {
+            foreach ($boxes as $box) {
                 $viewport = (int) round($box['viewport']);
                 if ($box['left'] < 0 || $box['left'] + $box['width'] > $viewport + 1) continue;
                 $column = array('viewport' => $viewport, 'left' => $box['left'], 'width' => $box['width']);
-                $candidates[] = $column + array('page' => $page[$viewport] ?? null, 'wrappers' => $wrappers[$viewport] ?? array(), 'listed' => $listed);
-                if (!$listed && $box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($wrappers[$viewport]) ? array('wrappers' => $wrappers[$viewport]) : array());
+                $cell = false;
+                foreach (array($element, ...$ancestors) as $holder) $cell = $cell || (2 * $held[$holder][$viewport] <= $held[$body][$viewport] && $this->standsBeside($holder, $viewport));
+                $candidates[] = $column + array('page' => $page[$viewport] ?? null, 'wrappers' => $wrappers[$viewport] ?? array(), 'listed' => $listed, 'cell' => $cell);
+                if (!$listed && !$cell && $box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($wrappers[$viewport]) ? array('wrappers' => $wrappers[$viewport]) : array());
             }
         }
         if (array() === $candidates) return null;
         ksort($columns);
+        if (array_key_last($columns) !== max(array_column($candidates, 'viewport'))) $columns = array();
         return array('columns' => array_values($columns), 'candidates' => $candidates);
+    }
+
+    /** Whether the capture laid the element out next to one of its siblings. */
+    private function standsBeside(DOMElement $element, int $viewport): bool
+    {
+        if (!$element->parentNode instanceof DOMElement || null === ($own = $this->renderedRect($element, $viewport))) return false;
+        foreach (SourceDom::elementElementChildren($element->parentNode) as $sibling) {
+            if ($sibling->isSameNode($element) || null === ($other = $this->renderedRect($sibling, $viewport))) continue;
+            if ($other['top'] < $own['bottom'] - 1 && $own['top'] < $other['bottom'] - 1 && ($other['right'] <= $own['left'] + 1 || $own['right'] <= $other['left'] + 1)) return true;
+        }
+        return false;
+    }
+
+    /** @return array{left:float,right:float,top:float,bottom:float}|null */
+    private function renderedRect(DOMElement $element, int $viewport): ?array
+    {
+        $placement = $this->capture?->renderedPlacement($element)[$viewport] ?? null;
+        foreach (null === $placement ? array() : ($this->capture?->renderedBoxes($element) ?? array()) as $box) {
+            if ($viewport === (int) round($box['viewport'])) return array('left' => $box['left'], 'right' => $box['left'] + $box['width'], 'top' => $placement['top'], 'bottom' => $placement['bottom']);
+        }
+        return null;
     }
 
     /** Whether the element renders as a paragraph of body text. */

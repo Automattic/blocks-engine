@@ -46,8 +46,10 @@ $hash   = hash('sha256', serialize($output));
 // Block style variations enqueue after Global Styles: one functions.php line (#6053).
 // Generated navigation rules no longer state what a later rule always overrides.
 // A class its compound already requires leaves the `:where()` beside it (selectors only).
+// New entries take a titled, padded column where no layout was captured (#10089).
+// Rules for the saved parts of native blocks fold in the support stylesheet.
 // Delivery factors equal-specificity selector arms; blocks are unchanged.
-if ('54bc66746fe96e41b05297eae8e7446c6fb5e0d18c044dc7f7238d558969a052' !== $hash) {
+if ('94fb29620da9b5efc4e8406f12d38abc9c91831d263b4d59fd50380627305faf' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");
