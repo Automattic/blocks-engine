@@ -79,6 +79,10 @@ describe('blocksFromHtml', () => {
       query: { postType: 'post', perPage: 10, inherit: false },
     });
     const row = query.innerBlocks[0].innerBlocks[0];
+    // The editor binds a date to its post itself, and would find the page changed without this.
+    expect(row.innerBlocks[1].attributes.metadata).toEqual({
+      bindings: { datetime: { source: 'core/post-data', args: { field: 'date' } } },
+    });
     expect(row.innerBlocks[0].attributes).toEqual({
       className: 'h4',
       isLink: true,
@@ -192,6 +196,80 @@ describe('blocksFromHtml', () => {
         .map((element) => element.textContent + element.tagName);
     expect(new Set(drawn('padding'))).toEqual(new Set(['BookA']));
     expect(new Set(drawn('color:blue'))).toEqual(new Set(['AA']));
+  });
+
+  it('keeps the pictures, headings and buttons of a list apart, and words as a list', () => {
+    const css = '.btn{padding:1rem;background:#111}';
+    const [cards, plain] = page(
+      `<ol class="days"><li class="day"><figure><img src="a.jpg" alt=""></figure><h3>One</h3><a class="btn" href="/a">Go</a></li></ol>
+      <ul><li>Rye<ul><li>Seeded</li></ul></li></ul>`,
+      css,
+    );
+    expect(names([cards])).toEqual([
+      [
+        'core/group',
+        [['core/group', ['core/image', 'core/heading', ['core/buttons', ['core/button']]]]],
+      ],
+    ]);
+    expect(cards.attributes).toMatchObject({ tagName: 'ol', className: 'days' });
+    expect(cards.innerBlocks[0].attributes).toMatchObject({ tagName: 'li', className: 'day' });
+    expect(plain.name).toBe('core/list');
+  });
+
+  it('keeps the space between phrases on lines of their own out of the lines between them', () => {
+    const html = '<h2><span>We bake two things,</span>\n<span>and never hurry</span></h2>';
+    const content = (css: string) => page(html, css)[0].attributes.content;
+    expect(content('h2 span{display:block}@media (max-width:50em){h2 span{display:inline}}')).toBe(
+      '<span>We bake two things, </span><span>and never hurry</span>',
+    );
+    expect(
+      content('h2 span{display:block}@media (min-width:50em){h2 span{display:inline-block}}'),
+    ).toBe('<span>We bake two things,</span> <span>and never hurry</span>');
+  });
+
+  it.each([
+    // [what, css, the page's HTML, the same as WordPress draws it, what the rule is for]
+    [
+      'a child link, through the wrapper of a run of words',
+      '.box>.cta{padding:1rem}',
+      '<div class="box"><p>Hi</p><a class="cta" href="/a">Go</a></div>',
+      '<div class="box"><p>Hi</p><p class="html-run"><a class="cta">Go</a></p></div>',
+      ['Go A'],
+    ],
+    [
+      'paragraphs, and not the wrapper of a run of words',
+      '.box p:last-child{padding:1rem}',
+      '<div class="box"><p>Hi</p><a class="cta" href="/a">Go</a></div>',
+      '<div class="box"><p>Hi</p><p class="html-run"><a class="cta">Go</a></p></div>',
+      [],
+    ],
+    [
+      'a menu, and not the list WordPress repeats its classes on',
+      '.panel{padding:1rem}',
+      '<nav class="panel"><ul><li><a href="/a">Go</a></li></ul></nav>',
+      '<nav class="panel wp-block-navigation"><ul class="wp-block-navigation__container panel wp-block-navigation"><li class="wp-block-navigation-item"><a class="wp-block-navigation-item__content">Go</a></li></ul></nav>',
+      ['Go NAV'],
+    ],
+    [
+      'the items of a menu in the editor, where they are not list items',
+      'nav li{padding:1rem}',
+      '<nav><ul><li><a href="/a">Go</a></li></ul></nav>',
+      '<nav class="wp-block-navigation"><div class="wp-block-navigation__container"><div class="wp-block-navigation-item"><a class="wp-block-navigation-item__content">Go</a></div></div></nav>',
+      ['Go DIV'],
+    ],
+    [
+      'a button in the editor, where it is not a link',
+      'a.btn{padding:1rem;background:#111}',
+      '<a class="btn" href="/a">Go</a>',
+      '<div class="wp-block-button btn"><div class="wp-block-button__link">Go</div></div>',
+      ['Go DIV'],
+    ],
+  ])('draws %s', (_, css, html, drawn, expected) => {
+    const { document } = new JSDOM(drawn).window;
+    const [written] = blockSelectors(css, page(html, css)).split('{');
+    expect(
+      [...document.querySelectorAll(written)].map((el) => `${el.textContent} ${el.tagName}`),
+    ).toEqual(expected);
   });
 
   it('runs where there is no Node', async () => {

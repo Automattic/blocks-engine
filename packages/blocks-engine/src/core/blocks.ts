@@ -65,6 +65,12 @@ const hasText = (node: Node): boolean =>
   isElement(node) ? node.childNodes.some(hasText) : node.nodeName === '#text' && !blank(node);
 const holdsBlocks = (element: Element): boolean =>
   elementsOf(element).some((child) => BLOCKS.has(child.tagName) || holdsBlocks(child));
+/** Whether a list item holds more than words and further lists. */
+const holdsCard = (item: Element): boolean =>
+  elementsOf(item).some(
+    (child) =>
+      (BLOCKS.has(child.tagName) && !['ul', 'ol'].includes(child.tagName)) || holdsCard(child),
+  );
 const inline = (node: Node) =>
   !isElement(node) || (!BLOCKS.has(node.tagName) && !holdsBlocks(node));
 /** An element's classes, with its role carried as one: blocks drop the attribute a stylesheet may read. */
@@ -142,6 +148,9 @@ const group = (element: Element, tagName: string, innerBlocks: BlockSpec[]): Blo
   innerBlocks,
 });
 
+const isPosts = (node: Node | null) =>
+  !!node && isElement(node) && attr(node, 'data-posts') !== undefined;
+
 /** A list of the site's own posts, marked up as `data-posts="<type>:<count>"`: a query loop. */
 function queryOf(element: Element, css: postcss.Root): BlockSpec | undefined {
   const [, postType, perPage] = /^([\w-]+):(\d+)$/u.exec(attr(element, 'data-posts') ?? '') ?? [];
@@ -179,7 +188,11 @@ function postFieldOf(element: Element): BlockSpec | undefined {
         level: Number(/^h([1-6])$/u.exec(element.tagName)?.[1] ?? 3),
       });
     case 'date':
-      return field('core/post-date');
+      return field('core/post-date', {
+        metadata: {
+          bindings: { datetime: { source: 'core/post-data', args: { field: 'date' } } },
+        },
+      });
     case 'excerpt':
       return field('core/post-excerpt');
     case 'image':
@@ -208,6 +221,42 @@ function drawn(
     }
   });
   return found;
+}
+
+/**
+ * Whether the stylesheet puts an element on lines of its own, at some width at least. Where it is
+ * inline instead, space at its end still counts; in an `inline-block` it would be lost.
+ */
+function ownLine(element: Element, css: postcss.Root): boolean {
+  const displays: string[] = [];
+  css.walkRules((rule) => {
+    if (rule.selectors.some((selector) => matches(element, selector))) {
+      rule.walkDecls('display', ({ value }) => void displays.push(value));
+    }
+  });
+  return (
+    displays.some((value) => value !== 'inline') &&
+    displays.every((value) => /^(block|flex|grid|inline)$/u.test(value))
+  );
+}
+
+/**
+ * Moves the space after a phrase on a line of its own to the end of that line. It draws nothing in
+ * either place, but the editor keeps space as typed and would give it an empty line.
+ */
+function spaceInLines(nodes: Node[], css: postcss.Root): Node[] {
+  for (const [index, node] of nodes.entries()) {
+    if (!isElement(node)) continue;
+    spaceInLines(node.childNodes, css);
+    const next = nodes[index + 1];
+    const space = next && 'value' in next && /^\s+/u.exec(next.value)?.[0];
+    if (space && node.tagName !== 'a' && inline(node) && hasText(node) && ownLine(node, css)) {
+      next.value = next.value.slice(space.length);
+      const { childNodes } = parseFragment(' ');
+      node.childNodes.push(...childNodes);
+    }
+  }
+  return nodes;
 }
 
 /** Whether the page's stylesheet draws a link as a button: padding, and a ground, border or shadow. */
@@ -400,12 +449,21 @@ function blocksOf(nodes: Node[], css: postcss.Root): BlockSpec[] {
     } else if (!BLOCKS.has(tag)) {
       // An inline element around blocks (a card that is one link) can't stay inline: its box is kept as a group.
       blocks.push(group(element, 'div', blocksOf(element.childNodes, css)));
-    } else if (tag === 'ul' && attr(element.parentNode as Element, 'data-posts')) {
+    } else if (tag === 'ul' && isPosts(element.parentNode)) {
       blocks.push({
         name: 'core/post-template',
         attributes: { className: classOf(element) },
         innerBlocks: blocksOf(children[0]?.childNodes ?? [], css),
       });
+    } else if ((tag === 'ul' || tag === 'ol') && children.some(holdsCard)) {
+      // A list item's words are one field. What more it holds stays apart, in groups of the same tags.
+      blocks.push(
+        group(
+          element,
+          tag,
+          children.map((item) => group(item, 'li', blocksOf(item.childNodes, css))),
+        ),
+      );
     } else if (tag === 'ul' || tag === 'ol') {
       blocks.push({
         name: 'core/list',
@@ -523,13 +581,17 @@ export function blocksFromHtml(
     media?: ReadonlyMap<string, number>;
   },
 ): BlockSpec[] {
+  const css = postcss.parse(options.css);
   return blocksOf(
-    iconsAsFiles(
-      markMedia(withoutScripts(parseFragment(html).childNodes), options.media ?? new Map()),
-      options.css,
-      options.ink,
-      options.saveIcon,
+    spaceInLines(
+      iconsAsFiles(
+        markMedia(withoutScripts(parseFragment(html).childNodes), options.media ?? new Map()),
+        options.css,
+        options.ink,
+        options.saveIcon,
+      ),
+      css,
     ),
-    postcss.parse(options.css),
+    css,
   );
 }

@@ -13,15 +13,15 @@ export function adapterCss(scope = 'body'): string {
   return `${scope} .${RUN} { display: contents; }
 ${scope} .html-mark { line-height: 0; }
 ${scope} .is-ink { background-color: currentColor; object-position: -9999px 0; }
-${scope} .wp-block-details > summary { list-style: none; }
-${scope} .wp-block-details > summary::-webkit-details-marker { display: none; }
 ${scope} .${BUTTONS}, ${scope} .${BUTTONS} > .wp-block-button { display: contents !important; }
 ${scope} .${BUTTONS} ${BUTTON} { display: inline; width: auto; height: auto; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; text-decoration: underline; text-transform: inherit; overflow-wrap: inherit; word-break: normal; }
 ${scope} nav.${MENU} { display: block; flex-wrap: nowrap; align-items: normal; justify-content: normal; gap: normal; font: inherit; }
 ${scope} .${MENU} > ${LIST} { display: block; flex-wrap: nowrap; align-items: normal; justify-content: normal; gap: normal; margin: 1em 0; padding-left: 40px; list-style: disc; }
 ${scope} .${MENU} ${ITEM} { display: list-item; background: none; list-style: inherit; }
 ${scope} .${MENU} ${LINK} { display: inline; text-decoration: underline; }
+${scope} .${MENU} .wp-block-navigation-item__label { overflow-wrap: inherit; }
 ${scope} .${ROW} > ${LIST}, ${scope} .${ROW} > ${LIST} > ${ITEM} { display: contents !important; }
+${scope} .${ROW} ${ITEM} > .block-editor-block-list__layout:empty { display: none; }
 `;
 }
 
@@ -39,8 +39,76 @@ function classNames(blocks: BlockSpec[], name: string, found = new Set<string>()
   return found;
 }
 
+/**
+ * The editor draws a menu's list and items, and a button's link, each as a `div`. The `div` counts
+ * as the tag it stands for, so the page's rules keep their order.
+ */
+const inEditor = (selector: string): string =>
+  compoundsOf(selector)
+    .map(({ before, compound }) => {
+      const tag = tagOf(compound) ?? '';
+      const drawn = { ul: LIST, ol: LIST, li: ITEM, a: compound.includes(BUTTON) && BUTTON }[tag];
+      return (
+        before +
+        (drawn ? `:is(${tag}, div:where(${drawn}))${compound.slice(tag.length)}` : compound)
+      );
+    })
+    .join('');
+
 const has = (blocks: BlockSpec[], name: string): boolean =>
   blocks.some((block) => block.name === name || has(block.innerBlocks, name));
+
+/** The tags and classes of the elements in the page's runs of words. */
+function inRuns(blocks: BlockSpec[], found = new Set<string>()): Set<string> {
+  for (const { attributes, innerBlocks } of blocks) {
+    if (attributes.className === RUN) {
+      for (const [, tag, rest] of String(attributes.content).matchAll(/<([a-z][\w-]*)([^>]*)>/gu)) {
+        found.add(tag);
+        const names = /\sclass="([^"]*)"/u.exec(rest)?.[1] ?? '';
+        names.split(/\s+/u).forEach((name) => found.add(`.${name}`));
+      }
+    }
+    inRuns(innerBlocks, found);
+  }
+  return found;
+}
+
+/**
+ * A run of words sits in a paragraph the page did not have: rules for paragraphs are not for it, and
+ * the elements in it are still children of what is around it.
+ */
+function runRewriter(blocks: BlockSpec[]): (selector: string) => string[] {
+  const held = inRuns(blocks);
+  const inside = (compound: string) => {
+    const tag = tagOf(compound);
+    return (
+      (!tag || held.has(tag)) &&
+      (tag || compound.startsWith('*') || namesOf(compound).length > 0) &&
+      namesOf(compound).every((name) => held.has(`.${name}`))
+    );
+  };
+  return (selector) => {
+    const parts = compoundsOf(selector).map(({ before, compound }) => ({
+      before,
+      compound:
+        tagOf(compound) === 'p' && !namesOf(compound).length
+          ? `p:where(:not(.${RUN}))${compound.slice(1)}`
+          : compound,
+    }));
+    const write = (through = -1) =>
+      parts
+        .map(({ before, compound }, index) =>
+          index === through ? ` > :where(.${RUN}) > ${compound}` : before + compound,
+        )
+        .join('');
+    return [
+      write(),
+      ...parts.flatMap(({ before, compound }, index) =>
+        before === ' > ' && inside(compound) ? [write(index)] : [],
+      ),
+    ];
+  };
+}
 
 /**
  * A rule's selectors for the buttons and menus in the page. Both blocks put a link's classes on a
@@ -147,7 +215,8 @@ function selectorRewriter(blocks: BlockSpec[]): (selector: string) => string[] {
         last.compound === '*'
           ? `:is(.wp-block-navigation, ${LIST}, ${ITEM})`.repeat(3)
           : names(last.compound, menus) || (bare && tag === 'nav')
-          ? '.wp-block-navigation'.repeat(3)
+          ? // WordPress repeats the menu's classes on the list inside it.
+            `${'.wp-block-navigation'.repeat(3)}:where(:not(${LIST}))`
           : bare && ['ul', 'ol'].includes(tag)
           ? `${LIST.repeat(3)}:where(:not(.${ROW} *))`
           : bare && tag === 'li'
@@ -165,7 +234,7 @@ function selectorRewriter(blocks: BlockSpec[]): (selector: string) => string[] {
         );
       }
     }
-    return [written, ...variants];
+    return [written, ...variants.map(inEditor)];
   };
 }
 
@@ -177,6 +246,7 @@ function selectorRewriter(blocks: BlockSpec[]): (selector: string) => string[] {
 export function blockSelectors(css: string, blocks: BlockSpec[]): string {
   const root = postcss.parse(css);
   const rewrite = selectorRewriter(blocks);
+  const throughRuns = runRewriter(blocks);
   root.walkRules((rule) => {
     if (
       rule.parent?.type === 'atrule' &&
@@ -186,6 +256,7 @@ export function blockSelectors(css: string, blocks: BlockSpec[]): string {
     }
     rule.selector = rule.selectors
       .flatMap(rewrite)
+      .flatMap(throughRuns)
       .join(', ')
       .replace(/\[role="([\w-]+)"\]/gu, ':is([role="$1"], .has-role-$1)')
       .replace(/\[class\^=(["'])([\w-]+)\1\]/gu, ':is([class^="$2"], [class*=" $2"])')
