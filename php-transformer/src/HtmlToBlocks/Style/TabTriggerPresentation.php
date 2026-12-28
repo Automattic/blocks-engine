@@ -3,12 +3,14 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
 /**
@@ -52,7 +54,8 @@ final class TabTriggerPresentation
 
     public function __construct(
         private readonly ElementPresentationResolver $presentation,
-        private readonly HtmlTransformerSession $session
+        private readonly HtmlTransformerSession $session,
+        private readonly AuthorViewportDeclarations $authorViewport
     ) {
     }
 
@@ -76,6 +79,12 @@ final class TabTriggerPresentation
     {
         if (array() === $triggers) {
             return $attributes;
+        }
+        if (null !== $restingIndex) {
+            $entrances = array_map($this->entranceAttributes(...), $triggers);
+            if (array() !== array_filter($entrances)) {
+                $attributes['metadata'][RenderMetadataVocabulary::TAB_ATTRIBUTES] = $entrances;
+            }
         }
         // The source marks the selected trigger with state attributes its own CSS
         // keys on (aria-selected, data-state). Carry the unselected look to every
@@ -485,6 +494,67 @@ final class TabTriggerPresentation
         }
 
         return 'auto';
+    }
+
+    /**
+     * The trigger's captured viewport entrance, for the bare button core saves
+     * in its place. The poses the capture replays (class tokens, attributes)
+     * select author rules that no longer match there, so they are restated as
+     * the declarations they change. The button rests in the tab list's own
+     * look, so the after pose only names the transition that leads to it.
+     *
+     * @return array<string, string>
+     */
+    private function entranceAttributes(DOMElement $trigger): array
+    {
+        $entrance = json_decode(SourceDom::attr($trigger, CaptureEvidence::VIEWPORT_ENTRANCE), true);
+        // A keyframe entrance is bound to the animation its own rules declare.
+        if (! is_array($entrance) || ! is_array($entrance['attributes'] ?? null) || isset($entrance['cssAnimations'])) {
+            return array();
+        }
+        $before = $this->poseDeclarations($trigger, $entrance['attributes'], 'before');
+        $after = $this->poseDeclarations($trigger, $entrance['attributes'], 'after');
+        $pending = array_diff_assoc($before, $after);
+        if (array() === $pending) {
+            return array();
+        }
+        $transition = array_filter($after, static fn (string $property): bool => str_starts_with($property, 'transition'), ARRAY_FILTER_USE_KEY);
+        $style = static fn (array $declarations): string => implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($declarations), $declarations));
+        $entrance['attributes'] = array('style' => array('before' => $style($pending), 'after' => $style($transition)));
+
+        return array(CaptureEvidence::VIEWPORT_ENTRANCE => json_encode($entrance, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Everything the author declares on the trigger in one pose of its entrance.
+     *
+     * @param array<string, mixed> $poses
+     * @return array<string, string>
+     */
+    private function poseDeclarations(DOMElement $trigger, array $poses, string $pose): array
+    {
+        $posed = $trigger->cloneNode(true);
+        $parent = $trigger->parentNode;
+        if (! $posed instanceof DOMElement || ! $parent instanceof \DOMNode) {
+            return array();
+        }
+        foreach ($poses as $name => $values) {
+            $value = is_array($values) ? $values[$pose] ?? null : null;
+            if (is_string($value)) {
+                $posed->setAttribute((string) $name, $value);
+            } else {
+                $posed->removeAttribute((string) $name);
+            }
+        }
+        // Matching reads ancestors and siblings, so the pose stands in the source tree.
+        $parent->replaceChild($posed, $trigger);
+        try {
+            $properties = array_keys($this->presentation->conditionalStyle()->authorDeclaredValuesAtAnyViewport($posed, null));
+
+            return self::safeDeclarations($this->authorViewport->reference($posed, $properties));
+        } finally {
+            $parent->replaceChild($trigger, $posed);
+        }
     }
 
     /** Does the source's selected trigger draw its own underline marker? */

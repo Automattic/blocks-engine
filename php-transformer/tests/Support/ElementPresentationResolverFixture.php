@@ -53,6 +53,7 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
     public function conditionalStyle(): ConditionalPresentation
     {
         return new class implements ConditionalPresentation {
+            public function authorDeclaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array { return array(); }
             public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
             { return DeclaredPresentation::none(); }
 
