@@ -588,6 +588,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             );
             $itemFlex = array() === $stated ? '' : ':where(.{carrier}){' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($stated) . '}';
         }
+        $itemPlacement = $richTextImage ? $this->richTextImagePlacement($element) : '';
         $geometryClass = '';
         if ( $richTextImage || $preserveInlineGeometry || $preserveBlockDisplay || $fillsContainingBlockWidth ) {
             $imageDisplay = $preserveBlockDisplay ? 'block' : ('' === $sourceDisplay ? 'inline' : $sourceDisplay);
@@ -666,6 +667,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 . (array() === $maxWidthImageRules ? '' : "\nmax-width:" . implode("\n", $maxWidthImageRules))
                 . ('' === $itemMinimum ? '' : "\n" . $itemMinimum)
                 . ('' === $itemFlex ? '' : "\n" . $itemFlex)
+                . ('' === $itemPlacement ? '' : "\nplacement:" . $itemPlacement)
                 . (array() === $conditionedFills ? '' : "\nfill:" . implode("\n", array_map(static fn (array $conditions): string => implode('{', $conditions), $conditionedFills))));
             // The image rule must outrank the generic author image bridge
             // (`:where(figure):not(<type>).wp-block-image > img{display:block}`),
@@ -685,7 +687,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             foreach ( array_merge($conditionedItemDisplay, $conditionedBox, $maxWidthImageRules) as $conditionedRule ) {
                 $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $conditionedRule);
             }
-            $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $itemMinimum . $itemFlex);
+            $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $itemMinimum . $itemFlex . $itemPlacement);
             foreach ( $conditionedFills as $conditions ) {
                 $geometryCss .= $this->wrapInConditions($this->parentFillCss($geometryClass, $fillFigureRule, $fillImgRule), $conditions);
             }
@@ -1523,6 +1525,53 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
 
         return array_merge(array( $selector . '{max-width:none}' ), $conditioned);
+    }
+
+    /**
+     * Where the author puts an icon whose rule names the `svg` tag, such as
+     * `.icon svg{position:absolute;top:50%;transform:translate(-50%,-50%)}` or
+     * `.button svg{margin-right:8px}`. No such rule reaches the RichText image.
+     * Without specificity, any author rule that does reach it wins.
+     */
+    private function richTextImagePlacement(DOMElement $element): string
+    {
+        $properties = array( 'position', 'inset', 'top', 'right', 'bottom', 'left', 'z-index', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' );
+        $conditional = $this->styleResolver->conditionalStyle();
+        $inline = SourceDeclarations::inline($element);
+        $rules = array( '' => array() );
+        foreach ( $properties as $property ) {
+            $resting = trim((string) ($inline[$property] ?? $conditional->declaredPresentation($element, $property)->base()));
+            if ( '' !== $resting ) {
+                $rules[''][$property] = CssValueInspector::withoutImportant($resting);
+            }
+            if ( isset($inline[$property]) ) {
+                continue;
+            }
+            foreach ( $conditional->restatableConditionalValues($element, $property, $properties) as $condition => $value ) {
+                $rules[$condition][$property] = CssValueInspector::withoutImportant($value);
+            }
+        }
+        // The conditional sheets leave transforms out. Carry one only where every
+        // sampled viewport agrees on it.
+        $viewport = $this->styleResolver->authorViewport;
+        $transforms = array( 'transform', 'transform-origin', 'translate', 'rotate', 'scale' );
+        $agreed = $viewport->reference($element, $transforms);
+        foreach ( array() === $agreed ? array() : $viewport->sampleWidths() as $width ) {
+            $agreed = array_intersect_assoc($agreed, $viewport->atViewport($element, $transforms, $width));
+        }
+        $rules[''] += array_map(CssValueInspector::withoutImportant(...), $agreed);
+        $css = '';
+        foreach ( $rules as $condition => $declarations ) {
+            if ( array() === $declarations ) {
+                continue;
+            }
+            $stated = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
+            $carried = $this->carriedCustomPropertyDeclarations($element, $stated);
+            $rule = ':where(.{carrier}){' . ('' === $carried ? '' : $carried . ';') . $stated . '}';
+            $css .= '' === $condition ? $rule : $this->wrapInConditions($rule, explode('{', $condition));
+        }
+
+        return $css;
     }
 
     /**
