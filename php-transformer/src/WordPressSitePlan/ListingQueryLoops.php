@@ -595,6 +595,10 @@ final class ListingQueryLoops
         // A further list repeats several of the listed posts; one remaining
         // post link (a sidebar archive entry) is not a list.
         $cards = $this->cardRanges($documentIndex, $posts, $inheritQuery && !$furtherList ? 1 : 2);
+        $deviceCopy = null === $cards && $inheritQuery && $furtherList;
+        if ($deviceCopy) {
+            $cards = $this->archiveDeviceCards($documentIndex, $posts);
+        }
         if (null === $cards) {
             return $this->replaceArchives($markup, $posts);
         }
@@ -605,7 +609,7 @@ final class ListingQueryLoops
             $failure ??= 'page_dialog_control';
             return $this->replaceArchives($markup, $posts);
         }
-        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards);
+        $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards, preserveCardImage: $deviceCopy);
         if (null === $template) {
             return $this->replaceArchives($markup, $posts);
         }
@@ -624,6 +628,36 @@ final class ListingQueryLoops
         $replaced = $markup;
         foreach ($replacements as $replacement) $replaced = substr_replace($replaced, $replacement['markup'], $replacement['offset'], $replacement['length']);
         return $this->replaceArchives($replaced, $posts);
+    }
+
+    /**
+     * A responsive copy of an archive can list only one post too. Require
+     * complementary device scopes with a query in one and a card in the other;
+     * a lone link elsewhere on the page is still not a second listing.
+     *
+     * @param array<int,array<string,mixed>> $posts
+     * @return list<array{offset:int,length:int,route:string,post:array<string,mixed>}>|null
+     */
+    private function archiveDeviceCards(BlockMarkupIndex $index, array $posts): ?array
+    {
+        $hasQuery = static fn(string $slice): bool => str_contains($slice, '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '">');
+        if (!$hasQuery($index->markup)) return null;
+        $holds = fn(string $slice): bool => $hasQuery($slice) || array() !== $this->anchors($slice);
+        foreach (array(PostDeviceDocuments::roots($index), PostDeviceDocuments::articleCopies($index, $holds)) as $copies) {
+            $rendered = false;
+            foreach ($copies as $copy) $rendered = $rendered || $hasQuery(substr($index->markup, $copy['offset'], $copy['length']));
+            if (!$rendered) continue;
+            foreach ($copies as $copy) {
+                $slice = substr($index->markup, $copy['offset'], $copy['length']);
+                if ($hasQuery($slice)) continue;
+                $cards = $this->cardRanges(new BlockMarkupIndex($slice), $posts, 1);
+                if (null === $cards) continue;
+                foreach ($cards as &$card) $card['offset'] += $copy['offset'];
+                unset($card);
+                return $cards;
+            }
+        }
+        return null;
     }
 
     /**
@@ -767,6 +801,12 @@ final class ListingQueryLoops
             // listed post nothing else bounds the card, so a range holding a
             // menu (the archive's own category menu) is not the card either.
             if (preg_match('/<main\b|<!-- wp:search\b/i', $slice) || (1 === count($routes) && str_contains($slice, '<!-- wp:navigation'))) continue;
+            if (1 === count($routes)) {
+                $visibility = PostDeviceDocuments::deviceVisibility(PostBlocks::sourceAttributes($slice));
+                // Keep responsive switches outside the repeated card (and its
+                // pagination and no-results blocks).
+                if (null !== $visibility['only'] || array() !== $visibility['hide']) continue;
+            }
             $anchors = $this->anchors($slice);
             // Nor is a range that links to the site's home page: a status
             // bar's "show all posts", a pager's home link or a breadcrumb sits
@@ -849,7 +889,7 @@ final class ListingQueryLoops
      * @param list<array<string,mixed>> $foldedCards Cards from foldedCards(). They supply their posts' values, never a
      *        reason to decline; those that do not match the template are dropped.
      */
-    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null, array &$foldedCards = array()): ?string
+    public function cardTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $documentIndex, array $cards, array &$fields, array $boundGroups = array(), ?string &$failure = null, array &$foldedCards = array(), bool $preserveCardImage = false): ?string
     {
         $markup = $documentIndex->markup;
         $this->cardDates = self::cardDates($documentIndex, $cards);
@@ -939,7 +979,7 @@ final class ListingQueryLoops
             $bodySlots[$card['offset']] = $this->postBodyRanges(new BlockMarkupIndex($card['markup']), $card['post'], $card['route']);
         }
         unset($card);
-        $literalFields = $this->literalFields($evidence, $templateCards, $fields, $bodySlots, $excerptLeaves, $foldedCards);
+        $literalFields = $this->literalFields($evidence, $templateCards, $fields, $bodySlots, $excerptLeaves, $foldedCards, $preserveCardImage);
         if (null === $literalFields) {
             $failure = 'card_structure';
             $foldedCards = array();
@@ -1091,7 +1131,7 @@ final class ListingQueryLoops
      *        `leaves`: its own leaf markup by the template card's leaf offset.
      * @return array<int,string>|null Null when rows cannot be safely aligned.
      */
-    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array(), array &$foldedCards = array()): ?array
+    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array(), array &$foldedCards = array(), bool $preserveCardImage = false): ?array
     {
         $rows = array();
         $trees = array();
@@ -1218,6 +1258,14 @@ final class ListingQueryLoops
             }
             if ('featured-image' === $first['name']) {
                 $bound[$first['offset']] = $first['image'];
+                if ($preserveCardImage && 1 === count($cards) && !$optional) {
+                    $key = 'blocks_engine_listing_capture_' . substr(hash('sha256', $first['markup']), 0, 12);
+                    $image = ListingFieldProjection::capturedImage($first['markup'], $first['image'], $key);
+                    if (null !== $image) {
+                        $fields[$cards[0]['post']['source_path']][$key] = '1';
+                        $bound[$first['offset']] = $image;
+                    }
+                }
                 if ($optional) {
                     $presence = array();
                     foreach ($rows as $cardIndex => $row) $presence[$cards[$cardIndex]['post']['source_path']] = null === $row[$index] ? '0' : '1';
