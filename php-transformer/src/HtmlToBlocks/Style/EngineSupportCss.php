@@ -1108,7 +1108,7 @@ final class EngineSupportCss
             // One scrolling row of source-sized tiles; Core wraps a gallery
             // into columns and caps each image at its column.
             $strip = ':root .wp-block-gallery.' . ScrollStripPresentation::CLASS_NAME . '.has-nested-images';
-            $parts[] = $strip . '{display:flex;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overflow-y:hidden}'
+            $parts[] = $strip . '{display:flex;flex-wrap:nowrap;justify-content:flex-start;min-width:0;overflow-x:auto;overflow-y:hidden}'
                 . "\n" . $strip . '>figure.wp-block-image:not(#individual-image){flex:0 0 auto;width:auto;max-width:none;margin:0}'
                 . "\n" . $strip . '>figure.wp-block-image img{max-width:none!important}';
         }

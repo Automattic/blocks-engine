@@ -175,12 +175,12 @@ final class GalleryPattern implements PatternRecognizerInterface
         }
 
         if ( null !== $strip ) {
-            // The strip takes the slideshow's place, so it keeps the identity
-            // the page's own layout rules place that box by.
+            // The slideshow's box may be placed by its own layout rules, which
+            // can also lay out its children. It stays a group around the strip.
             $host = $presentationAttributes($element);
-            $strip['gallery']['className'] = trim((string) ( $host['className'] ?? '' ) . ' ' . $strip['gallery']['className']);
+            $gallery = $createBlock('core/gallery', $strip['gallery'], $images, null);
 
-            return $createBlock('core/gallery', array_merge($host, $strip['gallery']), $images, $element);
+            return isset($host['className']) || isset($host['anchor']) ? $createBlock('core/group', $host, array( $gallery ), $element) : $gallery;
         }
         $layout = $classifier->imageSlideshowGalleryLayout($element);
         $layout['className'] = 'blocks-engine-slideshow-gallery';
