@@ -377,7 +377,9 @@ final class ProjectedNavigationConverter implements ElementConverter
         $isJumpMenu = 'select' === strtolower($toggle->tagName);
         $sourceDeclarations = $this->styleResolver->resolvedPresentationDeclarations($toggle);
         $presentation = new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup);
-        $source = $isJumpMenu ? null : $presentation->source($toggle);
+        $always = $this->alwaysCollapsed($navigation, $toggle);
+        $source = $isJumpMenu ? null : $presentation->source($toggle, $always);
+        $mixed = isset($source['label']);
         $declarations = array();
         $hasUsableWidth = false;
         $hasUsableHeight = false;
@@ -462,10 +464,9 @@ final class ProjectedNavigationConverter implements ElementConverter
             return '';
         }
 
-        $always = $this->alwaysCollapsed($navigation, $toggle);
         $display = strtolower(CssValueInspector::withoutImportant(trim((string) ($sourceDeclarations['display'] ?? ''))));
         $extra = '';
-        $openDeclarations = $declarations;
+        $openDeclarations = $mixed ? array() : $declarations;
         // A toggle the source places absolutely at the collapsed viewport
         // hands that placement to Core's open button, which renders in its
         // stead; the host then has to stop being the button's containing
@@ -498,7 +499,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         foreach ( $openPlacement as $property => $value ) {
             $openDeclarations[] = $property . ':' . $value . '!important';
         }
-        if ( $always ) {
+        if ( $always && !$mixed ) {
             if ( 'table-cell' === $display && ! $hasUsableHeight ) {
                 $openDeclarations[] = 'min-height:60px!important';
             }
@@ -607,7 +608,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             if ( ! preg_match('/(?:flex|grid)$/', $display) ) {
                 $extraRules .= $open . '{align-items:center!important;justify-content:center!important}';
             }
-            $extraRules .= $presentation->css($open, $buttonPresentation, $toggle);
+            if (!$mixed) $extraRules .= $presentation->css($open, $buttonPresentation, $toggle);
         }
         // The opener's own box, without the artwork inside it.
         $openerBoxRules = $openRule . $extraRules;
@@ -622,9 +623,22 @@ final class ProjectedNavigationConverter implements ElementConverter
             if (isset($source['text']) && 'button' === strtolower($toggle->tagName)) {
                 $extraRules .= $open . '{font:revert!important;letter-spacing:normal!important}';
             }
-            $extraRules .= $presentation->css($open, $source['button'], $toggle);
+            $extraRules .= $presentation->css($open, $source['button'], $toggle, resolved: $mixed);
+            if ($mixed && $always) {
+                // The host takes the opener's place, so a percentage size on the
+                // opener is a share of the source parent, not of the menu list.
+                $fills = array_map(static fn (array $styles): array => array_map(
+                    static fn (): string => '100%',
+                    array_filter(array_intersect_key($styles, array('width' => true, 'height' => true)), static fn (string $size): bool => str_ends_with(trim($size), '%'))
+                ), $source['button']);
+                $extraRules .= $presentation->css($host, array_filter($fills), $toggle, resolved: true);
+            }
             $openerBoxRules = $openRule . $extraRules;
-            $extraRules .= $presentation->css($open . '>svg', $source['icon'], $presentation->icon($toggle) ?? $toggle);
+            $iconSource = $mixed ? $toggle : ($presentation->icon($toggle) ?? $toggle);
+            $extraRules .= $presentation->css($open . '>svg', $source['icon'], $iconSource, resolved: $mixed);
+            if (isset($source['labelStyle'])) {
+                $extraRules .= $presentation->css($open . '>.' . NavigationOpenerPresentation::LABEL_CLASS, $source['labelStyle'], $toggle, resolved: true);
+            }
         }
         if ( null !== $offsetPanel ) {
             $openPanel = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
@@ -642,7 +656,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // Core repeats the panel's classes, and so its closed box, on the list.
                 $extraRules .= $content . '>.wp-block-navigation__container{position:static!important;width:auto!important;height:auto!important;max-height:none!important;padding:0!important;visibility:visible!important;opacity:1!important;overflow:visible!important}';
             }
-        } elseif (null !== $source && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
+        } elseif (null !== $source && !$mixed && !isset($source['text']) && null === $presentation->icon($toggle) && $this->hasNavigationHeader($navigation)) {
             $paint = $this->responsiveNavigationOverlayAttributes($navigation)['customOverlayBackgroundColor'] ?? '';
             if ('' !== $paint) {
                 $openPanel = $host . ' .wp-block-navigation__responsive-container.is-menu-open:not(.disable-default-overlay)';
@@ -695,7 +709,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $rule = '@media(max-width:' . ( self::CORE_OVERLAY_BREAKPOINT - 1 ) . 'px){' . $hostRule . $openRule . $extraRules . $drawerRules . $panelRule . '}';
         } else {
             $rule = '@media(max-width:' . $collapseBoundary . '){' . $hostRule . $openRule . $extraRules . $drawerRules . $panelRule . '}'
-                . $this->sourceBoundaryOverlayCss($host, $collapseBoundary);
+                . $this->sourceBoundaryOverlayCss($host, $collapseBoundary, !$mixed);
         }
         if ( '' !== $absentAbove ) {
             $rule .= '@media(min-width:' . $absentAbove . '){' . $host . '{display:none!important}}';
@@ -781,11 +795,18 @@ final class ProjectedNavigationConverter implements ElementConverter
     {
         $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         if (!$toggle instanceof DOMElement) return $attrs;
-        $source = (new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup))->source($toggle);
-        if (null !== $source) $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = isset($source['text'])
-            ? array('text' => $source['text']) : array('svg' => $source['artwork']);
-        // A text-only opener is Core's text opener ("Menu"/"Close"), not its icon.
-        elseif (NavigationOpenerPresentation::isTextOnly($toggle)) $attrs['hasIcon'] = false;
+        $source = (new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup))->source($toggle, $this->alwaysCollapsed($navigation, $toggle));
+        if (null !== $source) {
+            $metadata = isset($source['text']) ? array('text' => $source['text']) : array('svg' => $source['artwork']);
+            if ('' !== ($source['label'] ?? '')) {
+                $metadata['label'] = $source['label'];
+                $metadata['labelBeforeIcon'] = $source['labelBeforeIcon'] ?? false;
+            }
+            $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = $metadata;
+        } elseif (NavigationOpenerPresentation::isTextOnly($toggle)) {
+            // A text-only opener uses Core's "Menu" and "Close" labels.
+            $attrs['hasIcon'] = false;
+        }
         return $attrs;
     }
 
@@ -806,7 +827,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             $name = array('-1' => 'back', '1' => 'forward')[SourceDom::attr($control, CaptureEvidence::SCROLL_DIRECTION)] ?? null;
             if (null === $name || isset($artwork[$name])) continue;
             $source = $presentation->source($control);
-            if (null === $source || '' === $source['artwork']) return $attrs;
+            if (null === $source || '' === $source['artwork'] || isset($source['label'])) return $attrs;
             $artwork[$name] = $source['artwork'];
             $rules[] = array('.is-' . $name . '>button', $source['button'], $control);
             $rules[] = array('.is-' . $name . '>button>svg', $source['icon'], $control);
@@ -1381,11 +1402,11 @@ final class ProjectedNavigationConverter implements ElementConverter
      * `display:contents` repair it overrides, so it wins on specificity
      * whatever order the layers are emitted in.
      */
-    private function sourceBoundaryOverlayCss(string $host, string $collapseBoundary): string
+    private function sourceBoundaryOverlayCss(string $host, string $collapseBoundary, bool $forceFlex): string
     {
         return '@media(min-width:' . self::CORE_OVERLAY_BREAKPOINT . 'px) and (max-width:' . $collapseBoundary . '){'
             . $host . '{display:flex!important}'
-            . $host . '>.wp-block-navigation__responsive-container-open{display:flex!important}'
+            . ($forceFlex ? $host . '>.wp-block-navigation__responsive-container-open{display:flex!important}' : '')
             . $host . ' .wp-block-navigation__responsive-container:not(.is-menu-open){display:none!important}'
             . '}';
     }
