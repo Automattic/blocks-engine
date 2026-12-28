@@ -54,7 +54,7 @@ final class ScrollStripPresentation
                 'width'     => $width . 'px',
                 'height'    => $height . 'px',
                 'scale'     => 'cover',
-                'className' => trim($this->captionClassName($image) . ' ' . $this->phoneSizeClassName($phone[$index] ?? null)),
+                'className' => trim($this->captionClassName($image) . ' ' . $this->phoneSizeClassName($phone, $index)),
             ), static fn (string $value): bool => '' !== $value);
         }
 
@@ -143,10 +143,18 @@ final class ScrollStripPresentation
         return false;
     }
 
-    private function phoneSizeClassName(?DOMElement $image): string
+    /** @param array<int, DOMElement> $phone */
+    private function phoneSizeClassName(array $phone, int $index): string
     {
-        $width = null === $image ? null : $this->inlinePixels($image, 'width');
-        $height = null === $image ? null : $this->inlinePixels($image, 'height');
+        if ( ! isset($phone[$index]) ) {
+            return '';
+        }
+        $width = $this->inlinePixels($phone[$index], 'width');
+        $height = $this->inlinePixels($phone[$index], 'height');
+        if ( ( null === $width || null === $height ) && isset($phone[0], $phone[1]) && $this->stepsEvenly($phone, $index) ) {
+            $width = $this->inlinePixels($phone[0], 'width');
+            $height = $this->inlinePixels($phone[0], 'height');
+        }
         if ( null === $width || null === $height || $width <= 0.0 || $height <= 0.0 ) {
             return '';
         }
