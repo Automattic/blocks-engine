@@ -79,9 +79,9 @@ try {
     $fail('a part referenced at each repeated place stays validly bound: ' . $exception->getMessage());
 }
 // Two different article layouts repeat one modestly sized styling group.
-// It saves more than a reference's worth of markup even after storing the
-// shared group and paying for both references. A shorter group stays inline.
-$painted = $box('ornamental-rule trim-accent trim-accent-muted trim-accent-narrow trim-accent-wide carries-corner-color carries-edge-color keeps-layout-spacing', '');
+// Its two references cost less than the duplicate, but the net savings
+// are smaller than one reference. A shorter group stays inline.
+$painted = $box('ornamental-rule trim-accent trim-accent-muted trim-accent-narrow trim-accent-wide carries-corner-color', '');
 $short = $box('small-trim', '');
 $pair = array(
     array('slug' => 'single', 'canonical_block_markup' => $box('wide', $painted . $short . $slot)),

@@ -477,9 +477,9 @@ Article templates (`single`, `single-post-article-*`, `page-article-*`) that
 still differ after post factoring store the chrome they repeat byte for byte in
 `article-chrome` parts of the same kind. A generated page template can
 use the same part when the subtree is also in its captured frame. A template
-that repeats such a subtree references the part at each place. A subtree earns a separate part
-when the savings across all replaced copies, after paying for one stored
-copy and each reference, are at least the size of one reference. The parts
+that repeats such a subtree references the part at each place. A subtree earns
+a separate part when one stored copy plus all its references uses fewer
+markup bytes than keeping every copy inline. The parts
 may hold header, footer and navigation landmarks and shell part references;
 the content slot and
 runtime-bound blocks stay in the template, whose bindings are re-anchored.
