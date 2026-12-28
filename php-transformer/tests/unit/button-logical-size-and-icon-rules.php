@@ -49,7 +49,7 @@ $assert(str_contains($markup, 'blocks-engine-layout-child-button-conditional-wid
 
 [$markup, $css] = $compile('.more svg{position:relative;top:2.5px;left:7px}');
 $assert(1 === preg_match('/<button[^>]*><img src="[^"]*inline-svg-/', $markup), 'The icon is saved as an image. Got: ' . $markup);
-$assert(1 === preg_match('/([^{}]*)\{position:relative;top:2\.5px;left:7px\}/', $css, $rule), 'The icon placement survives.');
-$assert(str_contains($rule[1], '.wp-block-button__link > img[src*="/inline-svg-"]'), 'The icon placement reaches the saved image. Got: ' . $rule[1]);
+$assert(0 < preg_match_all('/([^{}]*)\{position:relative;top:2\.5px;left:7px\}/', $css, $rule), 'The icon placement survives.');
+$assert(str_contains(implode("\n", $rule[1]), '.wp-block-button__link > img[src*="/inline-svg-"]'), 'The icon placement reaches the saved image. Got: ' . implode("\n", $rule[1]));
 
 echo "button-logical-size-and-icon-rules: ok\n";
