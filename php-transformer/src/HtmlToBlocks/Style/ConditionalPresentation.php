@@ -27,4 +27,12 @@ interface ConditionalPresentation
 
     /** The same, also reading a `display` the source states through a custom property. */
     public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool;
+
+    /**
+     * Every value the author states for these properties (null: all) on the resting element, at any viewport.
+     *
+     * @param array<int, string>|null $properties
+     * @return array<string, list<string>>
+     */
+    public function authorDeclaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array;
 }
