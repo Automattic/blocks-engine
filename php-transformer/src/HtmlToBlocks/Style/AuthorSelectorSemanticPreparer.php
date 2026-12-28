@@ -1101,7 +1101,7 @@ final class AuthorSelectorSemanticPreparer
      * match different elements in the block tree. Give the subject and its
      * siblings of the converted type semantic markers, so every rule reaching
      * them is resolved against the source at compile time instead of live. The
-     * same goes for a subject reached through an empty sibling that conversion
+     * same goes for a subject whose rule names an empty sibling that conversion
      * leaves out of the block tree.
      *
      * @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors
@@ -1109,7 +1109,7 @@ final class AuthorSelectorSemanticPreparer
     private function discoverConvertedSiblingPaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
         $parents = new \SplObjectStorage();
-        $followsDropped = new \SplObjectStorage();
+        $droppedBefore = new \SplObjectStorage();
         $seen = array();
         foreach ( $authorSelectors as $authorSelector ) {
             if ( isset($seen[$authorSelector['selector']]) ) continue;
@@ -1121,7 +1121,7 @@ final class AuthorSelectorSemanticPreparer
             foreach ( $this->matchingSourceElements($authorStyles, $authorSelector['selector'], $parsed) as $element ) {
                 $parent = $element->parentNode;
                 if ( null === $parent ) continue;
-                if ( self::hasSiblingCombinator($parsed) && $this->followsDroppedSibling($element, $followsDropped) ) {
+                if ( $this->reachedThroughDroppedSibling($element, $parsed, $droppedBefore) ) {
                     $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
                 }
                 if ( isset($parents[$parent]) ) {
@@ -1174,23 +1174,41 @@ final class AuthorSelectorSemanticPreparer
     }
 
     /**
-     * Whether the element, or an ancestor, comes after an empty sibling that
+     * Whether a compound before `+` or `~` matches an empty element that
      * conversion leaves out.
      *
-     * @param \SplObjectStorage<DOMElement, bool> $known
+     * @param array<string, mixed> $parsed
+     * @param \SplObjectStorage<DOMElement, list<DOMElement>> $known
      */
-    private function followsDroppedSibling(DOMElement $element, \SplObjectStorage $known): bool
+    private function reachedThroughDroppedSibling(DOMElement $element, array $parsed, \SplObjectStorage $known): bool
+    {
+        foreach ( $parsed['combinators'] as $index => $combinator ) {
+            if ( ! in_array(trim((string) $combinator), array( '+', '~' ), true) ) continue;
+            $sibling = array_replace($parsed, array( 'compounds' => array( $parsed['compounds'][$index] ), 'combinators' => array() ));
+            foreach ( $this->droppedBefore($element, $known) as $dropped ) {
+                if ( CssSelectorMatcher::matches($dropped, $sibling)['matches'] ) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Empty elements left out by conversion that come before the element or
+     * one of its ancestors as a sibling.
+     *
+     * @param \SplObjectStorage<DOMElement, list<DOMElement>> $known
+     * @return list<DOMElement>
+     */
+    private function droppedBefore(DOMElement $element, \SplObjectStorage $known): array
     {
         if ( isset($known[$element]) ) return $known[$element];
-        $follows = false;
-        for ( $sibling = $element->previousElementSibling; $sibling instanceof DOMElement && ! $follows; $sibling = $sibling->previousElementSibling ) {
-            $follows = $this->context->dropsEmptySibling($sibling);
-        }
         $parent = $element->parentNode;
-        $follows = $follows || ($parent instanceof DOMElement && $this->followsDroppedSibling($parent, $known));
-        $known[$element] = $follows;
+        $dropped = $parent instanceof DOMElement ? $this->droppedBefore($parent, $known) : array();
+        for ( $sibling = $element->previousElementSibling; $sibling instanceof DOMElement; $sibling = $sibling->previousElementSibling ) {
+            if ( $this->context->dropsEmptySibling($sibling) ) $dropped[] = $sibling;
+        }
 
-        return $follows;
+        return $known[$element] = $dropped;
     }
 
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */

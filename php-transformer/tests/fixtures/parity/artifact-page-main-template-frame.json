@@ -1,0 +1,33 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "artifact-page-main-template-frame",
+  "description": "A page-wide main keeps its anchor and direct-child layout in the template, not in post content.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/artifact-page-main-template-frame.json",
+    "notes": "Reduced sectioned page markup."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "Only the WordPress site plan moves the wrapper."
+  },
+  "operation": "artifact_compiler.compile",
+  "input": {
+    "artifact": {
+      "entrypoint": "index.html",
+      "files": {
+        "index.html": "<main id=\"top\"><section><h1>Studio</h1><p>Welcome.</p></section><section><h2>Visit</h2><p>Open today.</p></section></main>"
+      }
+    }
+  },
+  "expect": [
+    { "path": "status", "assert": "equals", "value": "success" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "<main id=\"top\"" },
+    { "path": "source_reports.wordpress_site_plan.pages.0.canonical_block_markup", "assert": "not_contains", "value": "<main" },
+    { "path": "source_reports.wordpress_site_plan.pages.0.canonical_block_markup", "assert": "contains", "value": "</section><!-- /wp:group --><!-- wp:group {\"tagName\":\"section\"" },
+    { "path": "source_reports.wordpress_site_plan.templates.3.slug", "assert": "equals", "value": "page" },
+    { "path": "source_reports.wordpress_site_plan.templates.3.canonical_block_markup", "assert": "contains", "value": "<!-- wp:post-title {\"level\":1} /-->" },
+    { "path": "source_reports.wordpress_site_plan.templates.4.slug", "assert": "equals", "value": "front-page" },
+    { "path": "source_reports.wordpress_site_plan.templates.4.canonical_block_markup", "assert": "contains", "value": "<main id=\"top\" class=\"wp-block-group blocks-engine-editor-anchor-top\"><!-- wp:post-content {\"className\":\"blocks-engine-frame-content\"} /--></main>" }
+  ]
+}

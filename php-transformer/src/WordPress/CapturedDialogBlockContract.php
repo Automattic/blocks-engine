@@ -215,13 +215,15 @@ class CapturedDialogBlockContract
             var added = tokens( binding.opened[ 'class' ] ).filter( function( token ) { return tokens( binding.closed[ 'class' ] ).indexOf( token ) < 0; } );
             applied.push( { node: node, binding: binding, lifted: added.length ? maskedDeclarations( node, added ) : {} } );
         } );
-        dialog.addEventListener( 'close', function restore() {
+        function restore() {
             dialog.removeEventListener( 'close', restore );
             applied.forEach( function( entry ) {
                 replay( entry.node, entry.binding.opened, entry.binding.closed );
                 Object.keys( entry.lifted ).forEach( function( name ) { entry.node.style.setProperty( name, entry.lifted[ name ][ 0 ], entry.lifted[ name ][ 1 ] ); } );
             } );
-        } );
+        }
+        dialog.addEventListener( 'close', restore );
+        return restore;
     }
     // Read a property's settled value: a replayed class change may still be
     // transitioning, and the panel should take the paint it transitions to.
@@ -331,11 +333,13 @@ class CapturedDialogBlockContract
     }
     function mount( dialog ) {
         if ( dialog.dataset.blocksEngineMounted ) return;
-        var triggers = ( dialog.getAttribute( 'data-blocks-engine-triggers' ) || '' ).split( /\s+/ ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
-        // A post loop repeats one card, so its controls carry no id. Each
-        // still names the panel it was captured opening.
-        var repeated = ! triggers.length && dialog.id;
-        if ( repeated ) triggers = Array.from( document.querySelectorAll( '[__DIALOG_TRIGGER__][aria-controls="' + CSS.escape( dialog.id ) + '"]' ) );
+        var triggers = tokens( dialog.getAttribute( 'data-blocks-engine-triggers' ) ).map( function( id ) { return document.getElementById( id ); } ).filter( Boolean );
+        // A post loop can drop or repeat ids even when another opener still
+        // resolves by id. Core Button carries the target on its wrapper;
+        // other captured controls retain the original binding marker.
+        var extra = dialog.id ? Array.from( document.querySelectorAll( '[__DIALOG_TRIGGER__][aria-controls="' + CSS.escape( dialog.id ) + '"],.wp-block-button[aria-controls="' + CSS.escape( dialog.id ) + '"]' ) ).filter( function( trigger ) { return triggers.indexOf( trigger ) < 0; } ) : [];
+        var repeated = extra.length > 0;
+        triggers = triggers.concat( extra );
         if ( ! triggers.length ) return;
         dialog.dataset.blocksEngineMounted = 'true';
         var bindings = triggers.map( function( trigger ) { return boundAncestors( dialog, trigger ).concat( boundTrigger( trigger ) ); } );
@@ -386,11 +390,11 @@ class CapturedDialogBlockContract
         // that opens a panel says whether it is open.
         function expanded( value ) { triggers.forEach( function( trigger ) {
             var node = control( trigger );
-            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value ? 'true' : 'false' );
+            if ( dropdown || ( ! selection.length && node.matches( 'button,a[href],[role="button"]' ) ) ) node.setAttribute( 'aria-expanded', value && ( ! dropdown || trigger === opener ) ? 'true' : 'false' );
         } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
         expanded( false );
-        dialog.addEventListener( 'close', function() { expanded( false ); if ( panel ) replayPanels( resting.opened, resting.closed ); } );
+        dialog.addEventListener( 'close', function() { expanded( false ); if ( added ) { added.remove(); added = null; } if ( panel ) replayPanels( resting.opened, resting.closed ); } );
         if ( dropdown ) document.addEventListener( 'keydown', function( event ) {
             if ( 'Escape' !== event.key || ! dialog.hasAttribute( 'open' ) ) return;
             event.preventDefault();
@@ -416,15 +420,43 @@ class CapturedDialogBlockContract
             var closer = event.target.matches( '[role="button"]' ) && closeControl( event.target, dialog );
             if ( closer ) activateByKey( event, closer );
         } );
+        // A panel the source opened over the whole page covers its own trigger.
+        // Where the source kept that trigger above the panel as the close
+        // control, the panel holds none, so one is offered at the same spot.
+        var added = null;
+        function offerClose( trigger ) {
+            if ( ! panel || true !== resting.modal || added ) return;
+            if ( Array.from( dialog.querySelectorAll( 'button,a,[role="button"]' ) ).some( function( node ) { return node.getClientRects().length && closeControl( node, dialog ); } ) ) return;
+            added = document.createElement( 'button' );
+            added.type = 'button';
+            added.setAttribute( 'data-blocks-engine-dialog-close', 'added' );
+            added.setAttribute( 'aria-label', 'Close' );
+            added.textContent = '\u00d7';
+            dialog.appendChild( added );
+            var at = control( trigger ).getBoundingClientRect();
+            var box = added.getBoundingClientRect();
+            if ( ! at.width || ! at.height || at.left < 0 || at.top < 0 || at.right > document.documentElement.clientWidth || at.bottom > window.innerHeight ) return;
+            added.style.right = 'auto';
+            added.style.left = ( at.left + at.width / 2 - box.width / 2 ) + 'px';
+            added.style.top = ( at.top + at.height / 2 - box.height / 2 ) + 'px';
+        }
+        var restoreOpener;
         function openDropdown( trigger ) {
+            // Moving an open menu to another control must not queue a close
+            // event that would reset the new opener and panel after the move.
+            var alreadyOpen = dialog.hasAttribute( 'open' );
+            if ( alreadyOpen && restoreOpener ) restoreOpener();
             opener = trigger;
-            applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            restoreOpener = applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
             if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
             if ( panel ) replayPanels( resting.closed, resting.opened );
             var anchor = 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) && /^(-?\d+) (-?\d+)$/.exec( dialog.getAttribute( 'data-blocks-engine-dialog-anchor' ) || '' );
             if ( repeated && ! anchor && 'under-header' !== dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeRepeated( dialog, trigger, triggers );
-            if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            if ( ! alreadyOpen ) {
+                if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            }
             if ( anchor ) placeAnchored( dialog, trigger, [ Number( anchor[ 1 ] ), Number( anchor[ 2 ] ) ] );
+            offerClose( trigger );
             expanded( true );
         }
         // A resting non-modal panel bound to a list item is an overflow menu. Keep
@@ -463,8 +495,7 @@ class CapturedDialogBlockContract
             }
             event.preventDefault();
             if ( dropdown ) {
-                if ( repeated && opener !== trigger && dialog.hasAttribute( 'open' ) ) close();
-                if ( ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger );
+                if ( ! dialog.hasAttribute( 'open' ) || opener !== trigger ) openDropdown( trigger );
                 else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }
@@ -525,7 +556,8 @@ JS;
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="under-header"]){position:fixed;top:var(--blocks-engine-dropdown-top,0px);left:0;box-sizing:border-box;width:100%;max-width:none;max-height:calc(100vh - var(--blocks-engine-dropdown-top,0px));margin:0;overflow-y:auto;z-index:var(--blocks-engine-dropdown-layer,auto);background-color:var(--blocks-engine-dropdown-background,Canvas);-webkit-backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);color:inherit}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="in-place"]){position:static;inset:auto;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0;background-color:transparent;color:inherit;overflow:visible}'
             . ':where(dialog:not([data-blocks-engine-presentation])[data-blocks-engine-placement="source"]){inset:auto;max-width:none;max-height:none;margin:0;padding:0;border-width:0}'
-            . 'dialog[data-blocks-engine-placement="source"] > [data-blocks-engine-dialog-close="added"]{position:absolute;top:0;right:0;z-index:2147483647;padding:.75em}';
+            . 'dialog[data-blocks-engine-placement="source"] > [data-blocks-engine-dialog-close="added"]{position:absolute;top:0;right:0;z-index:2147483647;padding:.75em}'
+            . ':not(dialog)[data-blocks-engine-resting-state] > [data-blocks-engine-dialog-close="added"]{position:fixed;top:0;right:0;z-index:2147483647;min-width:44px;min-height:44px;margin:0;padding:0;border:0;background:transparent;color:inherit;font-size:32px;line-height:1;cursor:pointer}';
 
         return array(
             'name' => self::LOCAL_NAME,

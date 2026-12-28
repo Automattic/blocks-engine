@@ -601,12 +601,45 @@ final class TypographyResolver implements TypographyPresentation
                     || ('font-weight' === $property && in_array(strtolower(trim($value)), array( 'bolder', 'lighter' ), true)) ) {
                     continue;
                 }
-                if ( '' !== $inherited && $this->comparableInheritedTypography($value) === $this->comparableInheritedTypography($inherited) ) {
+                if ( '' !== $inherited && $this->comparableInheritedTypography($value) === $this->comparableInheritedTypography($inherited)
+                    && ! $this->inlineValueOutlastsInheritedOne($element, $parent, $property) ) {
                     unset($declarations[$property]);
                 }
             }
         }
         return $declarations;
+    }
+
+    /**
+     * Whether the element's own inline value matters although it equals the
+     * inherited one: a media rule that changes what the parent passes down
+     * does not change the inline value. A value from a stylesheet rule needs
+     * no such care, because the projected rule still states it.
+     */
+    private function inlineValueOutlastsInheritedOne(DOMElement $element, DOMElement $parent, string $property): bool
+    {
+        $own = SourceDeclarations::parse(SourceDom::attr($element, 'style'))[$property] ?? '';
+        if ( '' === $own ) {
+            return false;
+        }
+        $own = $this->comparableInheritedTypography(CssValueInspector::withoutImportant($own));
+        for ( $node = $parent; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $inline = SourceDeclarations::parse(SourceDom::attr($node, 'style'))[$property] ?? '';
+            $presentation = ($this->declaredPresentation)($node, $property);
+            $values = array_intersect_key($presentation->conditional(), $this->screenMediaConditionsInCascadeOrder($node, $node, $property));
+            foreach ( $values as $value ) {
+                if ( ('' === $inline || CssValueInspector::isImportant($value))
+                    && $own !== $this->comparableInheritedTypography(CssValueInspector::withoutImportant($value)) ) {
+                    return true;
+                }
+            }
+            $resting = strtolower(CssValueInspector::withoutImportant('' !== $inline ? $inline : $presentation->base()));
+            if ( ! in_array($resting, array( '', 'inherit', 'unset' ), true) ) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private function comparableInheritedTypography(string $value): string

@@ -262,12 +262,14 @@ final class SourceStyleResolutionState
         }
         return $this->remembered($element, $collection, function (DOMElement $element) use ($collection): array {
             $rules = array();
+            $reading = null;
             foreach ( $this->candidateRules($element, $collection) as $rule ) {
                 $selector = (string) ( $rule['selector'] ?? '' );
+                $sheetDevices = $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array();
                 // A panel's content keeps living under the visitor's state: a
                 // value read from the captured one would be frozen into it.
                 if ( $this->matches($element, $selector)
-                    && DeviceDocumentCopies::sheetApplies($element, $rule['capture_devices'] ?? $rule['rule']['capture_devices'] ?? array())
+                    && ( array() === $sheetDevices || array() !== array_intersect($reading ??= DeviceDocumentCopies::devicesReading($element), $sheetDevices) )
                     && ! ( SourceDisclosureState::readsOpen($selector) && SourceDisclosureState::isPanelContent($element) ) ) {
                     $rules[] = $rule;
                 }

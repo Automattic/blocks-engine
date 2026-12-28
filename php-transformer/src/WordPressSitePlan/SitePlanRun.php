@@ -629,10 +629,10 @@ final class SitePlanRun
         $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
         $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
         // Chrome is placed: device documents no longer pair by their shells.
-        $pages = DeviceDocumentGroups::documents($pages);
+        $pages = DeviceDocumentGroups::documents($pages, $assets);
         $pages = WholePageWrappers::mark($pages, $wholePageWrappers);
-        $parts = DeviceDocumentGroups::documents($parts);
-        $templates = DeviceDocumentGroups::documents($templates);
+        $parts = DeviceDocumentGroups::documents($parts, $assets);
+        $templates = DeviceDocumentGroups::documents($templates, $assets);
         // Article chrome moves shared post chrome out of each post body, which
         // shifts the page-owned blocks after it. Rebase their runtime anchors.
         // Taxonomy archive sources now live in template units, not pages;
@@ -799,7 +799,7 @@ final class SitePlanRun
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
         ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array());
-        ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = ThemeTemplates::shareArticleChrome($templates, $parts, $articleTemplates, $themeProjection['theme'], $runtimeDeclarations, $runtimeEntityRecords);
+        ['declarations' => $runtimeDeclarations, 'records' => $runtimeEntityRecords] = ThemeTemplates::shareArticleChrome($templates, $parts, $articleTemplates, $themeProjection['theme'], $runtimeDeclarations, $runtimeEntityRecords, $shellFrames['frames'], $pruned['dropped_classes'] ?? array());
         $taxonomyProjection = TaxonomyProjection::withFinalPresentation($taxonomyProjection, $templates);
         // Template markup is final: the slot now holds what each post keeps.
         $templates = AuthoredPostColumn::project($templates, $authoredPostColumn, $measuredPostColumn);

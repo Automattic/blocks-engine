@@ -20,12 +20,12 @@ $extras = array(
 $style = '<style>.shell{display:block}.top{display:flex;padding:12px;background:#eee}.brand{font-weight:700;padding:4px}.hero{padding:80px 0;background:#123;color:#fff}.legal{padding:40px;background:#222;color:#fff}.legal .cols{display:flex;gap:24px}</style>';
 // This note is small but appears in all three article layouts.
 $note = '<p class="edition-note">The weekend edition is printed on recycled paper and delivered to independent bookshops. You can also pick up a copy at the library, the station, or the Sunday market. Back issues are available from the reading room during opening hours.</p>';
-$page = static function (string $title, string $extra, string $main, string $head = '') use ($style, $note): string {
+$page = static function (string $title, string $extra, string $main, string $head = '', string $topTag = 'div', string $trailing = '') use ($style, $note): string {
     return '<!doctype html><html><head><title>' . $title . '</title>' . $style . $head . '</head><body><div class="shell">'
-        . '<div class="top"><div class="brand"><p>North <strong>Journal</strong> of everyday reading</p></div>' . $extra . ('' !== $extra ? $note : '') . '</div>'
+        . '<' . $topTag . ' class="top"><div class="brand"><p>North <strong>Journal</strong> of everyday reading</p></div>' . $extra . ('' !== $extra ? $note : '') . '</' . $topTag . '>'
         . $main
         . '<div class="legal"><footer><div class="cols"><p>North Journal contact details</p><p>12 Example Street, Exampleton</p></div><p>All rights reserved by North Journal</p></footer></div>'
-        . '</div></body></html>';
+        . $trailing . '</div></body></html>';
 };
 $topics = '<div class="topics"><h2>Topics</h2><p>Browse all topics</p><p>Every story is filed under one topic, from local walks to seasonal recipes.</p><nav aria-label="Topics"><a href="/">Home</a><a href="/journal/first/">Latest</a></nav></div>';
 $files = array('index.html' => str_replace('everyday reading', 'weekend reading', $page('Home', '', '<main><h1>Home</h1><p>Welcome.</p></main>')));
@@ -95,6 +95,33 @@ foreach ($pair as $template) {
     if (str_contains($template['canonical_block_markup'], $painted) || !str_contains($template['canonical_block_markup'], $short)) $fail('only the larger group moves to a part');
 }
 if ($originalPair !== ThemeTemplates::rendered(array('templates' => $pair, 'template_parts' => $pairParts))) $fail('the shared styling group must render in its original position');
+
+// Leave a distinct frame around the returns page; the surrounding wrappers
+// differ, so only the notice itself is common to the page and the article.
+$returnsNote = 'The reading room accepts returns during market hours. Put your books in the blue box beside the desk. If you need a receipt, write your name and library card number on the slip. The librarian collects slips at closing time and checks the titles against the lending register. Ask at the desk if you need help renewing a loan or finding another book for the weekend.';
+$notice = static fn(string $id): string => '<div id="' . $id . '"><p>' . $returnsNote . '</p></div>';
+$mixedFiles = array();
+foreach (array('index.html' => 'Home', 'hours/index.html' => 'Hours', 'parking/index.html' => 'Parking', 'returns/index.html' => 'Returns') as $path => $title) {
+    $mixedFiles[$path] = $page($title, '', '<main><h1>' . $title . '</h1><p>Visit our reading room.</p></main>', '', 'header', 'Returns' === $title ? $notice('return-notice') : '');
+}
+foreach ($titles as $slug => $title) {
+    $mixedFiles['journal/' . $slug . '/index.html'] = $page($title, $extras[$slug],
+        '<div class="hero"><article><h1>' . $title . '</h1><div class="body"><p>Body of the ' . $slug . ' story.</p><p>More of the ' . $slug . ' story.</p></div></article>' . $topics . '</div>',
+        '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"' . $title . '","datePublished":"2026-01-01"}</script>',
+        'header', 'first' === $slug ? $notice('delivery-notice') : '');
+}
+$mixed = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $mixedFiles))->toWordPressSitePlanView()['wordpress_site_plan'];
+$mixedParts = array_column($mixed['template_parts'], null, 'slug');
+$holders = array_keys(array_filter($mixedParts, static fn(array $part): bool => str_contains($part['canonical_block_markup'], $returnsNote)));
+if (1 !== count($holders) || empty($mixedParts[$holders[0]]['placement']['unwrap_frontend'])) $fail('the page frame and article must share one unwrapped notice');
+$mixedTemplates = array_column($mixed['templates'], 'canonical_block_markup', 'slug');
+$pageFrame = $mixedTemplates['page-returns'] ?? '';
+$articleFrames = array_filter($mixedTemplates, static fn(string $markup, string $slug): bool => str_starts_with($slug, 'single') && str_contains($markup, 'id="delivery-notice"'), ARRAY_FILTER_USE_BOTH);
+if (1 !== count($articleFrames)) $fail('one article template owns the delivery notice wrapper');
+foreach (array('return-notice' => $pageFrame, 'delivery-notice' => reset($articleFrames)) as $id => $markup) {
+    $reference = '<!-- wp:template-part {"slug":"' . $holders[0] . '",';
+    if (str_contains($markup, $returnsNote) || 1 !== preg_match('~<div id="' . $id . '"[^>]*>' . preg_quote($reference, '~') . '~', $markup)) $fail("{$id} must reference the notice inside its original wrapper");
+}
 // A form anchored after the shared chrome follows its shortened template.
 $anchored = 0;
 $walk = static function (mixed $value) use (&$walk, &$anchored, $plan, $fail): void {

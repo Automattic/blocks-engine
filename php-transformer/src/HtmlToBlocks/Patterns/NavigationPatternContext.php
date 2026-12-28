@@ -1672,12 +1672,17 @@ final class NavigationPatternContext
     /**
      * An item's own content, through any retained boxes, but not the links in
      * its submenu: those are other items. The exclusion adds no specificity,
-     * and a menu without submenus has nothing to exclude.
+     * and a menu without submenus has nothing to exclude. A top-level item is
+     * in no submenu, so any submenu around its content is its own; naming the
+     * item again would double the length of every rule for it.
      */
     private static function itemContentTarget(string $item, bool $hasSubmenus = true): string
     {
         $content = $item . ' :where(.wp-block-navigation-item__content)';
-        return $hasSubmenus ? $content . ':not(:where(' . $item . ' .wp-block-navigation__submenu-container *))' : $content;
+        if ( ! $hasSubmenus ) return $content;
+        $topLevel = str_contains($item, '.wp-block-navigation__container>') && !str_contains($item, 'submenu-container');
+        $owner = $topLevel ? '' : $item . ' ';
+        return $content . ':not(:where(' . $owner . '.wp-block-navigation__submenu-container *))';
     }
 
     /** The source anchor remains a distinct CSS subject inside Core's item. */

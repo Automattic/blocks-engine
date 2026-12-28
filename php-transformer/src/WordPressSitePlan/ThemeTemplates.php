@@ -23,6 +23,9 @@ final class ThemeTemplates
      */
     public const AUTHORED_PAGE = 'authored-page';
 
+    /** The main captured pages share, around nothing but the content slot. */
+    private const CAPTURED_MAIN = '~<!-- wp:group [^\n]*"tagName":"main"[^\n]* -->\s*<main[^\n]*>\s*<!-- wp:post-content \{"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"\} /-->\s*</main>\s*<!-- /wp:group -->~';
+
     /** The native title of a generated page. */
     private const PAGE_TITLE = '/<!-- wp:post-title \{"level":1[,}].*?\/-->/s';
 
@@ -58,14 +61,15 @@ final class ThemeTemplates
      * template: it shows the post title over the post content, and either no
      * single template is shipped or the captured posts gave it no layout of
      * their own, which leaves it as bare as the page.html they share a shell
-     * with. ThemeBootstrap then selects it for those posts as well as pages.
+     * with, apart from a main captured pages share. ThemeBootstrap then selects it for those posts as well as pages.
      *
      * @param array<int,array<string,mixed>> $templates
      */
     public static function authoredPageServesPosts(array $templates): bool
     {
         $markup = array_column($templates, 'canonical_block_markup', 'slug');
-        return self::authoredPageShowsTitle($templates) && (!isset($markup['single']) || (isset($markup['page']) && $markup['single'] === $markup['page']));
+        $page = isset($markup['page']) ? preg_replace(self::CAPTURED_MAIN, '<!-- wp:post-content /-->', $markup['page']) : null;
+        return self::authoredPageShowsTitle($templates) && (!isset($markup['single']) || $markup['single'] === $page);
     }
 
     /** @param array<int,array<string,mixed>> $templates */
@@ -287,8 +291,9 @@ final class ThemeTemplates
      * Whether a page authored later renders its native post title: the
      * captured entry page (else the first captured page) shows its own title
      * as a heading, or at least half of the other captured pages, the siblings
-     * a new page joins, each show theirs. When several pages share the column
-     * a new page renders in, those are the siblings it joins.
+     * a new page joins, each show theirs. A lone column donor can establish
+     * that a new page should show its title, but its lack of a title is not
+     * enough to override the broader pattern.
      *
      * @param array<int,array<string,mixed>> $pages
      * @param list<string> $joined Source paths of the pages that share the column.
@@ -300,7 +305,9 @@ final class ThemeTemplates
         $entry = array_key_first(array_filter($captured, static fn(array $page): bool => !empty($page['entrypoint']))) ?? 0;
         if (self::showsOwnTitle($captured[$entry])) return true;
         $siblings = array_diff_key($captured, array($entry => true));
-        if (count($joined) > 1) $siblings = array_filter($siblings, static fn(array $page): bool => in_array($page['source_path'] ?? null, $joined, true));
+        $donors = array_filter($siblings, static fn(array $page): bool => in_array($page['source_path'] ?? null, $joined, true));
+        if (count($joined) > 1) $siblings = $donors;
+        elseif (array() !== array_filter($donors, self::showsOwnTitle(...))) return true;
         return array() !== $siblings && 2 * count(array_filter($siblings, self::showsOwnTitle(...))) >= count($siblings);
     }
 
@@ -462,6 +469,10 @@ final class ThemeTemplates
          }
          $fallbackBindings = array();
          $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
+            // A captured main holds sections that bring their own space. An
+            // entry written later has none, so it keeps the page's own column.
+            $mainMoved = isset($frames[$templateSlug]['without_main']);
+            if ($authored && $mainMoved) $frames[$templateSlug] = $frames[$templateSlug]['without_main'];
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
@@ -486,7 +497,8 @@ final class ThemeTemplates
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
                  $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
-             $framed = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'];
+             $pageMain = $mainMoved && !$authored;
+             $framed = $pageMain || !empty($frames[$templateSlug]['shells']);
              // The boxes left open around the content already inset it.
              $around = ($container['opening'] ?? '') . ($framed ? $frames[$templateSlug]['opening'] : '');
              $gutter = PageGutter::shared($phoneTexts, static fn(array $text): ?array => self::frameContentBoxes($around, $text, $text)[$text['viewport']] ?? null);
@@ -546,7 +558,7 @@ final class ThemeTemplates
                 // Columns are measured from the viewport. The frame's innermost
                 // group already insets its content, so the margins count from
                 // that group's content box.
-                $frame = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
+                $frame = $framed ? self::frameContentBoxes($frames[$templateSlug]['opening'], $first, $last) : null;
                 $start = static fn(array $column): float => null === $frame ? $column['left'] : $column['left'] - $frame[$column['viewport']]['left'];
                 $end = static fn(array $column): float => (null === $frame ? $column['viewport'] : $frame[$column['viewport']]['left'] + $frame[$column['viewport']]['width']) - $column['left'] - $column['width'];
                 // A column resolved at one viewport keeps its left edge and
@@ -574,7 +586,7 @@ final class ThemeTemplates
             if ($generated && $gutter > 0) $content = $links->bound($content);
             // Keep each lifecycle's native content inside the shared app frame.
             if ($framed) {
-                if ('<!-- wp:post-content /-->' === $content) $content = '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
+                if ('<!-- wp:post-content /-->' === $content) $content = ($mainMoved && $authored ? $title : '') . '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
                 // A frame that is the page's main landmark already holds the
                 // lifecycle content; a document has one main.
                 if (str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')) $content = str_replace(array('<!-- wp:group {"tagName":"main",', '<main class="wp-block-group"', '</main>'), array('<!-- wp:group {', '<div class="wp-block-group"', '</div>'), $content);
@@ -738,14 +750,9 @@ final class ThemeTemplates
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
         $occurrences = array();
         foreach ($templates as $index => $template) {
-            if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) continue;
-            $slug = $template['slug'];
-            $frame = $frames[self::AUTHORED_PAGE === $slug ? 'page' : $slug] ?? null;
-            if (null === $frame) continue;
+            $frameMarkup = self::capturedFrameMarkup($template, $frames, $droppedClasses);
+            if (null === $frameMarkup) continue;
             $markup = $template['canonical_block_markup'];
-            // Only consider chrome from the captured frame, not layout or
-            // content added independently by the lifecycle template.
-            $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
                 // An image URL resolves the same in a part as in a template;
@@ -811,6 +818,21 @@ final class ThemeTemplates
     }
 
     /**
+     * Return the captured frame, not layout added by the lifecycle template.
+     *
+     * @param array<string,mixed> $template
+     * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @param array<string,true> $droppedClasses
+     */
+    private static function capturedFrameMarkup(array $template, array $frames, array $droppedClasses): ?string
+    {
+        if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) return null;
+        $slug = $template['slug'];
+        $frame = $frames[self::AUTHORED_PAGE === $slug ? 'page' : $slug] ?? null;
+        return null === $frame ? null : UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
+    }
+
+    /**
      * Store chrome that article templates repeat byte for byte once. Posts
      * whose captured chrome differs somewhere (a header control only some of
      * them have) keep their own templates, yet most of that chrome is the
@@ -821,7 +843,9 @@ final class ThemeTemplates
      *
      * Unlike a generic frame, these templates are wholly captured chrome, so
      * their landmarks and navigation are shared too, with any shell part they
-     * reference. The content slot, an archive's queries and a runtime-bound
+     * reference. A generated page frame can share those same subtrees when
+     * they belong to its capture, rather than to the generated layout.
+     * The content slot, an archive's queries and a runtime-bound
      * block stay in the template, though the cards a query repeats are shared;
      * bindings are re-anchored on the shortened markup. A page may hold the
      * same box in its own content (a route whose header was not extracted):
@@ -834,18 +858,26 @@ final class ThemeTemplates
      * @param array<string,mixed> $theme
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,array<string,mixed>> $records
+     * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @param array<string,true> $droppedClasses
      * @return array{declarations:array<int,array<string,mixed>>,records:array<int,array<string,mixed>>}
      */
-    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records): array
+    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records, array $frames = array(), array $droppedClasses = array()): array
     {
         $bindings = array('declarations' => $declarations, 'records' => $records);
         $shells = array();
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
         $occurrences = array();
+        $frameOnly = array();
         $sourceUses = array_count_values(array_filter(array_column($templates, 'source_path'), is_string(...)));
         foreach ($templates as $index => $template) {
             $archive = self::isCapturedArchive($template);
-            if (!$archive && !isset($articleTemplates[$template['slug']])) continue;
+            $frame = null;
+            if (!$archive && !isset($articleTemplates[$template['slug']])) {
+                $frame = self::capturedFrameMarkup($template, $frames, $droppedClasses);
+                if (null === $frame) continue;
+                $frameOnly[$index] = true;
+            }
             $markup = $template['canonical_block_markup'];
             $bound = isset($template['source_path']) ? PostChrome::postBoundBlockRanges($declarations, $records, $template) : array();
             // A binding names its document by source path, so it cannot follow
@@ -862,6 +894,7 @@ final class ThemeTemplates
                 // row, list or menu takes its own item blocks.
                 if (null !== $node['parent'] && 1 !== preg_match('~^(?:core/)?(?:group|column|cover|post-template)$|/layout-shell$~D', $nodes[$node['parent']]['name'])) continue;
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                if (null !== $frame && (!str_contains($frame, $box) || str_contains(str_replace(WordPressSitePlan::TOKEN_PREFIX, '', $box), '{{'))) continue;
                 if (str_starts_with($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box) || preg_match('~<!-- wp:(?:core/)?post-content[\s/]~', $box)) continue;
                 // Featured backgrounds depend on the viewed post, but are
                 // marked in block metadata rather than the binding records.
@@ -889,6 +922,9 @@ final class ThemeTemplates
             }
             $owners = array_filter($owners);
             if (count($owners) < 2) continue;
+            // Frame-only duplicates still belong to the frame pass. Do not
+            // claim them here when a larger part already covered the article.
+            if (array() === array_diff_key($owners, $frameOnly)) continue;
             $slug = 'article-chrome';
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
             $copies = array_sum(array_map(count(...), $owners));

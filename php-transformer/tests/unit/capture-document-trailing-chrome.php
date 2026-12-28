@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/fixtures/captured-components.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ShellCandidateDiscovery;
@@ -183,6 +184,29 @@ foreach ($plan['pages'] as $page) {
     $assert(1 === substr_count($rendered, '>Choose topic<') && 1 === substr_count($rendered, '>Tips<'), 'A post renders its button and the dialog it opens: ' . $page['source_path']);
     $assert(1 === preg_match_all('/<div class="[^"]*data-blocks-engine-capture-desktop-document/', $rendered), 'The captured document box is not nested in itself.');
     $assert(strpos($rendered, '>Tips<') > strpos($rendered, '"slug":"footer"'), 'The dialog follows the footer, as in the source.');
+}
+
+// The capture report opens the dialog on two of the three posts. Those two
+// render it, although the third has none.
+$panel = '<div role="dialog" aria-modal="true" style="display:block"><ul><li><a href="/news/">News</a></li><li><a href="/tips/">Tips</a></li></ul></div>';
+$state = array('status' => 'captured', 'trigger' => array('selector' => '#choose', 'tag' => 'button', 'label' => 'Choose topic', 'dataBindings' => array()), 'dialog' => array('selector' => 'body > div:nth-of-type(2)', 'tag' => 'div', 'html' => $panel, 'htmlBytes' => strlen($panel), 'htmlTruncated' => false));
+$routes = array(); $captured = array();
+foreach ($files as $index => $file) {
+    $slug = basename(dirname($file['path']));
+    $url = 'https://example.test/' . ('index.html' === $file['path'] ? '' : dirname($file['path']) . '/');
+    $routes[] = array('url' => $url, 'path' => $file['path']);
+    if ('post' !== ($file['metadata']['post_type'] ?? null)) continue;
+    $files[$index]['content'] = $route('Story ' . $slug, array('desktop'), '<button id="choose" type="button">Choose topic</button><article><h1>Story ' . $slug . '</h1><p>Text of ' . $slug . '.</p></article>', 'plain');
+    if ('three' !== $slug) $captured[] = array('sourceUrl' => $url, 'components' => captured_components(array($state)));
+}
+$files[] = array('path' => 'capture-receipt.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => $routes), JSON_UNESCAPED_SLASHES));
+$files[] = array('path' => 'interaction-states.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => $captured), JSON_UNESCAPED_SLASHES));
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+foreach ($plan['pages'] as $page) {
+    if ('post' !== $page['post_type'] || str_contains($page['source_path'], 'three')) continue;
+    $rendered = $templates[$page['route_template'] ?? 'single'] . $page['canonical_block_markup'];
+    $assert(str_contains($rendered, '<div id="choose"') && str_contains($rendered, '"data-blocks-engine-triggers":"choose"'), 'A post keeps the dialog its button opens when another post has none: ' . $page['source_path']);
 }
 
 echo "capture-document-trailing-chrome: passed\n";
