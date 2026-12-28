@@ -1067,7 +1067,7 @@ final class CapturedDialogProjector
                 $panels = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral((string) $key) . ']', $scope);
                 $panel = $panels && 1 === $panels->length ? $panels->item(0) : null;
                 if (! $panel instanceof DOMElement || array() !== array_filter($triggers, static fn(DOMElement $trigger): bool => SourceDom::elementContains($panel, $trigger))) continue;
-                if (array() !== array_filter($triggers, fn(DOMElement $trigger): bool => $this->isCapturedNavigationOverlayTrigger($trigger))) continue;
+                if (! $this->holdsMoreThanItsMenu($panel) && array() !== array_filter($triggers, fn(DOMElement $trigger): bool => $this->isCapturedNavigationOverlayTrigger($trigger))) continue;
                 // One owner consumes both the projected panel and raw component
                 // evidence: these triggers must not be projected again below.
                 if (CapturedNavigationPanels::isSourceNavigationPanel($panel)) {
@@ -1311,18 +1311,23 @@ final class CapturedDialogProjector
 
     /**
      * A script the capture itself adds to select a device document, resolve
-     * fragments, replay entrances or turn cards. It is not author code and does not drive
+     * fragments, replay entrances, turn cards or pick from a list. It is not author code and does not drive
      * panels. The marker alone does not prove that, so a body that names the
      * disclosure wiring still counts as a possible driver.
      */
     private static function isUninvolvedCaptureScript(DOMElement $script): bool
     {
         $markers = array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY, CaptureEvidence::RESPONSIVE_FRAGMENT_RESOLVER, CaptureEvidence::VIEWPORT_ENTRANCE_ACTIVATOR, CaptureEvidence::TRANSFORM_TOGGLE_RUNTIME);
-        if (array() === array_filter($markers, static fn(string $marker): bool => $script->hasAttribute($marker))) return false;
+        $body = $script->textContent ?? '';
+        // The capture's list picker opens and closes the lists it marked, and
+        // finds them only by their own key.
+        $listbox = $script->hasAttribute(CaptureEvidence::LISTBOX_RUNTIME) && str_contains($body, CaptureEvidence::LISTBOX_TRIGGER);
+        if (! $listbox && array() === array_filter($markers, static fn(string $marker): bool => $script->hasAttribute($marker))) return false;
 
         // Every dialog wiring attribute starts with the dialog marker.
         foreach (array(CaptureEvidence::DIALOG_CLASS, CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DROPDOWN_CLASS, 'aria-controls', 'aria-expanded') as $wiring) {
-            if (str_contains($script->textContent ?? '', $wiring)) return false;
+            if ($listbox && 'aria-expanded' === $wiring) continue;
+            if (str_contains($body, $wiring)) return false;
         }
 
         return true;
@@ -1829,6 +1834,31 @@ final class CapturedDialogProjector
             }
         }
         return null;
+    }
+
+    /**
+     * Whether a source panel shows words of its own beside its menu, such as a
+     * sign-in button above the links. A native navigation overlay holds the
+     * links alone, so handing it such a panel would lose the rest. The panel's
+     * close control does not count: the overlay brings its own.
+     */
+    private function holdsMoreThanItsMenu(DOMElement $panel): bool
+    {
+        if (! $panel->hasAttribute(CaptureEvidence::EXISTING_PANEL)) return false;
+        foreach ((new DOMXPath($panel->ownerDocument))->query('.//text()[normalize-space()][not(ancestor::nav or ancestor::script or ancestor::style or ancestor::template or ancestor::noscript)]', $panel) ?: array() as $text) {
+            for ($node = $text->parentNode; $node instanceof DOMElement && ! $node->isSameNode($panel); $node = $node->parentNode) {
+                if ($node->hasAttribute(CaptureEvidence::DIALOG_CLOSE) || $this->isNamedClose($node)) continue 2;
+            }
+            if (1 === preg_match('/\p{L}/u', (string) $text->nodeValue)) return true;
+        }
+
+        return false;
+    }
+
+    private function isNamedClose(DOMElement $control): bool
+    {
+        return ('button' === strtolower($control->tagName) || 'button' === SourceDom::role($control))
+            && (str_contains(strtolower($control->getAttribute('aria-label')), 'close') || in_array(strtolower(trim($control->textContent)), array('close', 'x', '×'), true));
     }
 
     private function isCapturedNavigationOverlayTrigger(DOMElement $trigger): bool
