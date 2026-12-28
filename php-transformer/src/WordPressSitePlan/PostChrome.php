@@ -592,13 +592,16 @@ final class PostChrome
         }
         $singleShared = count($singleEvidence) > 1 ? $this->sharedIdentities($singleEvidence) : array();
         $singleCommon = self::commonChromeValues($singleEvidence);
+        $postNumbers = self::postNumbers($singleEvidence);
         foreach ($bound as $slug => $posts) {
             $owners = 0;
             $authored = null;
             foreach (array_intersect_key($posts, $singleEvidence) as $i => $post) {
                 $base = $bySlug[$slug];
                 [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
-                $cut = count($singleEvidence) < 2 ? 'missing_peer_evidence' : (1 !== substr_count($base['canonical_block_markup'], '<!-- wp:post-content') || str_contains($post['canonical_block_markup'], '<!-- wp:post-content') ? 'missing_template_slot' : $this->cutArticle($post['canonical_block_markup'], $post, $singleShared, $singleCommon, $slot));
+                $cut = count($singleEvidence) < 2 ? 'missing_peer_evidence' : (1 !== substr_count($base['canonical_block_markup'], '<!-- wp:post-content') || str_contains($post['canonical_block_markup'], '<!-- wp:post-content') ? 'missing_template_slot' : $this->cutArticle($post['canonical_block_markup'], $post, $singleShared, $singleCommon, $slot,
+                    // A runtime binding anchors on exact bytes; leave its post's template as captured.
+                    array() === self::postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? $postNumbers[$i] ?? array() : null));
                 if (is_string($cut)) {
                     ($this->recordFinding)(self::retainedFinding('wordpress_site_plan_post_chrome_retained', $post, $cut, self::ARTICLE_DECLINES[$cut]));
                     continue;
@@ -1275,9 +1278,10 @@ final class PostChrome
      * device is cut in every copy.
      *
      * @param array<string,true> $common Values every peer's document carries, from commonChromeValues().
+     * @param list<string>|null $numbers The post's own numbers, from postNumbers(). Null keeps every name as captured.
      * @return array{template:string,authored:string,body:string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>,omissions:list<array{offset:int,length:int,markup:string}>,featured:?array{asset_token:string,alt:string}}|string The cut, or the reason it was declined.
      */
-    private function cutArticle(string $copy, array $post, array $shared, array $common, string $slot): array|string
+    private function cutArticle(string $copy, array $post, array $shared, array $common, string $slot, ?array $numbers = null): array|string
     {
         $route = (string) ($post['route']['path'] ?? '');
         $local = new BlockMarkupIndex($copy);
@@ -1351,6 +1355,12 @@ final class PostChrome
             }
         }
         if (count($titles) < count($bodies)) return 'missing_title_before_body';
+        $authored = array_merge($edits, $omissions);
+        if (null !== $numbers) {
+            $names = self::ownNameEdits($copy, $post, $numbers);
+            $authored = array_merge($authored, self::outsideEdits($names, $authored));
+            $edits = array_merge($edits, self::outsideEdits($names, $edits));
+        }
         $apply = static function (array $replacements) use ($copy): string {
             usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
             $result = $copy;
@@ -1358,7 +1368,7 @@ final class PostChrome
             return $result;
         };
         usort($edits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
-        return array('template' => $apply($edits), 'authored' => $apply(array_merge($edits, $omissions)), 'body' => $stored, 'edits' => $edits, 'omissions' => $omissions, 'featured' => $featured);
+        return array('template' => $apply($edits), 'authored' => $apply($authored), 'body' => $stored, 'edits' => $edits, 'omissions' => $omissions, 'featured' => $featured);
     }
 
     /**
@@ -1385,6 +1395,83 @@ final class PostChrome
         }
         unset($common['']);
         return $common ?? array();
+    }
+
+    /**
+     * Numbers that name one post in ids its peers print with a number of their
+     * own: `post-body-101` here and `post-body-102` there.
+     *
+     * @param array<int,array<string,mixed>> $posts
+     * @return array<int,list<string>>
+     */
+    private static function postNumbers(array $posts): array
+    {
+        $owners = $patterns = array();
+        foreach ($posts as $index => $post) {
+            preg_match_all('/(?:\sid=|"id":)"([^"]+)"/', $post['canonical_block_markup'], $ids);
+            foreach (array_unique($ids[1]) as $id) {
+                preg_match_all('/(?<![A-Za-z0-9])\d+(?![A-Za-z0-9])/', $id, $numbers, PREG_OFFSET_CAPTURE);
+                foreach ($numbers[0] as [$number, $offset]) {
+                    $owners[$number][$index] = true;
+                    $patterns[substr_replace($id, '*', $offset, strlen($number))][$index][$number] = true;
+                }
+            }
+        }
+        $own = array();
+        foreach ($patterns as $members) {
+            // A repeated widget numbers its items in every post alike.
+            if (count($members) < 2) continue;
+            foreach ($members as $index => $numbers) {
+                $number = (string) array_key_first($numbers);
+                if (1 === count($numbers) && 1 === count($owners[$number])) $own[$index][$number] = $number;
+            }
+        }
+        return array_map(array_values(...), $own);
+    }
+
+    /**
+     * Edits that take one post's number and title label out of its template,
+     * so posts of one design share it and a new post is not named after them.
+     *
+     * @param list<string> $numbers
+     * @return list<array{offset:int,length:int,markup:string}>
+     */
+    private static function ownNameEdits(string $copy, array $post, array $numbers): array
+    {
+        $edits = array();
+        $title = trim((string) ($post['title'] ?? ''));
+        if ('' !== $title) {
+            $label = ',"metadata":' . BlockAttributes::encode(array('name' => $title));
+            for ($offset = 0; false !== ($offset = strpos($copy, $label, $offset)); $offset += strlen($label)) $edits[] = array('offset' => $offset, 'length' => strlen($label), 'markup' => '');
+        }
+        if (array() !== $numbers) {
+            preg_match_all('/(?:\sid=|"id":)"([^"]+)"/', $copy, $match);
+            $ids = array_fill_keys($match[1], true);
+            preg_match_all('/(?<![\w-])[\w-]*(?<![A-Za-z0-9])(?:' . implode('|', $numbers) . ')(?![A-Za-z0-9])[\w-]*/', $copy, $names, PREG_OFFSET_CAPTURE);
+            foreach ($names[0] as [$name, $offset]) {
+                if (isset($ids[$name])) {
+                    $kept = trim(preg_replace('/[-_]*(?<![A-Za-z0-9])(?:' . implode('|', $numbers) . ')(?![A-Za-z0-9])/', '', $name) ?? $name, '-_');
+                    if ('' === $kept) $kept = 'post';
+                    if (!isset($ids[$kept])) $edits[] = array('offset' => $offset, 'length' => strlen($name), 'markup' => $kept);
+                } elseif (preg_match('/(?:\sclass="|"className":")[^"]* $/', substr($copy, max(0, $offset - 2000), min(2000, $offset)))) {
+                    $edits[] = array('offset' => $offset - 1, 'length' => strlen($name) + 1, 'markup' => '');
+                }
+            }
+        }
+        return $edits;
+    }
+
+    /**
+     * @param list<array{offset:int,length:int,markup:string}> $edits
+     * @param list<array{offset:int,length:int,markup:string}> $taken
+     * @return list<array{offset:int,length:int,markup:string}> The edits no taken one overlaps.
+     */
+    private static function outsideEdits(array $edits, array $taken): array
+    {
+        return array_values(array_filter($edits, static fn(array $edit): bool => array() === array_filter(
+            $taken,
+            static fn(array $other): bool => $edit['offset'] < $other['offset'] + $other['length'] && $other['offset'] < $edit['offset'] + $edit['length'],
+        )));
     }
 
     /** Empty when the leaf has no anchor. */
@@ -1513,6 +1600,21 @@ final class PostChrome
     {
         // An entry-content boundary inside an article is stronger than the
         // number of varying leaves (which may include a sidebar or share UI).
+        $bodies = self::markedBodies($index);
+        return match (count($bodies)) {
+            0 => $this->bodySelection($index, $post, $route, $shared, array(), keepOutsideVariation: true)['range'],
+            1 => $bodies[0],
+            default => null,
+        };
+    }
+
+    /**
+     * The outermost entry-content boundaries inside an article.
+     *
+     * @return list<array{offset:int,length:int}>
+     */
+    private static function markedBodies(BlockMarkupIndex $index): array
+    {
         $bodies = array();
         foreach ($index->ranges() as $range) {
             if (array() === $index->children($range)) continue;
@@ -1525,11 +1627,12 @@ final class PostChrome
                 break;
             }
         }
-        return match (count($bodies)) {
-            0 => $this->bodySelection($index, $post, $route, $shared, array(), keepOutsideVariation: true)['range'],
-            1 => $bodies[0],
-            default => null,
-        };
+        // An author can paste another post, with its own entry-content wrapper,
+        // into the body. The outer boundary is still this post's body.
+        return array_values(array_filter($bodies, static fn(array $body): bool => array() === array_filter(
+            $bodies,
+            static fn(array $outer): bool => $outer['offset'] < $body['offset'] && $outer['offset'] + $outer['length'] >= $body['offset'] + $body['length'],
+        )));
     }
 
     /** @return array{string,string,string} Template prefix, device body slot, and suffix. */
@@ -1556,7 +1659,9 @@ final class PostChrome
 
     private static function deviceTemplateSlug(string $markup, ?string $bindingSource): string
     {
-        return 'single-post-article-' . substr(hash('sha256', $bindingSource . "\0" . $markup), 0, 12);
+        // Markers derived from one document's node ids do not make another
+        // template, unless a runtime binding anchors on the exact bytes.
+        return 'single-post-article-' . substr(hash('sha256', $bindingSource . "\0" . (null === $bindingSource ? ChromeIdentity::markup($markup) : $markup)), 0, 12);
     }
 
     private function deviceTemplate(array $base, string $markup, array &$bySlug, array &$parts, ?string $bindingSource = null): string
@@ -1668,6 +1773,13 @@ final class PostChrome
             $route = (string) ($post['route']['path'] ?? '');
             $documents[$postIndex] = $this->transformDocument($post['canonical_block_markup'], $post, $route, $shared, null, $evidence);
             $retained = $documents[$postIndex]['retained'];
+            // The body the source marks outranks the leaves that vary: a slot
+            // that starts earlier would stand inside other chrome (a share
+            // menu) and hold the rest of the page. Such an article is cut
+            // around its marked body instead.
+            if (!$this->uniformTemplate && array() !== $retained && 1 === count($marked = self::markedBodies(new BlockMarkupIndex($post['canonical_block_markup']))) && $retained[0]['offset'] < $marked[0]['offset']) {
+                return array('pages' => $pages, 'single' => null);
+            }
             if (count($retained) < 2) continue;
             $lead = $retained[0];
             $image = PostBlocks::leadImage(substr($post['canonical_block_markup'], $lead['offset'], $lead['length']));
