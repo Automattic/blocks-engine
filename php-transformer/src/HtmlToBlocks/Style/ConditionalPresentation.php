@@ -24,4 +24,7 @@ interface ConditionalPresentation
 
     /** Whether the element's own resolved author cascade is `display:none` at every viewport. */
     public function isDisplayNoneAtEveryViewport(DOMElement $element): bool;
+
+    /** The same, also reading a `display` the source states through a custom property. */
+    public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool;
 }

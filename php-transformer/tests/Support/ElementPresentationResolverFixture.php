@@ -64,6 +64,9 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
 
             public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
             { return false; }
+
+            public function computesDisplayNoneAtEveryViewport(DOMElement $element): bool
+            { return false; }
         };
     }
 
