@@ -67,6 +67,8 @@ final class ThemeBootstrap
      * Gutenberg's query-template editor can expose a core/post-meta key
      * before its post context resolves; the frontend binding remains live.
      */
+    private const EDITOR_UNCAPTURED_LISTING_CSS = ':root .editor-styles-wrapper .' . WordPressSitePlan::UNCAPTURED_LISTING_CLASS . ' p.wp-block-post-template{display:none}';
+
     public const EDITOR_LISTING_QUERY_CSS = ':root .editor-styles-wrapper .blocks-engine-listing-overlay{display:none}:root .editor-styles-wrapper .blocks-engine-listing-bound-meta{display:none}';
 
     /**
@@ -232,6 +234,7 @@ PHP;
             WholePageWrappers::FRONTEND_CSS,
             self::LISTING_QUERY_CSS,
             self::EDITOR_LISTING_QUERY_CSS,
+            self::EDITOR_UNCAPTURED_LISTING_CSS,
             IntrinsicFeaturedImage::CSS,
             SyncedPatternProjection::EDITOR_CONTAINER_CSS,
         ));
@@ -1110,6 +1113,33 @@ PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( '
             }
             $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export($listingCss, true) . " ); } );";
+        }
+        if (self::markupContains($documents, WordPressSitePlan::UNCAPTURED_LISTING_CLASS)) {
+            // Core uses a paragraph for the empty preview and a list for results.
+            $editorCss .= self::EDITOR_UNCAPTURED_LISTING_CSS;
+            $lines[] = <<<'PHP'
+// The captured cards are already on the page. Only uncaptured posts belong
+// in this companion loop, including in the editor's REST preview.
+$blocks_engine_uncaptured_posts = static function ( array $args ): array {
+    $uncaptured = array( 'key' => '_blocks_engine_reconciliation_identity', 'compare' => 'NOT EXISTS' );
+    $args['meta_query'] = empty( $args['meta_query'] ) ? array( $uncaptured ) : array( 'relation' => 'AND', $args['meta_query'], $uncaptured );
+    return $args;
+};
+add_filter( 'query_loop_block_query_vars', static function ( array $args, WP_Block $block ) use ( $blocks_engine_uncaptured_posts ): array {
+    return true === ( $block->context['query']['blocksEngineUncapturedOnly'] ?? false ) ? $blocks_engine_uncaptured_posts( $args ) : $args;
+}, 10, 2 );
+add_filter( 'rest_post_collection_params', static function ( array $params ): array {
+    $params['blocksEngineUncapturedOnly'] = array( 'type' => 'boolean' );
+    return $params;
+} );
+add_filter( 'rest_post_query', static function ( array $args, WP_REST_Request $request ) use ( $blocks_engine_uncaptured_posts ): array {
+    return true === $request->get_param( 'blocksEngineUncapturedOnly' ) ? $blocks_engine_uncaptured_posts( $args ) : $args;
+}, 10, 2 );
+add_filter( 'render_block_core/query', static function ( string $html, array $block ): string {
+    if ( true !== ( $block['attrs']['query']['blocksEngineUncapturedOnly'] ?? false ) ) return $html;
+    return preg_match( '/^\s*<div\b[^>]*>\s*<\/div>\s*$/D', $html ) ? '' : $html;
+}, 10, 2 );
+PHP;
         }
         if ('' !== $collectionCss) {
             $editorCss .= $collectionCss;

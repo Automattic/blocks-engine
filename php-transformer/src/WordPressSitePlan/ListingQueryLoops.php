@@ -137,18 +137,22 @@ final class ListingQueryLoops
             if (isset($archiveSources[$page['source_path']]) || count($postsByParent) < 2) $candidates[] = array($index, null);
             else foreach ($sections as $route => $entity) $candidates[] = array($index, $route);
         }
-        $this->collectListedSummaries($pages, array_merge(...array_values($postsByParent)));
+        $allPosts = array_merge(...array_values($postsByParent));
+        $this->collectListedSummaries($pages, $allPosts);
         foreach ($candidates as [$index, $sectionRoute]) {
             $page = &$pages[$index];
             if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || !is_string($page['route']['path'] ?? null)) {
                 continue;
             }
             $posts = $postsByArchive[$page['source_path']] ?? ($postsByParent[$sectionRoute ?? $page['route']['path']] ?? array());
-            // A listing can page through posts that live in another folder
-            // (`/journal/` listing `/notes/...`). It lists every post when it
-            // and its numbered captures show each post exactly once.
-            if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null) && array() !== ($foldedListingMarkup[$page['source_path']] ?? array())) {
-                $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']], array_merge(...array_values($postsByParent)));
+            // A listing can live apart from its posts. Require it and its
+            // numbered captures to enumerate every post, or, for a single
+            // page, to show them together in publication order.
+            $captures = $foldedListingMarkup[$page['source_path']] ?? array();
+            $completeSinglePage = false;
+            if (array() === $posts && null === $sectionRoute && !isset($archiveSources[$page['source_path']]) && count($allPosts) >= 2 && is_string($page['canonical_block_markup'] ?? null)) {
+                $posts = $this->completePostsListing($page['canonical_block_markup'], $captures, $allPosts);
+                $completeSinglePage = array() === $captures && array() !== $posts;
             }
             $isArchive = isset($postsByArchive[$page['source_path']]);
             $minimumCards = $isArchive ? 1 : 2;
@@ -194,6 +198,11 @@ final class ListingQueryLoops
                 if (null !== $next && $next !== $replaced) $replaced = $next; else break;
             }
             if (null === $replaced || $replaced === $sourceListingMarkup) {
+                if ($postChromeSettled && $completeSinglePage && null !== $matchedCards) {
+                    $page['canonical_block_markup'] = self::prependNewPosts($listingIndex, $matchedCards[0], count($posts));
+                    $page['content_hash'] = WordPressSitePlan::contentHash($page['canonical_block_markup']);
+                    continue;
+                }
                 $decline('unsafe_card_template:' . ($failure ?? 'card_ranges'));
                 continue;
             }
@@ -268,6 +277,25 @@ final class ListingQueryLoops
     }
 
     /**
+     * Keep cards that cannot share a template. Place new entries in flow
+     * outside the frozen card layout, not in a captured card's coordinates.
+     *
+     * @param array{offset:int,length:int} $firstCard
+     */
+    private static function prependNewPosts(BlockMarkupIndex $index, array $firstCard, int $perPage): string
+    {
+        $region = $firstCard;
+        while (null !== ($parent = $index->parent($region))) {
+            $slice = substr($index->markup, $parent['offset'], $parent['length']);
+            if ('main' === (PostBlocks::sourceAttributes($slice)['tagName'] ?? null)) break;
+            $region = $parent;
+        }
+        $template = '<!-- wp:post-title {"level":2,"isLink":true} /--><!-- wp:post-excerpt /-->';
+        $loop = PostBlocks::query($perPage, $template, uncapturedOnly: true);
+        return substr_replace($index->markup, $loop, $region['offset'], 0);
+    }
+
+    /**
      * Unlinked card text that a post shows on more than one page is that
      * post's own: a summary written for its listings even when the post page
      * never shows it (two posts may share one). Any page that renders the
@@ -335,15 +363,33 @@ final class ListingQueryLoops
     }
 
     /**
-     * All posts when a listing and its numbered captures, a full page each but
-     * the last, show every post exactly once; else none.
+     * All posts when the listing shows every post exactly once, either in a
+     * single newest-first run or across numbered captures of consistent size.
      *
      * @param list<string> $captures
      * @param array<int,array<string,mixed>> $posts
      * @return array<int,array<string,mixed>>
      */
-    private function pagedPostsListing(string $markup, array $captures, array $posts): array
+    private function completePostsListing(string $markup, array $captures, array $posts): array
     {
+        if (array() === $captures) {
+            $cards = $this->cardRanges(new BlockMarkupIndex($markup), $posts);
+            if (null === $cards || count($cards) !== count($posts)) return array();
+            $previous = null;
+            foreach ($cards as $index => $card) {
+                $date = $card['post']['publication_timestamp'] ?? null;
+                if (!is_string($date) || (null !== $previous && $date >= $previous)) return array();
+                $previous = $date;
+                if (0 === $index) continue;
+                $last = $cards[$index - 1];
+                $end = $last['offset'] + $last['length'];
+                $gap = substr($markup, $end, $card['offset'] - $end);
+                foreach ((new BlockMarkupIndex($gap))->topLevel() as $range) {
+                    if (!in_array(PostBlocks::sourceBlockName(substr($gap, $range['offset'], $range['length'])), array('separator', 'spacer'), true)) return array();
+                }
+            }
+            return $posts;
+        }
         $listed = array();
         foreach (array_merge(array($markup), $captures) as $pageMarkup) {
             $cards = $this->cardRanges(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($pageMarkup), $posts, 1);
