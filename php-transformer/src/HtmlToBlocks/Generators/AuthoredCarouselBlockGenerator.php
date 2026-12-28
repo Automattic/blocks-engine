@@ -1524,7 +1524,8 @@ JS;
                 array_filter(array($this->playbackToggleElement($element)))
             ));
             if ( $owner instanceof DOMElement && $owner !== $element && $this->containsNode($element, $owner)
-                && $this->hasAuthoredContentOutside($element, $owner, $list, $items)
+                && ($this->hasAuthoredContentOutside($element, $owner, $list, $items)
+                    || ($this->ownsCarouselIdentity($owner, $list) && $this->hasPaintedLayerAround($element, $owner)))
             ) {
                 return null;
             }
@@ -1712,6 +1713,8 @@ JS;
         }
         $attributes = $imageBlock['attrs'];
         $attributes['style']['spacing']['margin'] = array_map(static fn (float $offset): string => $offset . 'px', $offsets) + ($attributes['style']['spacing']['margin'] ?? array());
+        // The offset is the room a filling stage leaves around the image, so the image keeps its own height.
+        $attributes['height'] = 'auto';
 
         return $createBlock->createBlock('core/image', $attributes, array(), $image);
     }
@@ -2036,10 +2039,15 @@ JS;
         $growsInRootColumn = $element->isSameNode($geometryList->parentNode)
             && CssValueInspector::isFlexColumn($rootDeclarations)
             && ( 'auto' === $flex || ( is_numeric($grow) && 0 < (float) $grow ) );
-        if ( ! $growsInRootColumn && '100%' !== CssValueInspector::declared($geometryDeclarations, 'height') ) {
+        // Slides stacked out of flow leave their track without a height. The
+        // box around it is then the one that fills the root.
+        $filling = $geometryList->parentNode instanceof DOMElement && ! $element->isSameNode($geometryList) && $this->slidesShareOnePlace($items, $styleResolver)
+            ? $styleResolver->structuralPresentationDeclarations($geometryList->parentNode)
+            : $geometryDeclarations;
+        if ( ! $growsInRootColumn && '100%' !== CssValueInspector::declared($filling, 'height') ) {
             return false;
         }
-        foreach ( $items as $item ) {
+        foreach ( $filling === $geometryDeclarations ? $items : array() as $item ) {
             $declarations = $styleResolver->structuralPresentationDeclarations($item);
             // An out-of-flow slide adds no height to the track, so the track's
             // percentage height is its only size, as with a filling slide.
@@ -2590,6 +2598,36 @@ JS;
                 $pending[] = $child;
             }
         }
+        return false;
+    }
+
+    /**
+     * Whether an empty, absolutely positioned layer between $root and $owner
+     * paints a background, such as a section's fill behind an inset gallery.
+     */
+    private function hasPaintedLayerAround(DOMElement $root, DOMElement $owner): bool
+    {
+        $styleResolver = $this->styleResolver;
+        if ( null === $styleResolver ) {
+            return false;
+        }
+        for ( $inner = $owner; $inner !== $root && $inner->parentNode instanceof DOMElement; $inner = $inner->parentNode ) {
+            foreach ( SourceDom::elementElementChildren($inner->parentNode) as $layer ) {
+                if ( $layer === $inner || $layer->hasChildNodes() ) {
+                    continue;
+                }
+                $style = $styleResolver->authorViewport->atViewport($layer, array( 'position', 'background-color', 'background-image' ), 1440);
+                if ( 'absolute' !== CssValueInspector::declared($style, 'position') ) {
+                    continue;
+                }
+                $color = trim($styleResolver->customProperties->resolveAtViewport(CssValueInspector::declared($style, 'background-color'), $layer, 1440));
+                $image = trim($styleResolver->customProperties->resolveAtViewport(CssValueInspector::declared($style, 'background-image'), $layer, 1440));
+                if ( ! in_array($image, array( '', 'none' ), true) || ('' !== $color && ! str_contains($color, 'var(') && ! CssValueInspector::isTransparentColor($color)) ) {
+                    return true;
+                }
+            }
+        }
+
         return false;
     }
 
