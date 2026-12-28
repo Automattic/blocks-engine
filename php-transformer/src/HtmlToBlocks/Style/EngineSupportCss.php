@@ -56,6 +56,9 @@ final class EngineSupportCss
 
     private const LAYOUT_TABLE_COLUMNS_CLASS = LayoutTableLowering::LAYOUT_TABLE_COLUMNS_CLASS;
 
+    /** Marks text whose own alignment must outrank the author's rules. */
+    public const OWN_TEXT_ALIGNMENT_CLASS = 'blocks-engine-own-text-align';
+
     private const SLIDESHOW_GALLERY_CLASS = 'blocks-engine-slideshow-gallery';
 
     private const CSS_OWNED_LAYOUT_CLASS = AuthorLayoutOwnership::CSS_OWNED_LAYOUT_CLASS;
@@ -124,6 +127,14 @@ final class EngineSupportCss
         if (str_contains($serializedBlocks, 'blocks-engine-stacked-buttons')) {
             // Preserve normal block flow even when the authored bar is inline-block.
             $parts[] = '.wp-block-buttons.blocks-engine-stacked-buttons>.wp-block-button{display:block;margin:0}';
+        }
+        if ( str_contains($serializedBlocks, self::OWN_TEXT_ALIGNMENT_CLASS) ) {
+            // An inline alignment outranks every normal author rule. Core's
+            // class for it, which the editor control also writes, does not.
+            $marker = self::OWN_TEXT_ALIGNMENT_CLASS;
+            foreach ( array( 'left', 'center', 'right' ) as $alignment ) {
+                $parts[] = '.has-text-align-' . $alignment . ':is(.' . $marker . ',' . str_repeat('#' . $marker, 4) . '){text-align:' . $alignment . '}';
+            }
         }
         if (str_contains($serializedBlocks, 'blocks-engine-decorated-text')) {
             $parts[] = '.blocks-engine-decorated-text{position:relative}.blocks-engine-decorated-text>[data-type$="/svg-artwork"]{position:static;margin:0}';

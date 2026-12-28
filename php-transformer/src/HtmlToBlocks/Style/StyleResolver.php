@@ -1477,6 +1477,25 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether an inline alignment, stored as core's two-class
+     * `:root .has-text-align-*`, loses to an author rule it outranks in the source.
+     */
+    public function ownAlignmentLosesAsBlockAttribute(DOMElement $element, string $alignment): bool
+    {
+        $inline = SourceDeclarations::inline($element)['text-align'] ?? '';
+        if ( '' === $alignment || $alignment !== CssValueInspector::comparable(CssValueInspector::withoutImportant($inline)) ) {
+            return false;
+        }
+        $values = $this->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'text-align' ))['text-align'] ?? array();
+        if ( array( $alignment ) === array_values(array_unique(array_map(static fn (string $value): string => CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $values))) ) {
+            return false;
+        }
+        [$ids, $classes] = $this->authorNormalDeclarationSpecificity($element, array( 'text-align' ));
+
+        return 0 < $ids || 1 < $classes;
+    }
+
+    /**
      * Highest specificity among the matching author rules that declare any of
      * the given properties with `!important`, at any viewport. A generated
      * `!important` override has to be more specific than each of them.
