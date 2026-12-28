@@ -8,8 +8,10 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-$compile = static function (string $single, string $double): array {
-    $html = '<!doctype html><html><head><title>Icons</title></head><body><main><ul class="social">'
+$compile = static function (string $single, string $double, bool $mixedCapture = false): array {
+    $html = '<!doctype html><html><head><title>Icons</title></head><body><main>'
+        . ($mixedCapture ? '<img src="in.avif" alt="Unannotated reference">' : '')
+        . '<ul class="social">'
         . '<li><a href="https://www.linkedin.com/company/example"><img src="in.avif" srcset="in.avif 1x, in-2x.avif 2x" alt="LinkedIn" width="39" height="39" data-blocks-engine-capture-glyph-color="#0c2d5a"></a></li>'
         . '<li><a href="https://www.facebook.com/example"><img src="fb.avif" alt="Facebook" width="39" height="39" data-blocks-engine-capture-glyph-color="#0c2d5a"></a></li>'
         . '</ul></main></body></html>';
@@ -40,6 +42,9 @@ $assert(! str_contains($blocks, 'data:image'), 'The drawing must stay out of the
 $assert(str_contains($css, 'mask:url("' . $uri('double') . '") center/contain no-repeat'), 'The 2x file must mask the glyph: ' . $css);
 $assert(! str_contains($css, $uri('single')), 'The 1x file must not travel beside the 2x one: ' . $css);
 $assert(str_contains($css, $uri('facebook')), 'An icon without srcset must use its own file: ' . $css);
+
+[ , $css ] = $compile('single', 'double', true);
+$assert(str_contains($css, 'mask:url("' . $uri('double') . '") center/contain no-repeat'), 'An unannotated reference to the same image must not discard the captured icon artwork: ' . $css);
 
 $large = str_repeat('x', 20000);
 [ , $css ] = $compile('single', $large);

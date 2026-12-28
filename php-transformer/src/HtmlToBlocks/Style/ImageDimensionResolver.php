@@ -751,7 +751,9 @@ final class ImageDimensionResolver
     public function imageStylesheetDimension(DOMElement $image, string $property): string
     {
         $declaration = $this->styles->imageBox()->imageShapeDeclarations($image)[$property] ?? array();
-        if (!is_array($declaration) || ! $this->imageStylesheetDimensionIsViewportInvariant($declaration['conditions'] ?? array())) {
+        if (!is_array($declaration)
+            || (! $this->imageStylesheetDimensionIsViewportInvariant($declaration['conditions'] ?? array())
+                && ! $this->styles->imageBox()->conditionsRestateDeclaration($image, $property))) {
             return '';
         }
         $value = trim(CssValueInspector::withoutImportant((string) ($declaration['value'] ?? '')));

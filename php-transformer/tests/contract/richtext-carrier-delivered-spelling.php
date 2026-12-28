@@ -49,4 +49,14 @@ $assert(':where(' . $pair($short) . ',mark[style*="' . $long . '"]) i{margin:0}'
 // Outside `:where()` a spelling counts toward specificity only as authored.
 $assert($pair($long) . '{margin:0}' === $fold($pair($long) . '{margin:0}'), 'Arms outside :where() stay.');
 
+// With products in the plan, live blocks can print a `<mark>` marker as a data
+// attribute, but never the reverse: a marker emitted only as a data attribute
+// keeps that spelling alone, and a `<mark>` marker keeps both.
+$data = static fn (string $marker): string => '[data-blocks-engine-richtext-marker="' . $marker . '"]';
+$mark = 'blocks-engine-richtext-1c23355fc93a-0';
+$span = 'blocks-engine-richtext-2d34466ad04b-0';
+$emitted = '<mark style="--blocks-engine-richtext-marker:' . $mark . '">a</mark><span data-blocks-engine-richtext-marker="' . $span . '">b</span>';
+$store = RichTextCarrierSelectors::fold(array(array('kind' => 'css', 'content' => ':where(' . $pair($mark) . ',' . $data($mark) . ',' . $pair($span) . ',' . $data($span) . '){margin:0}')), $emitted, true)[0]['content'];
+$assert(':where(mark[style*="' . $mark . '"],[data-blocks-engine-richtext-marker$="1c23355fc93a-0"],[data-blocks-engine-richtext-marker$="2d34466ad04b-0"]){margin:0}' === $store, 'A store names each carrier only as it can be printed: ' . $store);
+
 fwrite(STDOUT, "richtext-carrier-delivered-spelling contract passed\n");

@@ -370,18 +370,46 @@ final class ImageBoxResolver
         // Sampling two viewports misses intermediate breakpoints and cannot
         // evaluate container/supports queries. Any conditional declaration owns
         // this axis in CSS; it must never become a native inline dimension.
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
-            if ($property !== ($rule['property'] ?? '')) continue;
-            // A layer, a known-true `@supports` or a media-type-only query
-            // holds at every viewport, so it does not condition the axis.
-            foreach ($rule['conditions'] ?? array() as $condition) {
-                if (! ConditionalStyleResolver::conditionResolvesStatically($condition)) return true;
-            }
+        foreach ($this->conditionsRestateDeclaration($image, $property) ? array() : $this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property === ($rule['property'] ?? '') && ! $this->ruleHoldsAtEveryViewport($rule)) return true;
         }
         $desktop = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->reference($image, array( $property ))[$property] ?? ''));
         $mobile = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->collapsed($image, array( $property ))[$property] ?? ''));
 
         return $desktop !== $mobile || $this->authorViewport->differsByCaptureDevice($image, $property);
+    }
+
+    /**
+     * Whether every rule for this property states the value an unconditional
+     * rule states too, so its conditions change nothing (a builder's
+     * `img{height:100%}` restated per breakpoint).
+     */
+    public function conditionsRestateDeclaration(DOMElement $image, string $property): bool
+    {
+        $values = array();
+        $unconditional = false;
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
+            if ($property !== ($rule['property'] ?? '')) continue;
+            $unconditional = $unconditional || $this->ruleHoldsAtEveryViewport($rule);
+            $values[CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $rule['value']))] = true;
+        }
+
+        return $unconditional && 1 === count($values);
+    }
+
+    /**
+     * A layer, a known-true `@supports` or a media-type-only query holds at
+     * every viewport, so it does not condition the axis.
+     *
+     * @param array<string, mixed> $rule
+     */
+    private function ruleHoldsAtEveryViewport(array $rule): bool
+    {
+        foreach ($rule['conditions'] ?? array() as $condition) {
+            if (! ConditionalStyleResolver::conditionResolvesStatically($condition)) return false;
+        }
+
+        return true;
     }
 
     /**
