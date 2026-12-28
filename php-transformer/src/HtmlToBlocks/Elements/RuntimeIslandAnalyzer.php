@@ -241,7 +241,28 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
             return false;
         }
 
-        return $this->appShellRuntimeTargetCount($element, 2) >= 2;
+        // A frame around the site's own navigation is the page layout. Its
+        // chrome and content convert natively, and the script surfaces inside
+        // it are judged on their own.
+        return $this->appShellRuntimeTargetCount($element, 2) >= 2 && ! $this->holdsSiteNavigation($element);
+    }
+
+    /** Whether a subtree holds a navigation landmark with links of its own. */
+    private function holdsSiteNavigation(DOMElement $element): bool
+    {
+        foreach ( SourceDom::descendantElements($element) as $descendant ) {
+            if ( 'nav' !== strtolower($descendant->tagName) && 'navigation' !== SourceDom::role($descendant) ) {
+                continue;
+            }
+            $links = 0;
+            foreach ( $descendant->getElementsByTagName('a') as $link ) {
+                if ( '' !== trim(SourceDom::attr($link, 'href')) && 2 <= ++$links ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
