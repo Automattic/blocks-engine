@@ -97,10 +97,12 @@ final class TaxonomyProjection
             // An archive without a heading of its own (its headings title the
             // listed entries) is named by the label when its document title
             // leads with it, as CMS term archives title themselves.
-            if (1 === count($labels)) {
-                $label = (string) array_key_first($labels);
-                if (in_array($label, self::collectionNames($archive), true) || ('' === $heading && self::titleLeadsWith(self::documentTitle($archive), $label))) $name = $label;
-            }
+            // Terms whose routes differ only in accents share a slug, so links
+            // to a sibling term can add its label: the archive's own names tell.
+            $collections = self::collectionNames($archive);
+            $named = array_values(array_filter(array_map('strval', array_keys($labels)), static fn(string $label): bool => in_array($label, $collections, true)
+                || ('' === $heading && self::titleLeadsWith(self::documentTitle($archive), $label))));
+            if (1 === count($named) && 1 === count(array_unique(array_map(self::termSlug(...), array_map('strval', array_keys($labels)))))) $name = $named[0];
             $members = array();
             $paginationSources = array();
             $archiveDocuments = array($route => $archive);

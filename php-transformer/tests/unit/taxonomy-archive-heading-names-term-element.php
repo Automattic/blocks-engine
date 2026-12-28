@@ -84,3 +84,18 @@ foreach (array(
 }
 
 echo "taxonomy-archive-heading-names-term-element: passed\n";
+
+// Two terms whose spellings differ only in accents share a slug, so a post's
+// link to either reaches this archive; the archive's own name picks its label.
+$twin = static fn(string $title): string => '<main><h1>' . $title . '</h1><a href="/tag/th%C3%A9/" rel="tag">Thé</a><a href="/tag/the/" rel="tag">The</a></main>';
+$accented = TaxonomyProjection::project(array(
+    array('source_path' => 'notes/first/index.html', 'html' => $twin('First'), 'metadata' => array('post_type' => 'post')),
+    array('source_path' => 'notes/second/index.html', 'html' => $twin('Second'), 'metadata' => array('post_type' => 'post')),
+    array('source_path' => 'tag/th%C3%A9/index.html', 'html' => '<title>Thé | Tea House</title><script type="application/ld+json">{"@type":"CollectionPage","name":"Thé"}</script><main><a href="/notes/first/">First</a><a href="/notes/second/">Second</a></main>', 'metadata' => array('post_type' => 'page')),
+), array(
+    array('source_path' => 'index.html', 'target_path' => '/'),
+    array('source_path' => 'notes/first/index.html', 'target_path' => '/notes/first'),
+    array('source_path' => 'notes/second/index.html', 'target_path' => '/notes/second'),
+    array('source_path' => 'tag/th%C3%A9/index.html', 'target_path' => '/tag/the'),
+));
+$assert(array('Thé') === array_column($accented['entities'], 'name'), 'An archive reached by two spellings of its slug keeps its own name: ' . json_encode($accented, JSON_UNESCAPED_UNICODE));

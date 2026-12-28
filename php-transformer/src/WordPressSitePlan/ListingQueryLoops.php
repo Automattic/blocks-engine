@@ -25,6 +25,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\PublicationDate;
  */
 final class ListingQueryLoops
 {
+    private const GEOMETRY_CLASS = '/(?<![\w-])be-inline-geometry-[0-9a-f]{16}(?:-[0-9a-f]{16})?(?![\w-])/';
+
     /** Blocks a source can set a card's summary in. */
     private const SUMMARY_BLOCKS = array('paragraph', 'preformatted', 'code', 'verse');
 
@@ -72,6 +74,15 @@ final class ListingQueryLoops
     public function useClassBackgrounds(array $classBackgrounds): void
     {
         $this->classBackgrounds = $classBackgrounds;
+    }
+
+    /** @var array<string,string> Asset paths by token. */
+    private array $assetPaths = array();
+
+    /** @param array<int,array<string,mixed>> $assets */
+    public function useAssetPaths(array $assets): void
+    {
+        $this->assetPaths = array_filter(array_column($assets, 'source_path', 'token'), is_string(...));
     }
 
     public function useCardPlacement(ListingCardPlacement $cardPlacement): void
@@ -239,6 +250,7 @@ final class ListingQueryLoops
                 foreach ($captures as $position => [$capture, $captureCards]) foreach ($captureCards as $card) {
                     $image = $this->cardFeaturedImage(substr($capture, $card['offset'], $card['length']), $card['post'], $card['route']);
                     if (null === $image) continue;
+                    $image = $this->wholePicture($image, $card['post']);
                     if (0 === $position) $featuredImages[$card['post']['source_path']] = $image;
                     else $featuredImages[$card['post']['source_path']] ??= $image;
                 }
@@ -579,6 +591,131 @@ final class ListingQueryLoops
             $attrs['scale'] = 'cover';
             return '<!-- wp:post-featured-image ' . BlockAttributes::encode($attrs) . ' /-->';
         }, $template);
+    }
+
+    /**
+     * Builders leave the year out of a post's date while that year lasts.
+     * When the cards show both forms, so does the loop: one that repeats
+     * either form alone would drop a year or add one.
+     *
+     * @param list<array<string,mixed>> $cards
+     */
+    private static function withEarlierYears(string $template, string $markup, array $cards): string
+    {
+        if (!str_contains($template, '<!-- wp:post-date ')) return $template;
+        $formats = array();
+        foreach ($cards as $card) {
+            $published = (string) ($card['post']['publication_local_time'] ?? $card['post']['publication_timestamp'] ?? '');
+            foreach (preg_split('/<[^>]*>/', $card['markup'] ?? substr($markup, $card['offset'], $card['length'])) ?: array() as $text) {
+                $text = trim(html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                if ('' === $text || strlen($text) > 60 || null === ($format = PublicationDate::ownFormat($text, $card['post']))) continue;
+                $formats[$format][substr($published, 0, 4)] = true;
+            }
+        }
+        foreach ($formats as $yearless => $years) foreach (array(' Y', ', Y') as $year) {
+            $earlier = $formats[$yearless . $year] ?? array();
+            if (1 !== count($years) || array() === $earlier || max(array_keys($earlier)) >= array_key_first($years)) continue;
+            $template = (string) preg_replace_callback('/<!-- wp:post-date (\{.*?\}) \/-->/s', static function (array $match) use ($yearless, $year): string {
+                $attrs = BlockAttributes::decodeComment('wp:post-date ' . $match[1]);
+                if (!is_array($attrs) || !in_array($attrs['format'] ?? null, array($yearless, $yearless . $year), true)) return $match[0];
+                $attrs['format'] = $yearless;
+                $attrs['metadata']['blocksEngineEarlierYear'] = $year;
+                return '<!-- wp:post-date ' . BlockAttributes::encode($attrs) . ' /-->';
+            }, $template);
+        }
+        return $template;
+    }
+
+    /**
+     * Cards of one width can give each picture the height of its own file.
+     * The template states only one height, so each post keeps the ratio its
+     * card showed and a post written later shows its picture's own.
+     *
+     * @param array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}> $cards
+     * @param list<array<string,mixed>> $foldedCards
+     * @param array<string,array<string,string>> $fields
+     */
+    private function withCardImageHeights(string $template, string $markup, array $cards, array $foldedCards, array &$fields): string
+    {
+        if (1 !== preg_match_all('/<!-- wp:post-featured-image (\{.*?\}) \/-->/s', $template, $slots, PREG_SET_ORDER)) return $template;
+        $attrs = BlockAttributes::decodeComment('wp:post-featured-image ' . $slots[0][1]);
+        if (!is_array($attrs) || !isset($attrs['width'], $attrs['height'])) return $template;
+        $ratios = $widths = $classes = array();
+        foreach (array_merge($cards, $foldedCards) as $card) {
+            $cardMarkup = $card['markup'] ?? substr($markup, $card['offset'], $card['length']);
+            $slice = $this->cardFeaturedImageSlice($cardMarkup, $card['post'], $card['route']);
+            if (null === $slice) continue;
+            $image = PostBlocks::sourceAttributes($slice);
+            $width = self::pixelLength($image['width'] ?? null);
+            $height = self::pixelLength($image['height'] ?? null);
+            if (null === $width || null === $height) return $template;
+            $widths[$width] = true;
+            $ratios[$card['post']['source_path']] = $width . '/' . $height;
+            preg_match_all(self::GEOMETRY_CLASS, implode(' ', self::framingClasses($cardMarkup, $slice)), $matches);
+            $classes[] = $matches[0];
+        }
+        if (1 !== count($widths) || 2 > count(array_unique($ratios))) return $template;
+        $key = 'blocks_engine_listing_image_ratio_' . substr(hash('sha256', $slots[0][0]), 0, 12);
+        foreach ($ratios as $source => $ratio) $fields[$source][$key] = $ratio;
+        unset($attrs['height']);
+        $attrs['metadata']['blocksEngineListingImageRatio'] = $key;
+        $template = str_replace($slots[0][0], '<!-- wp:post-featured-image ' . BlockAttributes::encode($attrs) . ' /-->', $template);
+        // Frame classes some card lacks state the template card's own box.
+        return UnreferencedEngineClasses::without($template, array_fill_keys(array_diff(array_merge(...$classes), array_intersect(...$classes)), true));
+    }
+
+    /** @return list<string> Classes of a block and of the boxes that hold it alone. */
+    private static function framingClasses(string $markup, string $slice): array
+    {
+        $index = new BlockMarkupIndex($markup);
+        $offset = strpos($markup, $slice);
+        $classes = array();
+        foreach ($index->ranges() as $range) {
+            if ($range['offset'] !== $offset || $range['length'] !== strlen($slice)) continue;
+            for ($box = $range; null !== $box && ($box === $range || 1 === count($index->children($box))); $box = $index->parent($box)) {
+                array_push($classes, ...self::blockClasses(substr($markup, $box['offset'], $box['length'])));
+            }
+        }
+        return $classes;
+    }
+
+    private static function pixelLength(mixed $value): ?string
+    {
+        return is_string($value) && 1 === preg_match('/^(\d+(?:\.\d+)?)(?:px)?$/D', $value, $match) && (float) $match[1] > 0 ? $match[1] : null;
+    }
+
+    /**
+     * The post's own first use of a picture when a card shows a crop of the same file.
+     * WordPress crops a featured image to each place's box, so it needs the
+     * whole picture. A capture saves every size of a file under the file's
+     * name; only a name that carries a long id tells those apart from the
+     * numbered files of one album.
+     *
+     * @param array<string,mixed> $image
+     * @param array<string,mixed> $post
+     * @return array<string,mixed>
+     */
+    private function wholePicture(array $image, array $post): array
+    {
+        $id = $this->fileId($image);
+        if (null === $id) return $image;
+        $index = new BlockMarkupIndex((string) ($post['canonical_block_markup'] ?? ''));
+        foreach ($index->ranges() as $range) {
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if ('image' !== PostBlocks::sourceBlockName($slice) || null === ($lead = PostBlocks::leadImage($slice))) continue;
+            // Later uses (a related card, a thumbnail) can be crops again.
+            if ($id === $this->fileId($lead)) return array('alt' => $image['alt']) + $lead;
+        }
+        return $image;
+    }
+
+    /** @param array<string,mixed> $image */
+    private function fileId(array $image): ?string
+    {
+        $path = $this->assetPaths[$image['asset_token'] ?? ''] ?? null;
+        if (null === $path) return null;
+        $name = (string) preg_replace('/(?:[-~]mv2)?(?:-\d+)*\.[a-z0-9]+$/i', '', basename($path));
+        return 1 === preg_match('/[0-9a-f]{20,}/i', $name) ? $name : null;
     }
 
     /**
@@ -1082,7 +1219,8 @@ final class ListingQueryLoops
         } elseif (1 === count($uniqueGaps) && 1 === preg_match('/^<!-- wp:(?:separator|spacer)\b/', trim($uniqueGaps[0]))) {
             $template .= $uniqueGaps[0];
         }
-        return $this->withCardImageRatio($template, $markup, $cards);
+        $template = self::withEarlierYears($template, $markup, array_merge($cards, $foldedCards));
+        return $this->withCardImageRatio($this->withCardImageHeights($template, $markup, $cards, $foldedCards, $fields), $markup, $cards);
     }
 
     /**
@@ -2077,7 +2215,7 @@ final class ListingQueryLoops
         $placements = array();
         foreach ($cards as $card) {
             $className = (string) (PostBlocks::sourceAttributes(substr($markup, $card['offset'], $card['length']))['className'] ?? '');
-            preg_match_all('/(?<![\w-])be-inline-geometry-[0-9a-f]{16}(?:-[0-9a-f]{16})?(?![\w-])/', $className, $matches);
+            preg_match_all(self::GEOMETRY_CLASS, $className, $matches);
             $geometry = $matches[0];
             sort($geometry);
             $placements[implode(' ', $geometry)] = $geometry;

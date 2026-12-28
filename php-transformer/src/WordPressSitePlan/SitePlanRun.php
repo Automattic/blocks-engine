@@ -559,6 +559,7 @@ final class SitePlanRun
         $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations, $runtimeEntityRecords);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $this->listings->useClassBackgrounds(ClassBackgroundImages::collect($assets, $this->references));
+        $this->listings->useAssetPaths($assets);
         $cardPlacement = new ListingCardPlacement($assets);
         $this->listings->useCardPlacement($cardPlacement);
         $pages = $this->postChrome->extractCommentForms($pages);

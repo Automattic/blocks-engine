@@ -156,6 +156,31 @@ add_filter( 'render_block', static function ( string $html, array $block, WP_Blo
 PHP;
     }
 
+    /** A date without a year names it for a post of an earlier year. */
+    public static function earlierYearBootstrap(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block_data', static function ( array $block ): array {
+    $year = $block['attrs']['metadata']['blocksEngineEarlierYear'] ?? null;
+    if ( is_string( $year ) && get_the_date( 'Y' ) !== wp_date( 'Y' ) ) $block['attrs']['format'] .= $year;
+    return $block;
+} );
+PHP;
+    }
+
+    /** A featured image without a stated height shows the box ratio its post's own card had. */
+    public static function imageRatioBootstrap(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block_data', static function ( array $block ): array {
+    $key = $block['attrs']['metadata']['blocksEngineListingImageRatio'] ?? null;
+    $ratio = is_string( $key ) ? get_post_meta( (int) get_the_ID(), $key, true ) : '';
+    if ( is_string( $ratio ) && '' !== $ratio ) $block['attrs']['aspectRatio'] = $ratio;
+    return $block;
+} );
+PHP;
+    }
+
     public static function optionalBootstrap(): string
     {
         return <<<'PHP'
