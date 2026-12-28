@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFieldFrame;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\UserAgentMarginBox;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
@@ -154,7 +155,7 @@ final class SourceBlockAttributeProjector
      * engine class is re-derived from structure, never carried.
      */
     private const SELF_DESCRIBING_MARKERS = array(
-        'core/group'     => array('blocks-engine-stretched-link'),
+        'core/group'     => array('blocks-engine-stretched-link', UserAgentMarginBox::FIGURE_CLASS, UserAgentMarginBox::DESCRIPTION_LIST_CLASS),
         'core/paragraph' => array(
             self::SYNTHETIC_PARAGRAPH_CLASS,
             self::SOURCE_BOX_PARAGRAPH_CLASS,
