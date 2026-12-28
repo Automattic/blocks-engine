@@ -202,7 +202,7 @@ $assert(
 
 // A scrolling row of tiles: an empty link and a text overlay sit beside each
 // image's own wrapper, tiles are placed by offset, and the set repeats.
-$tile = static fn (string $name, int $left, int $width, int $height = 300, int $margin = 5, string $file = ''): string => '<div class="slide-group" aria-hidden="false"><div class="tile-item" style="left:' . $left . 'px;margin:' . $margin . 'px;width:' . $width . 'px;height:' . $height . 'px">'
+$tile = static fn (string $name, int $left, int $width, int $height = 300, int $margin = 5, string $file = ''): string => '<div class="slide-group"' . ( 0 === $index ? '' : ' aria-hidden="true"' ) . '><div class="tile-item" style="left:' . $left . 'px;margin:' . $margin . 'px;width:' . $width . 'px;height:' . $height . 'px">'
     . '<a class="hit" href="/' . $name . '/" aria-label="Open ' . $name . '"></a>'
     . '<div class="photo-item"><img src="' . $name . $file . '.jpg" alt="" style="width:' . $width . 'px;height:' . $height . 'px"></div>'
     . '<div class="overlay" style="width:' . $width . 'px;height:' . $height . 'px"><div class="label"><div class="title">' . ucfirst($name) . ' &amp; co</div><div>Region</div></div></div></div></div>';
@@ -242,23 +242,23 @@ $assert(1 === count($phoneGalleries) && 3 === count($phoneGalleries[0]['innerBlo
 $assert(str_contains($phoneJson, 'width:120px!important;max-width:100%!important;height:auto!important;aspect-ratio:120/180!important') && str_contains($phoneJson, 'width:156px!important;') && str_contains($phoneJson, '{gap:4px!important}'), 'tiles take the phone copy\'s size and spacing on phones');
 
 // One slide in view: later slides hold their offset, but their images are not
-// sized yet. Without links or captions, phone tiles pair by order.
+// sized yet, and the set starts over. Without links or captions, phone tiles pair by order.
 $slider = static function (array $lefts, int $width, string $only = ''): string {
     $tiles = '';
     foreach ( $lefts as $index => $left ) {
         $size = 0 === $index || '' !== $only ? 'width:' . $width . 'px;height:400px' : '';
-        $tiles .= '<div class="slide-group" aria-hidden="' . ( 0 === $index ? 'false' : 'true' ) . '"><div class="tile-item" style="left:' . $left . 'px;' . $size . '"><div class="photo-item"><img src="photo-' . $index . '.jpg" alt="" style="' . $size . '"></div></div></div>';
+        $tiles .= '<div class="slide-group"' . ( 0 === $index ? '' : ' aria-hidden="true"' ) . '><div class="tile-item" style="left:' . $left . 'px;' . $size . '"><div class="photo-item"><img src="photo-' . $index % 3 . '.jpg" alt="" style="' . $size . '"></div></div></div>';
     }
 
     return '<div class="gallery-scroll strip"' . $only . '><div class="strip-inner">' . $tiles . '</div></div>';
 };
 $lazy = static fn (array $lefts): array => ( new HtmlTransformer() )->transform('<style>.strip{overflow-x:scroll;position:relative;height:400px}.tile-item{position:absolute}.photo-item img{width:100%;height:100%}</style><main><div class="gallery">'
-    . $slider(array( 0, 324, 648 ), 300, ' data-blocks-engine-capture-device-only="mobile"') . $slider($lefts, 600) . '<button aria-label="Next Item">&gt;</button></div></main>')->toArray();
-$lazyResult = $lazy(array( 0, 624, 1248 ));
+    . $slider(array( 0, 324, 648, 972 ), 300, ' data-blocks-engine-capture-device-only="mobile"') . $slider($lefts, 600) . '</div></main>')->toArray();
+$lazyResult = $lazy(array( 0, 624, 1248, 1872 ));
 $lazyGallery = $collect($lazyResult['blocks'] ?? array(), 'core/gallery')[0] ?? array();
 $assert(array( '600px', '600px', '600px' ) === array_map(static fn (array $image): mixed => $image['attrs']['width'] ?? null, $lazyGallery['innerBlocks'] ?? array()), 'slides not yet in view take the size of the first when they step evenly');
 $assert(str_contains((string) json_encode($lazyResult, JSON_UNESCAPED_SLASHES), 'width:300px!important;max-width:100%!important'), 'unnamed phone tiles pair with the desktop ones by order');
-$assert(! str_contains((string) json_encode($lazy(array( 0, 624, 1000 ))['blocks']), 'slideshow-strip'), 'an unsized slide at an uneven offset has no known size');
+$assert(! str_contains((string) json_encode($lazy(array( 0, 624, 1000, 1624 ))['blocks']), 'slideshow-strip'), 'an unsized slide at an uneven offset has no known size');
 
 $still = $collect(( new HtmlTransformer() )->transform($strip('overflow:hidden'))->toArray()['blocks'] ?? array(), 'core/gallery');
 $assert(
