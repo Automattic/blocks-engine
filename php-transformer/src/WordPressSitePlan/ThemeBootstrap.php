@@ -814,32 +814,44 @@ PHP, array(
         // assigned template, renders through the new-page template instead;
         // page-<slug> and page-<id> templates still outrank it. A captured page
         // whose identity was not kept is still known by its captured route.
+        // A post authored after the import renders through that template where
+        // single.html sits, unless captured posts gave that one a layout;
+        // single-<type> templates still outrank it.
         if (in_array(ThemeTemplates::AUTHORED_PAGE, array_column($templates, 'slug'), true)) {
-            $capturedPaths = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && isset($page['route']['path'])) $capturedPaths[trim((string) $page['route']['path'], '/')] = true;
-            $lines[] = "add_filter( 'page_template_hierarchy', static function ( array \$templates ): array {";
-            $lines[] = "    \$id = get_queried_object_id();";
-            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) || '' !== (string) get_post_meta( \$id, '_blocks_engine_reconciliation_identity', true ) || isset( " . BootstrapData::literal($capturedPaths) . "[ trim( (string) get_page_uri( \$id ), '/' ) ] ) ) return \$templates;";
-            $lines[] = "    \$generic = array_search( 'page.php', \$templates, true );";
-            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
-            $lines[] = "    return \$templates;";
-            $lines[] = "} );";
-        }
-        // A post authored after the import renders through the new-page
-        // template where single.html sits, unless captured posts gave that one
-        // a layout; single-<type> templates still outrank it. Captured posts,
-        // known as captured pages are, keep single.html.
-        if (ThemeTemplates::authoredPageServesPosts($templates)) {
-            $capturedPaths = array();
-            foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null) && isset($page['route']['path'])) $capturedPaths[trim((string) $page['route']['path'], '/')] = true;
-            $captured = array() === $capturedPaths ? '' : " || '' !== (string) get_post_meta( \$id, '_blocks_engine_reconciliation_identity', true ) || isset( " . BootstrapData::literal($capturedPaths) . "[ trim( (string) wp_parse_url( (string) get_permalink( \$id ), PHP_URL_PATH ), '/' ) ] )";
-            $lines[] = "add_filter( 'single_template_hierarchy', static function ( array \$templates ): array {";
-            $lines[] = "    \$id = get_queried_object_id();";
-            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ){$captured} ) return \$templates;";
-            $lines[] = "    \$generic = array_search( 'single.php', \$templates, true );";
-            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
-            $lines[] = "    return \$templates;";
-            $lines[] = "} );";
+            $captured = array('page' => array(), 'post' => array());
+            foreach ($pages as $page) if (isset($captured[$page['post_type'] ?? 'page'], $page['route']['path'])) $captured[$page['post_type'] ?? 'page'][trim((string) $page['route']['path'], '/')] = true;
+            $lines[] = strtr(<<<'PHP'
+$blocks_engine_new_entry = static fn( int $id, bool $captured ): bool => ! $captured && '' === get_page_template_slug( $id ) && '' === (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true );
+$blocks_engine_new_entry_template = static function ( array $templates, string $generic, callable $is_new ): array {
+    $id = get_queried_object_id();
+    $suffix = $id ? '.php' : '';
+    $position = array_search( $generic . $suffix, $templates, true );
+    if ( false === $position ) return $templates;
+    $ids = array( $id );
+    if ( ! $id ) {
+        // The editor names the template it wants: page[-<slug>] or
+        // single-<type>[-<slug>], without a slug before the first save.
+        $base = 'page' === $generic ? $generic : ( $templates[ $position - 1 ] ?? '' );
+        if ( '' === $base ) return $templates;
+        $name = substr( $templates[0], strlen( $base ) + 1 );
+        $ids = '' === $name ? array() : get_posts( array( 'name' => $name, 'post_type' => 'page' === $generic ? $generic : substr( $base, strlen( 'single-' ) ), 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids' ) );
+    }
+    foreach ( $ids as $id ) if ( ! $is_new( $id ) ) return $templates;
+    array_splice( $templates, $position, 0, array( '__TEMPLATE__' . $suffix ) );
+    return $templates;
+};
+add_filter( 'page_template_hierarchy', static fn( array $templates ): array => $blocks_engine_new_entry_template( $templates, 'page', static fn( int $id ): bool => $blocks_engine_new_entry( $id, isset( __PAGES__[ trim( (string) get_page_uri( $id ), '/' ) ] ) ) ) );
+PHP, array('__TEMPLATE__' => ThemeTemplates::AUTHORED_PAGE, '__PAGES__' => BootstrapData::literal($captured['page'])));
+            // The editor shows a post without its template, so without the
+            // column's gutters and box. A new one opens inside its template.
+            if (ThemeTemplates::authoredPageServesPosts($templates)) $lines[] = strtr(<<<'PHP'
+$blocks_engine_new_post = static fn( int $id ): bool => $blocks_engine_new_entry( $id, __CAPTURED__ );
+add_filter( 'single_template_hierarchy', static fn( array $templates ): array => $blocks_engine_new_entry_template( $templates, 'single', $blocks_engine_new_post ) );
+add_filter( 'block_editor_settings_all', static function ( array $settings, $context ) use ( $blocks_engine_new_post ): array {
+    if ( 'post' === ( $context->post->post_type ?? '' ) && $blocks_engine_new_post( (int) $context->post->ID ) ) $settings['defaultRenderingMode'] = 'template-locked';
+    return $settings;
+}, 10, 2 );
+PHP, array('__CAPTURED__' => array() === $captured['post'] ? 'false' : 'isset( ' . BootstrapData::literal($captured['post']) . "[ trim( (string) wp_parse_url( (string) get_permalink( \$id ), PHP_URL_PATH ), '/' ) ] )"));
         }
         if (self::markupContains($templates, AuthoredPostColumn::MARKER)) $lines[] = AuthoredPostColumn::bootstrap($pages);
         if (array() !== $postDateMonths && self::markupContains($documents, '<!-- wp:post-date ')) $lines[] = PostDateMonths::bootstrap($postDateMonths);
