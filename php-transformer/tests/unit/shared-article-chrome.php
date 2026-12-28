@@ -78,6 +78,23 @@ try {
 } catch (InvalidArgumentException $exception) {
     $fail('a part referenced at each repeated place stays validly bound: ' . $exception->getMessage());
 }
+// Captured pages can share a box with an article that the template for new
+// pages never held. The part binds the templates it was taken from only.
+$lifecycle = static fn(string $slug, string $markup): array => array('slug' => $slug, 'canonical_block_markup' => $markup, 'source_relation' => 'generated_native_lifecycle', 'shell_frame' => array('header'));
+$withNewPage = array(
+    $lifecycle('page', $box('page', $slot . $menu)),
+    $lifecycle(ThemeTemplates::AUTHORED_PAGE, $box('page', $slot)),
+    array('slug' => 'single-post-article-0123456789ab', 'canonical_block_markup' => $box('article', $menu . $slot)),
+);
+$newPageParts = $newPageTheme = array();
+$pageFrame = array('page' => array('opening' => '<!-- wp:group {"className":"page"} --><div class="wp-block-group page">', 'closing' => $menu . '</div><!-- /wp:group -->', 'shells' => array()));
+ThemeTemplates::shareArticleChrome($withNewPage, $newPageParts, array('single-post-article-0123456789ab' => true), $newPageTheme, array(), array(), $pageFrame);
+if (array($menu) !== array_column($newPageParts, 'canonical_block_markup')) $fail('the page and the article share the menu box');
+try {
+    ThemeTemplates::assertPartBound($newPageParts[0], array('templates' => $withNewPage, 'template_parts' => $newPageParts, 'taxonomy_entities' => array(), 'author_entities' => array(), 'pages' => array()), array());
+} catch (InvalidArgumentException $exception) {
+    $fail('a box the new-page template never held stays validly bound: ' . $exception->getMessage());
+}
 // Two different article layouts repeat one modestly sized styling group.
 // Its two references cost less than the duplicate, but the net savings
 // are smaller than one reference. A shorter group stays inline.

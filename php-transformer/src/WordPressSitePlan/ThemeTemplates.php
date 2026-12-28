@@ -1107,8 +1107,9 @@ final class ThemeTemplates
         }
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($plan['templates'] as $template) if (in_array($part['slug'], $template['shell_frame'] ?? array(), true)) $boundTemplates[] = $template['slug'];
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (($entity['archive']['shared_template'] ?? $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity)) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
-        // The new-page template renders the page lifecycle's chrome.
-        if (in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
+        // The new-page template renders the page lifecycle's shell. Shared
+        // content already lists every template it was taken from.
+        if ('shared_template_content' !== ($part['placement']['kind'] ?? null) && in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
         foreach ( $plan['templates'] as $template ) {
             $references = substr_count(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"');
             // An inline shell is bound where it sits, so a template that
