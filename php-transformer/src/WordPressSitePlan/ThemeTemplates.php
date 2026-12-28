@@ -738,14 +738,9 @@ final class ThemeTemplates
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
         $occurrences = array();
         foreach ($templates as $index => $template) {
-            if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) continue;
-            $slug = $template['slug'];
-            $frame = $frames[self::AUTHORED_PAGE === $slug ? 'page' : $slug] ?? null;
-            if (null === $frame) continue;
+            $frameMarkup = self::capturedFrameMarkup($template, $frames, $droppedClasses);
+            if (null === $frameMarkup) continue;
             $markup = $template['canonical_block_markup'];
-            // Only consider chrome from the captured frame, not layout or
-            // content added independently by the lifecycle template.
-            $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
                 // An image URL resolves the same in a part as in a template;
@@ -811,6 +806,21 @@ final class ThemeTemplates
     }
 
     /**
+     * Return the captured frame, not layout added by the lifecycle template.
+     *
+     * @param array<string,mixed> $template
+     * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @param array<string,true> $droppedClasses
+     */
+    private static function capturedFrameMarkup(array $template, array $frames, array $droppedClasses): ?string
+    {
+        if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) return null;
+        $slug = $template['slug'];
+        $frame = $frames[self::AUTHORED_PAGE === $slug ? 'page' : $slug] ?? null;
+        return null === $frame ? null : UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
+    }
+
+    /**
      * Store chrome that article templates repeat byte for byte once. Posts
      * whose captured chrome differs somewhere (a header control only some of
      * them have) keep their own templates, yet most of that chrome is the
@@ -821,7 +831,9 @@ final class ThemeTemplates
      *
      * Unlike a generic frame, these templates are wholly captured chrome, so
      * their landmarks and navigation are shared too, with any shell part they
-     * reference. The content slot, an archive's queries and a runtime-bound
+     * reference. A generated page frame can share those same subtrees when
+     * they belong to its capture, rather than to the generated layout.
+     * The content slot, an archive's queries and a runtime-bound
      * block stay in the template, though the cards a query repeats are shared;
      * bindings are re-anchored on the shortened markup. A page may hold the
      * same box in its own content (a route whose header was not extracted):
@@ -834,18 +846,26 @@ final class ThemeTemplates
      * @param array<string,mixed> $theme
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,array<string,mixed>> $records
+     * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @param array<string,true> $droppedClasses
      * @return array{declarations:array<int,array<string,mixed>>,records:array<int,array<string,mixed>>}
      */
-    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records): array
+    public static function shareArticleChrome(array &$templates, array &$parts, array $articleTemplates, array &$theme, array $declarations, array $records, array $frames = array(), array $droppedClasses = array()): array
     {
         $bindings = array('declarations' => $declarations, 'records' => $records);
         $shells = array();
         foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
         $occurrences = array();
+        $frameOnly = array();
         $sourceUses = array_count_values(array_filter(array_column($templates, 'source_path'), is_string(...)));
         foreach ($templates as $index => $template) {
             $archive = self::isCapturedArchive($template);
-            if (!$archive && !isset($articleTemplates[$template['slug']])) continue;
+            $frame = null;
+            if (!$archive && !isset($articleTemplates[$template['slug']])) {
+                $frame = self::capturedFrameMarkup($template, $frames, $droppedClasses);
+                if (null === $frame) continue;
+                $frameOnly[$index] = true;
+            }
             $markup = $template['canonical_block_markup'];
             $bound = isset($template['source_path']) ? PostChrome::postBoundBlockRanges($declarations, $records, $template) : array();
             // A binding names its document by source path, so it cannot follow
@@ -862,6 +882,7 @@ final class ThemeTemplates
                 // row, list or menu takes its own item blocks.
                 if (null !== $node['parent'] && 1 !== preg_match('~^(?:core/)?(?:group|column|cover|post-template)$|/layout-shell$~D', $nodes[$node['parent']]['name'])) continue;
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                if (null !== $frame && (!str_contains($frame, $box) || str_contains(str_replace(WordPressSitePlan::TOKEN_PREFIX, '', $box), '{{'))) continue;
                 if (str_starts_with($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box) || preg_match('~<!-- wp:(?:core/)?post-content[\s/]~', $box)) continue;
                 // Featured backgrounds depend on the viewed post, but are
                 // marked in block metadata rather than the binding records.
@@ -889,6 +910,9 @@ final class ThemeTemplates
             }
             $owners = array_filter($owners);
             if (count($owners) < 2) continue;
+            // Frame-only duplicates still belong to the frame pass. Do not
+            // claim them here when a larger part already covered the article.
+            if (array() === array_diff_key($owners, $frameOnly)) continue;
             $slug = 'article-chrome';
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'article-chrome-' . $suffix;
             $copies = array_sum(array_map(count(...), $owners));
