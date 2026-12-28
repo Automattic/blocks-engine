@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
@@ -12,7 +13,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMateria
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextStylingHookNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -86,21 +86,26 @@ final class StructuredCardListLowering
     {
         $stylingHookFragments = 0;
         foreach ( $item->childNodes as $child ) {
-            if ( XML_TEXT_NODE === $child->nodeType ) {
-                continue;
+            // The item's own text or line break makes it a line of rich text.
+            // Splitting that line into blocks would drop its breaks and spaces.
+            if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                return false;
             }
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
 
             $tag = strtolower($child->tagName);
+            if ( 'br' === $tag ) {
+                return false;
+            }
             if ( in_array($tag, array( 'ul', 'ol' ), true) ) {
                 continue;
             }
 
             // A block-level child means this is not an inline card (e.g. a
             // product card with <img>/<h3>/<p>); leave it to the normal path.
-            if ( 'br' !== $tag && 'a' !== $tag && ! $this->sourceElementClassifier->isInlineContentElement($tag) ) {
+            if ( 'a' !== $tag && ! $this->sourceElementClassifier->isInlineContentElement($tag) ) {
                 return false;
             }
 
@@ -119,7 +124,9 @@ final class StructuredCardListLowering
     /**
      * An inline element carrying a class/style styling hook RichText cannot
      * store: a styling-hook `<span>` (class/style only), or any link/inline
-     * format element (`<a>`, `<strong>`, …) with a non-empty class or style.
+     * format element (`<a>`, `<strong>`, …) with a class or style the source
+     * authored. An engine class from the capture's rule matches is not one: it
+     * would make the block depend on whether the page was captured with them.
      */
     private function isStylingHookInline(DOMElement $element): bool
     {
@@ -131,7 +138,13 @@ final class StructuredCardListLowering
             return false;
         }
 
-        return '' !== trim(SourceDom::attr($element, 'class')) || '' !== trim(SourceDom::attr($element, 'style'));
+        foreach ( SourceDom::tokens(SourceDom::attr($element, 'class')) as $class ) {
+            if ( ! str_starts_with($class, BoxTree::RULE_MATCH_CLASS_PREFIX) ) {
+                return true;
+            }
+        }
+
+        return '' !== trim(SourceDom::attr($element, 'style'));
     }
 
     /**
@@ -207,16 +220,6 @@ final class StructuredCardListLowering
     {
         $fragmentBlocks = array();
         foreach ( $item->childNodes as $child ) {
-            if ( XML_TEXT_NODE === $child->nodeType ) {
-                $text = trim($child->textContent ?? '');
-                if ( '' !== $text ) {
-                    $fragmentBlocks[] = $this->blocks->createBlock('core/paragraph', array(
-                        'content' => $this->runtime->escapeHtml($text),
-                        'className' => SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS,
-                    ));
-                }
-                continue;
-            }
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
