@@ -400,6 +400,12 @@ $assert(array( '274px' ) === $openerLefts, 'separate panel: the open button keep
 preg_match_all('/rect x=\\\\u00220px\\\\u0022 y=\\\\u0022([\d.]+)px/', $panelBlocks, $bars);
 $assert(array( '0', '9', '18' ) === $bars[1], 'separate panel: a bar centred by auto margins stays in the middle', implode(',', $bars[1]));
 
+// A real burger: absolute, centred by its line, nudged up by a negative
+// margin. It takes no room in the row, so neither may its margin.
+[, $nudgedCss] = $transform(str_replace('margin:0;', 'margin-top:-8px;', $placedToggleCss), $header($toggle . $nav));
+preg_match_all('/([^{}]*blocks-engine-native-navigation-toggle-[0-9a-f]+)(>\.wp-block-navigation__responsive-container-open)?\{([^{}]*margin-top:-8px[^{}]*)\}/', $nudgedCss, $nudged);
+$assert(array( '>.wp-block-navigation__responsive-container-open' ) === array_values(array_unique($nudged[2])), 'only the open button carries the margin of an absolutely placed toggle', json_encode($nudged[2]) ?: '');
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "navigation open button source placement FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);
