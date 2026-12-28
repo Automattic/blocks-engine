@@ -471,8 +471,12 @@ final class ThemeTemplates
          $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
             // A captured main holds sections that bring their own space. An
             // entry written later has none, so it keeps the page's own column.
-            $mainMoved = isset($frames[$templateSlug]['without_main']);
-            if ($authored && $mainMoved) $frames[$templateSlug] = $frames[$templateSlug]['without_main'];
+            $pageMain = $frames[$templateSlug]['main'] ?? null;
+            $mainMoved = null !== $pageMain;
+            if ($mainMoved && !$authored) {
+                $frames[$templateSlug]['opening'] .= $pageMain['opening'];
+                $frames[$templateSlug]['closing'] = $pageMain['closing'] . $frames[$templateSlug]['closing'];
+            }
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
@@ -497,8 +501,7 @@ final class ThemeTemplates
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
                  $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
-             $pageMain = $mainMoved && !$authored;
-             $framed = $pageMain || !empty($frames[$templateSlug]['shells']);
+             $framed = ($mainMoved && !$authored) || !empty($frames[$templateSlug]['shells']);
              // The boxes left open around the content already inset it.
              $around = ($container['opening'] ?? '') . ($framed ? $frames[$templateSlug]['opening'] : '');
              $gutter = PageGutter::shared($phoneTexts, static fn(array $text): ?array => self::frameContentBoxes($around, $text, $text)[$text['viewport']] ?? null);
