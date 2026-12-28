@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackEmit
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ButtonLinkDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RichTextElementConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\BreadcrumbTrailRecognizer;
@@ -205,6 +206,10 @@ final class EngineSupportCss
                 // the carrier's strut no longer adds height around it
                 // (InlineContentElementConverter::isBlockifiedInlineItem()).
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
+        }
+        if (str_contains($serializedBlocks, RichTextMaterializer::BLOCK_WRAPPER_CLASS)) {
+            // Zero specificity: any author display (flex, none) still wins.
+            $parts[] = ':where(mark.' . RichTextMaterializer::BLOCK_WRAPPER_CLASS . '){display:block}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_OUT_OF_FLOW_ITEM_CLASS)) {
             // An absolutely positioned item without offsets sits where its

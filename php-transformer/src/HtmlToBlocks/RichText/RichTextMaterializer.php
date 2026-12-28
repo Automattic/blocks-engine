@@ -29,6 +29,9 @@ final class RichTextMaterializer implements RichTextMaterialization
     ) {
     }
 
+    /** A heading's block wrapper, carried inline; EngineSupportCss restores its default display. */
+    public const BLOCK_WRAPPER_CLASS = 'blocks-engine-heading-block-wrapper';
+
     public function requiresHtmlFallback(string $content): bool
     {
         return (bool) preg_match('/<(?:svg|canvas|img|picture|video|audio|iframe|object|embed|input|button|select|textarea|form)\b/i', $content);
@@ -56,7 +59,19 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
         }
 
-        return preg_replace('/<(\/?)div\b/i', '<$1span', $content) ?? $content;
+        $body = HtmlSerialization::parseFragment('<body>' . $content . '</body>')->getElementsByTagName('body')->item(0);
+        if ( ! $body instanceof DOMElement ) {
+            return $content;
+        }
+        // A span has no user-agent `display:block`. Mark each wrapper that owns
+        // a box or a line; a bare wrapper around everything needs neither.
+        foreach ( $body->getElementsByTagName('div') as $wrapper ) {
+            if ( $wrapper->hasAttributes() || 1 < SourceDom::childElementCount($wrapper->parentNode) || trim($wrapper->parentNode->textContent) !== trim($wrapper->textContent) ) {
+                $wrapper->setAttribute('class', SourceDom::mergeClassNames($wrapper->getAttribute('class'), self::BLOCK_WRAPPER_CLASS));
+            }
+        }
+
+        return preg_replace('/<(\/?)div\b/i', '<$1span', SourceDom::innerHtmlPreservingWhitespace($body)) ?? $content;
     }
 
     /**
