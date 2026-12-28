@@ -880,12 +880,15 @@ final class ContentDecisions
         $route = $document['metadata']['route_path'] ?? PageRoute::fromSource((string) ($document['source_path'] ?? ''), PageRoute::entryRoot(array($document)));
         // A date-only suffix is an archive only when the document lists dated
         // entries elsewhere. A dated permalink or a lone article is content.
-        if (!is_string($route) || !preg_match('~/[0-9]{4}/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?/?$~', $route)) return false;
+        if (!is_string($route) || !preg_match('~/([0-9]{4})(/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?)?/?$~', $route, $period)) return false;
         $targets = array_fill_keys(array_diff(self::documentLinkedRoutes($document, $route), array(rtrim($route, '/'))), true);
-        if (count(array_filter(self::listingCardDates($document, $route, $targets), static fn(?string $date): bool => null !== $date)) >= 1) return true;
+        $listed = array_values(array_filter(self::listingCardDates($document, $route, $targets)));
         // Article microdata items, dated by datePublished or a day heading.
-        foreach (self::microdataEntries($document, '/' . trim($route, '/')) ?? array() as $dates) if (array() !== array_filter($dates)) return true;
-        return false;
+        if (array() === $listed) $listed = array_filter(array_merge(array(), ...array_values(self::microdataEntries($document, '/' . trim($route, '/')) ?? array())));
+        if (isset($period[2])) return array() !== $listed;
+        // A year alone can also name a page, such as an edition of an event.
+        // An archive lists several entries, all of them from that year.
+        return count($listed) > 1 && array() === array_filter($listed, static fn(string $date): bool => !str_starts_with($date, $period[1] . '-'));
     }
 
     /** @param array<string,mixed> $document */
