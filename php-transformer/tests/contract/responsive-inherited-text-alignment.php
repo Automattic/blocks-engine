@@ -61,6 +61,32 @@ foreach ( array(
     }
 }
 
+// The phone sheet repeats a paragraph's inline centre as important. That sheet
+// does not load on other devices, so the block still has to state the centre.
+// An important rule with another value does override the inline one.
+foreach ( array(
+    'phone sheet repeats the inline centre' => array( $sheet('mobile', '#credit *{text-align:center !important}'), true ),
+    'every sheet overrides the inline centre' => array( '<style>#credit *{text-align:left !important}</style>', false ),
+) as $case => [$sheets, $expectCentre] ) {
+    $page = static fn (string $title): string => '<!doctype html><html lang="en"><head><title>' . $title . '</title>' . $sheet('desktop', '#credit{width:600px}') . $sheets
+        . '<script data-blocks-engine-capture-device-selection="">document.documentElement.setAttribute("data-blocks-engine-capture-selected-document","desktop")</script></head>'
+        . '<body><main><h1>' . $title . '</h1><p>About ' . $title . '</p></main><footer><div id="credit"><p style="text-align:center"><span>Credit line</span></p></div></footer></body></html>';
+    $plan = ( new ArtifactCompiler() )->compile(array(
+        'entrypoint' => 'index.html',
+        'files' => array( 'index.html' => $page('Home'), 'trips.html' => $page('Trips') ),
+    ))->toArray()['source_reports']['wordpress_site_plan'];
+    $parts = implode("\n", array_column($plan['template_parts'], 'canonical_block_markup'));
+    if ( 1 !== preg_match('/<!-- wp:paragraph(?: (\{.*?\}))? -->\s*<p\b([^>]*)>(?:(?!<\/p>).)*Credit line/s', $parts, $match) ) {
+        $failures[] = "$case: the shared footer holds the paragraph\n$parts";
+        continue;
+    }
+    $attrs = json_decode($match[1] ?: '{}', true) ?? array();
+    $centred = 'center' === ( $attrs['style']['typography']['textAlign'] ?? '' ) && str_contains($match[2], 'has-text-align-center');
+    if ( $expectCentre !== $centred ) {
+        $failures[] = $case . ': ' . ( $expectCentre ? 'the paragraph states its centre' : 'the paragraph does not state the hidden centre' ) . "\n$parts";
+    }
+}
+
 if ( $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);

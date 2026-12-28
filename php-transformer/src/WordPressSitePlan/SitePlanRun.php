@@ -737,7 +737,7 @@ final class SitePlanRun
         }
         // Every marker is known and no later pass reads carriers in their
         // compiled form: each is selected only as it is emitted. A product
-        // entity's live blocks can print a marker the markup spells otherwise.
+        // entity's live blocks can print a `<mark>` style marker as a data attribute.
         $respelled = array() !== array_filter($runtimeDeclarations, static fn(array $declaration): bool => 'entity_collection' === ($declaration['kind'] ?? null) && 'products' === ($declaration['type'] ?? null));
         $assets = RichTextCarrierSelectors::fold($assets, $navigationMarkup . "\n" . implode("\n", array_filter(array_column($menus, 'block_markup'), 'is_string')) . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), $respelled);
         $tokens = array_merge($tokens, $this->tokens(array_values(array_filter($assets, static fn(array $asset): bool => !in_array($asset['target_path'] ?? null, $known, true)))));

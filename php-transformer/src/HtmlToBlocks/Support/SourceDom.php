@@ -770,6 +770,25 @@ final class SourceDom
     }
 
     /**
+     * Drop a capture's device-only class from elements inside one that already
+     * has it. A capture may tag every element of a device copy, not only its
+     * root, but the root alone decides where the copy shows. A pass that shows
+     * the copy at more widths then leaves nothing inside it hidden.
+     */
+    public static function dropNestedDeviceIslandClasses(DOMElement $root): void
+    {
+        $xpath = new \DOMXPath($root->ownerDocument);
+        foreach (array(CaptureEvidence::DESKTOP_ONLY_CLASS, CaptureEvidence::MOBILE_ONLY_CLASS) as $class) {
+            $tagged = '[contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")]';
+            foreach (iterator_to_array($xpath->query('.//*' . $tagged . '//*' . $tagged, $root) ?: array()) as $element) {
+                $names = array_diff(self::classNames($element), array($class));
+                if (array() === $names) $element->removeAttribute('class');
+                else $element->setAttribute('class', implode(' ', $names));
+            }
+        }
+    }
+
+    /**
      * A captured responsive document variant stands in for the source `<body>`
      * inside its own viewport branch, so it carries the body's classes without
      * being a content element of its own.

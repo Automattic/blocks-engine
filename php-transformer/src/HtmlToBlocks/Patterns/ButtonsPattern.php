@@ -191,6 +191,12 @@ final class ButtonsPattern
             $text = SourceDom::visuallyHiddenLabel($accessibleTitle);
         }
 
+        // An element the label keeps as authored markup (an icon box) answers
+        // to its own classes, through the emitted control in the button's place.
+        if ( $this->rendersSourceDescendants($button, $text) ) {
+            $buttons->retainSourceDescendants($button, $button, false, $text);
+        }
+
         // The glyph of a dialog's close control ("×") would become its
         // accessible name: core/button saves the label only as a title.
         if ( '' !== trim($button->getAttribute('aria-label')) && SourceDom::isNamedDialogCloseControl($button) && $this->hasMateriallyDifferentAccessibleLabel($button, $text) ) {

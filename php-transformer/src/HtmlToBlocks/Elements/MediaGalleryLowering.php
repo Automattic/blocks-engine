@@ -7,6 +7,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\GalleryPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ScrollStripPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use DOMElement;
 
@@ -35,7 +36,7 @@ final class MediaGalleryLowering
         if ( 0 === $element->getElementsByTagName('img')->length && 0 === $element->getElementsByTagName('picture')->length ) {
             return null;
         }
-        if ( $this->sourceElementClassifier->isImageOnlySlideshowCollection($element) ) {
+        if ( $this->sourceElementClassifier->isImageOnlySlideshowCollection($element, ScrollStripPresentation::scrollTest($this->styleResolver)) ) {
             return $this->tree->patterns($element, $fallbacks, array(GalleryPattern::class));
         }
 

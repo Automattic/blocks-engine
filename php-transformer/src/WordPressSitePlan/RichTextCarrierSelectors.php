@@ -17,7 +17,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * carrier has matches nothing and leaves; and a marker no other one extends
  * needs no style boundary: one `mark[style*="<marker>"]` selects the same
  * elements. Only a pair inside one `:where()` list is folded, so specificity
- * is unchanged. Run it after the passes that read carriers in their compiled
+ * is unchanged. The data attribute holds nothing but a marker, so its test
+ * leaves out the prefix every marker shares: the fixed-length hash after it
+ * still ends no other marker. Run it after the passes that read carriers in their compiled
  * form (CssSelectorListCompactor::RICHTEXT_CARRIER).
  */
 final class RichTextCarrierSelectors
@@ -36,13 +38,14 @@ final class RichTextCarrierSelectors
     /**
      * @param list<array<string,mixed>> $assets
      * @param string $emitted Every markup, declaration and record that can carry a marker.
-     * @param bool $respelled Whether the importer can print an emitted marker in another spelling (a live product price replacing its marked text).
+     * @param bool $respelled Whether the importer can print a `<mark>` style marker as a data attribute (a live product price replacing its marked text). It never does the reverse.
      * @return list<array<string,mixed>>
      */
     public static function fold(array $assets, string $emitted, bool $respelled = false): array
     {
         $extended = self::extended($emitted);
-        $spellings = $respelled ? array() : self::spellings($emitted);
+        $spellings = self::spellings($emitted);
+        if ($respelled) foreach ($spellings as $marker => $forms) if (isset($forms[self::STYLE])) $spellings[$marker][self::DATA] = true;
         foreach ($assets as $index => $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || isset($asset['payload_reference']) || !str_contains($asset['content'], 'blocks-engine-richtext-marker')) continue;
             // A marker only one spelling of which is emitted keeps that one.
@@ -118,7 +121,7 @@ final class RichTextCarrierSelectors
     private static function foldPrelude(string $prelude, array $extended): string
     {
         $carrier = CssSelectorListCompactor::RICHTEXT_CARRIER;
-        return preg_replace_callback('/(?<=:where\()' . $carrier . '(?:,' . $carrier . ')+(?=\))/', static function (array $list) use ($extended): string {
+        $folded = preg_replace_callback('/(?<=:where\()' . $carrier . '(?:,' . $carrier . ')+(?=\))/', static function (array $list) use ($extended): string {
             $carriers = explode(',', $list[0]);
             $forms = array();
             foreach ($carriers as $carrier) if (preg_match(self::MARK, $carrier, $mark)) $forms[$mark[2]][$mark[1]] = true;
@@ -129,6 +132,7 @@ final class RichTextCarrierSelectors
             }
             return implode(',', array_keys($folded));
         }, $prelude) ?? $prelude;
+        return preg_replace('/\[data-blocks-engine-richtext-marker\K="blocks-engine-richtext-(?=[a-f0-9]{12}-[0-9]+"\])/', '$="', $folded) ?? $folded;
     }
 
     /**
