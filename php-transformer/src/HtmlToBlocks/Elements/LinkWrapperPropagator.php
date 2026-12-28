@@ -306,11 +306,15 @@ final class LinkWrapperPropagator
      *
      * @param array<int, array<string, mixed>> $blocks
      * @param array<string, string> $linkAttrs
+     * @param (\Closure(array<string, mixed>): bool)|null $matchesCarrier An explicit source title, with no fallback to metadata.
      */
-    public function propagateStretchedLink(array &$blocks, array $linkAttrs): bool
+    public function propagateStretchedLink(array &$blocks, array $linkAttrs, ?\Closure $matchesCarrier = null): bool
     {
         $linkAttrs['color'] = 'inherit';
         $linkAttrs['stretched'] = 'true';
+        if ( null !== $matchesCarrier ) {
+            return $this->propagateFirstTextLink($blocks, $linkAttrs, array('core/paragraph'), $matchesCarrier);
+        }
         foreach ( array( array('core/heading'), self::LINK_BEARING_TEXT_BLOCKS ) as $names ) {
             if ( $this->propagateFirstTextLink($blocks, $linkAttrs, $names) ) {
                 return true;
@@ -323,8 +327,9 @@ final class LinkWrapperPropagator
      * @param array<int, array<string, mixed>> $blocks
      * @param array<string, string> $linkAttrs
      * @param list<string> $names
+     * @param (\Closure(array<string, mixed>): bool)|null $matchesCarrier
      */
-    private function propagateFirstTextLink(array &$blocks, array $linkAttrs, array $names): bool
+    private function propagateFirstTextLink(array &$blocks, array $linkAttrs, array $names, ?\Closure $matchesCarrier = null): bool
     {
         foreach ( $blocks as &$block ) {
             $name = (string) ($block['blockName'] ?? '');
@@ -332,11 +337,12 @@ final class LinkWrapperPropagator
                 continue;
             }
             if ( in_array($name, $names, true)
+                && ( null === $matchesCarrier || $matchesCarrier($block) )
                 && ! str_contains((string) ($block['attrs']['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS)
                 && $this->propagateInlineLink($block, $linkAttrs) ) {
                 return true;
             }
-            if ( isset($block['innerBlocks']) && $this->propagateFirstTextLink($block['innerBlocks'], $linkAttrs, $names) ) {
+            if ( isset($block['innerBlocks']) && $this->propagateFirstTextLink($block['innerBlocks'], $linkAttrs, $names, $matchesCarrier) ) {
                 return true;
             }
         }
