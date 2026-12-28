@@ -15,7 +15,7 @@ $gallery = static function (callable $place, string $css = ''): string {
     $slides = '';
     foreach ( array( 'a', 'b', 'c', 'd' ) as $index => $name ) {
         $slides .= '<div data-hook="group-view" aria-hidden="' . (3 === $index ? 'true' : 'false') . '"><div><div style="' . $place($index) . '">'
-            . '<div class="' . (1 === $index ? 'shown' : 'faded') . '"><div style="margin-top:135px"><img src="' . $name . '.jpg" alt="' . $name . '"></div></div></div></div></div>';
+            . '<div class="' . (1 === $index ? 'shown' : 'faded') . '"><div style="margin-top:135px"><img class="gallery-item" src="' . $name . '.jpg" alt="' . $name . '"></div></div></div></div></div>';
     }
     $html = '<html><head><style>div{margin:0}#frame{position:relative;margin-left:10%}@media (max-width:1900px){#frame{margin-left:15%}}.faded{opacity:0}' . $css . '</style></head><body><main><section>'
         . '<div id="frame" class="stage"><div class="gallery-scroll"><div class="gallery-scroll-inner">' . $slides . '</div></div><button aria-label="Next Item" class="next">Next</button></div></section></main></body></html>';
@@ -39,7 +39,7 @@ $check(1 === preg_match('/<div [^>]*id="frame"[^>]*>/', $stacked, $frame) && ! s
 
 $filled = $gallery(static fn (int $index): string => 'position:absolute;inset:0px auto auto 0px;width:100%', 'main,section,.stage,.gallery-scroll{height:100%;overflow:hidden}');
 $check(str_contains($filled, 'authored-carousel--positioned-stage'), 'A stage that fills its root keeps the root height although its slides are out of flow.', $filled);
-$check(1 === preg_match('/<figure[^>]*class="[^"]*carousel__slide--placed/', $filled), 'An image placed inside a filling stage is marked, so it is not stretched over it.', $filled);
+$check(4 === preg_match_all('/<img[^>]*style="[^"]*height:auto/', $filled), 'An image placed inside a filling stage keeps its own height instead of filling it.', $filled);
 $check(! str_contains($stacked, 'authored-carousel--positioned-stage'), 'A stage without a height of its own does not fill the root.', $stacked);
 
 foreach ( array( 'side by side' => 'position:absolute;top:0;left:%dpx;width:380px', 'below each other' => 'position:absolute;left:0;top:%dpx;width:100%%' ) as $name => $style ) {

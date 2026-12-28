@@ -536,7 +536,6 @@ JS;
         // take the root height (a pixel viewport height still wins inline) and
         // every slide fills the track, as the source percentage chain did.
         $style .= '.blocks-engine-authored-carousel--slideshow.blocks-engine-authored-carousel--positioned-stage{--blocks-engine-carousel-height:100%}.blocks-engine-authored-carousel--slideshow.blocks-engine-authored-carousel--positioned-stage .blocks-engine-authored-carousel__track>*{height:100%!important}';
-        $style .= '.blocks-engine-authored-carousel--positioned-stage .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--placed img{height:auto}';
         $style .= '.blocks-engine-authored-carousel__dots--source{position:static;inset:auto;gap:0;grid-column:1/-1}:where(.blocks-engine-authored-carousel__dots--source) .blocks-engine-authored-carousel__dot{width:revert;height:revert;border:revert;border-radius:revert;background:revert;color:inherit}';
         // A captured orientation is carried by the separate translate and scale
         // properties, as core/icon does, so the source's own transform cannot
@@ -1715,7 +1714,7 @@ JS;
         $attributes = $imageBlock['attrs'];
         $attributes['style']['spacing']['margin'] = array_map(static fn (float $offset): string => $offset . 'px', $offsets) + ($attributes['style']['spacing']['margin'] ?? array());
         // The offset is the room a filling stage leaves around the image, so the image keeps its own height.
-        $attributes['className'] = SourceDom::mergeClassNames((string) ($attributes['className'] ?? ''), 'blocks-engine-authored-carousel__slide--placed');
+        $attributes['height'] = 'auto';
 
         return $createBlock->createBlock('core/image', $attributes, array(), $image);
     }
