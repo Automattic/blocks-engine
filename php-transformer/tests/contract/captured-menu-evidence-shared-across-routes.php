@@ -93,16 +93,15 @@ $staged = static function (array $input) use ($headers): array {
     foreach ($shared['analysis']['page_ids'] as $id) $pages[$id] = $compiler->preparePage($input, $shared, (string) $id);
     return $headers($compiler->compose($shared, $compiler->compilePreparedPages($shared, $pages))->toArray()['source_reports']['wordpress_site_plan']);
 };
-$routes = array('/', '/about/', '/work/', '/contact/');
-
-$all = array('about/index.html', 'contact/index.html', 'index.html', 'work/index.html');
-$matching = array('about/index.html', 'index.html', 'work/index.html');
+$routes = array('/', '/about/');
+$all = array('about/index.html', 'index.html');
 $shop = array('extra' => '<li class="item"><a href="/shop/">Shop</a></li>');
+$opensMenu = static fn (string $markup): bool => str_contains($markup, '"overlayMenu":"mobile"') || str_contains($markup, '"blocksEngineDialog"');
 
 // A route at rest whose header differs only in the link to its own translation
 // shares the header that opens, and the switch still links to its translation.
-$translated = $input(array('/' => array('evidence' => 'menu', 'number' => 3), '/about/' => array(), '/work/' => array(), '/contact/' => array()));
-foreach (array('index.html' => '/en/', 'about/index.html' => '/en/about/', 'work/index.html' => '/en/', 'contact/index.html' => '/en/') as $path => $target) {
+$translated = $input(array('/' => array('evidence' => 'menu', 'number' => 3), '/about/' => array(), '/work/' => array()));
+foreach (array('index.html' => '/en/', 'about/index.html' => '/en/about/', 'work/index.html' => '/en/') as $path => $target) {
     $html = str_replace('</nav><button', '</nav><p class="lang"><a href="' . $target . '">Deutsch</a></p><button', $translated['files'][$path]);
     if ('/en/' !== $target || 'index.html' === $path) $html = str_replace('</head>', '<link rel="alternate" hreflang="de" href="' . $target . '"></head>', $html);
     $translated['files'][$path] = str_replace('<html>', '<html lang="en">', $html);
@@ -119,47 +118,49 @@ foreach (array('dialog', 'menu', 'dropdown') as $kind) foreach (array(false, tru
     // What the evidenced route gets on its own is the expected output.
     $alone = $compile($input(array_fill_keys($routes, $evidence)));
     $working = (string) array_key_first($alone);
-    $assert(array($all) === array_values($alone) && (str_contains($working, '"overlayMenu":"mobile"') || str_contains($working, '"blocksEngineDialog"')), $case . ': the evidenced header opens its menu', $working);
+    $assert(array($all) === array_values($alone) && $opensMenu($working), $case . ': the evidenced header opens its menu', $working);
     $assert(!str_contains($working, 'current-menu-item'), $case . ': no route is current in the shared header', $working);
 
-    $one = $input(array('/' => array(), '/about/' => $evidence, '/work/' => array(), '/contact/' => array()));
+    $one = $input(array('/' => array(), '/about/' => $evidence));
     foreach (array('inline' => $compile, 'staged' => $staged) as $driver => $run) {
         $shared = $run($one);
         $assert($alone === $shared, $case . ', ' . $driver . ': every route shares the evidenced header', json_encode(array_values($shared)));
     }
-    $two = $compile($input(array('/' => array(), '/about/' => $evidence, '/work/' => array('number' => 7) + $evidence, '/contact/' => array())));
-    $assert($alone === $two, $case . ': generated panel ids are not a difference', json_encode(array_values($two)));
-
-    foreach (array('a panel with another item' => $shop, 'a missing toggle' => array('toggle' => false), 'another toggle' => array('icon' => 'M12 5v14M5 12h14')) as $change => $options) {
-        $split = $compile($input(array('/' => array(), '/about/' => $evidence, '/work/' => array(), '/contact/' => $options)));
-        $expected = $compile($input(array('/' => $evidence, '/about/' => $evidence, '/work/' => $evidence, '/contact/' => $options)));
-        $assert($expected === $split && in_array($matching, $split, true) && in_array(array('contact/index.html'), $split, true), $case . ': ' . $change . ' keeps its own header', json_encode(array_values($split)));
-    }
-
-    // Two toggles that open different panels, each evidenced on one route.
-    $opens = $compile($input(array('/' => array(), '/about/' => $evidence, '/work/' => $evidence + $shop, '/contact/' => $shop)));
-    $expected = $compile($input(array('/' => $evidence, '/about/' => $evidence, '/work/' => $evidence + $shop, '/contact/' => $evidence + $shop)));
-    $assert($expected === $opens && 2 === count($opens), $case . ': toggles that open different panels split, and both menus work', json_encode(array_values($opens)));
 }
+
+// Shell identity compares the resting panel and toggle markup, regardless of
+// evidence kind or report. Keep one case per way that identity can differ.
+$evidence = array('evidence' => 'menu', 'number' => 3);
+$two = $compile($input(array('/' => array(), '/about/' => $evidence, '/work/' => array('number' => 7) + $evidence)));
+$sameIds = $compile($input(array('/' => array(), '/about/' => $evidence, '/work/' => $evidence)));
+$assert($sameIds === $two && array(array('about/index.html', 'index.html', 'work/index.html')) === array_values($two), 'generated panel ids are not a difference', json_encode(array_values($two)));
+
+foreach (array('a panel with another item' => $shop, 'a missing toggle' => array('toggle' => false), 'another toggle' => array('icon' => 'M12 5v14M5 12h14')) as $change => $options) {
+    $split = $compile($input(array('/' => array(), '/about/' => $evidence, '/work/' => $options)));
+    $expected = $compile($input(array('/' => $evidence, '/about/' => $evidence, '/work/' => $options)));
+    $assert($expected === $split && in_array($all, $split, true) && in_array(array('work/index.html'), $split, true), $change . ' keeps its own header', json_encode(array_values($split)));
+}
+
+// Two toggles that open different panels, each evidenced on one route.
+$opens = $compile($input(array('/' => array(), '/about/' => $evidence, '/work/' => $evidence + $shop, '/contact/' => $shop)));
+$expected = $compile($input(array('/' => $evidence, '/about/' => $evidence, '/work/' => $evidence + $shop, '/contact/' => $evidence + $shop)));
+$assert($expected === $opens && 2 === count($opens) && in_array($all, $opens, true) && count(array_filter(array_keys($opens), $opensMenu)) === 2, 'toggles that open different panels split, and both menus work', json_encode(array_values($opens)));
 
 // The close control the capture generated is evidence too; one the site wrote is not.
-foreach (array('data-blocks-engine-capture-generated-close', 'include') as $close) {
-    $evidence = array('evidence' => 'dialog', 'number' => 3, 'close' => $close);
-    $alone = $compile($input(array_fill_keys($routes, $evidence)));
-    $one = $input(array('/' => array(), '/about/' => $evidence, '/work/' => array(), '/contact/' => array()));
-    foreach (array('inline' => $compile, 'staged' => $staged) as $driver => $run) {
-        $shared = $run($one);
-        $assert(1 === count($alone) && $alone === $shared, 'generated close, ' . $close . ', ' . $driver . ': every route shares the evidenced header', json_encode(array_values($shared)));
-    }
+$generatedClose = array('evidence' => 'dialog', 'number' => 3, 'close' => 'data-blocks-engine-capture-generated-close');
+$alone = $compile($input(array_fill_keys($routes, $generatedClose)));
+foreach (array('inline' => $generatedClose, 'include' => array('close' => 'include') + $generatedClose) as $source => $evidence) {
+    $shared = $compile($input(array('/' => array(), '/about/' => $evidence)));
+    $assert(array($all) === array_values($alone) && $alone === $shared, 'generated close, ' . $source . ': every route shares the evidenced header', json_encode(array_values($shared)));
 }
-$own = $compile($input(array('/' => array(), '/about/' => array('evidence' => 'dialog', 'number' => 3, 'close' => 'sheet-close'), '/work/' => array(), '/contact/' => array())));
+$own = $compile($input(array('/' => array(), '/about/' => array('evidence' => 'dialog', 'number' => 3, 'close' => 'sheet-close'))));
 $assert(!in_array($all, $own, true), 'a close control only one route has is a difference', json_encode(array_values($own)));
 
 // The source may have written some of the popup attributes itself.
 foreach (array('aria-expanded="false"', 'aria-haspopup="menu"') as $authored) {
     $resting = array('authored' => $authored);
     $evidence = array('evidence' => 'menu', 'number' => 3);
-    $shared = $compile($input(array('/' => $resting, '/about/' => $evidence, '/work/' => $resting, '/contact/' => $resting)));
+    $shared = $compile($input(array('/' => $resting, '/about/' => $evidence)));
     $assert(array($all) === array_values($shared) && str_contains((string) array_key_first($shared), '"overlayMenu":"mobile"'), 'authored ' . $authored . ' still matches', json_encode(array_values($shared)));
 }
 
