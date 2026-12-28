@@ -458,7 +458,9 @@ footer or navigation landmark, or an inert holder stays in its template. This
 happens after stylesheet delivery and selector pruning, so those passes still
 see each box in its original template context. A template can reference the
 same part at multiple positions when it repeats the subtree outside chrome
-already shared as a larger part. Each reference stays in its original box
+already shared as a larger part. An identical copy in a page's own content
+stays in that page and does not prevent templates from sharing their copies.
+Each reference stays in its original box
 position, and `unwrap_frontend` tells the generated bootstrap to
 remove the transport element so child and sibling selectors still see the
 original frontend structure. A `page-shared-*` template keeps its member
