@@ -91,6 +91,12 @@ final class DataAttributeReferences
 
     private static function documentScriptsMatch(HtmlTransformerSession $session, DOMElement $element, string $pattern): bool
     {
+        return 1 === preg_match($pattern, self::documentScripts($session, $element));
+    }
+
+    /** The source of every script of the page, compiled out of the document or not. */
+    public static function documentScripts(HtmlTransformerSession $session, DOMElement $element): string
+    {
         // An artifact compile moves the page's scripts out of the document.
         $scripts = array_column($session->runtimeBehaviorState()->runtimeProjectionScriptAssets(), 'content');
         foreach ( $element->ownerDocument?->getElementsByTagName('script') ?? array() as $script ) {
@@ -99,6 +105,6 @@ final class DataAttributeReferences
             }
         }
 
-        return 1 === preg_match($pattern, implode("\n", $scripts));
+        return implode("\n", $scripts);
     }
 }

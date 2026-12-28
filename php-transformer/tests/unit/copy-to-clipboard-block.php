@@ -257,6 +257,29 @@ $bound = ( new HtmlTransformer() )->transform(
 $boundBlock = $findCopy($bound['blocks'] ?? array());
 $assert(null !== $boundBlock && 'npm install blocks' === ($boundBlock['attrs']['copyText'] ?? null), 'a data-copy attribute a source script writes to the clipboard is copy evidence and supplies the payload');
 
+// A bare `data-copy` value can name the element whose text is copied. The
+// script that reads it decides; a capture without that script decides by an
+// id on the content beside the control.
+$beside = '<main><dl><div><dt>Email</dt><dd><span id="mail">hello@example.com</span> <button type="button" data-copy="mail">Copy</button></dd></div></dl></main>';
+$elsewhere = '<main><section><h2>Contact</h2><p id="mail">hello@example.com</p></section><section><p>Word</p><button type="button" data-copy="mail">Copy</button></section></main>';
+$onClick = static fn (string $body): string => 'document.querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",()=>{' . $body . '}));';
+foreach ( array(
+    'an id beside the control, no script' => array( $beside, '', 'hello@example.com' ),
+    'a form control beside the control, no script' => array( '<main><p>Link</p><div><input id="link" readonly value="https://example.test/a"><button type="button" data-copy="link">Copy</button></div></main>', '', 'https://example.test/a' ),
+    'a value that matches no id' => array( str_replace('data-copy="mail"', 'data-copy="SAVE20"', $beside), '', 'SAVE20' ),
+    'a data-copy-text value that matches an id' => array( str_replace('data-copy=', 'data-copy-text=', $beside), '', 'mail' ),
+    'an id elsewhere on the page, no script' => array( $elsewhere, '', 'mail' ),
+    'a heading anchor beside the control, no script' => array( '<main><h2 id="mail">Contact</h2><button type="button" data-copy="mail">Copy</button></main>', '', 'mail' ),
+    'a script that looks up the id' => array( $elsewhere, $onClick('navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent)'), 'hello@example.com' ),
+    'a script that looks up the id through a variable' => array( $elsewhere, $onClick('const id = b.getAttribute("data-copy"); navigator.clipboard.writeText(document.getElementById(id).textContent)'), 'hello@example.com' ),
+    'a script that builds an id selector' => array( $elsewhere, $onClick('navigator.clipboard.writeText(document.querySelector(`#${b.dataset.copy}`).textContent)'), 'hello@example.com' ),
+    'a script that writes the value itself' => array( $beside, $onClick('navigator.clipboard.writeText(b.dataset.copy)'), 'mail' ),
+) as $case => list( $source, $script, $expected ) ) {
+    $options = '' === $script ? array() : array( 'runtime_projection_script_assets' => array( array( 'path' => 'copy.js', 'content' => $script ) ) );
+    $copied = $findCopy(( new HtmlTransformer() )->transform($source, $options)->toArray()['blocks'] ?? array())['attrs']['copyText'] ?? null;
+    $assert($expected === $copied, "$case: copies $expected, got " . var_export($copied, true));
+}
+
 $generator = new CopyToClipboardBlockGenerator();
 $attrs = array(
     'label' => 'Copy',
