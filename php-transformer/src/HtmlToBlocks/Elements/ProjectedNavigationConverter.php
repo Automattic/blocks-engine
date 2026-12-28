@@ -42,7 +42,8 @@ final class ProjectedNavigationConverter implements ElementConverter
         private readonly PatternTreeConverter $tree,
         private readonly SourceBlockCreator $createBlock,
         private readonly RuntimeDomTargets $runtimeDomTargets,
-        private readonly Closure $svgMarkup
+        private readonly Closure $svgMarkup,
+        private readonly Closure $withDeviceVisibility
     ) {
     }
 
@@ -135,6 +136,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // An inferred, unbound glyph retains the existing duplicate
                 // reconciliation against its visible in-flow menu instead.
                 if ( ! $element->hasAttribute('aria-controls') ) {
+                    $block['attrs'] = ($this->withDeviceVisibility)($block['attrs'], $element);
                     return ConversionOutcome::handled($block);
                 }
                 $replacement = $this->createBlock->createBlock(
@@ -148,6 +150,8 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // identity. Attribute selectors and transforms describe the
                 // superseded button, never an ancestor of Core's fixed sheet.
                 $replacement['attrs']['className'] = $block['attrs']['className'];
+                // The devices that show the control are the ones that show its slot.
+                $replacement['attrs'] = ($this->withDeviceVisibility)($replacement['attrs'], $element);
                 return ConversionOutcome::handled($replacement);
             }
         }
