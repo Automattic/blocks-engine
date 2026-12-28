@@ -551,9 +551,10 @@ JS;
         $style .= '.blocks-engine-authored-carousel__source-stage{width:100%;min-width:0}.blocks-engine-authored-carousel--slideshow{margin-block-start:0;margin-block-end:0}.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__viewport,.blocks-engine-authored-carousel--slideshow .blocks-engine-authored-carousel__track{min-height:var(--blocks-engine-carousel-stage-min-height,0)}.blocks-engine-authored-carousel__track>.wp-block-group{min-height:var(--blocks-engine-carousel-stage-min-height,auto);margin-block-start:0;margin-block-end:0}';
         // Overlay controls do not occupy the outer grid's auto tracks. If
         // source CSS restores display:grid, the stage must occupy its content
-        // columns rather than auto-placing into an empty control track.
+        // columns rather than auto-placing into an empty control track, and its
+        // full row, as a percentage-height frame did in the source.
         // Thumbnail layouts below instead own their stage/pager tracks.
-        $style .= '.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--thumbnails)>.blocks-engine-authored-carousel__source-stage{grid-column:1/-1}'
+        $style .= '.blocks-engine-authored-carousel--slideshow:not(.blocks-engine-authored-carousel--thumbnails)>.blocks-engine-authored-carousel__source-stage{grid-column:1/-1;align-self:stretch}'
             . '.blocks-engine-authored-carousel--slideshow.blocks-engine-authored-carousel--source-control-topology>.blocks-engine-authored-carousel__controls{display:block!important}';
         // Controls the source positions over the track take no grid column,
         // so the stage spans the root as the source track did instead of
@@ -3495,7 +3496,8 @@ JS;
             if ( isset($attributes['id']) && array() === array_diff(SourceDom::boundedClassTokens(SourceDom::attr($ancestor, 'class')), SourceDom::boundedClassTokens($className)) ) {
                 foreach ( array_keys($sourceGeometry) as $property ) {
                     if ( array() !== $styleResolver->conditionalStyle()->declaredPresentation($ancestor, $property)->conditional() ) {
-                        unset($sourceGeometry[$property]);
+                        // A shorthand from another rule, such as a reset, would still hold.
+                        unset($sourceGeometry[$property], $sourceGeometry[(string) preg_replace('/^(margin|padding)-.*$/', '$1', $property)]);
                     }
                 }
             }
