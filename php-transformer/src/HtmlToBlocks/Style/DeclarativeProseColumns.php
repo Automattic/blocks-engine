@@ -18,14 +18,19 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
  */
 final class DeclarativeProseColumns
 {
+    private const CHROME_TAGS = array('header', 'footer', 'nav', 'aside', 'form');
+
     /**
      * The widest body paragraph's column per viewport (`columns`, empty when
-     * normal flow centers it), and every body paragraph's column
+     * normal flow centers it or the widest viewport has none), and every body paragraph's column
      * (`candidates`), which tell which columns the page carries at all. A
      * column also names the content box of each named element around it,
      * outermost first (`wrappers`): a template framed by one of them already
      * insets its content by that much. A candidate names them too, with the
-     * body's own content box (`page`). `centered` is the width of a column that
+     * body's own content box (`page`). A cell of a multi-column row is the
+     * page's column only when it holds most of the page's body text (an article
+     * beside its image or sidebar); text in any other one (`cell`: cards,
+     * panels) only shows how wide that cell is. `centered` is the width of a column that
      * normal flow centers through a fixed `width`, which no `max-width` states.
      *
      * @return array{centered:float|null,columns:list<array{viewport:int,left:float,width:float,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>,candidates:list<array{viewport:int,left:float,width:float,page?:array{left:float,width:float}|null,wrappers?:list<array{tag:string,id:string,classes:list<string>,left:float,width:float}>}>}
@@ -40,7 +45,9 @@ final class DeclarativeProseColumns
         $rem = $resolver->typography()->documentRootFontSize($body);
         foreach (array(390, 1440) as $viewport) {
             $best = $page = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false, bool $fixed = false) use (&$visit, &$best, &$page, &$candidates, $body, $resolver, $viewport, $bare, $rem): void {
+            $first = count($candidates);
+            $total = null;
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, array $wrappers = array(), bool $rtl = false, bool $fixed = false, bool $cell = false) use (&$visit, &$page, &$total, &$candidates, $body, $resolver, $viewport, $bare, $rem): void {
                 $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'left', 'right', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area', 'direction');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
                 // A length a custom property supplies (a site's max content
@@ -48,7 +55,7 @@ final class DeclarativeProseColumns
                 // stays unknown and fails closed below.
                 foreach ($s as $property => $value) if (str_contains($value, 'var(') && '' !== ($resolved = $resolver->customProperties->resolveAtViewport($value, $element, $viewport))) $s[$property] = $resolved;
                 $tag = strtolower($element->tagName);
-                if (in_array($tag, array('header', 'footer', 'nav', 'aside', 'form'), true) || $element->hasAttribute('hidden') || in_array($s['display'] ?? '', array('none', 'inline-flex'), true) || in_array($s['position'] ?? '', array('absolute', 'fixed'), true) || 'hidden' === ($s['visibility'] ?? '')) return;
+                if (in_array($tag, self::CHROME_TAGS, true) || $element->hasAttribute('hidden') || in_array($s['display'] ?? '', array('none', 'inline-flex'), true) || in_array($s['position'] ?? '', array('absolute', 'fixed'), true) || 'hidden' === ($s['visibility'] ?? '')) return;
                 // `$rtl` is the containing block's direction, which places this
                 // box; its own direction places its children.
                 $ownRtl = self::rightToLeft($element, $s, $rtl);
@@ -64,7 +71,7 @@ final class DeclarativeProseColumns
                 // A contents box generates no box: its children lay out in
                 // the containing block it was given.
                 if ('contents' === ($s['display'] ?? '')) {
-                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem, $wrappers, $ownRtl, $fixed);
+                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem, $wrappers, $ownRtl, $fixed, $cell);
                     return;
                 }
                 $length = static fn(string $value): ?float => CssFluidLength::evaluate($value, $viewport, 900, $available, null, $rem);
@@ -108,9 +115,7 @@ final class DeclarativeProseColumns
                 $width -= $pl + $pr;
                 if ($element->isSameNode($body)) $page = array('left' => $left, 'width' => $width);
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
-                    $listed = self::isListed($element);
-                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => $listed);
-                    if (!$listed && $width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid, 'fixed' => $fixed) + (array() === $wrappers ? array() : array('wrappers' => $wrappers));
+                    $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'page' => $page, 'wrappers' => $wrappers, 'listed' => self::isListed($element), 'cell' => $cell, 'grid' => $inGrid, 'fixed' => $fixed);
                 }
                 if (null !== ($wrapper = self::wrapper($element, $left, $width))) $wrappers[] = $wrapper;
                 $tracks = $shares;
@@ -126,27 +131,34 @@ final class DeclarativeProseColumns
                 $children = array_values(iterator_to_array($element->childNodes));
                 $children = array_values(array_filter($children, static fn($child): bool => $child instanceof DOMElement));
                 $gap = $length($s['column-gap'] ?? $s['gap'] ?? '0') ?? 0;
-                $total = null === $tracks ? 0 : array_sum($tracks);
+                $fractions = null === $tracks ? 0 : array_sum($tracks);
                 $auto = 0;
                 foreach ($children as $child) {
-                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex, false, $wrappers, $ownRtl, $fixed); continue; }
+                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex, false, $wrappers, $ownRtl, $fixed, $cell); continue; }
                     // Auto-placed items fill the tracks in order, row by row;
                     // an item may name its start line.
                     $column = null !== $shares ? null : self::startLine($resolver->authorViewport->atViewport($child, array('grid-column-start', 'grid-column', 'grid-area'), $viewport));
                     $column ??= $auto++ % count($tracks);
-                    if ($column < count($tracks) && $total > 0) {
+                    if ($column < count($tracks) && $fractions > 0) {
                         $space = $width - $gap * (count($tracks) - 1);
-                        $offset = array_sum(array_slice($tracks, 0, $column)) / $total * $space + $column * $gap;
-                        $track = $space * $tracks[$column] / $total;
+                        $offset = array_sum(array_slice($tracks, 0, $column)) / $fractions * $space + $column * $gap;
+                        $track = $space * $tracks[$column] / $fractions;
                         if ($ownRtl) $offset = $width - $offset - $track;
-                        $visit($child, $left + $offset, $track, true, false, null === $shares, $wrappers, $ownRtl, $fixed);
+                        $total ??= self::textLength($body, $resolver, $viewport);
+                        $visit($child, $left + $offset, $track, true, false, null === $shares, $wrappers, $ownRtl, $fixed, $cell || (count($tracks) > 1 && 2 * self::textLength($child, $resolver, $viewport) <= $total));
                     }
                 }
             };
             $root = $body->parentNode;
             $visit($body, 0, $viewport, rtl: $root instanceof DOMElement && self::rightToLeft($root, $resolver->authorViewport->atViewport($root, array('direction'), $viewport), false));
-            if (null !== $best) $columns[] = $best;
+            foreach (array_slice($candidates, $first) as $candidate) {
+                if (!$candidate['listed'] && !$candidate['cell'] && $candidate['width'] > ($best['width'] ?? 0)) $best = $candidate;
+            }
+            if (null !== $best) $columns[] = array_diff_key($best, array('page' => true, 'listed' => true, 'cell' => true) + (array() === $best['wrappers'] ? array('wrappers' => true) : array()));
         }
+        // Where stacked cells are the only text a phone resolves, that column
+        // says nothing about wider windows.
+        if (1440 !== (end($columns)['viewport'] ?? null)) $columns = array();
         // A wider centered normal-flow prose column already has native
         // constrained layout support. Do not replace it with a narrower grid
         // panel. Constrained layout centers its column, so an off-center one
@@ -158,6 +170,19 @@ final class DeclarativeProseColumns
             return array('columns' => array(), 'candidates' => $candidates, 'centered' => false !== $widest && $widest['fixed'] ? $widest['width'] : null);
         }
         return array('columns' => array_map(static fn(array $column): array => array_diff_key($column, array('grid' => true, 'fixed' => true)), $columns), 'candidates' => $candidates, 'centered' => null);
+    }
+
+    /** The length of the body text an element shows at a viewport, outside page chrome. */
+    private static function textLength(DOMElement $element, StyleResolver $resolver, int $viewport): int
+    {
+        $tag = strtolower($element->tagName);
+        if (in_array($tag, self::CHROME_TAGS, true) || $element->hasAttribute('hidden')) return 0;
+        $s = $resolver->authorViewport->atViewport($element, array('display', 'visibility'), $viewport);
+        if ('none' === ($s['display'] ?? '') || 'hidden' === ($s['visibility'] ?? '')) return 0;
+        if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true)) return mb_strlen(trim($element->textContent), 'UTF-8');
+        $length = 0;
+        foreach (SourceDom::elementElementChildren($element) as $child) $length += self::textLength($child, $resolver, $viewport);
+        return $length;
     }
 
     /**
