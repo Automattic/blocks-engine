@@ -321,10 +321,11 @@ final class SvgMaterializer implements SvgElementMaterializer
         if ( null === $image ) {
             return null;
         }
+        // The runtime reads an owner's edit as a difference from these.
         $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
             'svg' => $html,
             'src' => $image['attrs']['url'],
-        );
+        ) + array_filter(array_intersect_key($image['attrs'], array( 'alt' => 1, 'width' => 1, 'height' => 1 )));
 
         return $image;
     }
