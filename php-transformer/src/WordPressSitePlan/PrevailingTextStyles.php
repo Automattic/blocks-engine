@@ -181,7 +181,8 @@ final class PrevailingTextStyles
     {
         $captured = array_map(self::textBlockClasses(...), $markups);
         $chrome = self::textBlockClasses(implode("\n", $shared));
-        $covering = self::covering(array_merge_recursive($chrome, ...array_values($captured)));
+        // Posts' bylines split around their date after these sheets are made.
+        $covering = self::covering(array_merge_recursive($chrome, array('paragraph' => array(array(PostBlocks::SPLIT_COPY_CLASS))), ...array_values($captured)));
         $sources = array();
         foreach ($documents as $document) {
             $values = array_filter($this->source, static fn(string $field): bool => !in_array($document, $raised[$field] ?? array(), true), ARRAY_FILTER_USE_KEY);
