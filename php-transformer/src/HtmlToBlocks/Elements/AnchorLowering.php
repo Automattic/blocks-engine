@@ -709,7 +709,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
      * need a separate visual region; direct-image listings keep their
      * specialized lowering paths.
      */
-    private function isStretchedLinkCard(DOMElement $anchor): bool
+    private function isStretchedLinkCard(DOMElement $anchor, ?DOMElement &$mediaTitle): bool
     {
         if ( '' === LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href'))
             || ! $this->sourceElementClassifier->isFlowContentAnchor($anchor)
@@ -779,7 +779,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 }
             }
         }
-        $hasSummary = false;
+        if ( $hasImage && ! $hasHeading ) {
+            $mediaTitle = $this->mediaCardTitle($anchor);
+        }
+        $hasSummary = null !== $mediaTitle;
         foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
             // A control role names a separate hitbox only on an element the
             // keyboard can reach. Without tabindex it is a label inside the
@@ -818,6 +821,51 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 && null !== SourceDom::firstChildElement($anchor, 'p'))
             || $this->wrapsSingleLabel($anchor)
             || $this->labelsNestedDetails($anchor);
+    }
+
+    /**
+     * A media card can put its title and excerpt in sibling plain-text divs
+     * instead of using a heading and paragraph. Use the first of that pair,
+     * not an earlier metadata row with dates, badges or reading time.
+     */
+    private function mediaCardTitle(DOMElement $anchor): ?DOMElement
+    {
+        $regions = SourceDom::elementElementChildren($anchor);
+        if ( count($regions) < 2 || 'div' !== $regions[0]->tagName || 'div' !== $regions[1]->tagName
+            || SourceDom::isAriaHidden($anchor) || $anchor->hasAttribute('aria-label') || $anchor->hasAttribute('aria-labelledby')
+            || $anchor->hasAttribute('aria-current') || $anchor->hasAttribute('role')
+            || array() !== $this->sourceElementDescription->interactiveAttributes($anchor)
+            || $this->runtimeIslands->isRuntimeDomTarget($anchor) || SourceDom::hasRouteBearingDataAttributes($anchor) ) {
+            return null;
+        }
+        $visual = $regions[0];
+        if ( '' !== trim($visual->textContent) || 1 !== $visual->getElementsByTagName('img')->length ) {
+            return null;
+        }
+        foreach ( $regions[1]->getElementsByTagName('div') as $box ) {
+            $lines = SourceDom::elementElementChildren($box);
+            if ( 2 !== count($lines) || SourceDom::hasDirectText($box) ) {
+                continue;
+            }
+            foreach ( $lines as $line ) {
+                if ( 'div' !== $line->tagName || 0 !== $line->childElementCount || '' === trim($line->textContent) ) {
+                    continue 2;
+                }
+            }
+            // The link overlay must be positioned against the card, not a
+            // nearer positioned or transformed text box.
+            for ( $node = $lines[0]; $node instanceof DOMElement && $node !== $anchor; $node = $node->parentNode ) {
+                $placed = $this->authoredValues($node, array('position', 'transform', 'filter', 'perspective', 'contain'));
+                if ( SourceDom::isAriaHidden($node) || $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($node)
+                    || array() !== array_diff($placed['position'] ?? array(), array('static'))
+                    || array() !== array_diff(array_merge(...array_values(array_diff_key($placed, array('position' => true)))), array('none')) ) {
+                    continue 2;
+                }
+            }
+            return $lines[0];
+        }
+
+        return null;
     }
 
     /**
@@ -1029,7 +1077,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
     public function convertLinkWrapperGroup(DOMElement $anchor, array &$fallbacks, ?DOMElement $overlaidImage = null): ?array
     {
         $isFlowContent = null === $overlaidImage && $this->sourceElementClassifier->isFlowContentAnchor($anchor);
-        $eligible = WrapperDecision::linkWrapper($anchor, fn (): bool => $this->isStretchedLinkCard($anchor))->isFold();
+        $mediaTitle = null;
+        $eligible = WrapperDecision::linkWrapper($anchor, function () use ($anchor, &$mediaTitle): bool {
+            return $this->isStretchedLinkCard($anchor, $mediaTitle);
+        })->isFold();
         $preserveContainers = ! $eligible;
         $children = $this->tree->children($anchor, $fallbacks, true, $preserveContainers && $isFlowContent);
         if ( array() === $children && $isFlowContent ) {
@@ -1054,8 +1105,11 @@ final class AnchorLowering implements ButtonLinkLeftovers
         // or when there is no editable text that can own the destination.
         $stretched = false;
         if ( $isFlowContent ) {
+            $provenance = $this->session->transformationProvenanceState();
+            $matchesTitle = null === $mediaTitle ? null : static fn (array $block): bool =>
+                $mediaTitle === $provenance->sourceElement((int) ($block['_source_provenance_id'] ?? 0));
             $stretched = $eligible && array() !== $linkAttrs
-                && $this->linkWrapperPropagator->propagateStretchedLink($children, $linkAttrs);
+                && $this->linkWrapperPropagator->propagateStretchedLink($children, $linkAttrs, $matchesTitle);
         }
         if ( $isFlowContent && ! $stretched ) {
             if ( ! $preserveContainers ) {
