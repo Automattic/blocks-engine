@@ -20,6 +20,9 @@ $html = <<<'HTML'
     --brand-rgba: #a53256;
     --surface-hex-color: #ffffff;
     --true-black-rgb: #000000;
+    --kit-button-color-border-primary-hover: #a9825b;
+    --kit-color-custom-3: #116d3f;
+    --forest: #116d3f;
 }
 body { background: var(--surface-hex-color); color: hsl(var(--black-hsl)); font-size: var(--base-font-size) }
 main { background: var(--backgroundOverlayColor); padding: 16px }
@@ -27,11 +30,16 @@ h2 { font-size: var(--heading-2-size); margin: 32px }
 p { padding: 20px; margin: 28px }
 h3 { font-size: 24px; padding: var(--sectionGap); color: var(--brand-rgba) }
 small { color: var(--true-black-rgb) }
+em { color: var(--kit-button-color-border-primary-hover) }
+strong { color: var(--kit-color-custom-3) }
+dt { color: var(--forest) }
 </style></head><body><main>
 <h2>A heading with generous spacing</h2>
 <p>Readable body copy with a dark brown source colour and a pale overlay surface.</p>
 <h3>A smaller heading sharing its size with a section gap</h3>
 <small>Fine print in actual black.</small>
+<dl><dt>A term in the same green</dt></dl>
+<p><em>A line in the colour of a hovered button.</em> <strong>A line in a named green.</strong></p>
 </main></body></html>
 HTML;
 $compile = static function (string $html): array {
@@ -51,6 +59,8 @@ $assert(in_array('Background Overlay', $names, true), 'Split camelCase and remov
 $assert(in_array('Brand', $names, true), 'Remove rgba encoding from source names.');
 $assert(in_array('Surface', $names, true), 'Remove hex encoding and trailing Color.');
 $assert('True Black' === ($names['#000000'] ?? null), 'Keep a hue word when the value agrees and strip rgb.');
+$assert(1 === preg_match('/^\w+ (?:Brown|Sand)$/', $names['#a9825b'] ?? ''), 'A component state token names no colour: ' . ($names['#a9825b'] ?? 'missing'));
+$assert('Forest' === ($names['#116d3f'] ?? null), 'A descriptive token names the colour a custom slot shares.');
 $assert(isset($names['#36302a']), 'Keep the brown source paint in the palette.');
 $assert(1 === preg_match('/(?:Brown|Gray)/', $names['#36302a']), 'Contradicting Black must fall back to its derived family.');
 foreach ($palette as $color) {

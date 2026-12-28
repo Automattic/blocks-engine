@@ -1405,6 +1405,9 @@ final class DesignSystem
             if ('color' === $kind) {
                 $words = trim((string) preg_replace('/\b(?:hsl|rgb|rgba|hex)\b/', '', $words));
                 $words = trim((string) preg_replace('/\bcolor$/', '', $words));
+                // A token for one part or state of a component, or a numbered
+                // custom slot, says where a colour is used, not which it is.
+                if (1 === preg_match('/\b(?:button|btn|border|fill|hover|focus|active|disabled|pressed|custom)\b/', $words)) continue;
                 $family = strtolower(self::colorTraits($value)['family']);
                 // Include common hue synonyms, but leave descriptive names
                 // such as Warm Sand untouched when their family agrees.
