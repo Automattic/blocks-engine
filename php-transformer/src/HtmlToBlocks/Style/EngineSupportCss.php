@@ -1044,6 +1044,11 @@ final class EngineSupportCss
     public function generatedMarkupRepairCss(string $serializedBlocks, bool $layeredProviderFormBoxMargin = false): array
     {
         $parts = array();
+        if (str_contains($serializedBlocks, ButtonLabelColorGuard::GROUP_COLOR_CLASS)) {
+            // Beat the theme's default button colour without giving the group
+            // or button wrapper extra weight against authored link rules.
+            $parts[] = ':where(.has-text-color .' . ButtonLabelColorGuard::GROUP_COLOR_CLASS . ')>.wp-block-button__link:not(.has-text-color){color:inherit}';
+        }
         if (str_contains($serializedBlocks, AuthoredButtonBlockGenerator::SURROUNDING_TEXT_COLOR_CLASS)) {
             // The source gave the button the colour of the text around it, so
             // inheriting shows the same until an owner recolours the block. The
