@@ -19,6 +19,9 @@ interface SvgElementMaterializer
 
     public function standaloneSvgMarkup(DOMElement $element): string;
 
+    /** @return array<string, string> Condition stack => the one fill that paints the drawing. */
+    public function flatFills(DOMElement $svg): array;
+
     public function restoreSvgCasing(string $html): string;
 
     public function isSafeDecorativeSvgElement(DOMElement $element): bool;

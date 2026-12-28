@@ -77,6 +77,11 @@ $materializer = new class($state) implements SvgElementMaterializer {
         return '';
     }
 
+    public function flatFills(DOMElement $svg): array
+    {
+        return array();
+    }
+
     public function restoreSvgCasing(string $html): string
     {
         return str_replace('viewbox', 'viewBox', $html);

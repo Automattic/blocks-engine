@@ -306,16 +306,15 @@ final class SearchBlockConverter implements ElementConverter
             $markup = '' === $standalone ? $markup : SvgMaterializer::ensureSvgImageNamespace($standalone);
         }
         // One flat fill that a media query changes is a mask too: an image keeps one colour.
-        $fills = $this->presentationResolver->conditionalStyle()->authoredControlPresentation($svg, array( 'fill' ));
-        preg_match_all('/\b(?:fill|stroke)\s*[=:]\s*["\']?([^"\';]+)/i', $markup, $paints);
-        $responsiveFill = isset($fills['']) && count($fills) > 1 && count(array_unique($paints[1])) < 2 && ! str_contains($markup, 'url(');
+        $fills = $this->svgMaterializer->flatFills($svg);
+        $responsiveFill = isset($fills['']) && count($fills) > 1 && ! str_contains(implode($fills), 'url(');
         $image = 'url("data:image/svg+xml,' . rawurlencode($markup) . '") center/contain no-repeat content-box';
         // A glyph in the text colour is a mask, so hover and focus colours reach it.
         $paint = str_contains(strtolower($markup), 'currentcolor')
             ? 'background:currentColor!important;-webkit-mask:' . $image . ';mask:' . $image
             : 'background:' . $image . '!important';
         if ( $responsiveFill ) {
-            $paint = 'background:' . CssValueInspector::withoutImportant($fills['']['fill']) . '!important;-webkit-mask:' . $image . ';mask:' . $image;
+            $paint = 'background:' . $fills[''] . '!important;-webkit-mask:' . $image . ';mask:' . $image;
         }
         $css = $button . '{display:block;flex:none;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit}'
             // The icon was not focusable, so its reset may remove the outline.
@@ -325,7 +324,7 @@ final class SearchBlockConverter implements ElementConverter
             . $button . '::before{content:"";display:block;' . $size . $paint . '}';
         foreach ( $responsiveFill ? array_diff_key($fills, array( '' => true )) : array() as $condition => $fill ) {
             $stack = explode('{', $condition);
-            $css .= $condition . '{' . $button . '::before{background:' . CssValueInspector::withoutImportant($fill['fill']) . '!important}' . str_repeat('}', count($stack));
+            $css .= $condition . '{' . $button . '::before{background:' . $fill . '!important}' . str_repeat('}', count($stack));
         }
 
         // Core saves the button after the input. Keep the source's order, and

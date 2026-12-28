@@ -206,6 +206,33 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * The SVG's fill per condition stack, when that one fill paints the whole
+     * drawing. Empty when a shape states its own fill, or anything is stroked.
+     *
+     * @return array<string, string> Empty key is the base rule.
+     */
+    public function flatFills(DOMElement $svg): array
+    {
+        $fills = array();
+        foreach ( array( $svg, ...iterator_to_array($svg->getElementsByTagName('*'), false) ) as $node ) {
+            $stated = $this->styleResolver->conditionalStyle()->authoredControlPresentation($node, array( 'fill', 'stroke' ));
+            $stated[] = array_filter(array( 'fill' => SourceDom::attr($node, 'fill'), 'stroke' => SourceDom::attr($node, 'stroke') ));
+            foreach ( $stated as $condition => $paints ) {
+                foreach ( $paints as $property => $value ) {
+                    $value = strtolower(CssValueInspector::withoutImportant($value));
+                    if ( 'fill' === $property && $node === $svg && is_string($condition) ) {
+                        $fills[$condition] = $value;
+                    } elseif ( ( 'stroke' === $property || $node !== $svg ) && ! in_array($value, array( 'none', 'inherit' ), true) ) {
+                        return array();
+                    }
+                }
+            }
+        }
+
+        return $fills;
+    }
+
+    /**
      * A standalone SVG image cannot see the page stylesheet, and sanitization
      * drops the SVG's own `<style>` (which the page cascade already owns). Bake
      * each descendant's resolved paint, including inheritance from the root
