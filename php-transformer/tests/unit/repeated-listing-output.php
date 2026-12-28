@@ -14,8 +14,10 @@ $output = (new HtmlTransformer())->transform($html, array())->toArray();
 // restores the browser's underline and colour; fallback offsets move with it (#9810).
 // Each card's price label and price are inline spans on one line, so they are
 // plain paragraphs without a group of their own (#9931).
-if ( 'c79a4e54b99057d7dd3741515110f187b4f442a9dd4ebde3a42adb421b3325a7' !== hash('sha256', $output['serialized_blocks'])
-    || 'edee7d6244fb13a9718d26bd51a92e8b9da70aad5fdb8cbcdf54499bafa04219' !== hash('sha256', serialize($output['fallbacks'])) ) {
+// The search button's marker is a hash of its generated rules, which leave the
+// text alignment to the owner's own choice (#10121).
+if ( 'b44e7dd3182a75a33db1b3aae2350ca4fd00953224d415424c8dcefef85d23f1' !== hash('sha256', $output['serialized_blocks'])
+    || '7ebff8b21ba8ac7b19b2f0f605353584efa49f41638b936f0e67923c71a94344' !== hash('sha256', serialize($output['fallbacks'])) ) {
     throw new RuntimeException('Repeated listing markup and fallbacks must remain byte-identical.');
 }
 echo "Repeated listing output passed.\n";

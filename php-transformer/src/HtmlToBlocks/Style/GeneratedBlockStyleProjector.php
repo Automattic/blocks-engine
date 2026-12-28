@@ -17,6 +17,9 @@ use DOMElement;
 /** Projects unsupported block styles into deterministic generated CSS. */
 final class GeneratedBlockStyleProjector
 {
+    /** Stands an imported alignment down once the owner aligns the button's text. */
+    private const OWNER_TEXT_ALIGNMENT_GUARD = ':not([class*="has-text-align-"])';
+
     /** Prefix of the class shared by every saved `<button>` keeping one user-agent chrome family. */
     private const USER_AGENT_CHROME_CLASS = 'blocks-engine-native-button-user-agent-';
 
@@ -235,6 +238,44 @@ final class GeneratedBlockStyleProjector
             'text_alignment' => $textAlignment,
             'color_changed' => $existingTextColor !== (string) ($attrs['style']['color']['text'] ?? ''),
         );
+    }
+
+    /**
+     * The text alignment of a control whose alignment depends on a condition:
+     * the resting value first, then each conditional one in cascade order. The
+     * nearest element with a resting value decides; conditional rules on the
+     * elements below it still re-align the text. Empty when nothing on that
+     * path is conditional.
+     *
+     * @return list<array{string, string}> Condition stack joined by `{`, and alignment.
+     */
+    private function textAlignmentByCondition(DOMElement $control): array
+    {
+        $resting = 'start';
+        $conditional = array();
+        for ( $element = $control; $element instanceof DOMElement; $element = $element->parentNode ) {
+            $own = array();
+            foreach ( $this->styleResolver->conditionalStyle()->authoredControlPresentation($element, array( 'text-align' )) as $conditions => $declarations ) {
+                $value = CssValueInspector::comparable($this->styleResolver->customProperties->resolve($declarations['text-align'] ?? '', $element));
+                if ( in_array($value, array( 'start', 'end', 'left', 'center', 'right', 'justify' ), true) ) {
+                    $own[(string) $conditions] = $value;
+                }
+            }
+            $base = $own[''] ?? '';
+            unset($own['']);
+            $conditional = array_merge(array_map(null, array_keys($own), array_values($own)), $conditional);
+            if ( '' !== $base ) {
+                $resting = $base;
+                break;
+            }
+        }
+
+        return array() === $conditional ? array() : array( array( '', $resting ), ...$conditional );
+    }
+
+    private static function conditionalRule(string $conditions, string $rule): string
+    {
+        return '' === $conditions ? $rule : $conditions . '{' . $rule . str_repeat('}', substr_count($conditions, '{') + 1);
     }
 
     /** @param array<string, mixed> $attrs */
@@ -505,8 +546,11 @@ final class GeneratedBlockStyleProjector
                 $declarations[] = 'box-sizing:' . CssValueInspector::withoutImportant($sourceBoxSizing) . '!important';
             }
         }
+        $alignmentRules = array();
         if ( '' !== $inheritedTextAlignment ) {
-            $declarations[] = 'text-align:' . $inheritedTextAlignment . '!important';
+            $alignmentRules = $sourceControl instanceof DOMElement ? $this->textAlignmentByCondition($sourceControl) : array();
+            // The owner's own text alignment outranks the imported one.
+            $guardedDeclarations[self::OWNER_TEXT_ALIGNMENT_GUARD][] = 'text-align:' . ( $alignmentRules[0][1] ?? $inheritedTextAlignment ) . '!important';
         }
         $wrapperDisplayRules = '';
         if ( $sourceControl instanceof DOMElement ) {
@@ -533,8 +577,7 @@ final class GeneratedBlockStyleProjector
                     if ( ! isset($properties['display']) ) continue;
                     $hidden = 'none' === CssValueInspector::comparable($properties['display']);
                     $rule = $selector . '{display:' . ($hidden ? 'none' : $shown) . '!important}';
-                    if ( '' !== $conditions ) $rule = $conditions . '{' . $rule . str_repeat('}', substr_count($conditions, '{') + 1);
-                    $wrapperDisplayRules .= $rule;
+                    $wrapperDisplayRules .= self::conditionalRule($conditions, $rule);
                 }
             }
         }
@@ -557,7 +600,10 @@ final class GeneratedBlockStyleProjector
             $linkRules .= $linkSelector . $guard . '{' . implode(';', $guarded) . '}';
         }
         foreach ( $conditionalLinkRules as $conditions => $declaration ) {
-            $linkRules .= $conditions . '{' . $linkSelector . '{' . $declaration . '}' . str_repeat('}', substr_count($conditions, '{') + 1);
+            $linkRules .= self::conditionalRule($conditions, $linkSelector . '{' . $declaration . '}');
+        }
+        foreach ( array_slice($alignmentRules, 1) as [$conditions, $alignment] ) {
+            $linkRules .= self::conditionalRule($conditions, $linkSelector . self::OWNER_TEXT_ALIGNMENT_GUARD . '{text-align:' . $alignment . '!important}');
         }
         $generatedStyles->registerNativeButton($marker, $outerWrapperRule . $wrapperRule . $intrinsicWrapperRule . $linkRules . $wrapperDisplayRules);
     }
