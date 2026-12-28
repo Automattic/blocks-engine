@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // A paragraph's static font belongs to its native typography support, as an
 // editable preset, whether a class recipe or a context rule sets it, and
 // whether it is a longhand or a `font` shorthand kept whole for its fluid
-// size or custom property.
+// size or custom property. A quote owns its font for the paragraphs in it.
 $css = '<style>
 :root{--serif:Georgia,"Times New Roman",serif;--swap:16px Georgia,serif}
 body{font:17px/1.6 Arial,sans-serif;color:#222;background:#fff}
@@ -30,11 +30,19 @@ h1,h2{font-family:var(--serif)}
 .recipe-important{font:clamp(22px,2.3vw,32px)/1.3 var(--serif)!important}
 @media(max-width:600px){.recipe-responsive{font-family:Verdana,sans-serif}}
 .closing h2{font:700 15px/1.4 Arial,sans-serif}
+.words blockquote{font:1.3rem/1.5 var(--serif)}
+.words p{margin:0}
+.resized blockquote{font:1.3rem/1.5 var(--serif)}
+@media(max-width:600px){.resized blockquote{font-size:1.1rem}}
+.swapped blockquote{font:1.3rem/1.5 var(--serif)}
+@media(max-width:600px){.swapped blockquote{font-family:Verdana,sans-serif}}
 </style>';
 $home = '<!doctype html><html><head>' . $css . '</head><body><main><h1>Title</h1><h2>Second</h2>
 <p class="fluid">Fluid recipe</p><p class="fixed">Fixed recipe</p><p class="literal">Literal recipe</p><p class="recipe-responsive">Responsive recipe</p><p class="recipe-important">Important recipe</p>
 <div class="copy"><p class="sub">Context fluid</p><p class="plain">Context longhand</p><p class="scaled">Context scaled</p>
 <p class="responsive">Context responsive</p><p class="stateful">Context stateful</p><p class="important">Context important</p><p class="token">Context token</p></div>
+<div class="words"><blockquote><p>Quote static</p><p>Quote second</p></blockquote></div>
+<div class="resized"><blockquote><p>Quote resized</p></blockquote></div><div class="swapped"><blockquote><p>Quote swapped</p></blockquote></div>
 <section class="closing"><h2>Closing heading</h2></section><a href="/other/">Other</a></main></body></html>';
 // The same class outside the context renders the inherited font.
 $other = '<!doctype html><html><head>' . $css . '</head><body><main><h1>Other</h1><p class="sub">Outside context</p></main></body></html>';
@@ -61,6 +69,13 @@ foreach (array('Fluid recipe', 'Fixed recipe', 'Literal recipe', 'Context fluid'
 foreach (array('Responsive recipe', 'Important recipe', 'Context responsive', 'Context stateful', 'Context important', 'Context token', 'Outside context') as $text) {
     [$attrs, $tag] = $block('paragraph', $text);
     if (isset($attrs['fontFamily']) || isset($attrs['style']['typography']['fontFamily']) || str_contains($tag, 'font-family')) throw new RuntimeException('A varying, !important or absent font must stay with the stylesheet: ' . $text);
+}
+foreach (array('Quote static' => true, 'Quote resized' => true, 'Quote swapped' => false) as $text => $ownsFont) {
+    if (!preg_match('/<!-- wp:quote (?:(\{[^<]*\}) )?--><blockquote\b([^>]*)><!-- wp:paragraph[^<]*--><p\b([^>]*)>' . $text . '<\//', $markup, $match)) throw new RuntimeException('Quote stays native: ' . $text . "\n" . $markup);
+    $slug = json_decode($match[1] ?: '{}', true, 512, JSON_THROW_ON_ERROR)['fontFamily'] ?? null;
+    if ($ownsFont && (null === $slug || !str_contains($match[2], 'has-' . $slug . '-font-family') || !str_starts_with((string) ($families[$slug] ?? ''), 'Georgia'))) throw new RuntimeException('A static quote font must be its font preset: ' . $text . ' ' . $match[0]);
+    if (!$ownsFont && str_contains($match[1] . $match[2], 'font')) throw new RuntimeException('A quote font a breakpoint swaps must stay with the stylesheet: ' . $match[0]);
+    if (str_contains($match[2], 'font-size:') || str_contains($match[3], 'font-family')) throw new RuntimeException('Only the family moves, to the quote, and its paragraphs inherit it: ' . $match[0]);
 }
 [$attrs, $tag] = $block('heading', 'Closing heading');
 if (isset($attrs['fontFamily']) || str_contains($tag, 'font-family')) throw new RuntimeException('A contextual heading font still follows the Global Styles heading element.');
