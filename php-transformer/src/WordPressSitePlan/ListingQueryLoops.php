@@ -598,6 +598,13 @@ final class ListingQueryLoops
         if (null === $cards) {
             return $this->replaceArchives($markup, $posts);
         }
+        // Nothing bounds a single card but its links, so it can include the
+        // page's own controls. The loop drops ids, and a dialog outside it
+        // finds its button by id.
+        if (1 === count($cards) && self::opensOutsideDialog($documentIndex, $cards[0])) {
+            $failure ??= 'page_dialog_control';
+            return $this->replaceArchives($markup, $posts);
+        }
         $template = $this->cardTemplate($documentIndex, $cards, $fields, failure: $failure, foldedCards: $foldedCards);
         if (null === $template) {
             return $this->replaceArchives($markup, $posts);
@@ -617,6 +624,17 @@ final class ListingQueryLoops
         $replaced = $markup;
         foreach ($replacements as $replacement) $replaced = substr_replace($replaced, $replacement['markup'], $replacement['offset'], $replacement['length']);
         return $this->replaceArchives($replaced, $posts);
+    }
+
+    /** @param array{offset:int,length:int} $card */
+    private static function opensOutsideDialog(BlockMarkupIndex $index, array $card): bool
+    {
+        $ids = self::instanceIds(substr($index->markup, $card['offset'], $card['length']));
+        foreach (array() === $ids ? array() : $index->ranges() as $range) {
+            if ($range['offset'] >= $card['offset'] && $range['offset'] < $card['offset'] + $card['length']) continue;
+            if (array() !== array_intersect($ids, ShellCandidateDiscovery::dialogTriggerIds(substr($index->markup, $range['offset'], $range['length'])))) return true;
+        }
+        return false;
     }
 
     /**
