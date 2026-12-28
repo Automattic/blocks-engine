@@ -35,6 +35,11 @@ final class DeclarationAddressedClasses
     public function replacements(array $stylesheets): array
     {
         $records = array();
+        // Sheets restate the same arm for other declarations, conditions and
+        // surfaces, and an arm can list many carriers: derive each arm once.
+        $surfaces = array();
+        // Peers in one list share their record text; hold each text once.
+        $texts = array();
         $transformer = new CssStylesheetTransformer();
         foreach ($stylesheets as $stylesheet) {
             $context = array(
@@ -43,7 +48,7 @@ final class DeclarationAddressedClasses
                 (string) ($stylesheet['media'] ?? ''),
                 (string) ($stylesheet['type'] ?? ''),
             );
-            $transformer->visitStyleRules((string) $stylesheet['content'], static function (string $selector, string $body, array $parents) use (&$records, $context): void {
+            $transformer->visitStyleRules((string) $stylesheet['content'], static function (string $selector, string $body, array $parents) use (&$records, &$surfaces, &$texts, $context): void {
                 // Only a rule naming a provisional identity contributes one.
                 if (!str_contains($selector, 'blocks-engine-')) return;
                 $declarations = self::declarations($body);
@@ -51,11 +56,10 @@ final class DeclarationAddressedClasses
                 // published selectors and their specificity remain untouched.
                 $selector = CssSelectorListCompactor::expand($selector);
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $arm) {
-                    preg_match_all(self::PATTERN, $arm, $matches);
-                    foreach (array_unique($matches[0]) as $marker) {
-                        $surface = self::peerNeutral(str_replace($marker, '__control__', trim($arm)));
+                    $arm = trim($arm);
+                    foreach ($surfaces[$arm] ??= self::surfaces($arm, $texts) as $marker => $surface) {
                         $record = json_encode(array($context, $parents, $surface, $declarations), JSON_THROW_ON_ERROR);
-                        $records[$marker][] = $record;
+                        $records[$marker][] = $texts[$record] ??= $record;
                     }
                 }
             });
@@ -73,6 +77,24 @@ final class DeclarationAddressedClasses
             $replacements[$marker] = 'blocks-engine-' . $kind[1] . '-' . substr(hash('sha256', $signature), 0, 12) . '-0';
         }
         return $replacements;
+    }
+
+    /**
+     * Each provisional identity the arm names, with the arm as that control's
+     * surface.
+     *
+     * @param array<string, string> $texts
+     * @return array<string, string>
+     */
+    private static function surfaces(string $arm, array &$texts): array
+    {
+        preg_match_all(self::PATTERN, $arm, $matches);
+        $surfaces = array();
+        foreach (array_unique($matches[0]) as $marker) {
+            $surface = self::peerNeutral(str_replace($marker, '__control__', $arm));
+            $surfaces[$marker] = $texts[$surface] ??= $surface;
+        }
+        return $surfaces;
     }
 
     /**
