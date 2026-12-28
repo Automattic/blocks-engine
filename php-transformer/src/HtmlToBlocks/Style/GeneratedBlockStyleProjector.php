@@ -1302,11 +1302,10 @@ final class GeneratedBlockStyleProjector
     {
         // `display:flex` and friends are block-level too: they span the line
         // exactly like a block. Only the `inline-*` forms size to content.
-        // A `<button>` keeps its fit-content width as a flex or grid
-        // container, so only other controls span the line that way.
-        $display = CssValueInspector::declared($sourceDeclarations, 'display');
-        $blockLevel = 'button' === strtolower($sourceControl->tagName) ? array( 'block' ) : array( 'block', 'flex', 'grid', 'table' );
-        if ( ! in_array($display, $blockLevel, true) ) {
+        // The automatic width of a native button is fit-content whatever its
+        // display says, so only other controls span the line.
+        if ( FormControlClassifier::isNativeButton($sourceControl)
+            || ! in_array(CssValueInspector::declared($sourceDeclarations, 'display'), array( 'block', 'flex', 'grid', 'table' ), true) ) {
             return false;
         }
         $float = CssValueInspector::declared($sourceDeclarations, 'float');

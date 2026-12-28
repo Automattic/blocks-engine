@@ -187,15 +187,27 @@ final class ButtonLabelInset
             || 0.0 < (float) self::keyword($label, 'flex-grow') ) {
             return '';
         }
-        $margin = self::sides($label, 'margin', array( '0', '0', '0', '0' ), true);
-        $packing = match ( array( 'auto' === ( $margin[3] ?? '' ), 'auto' === ( $margin[1] ?? '' ) ) ) {
+        $packing = self::autoMarginAlignment($label);
+
+        return '' === $packing ? '' : 'justify-content:' . $packing . '!important';
+    }
+
+    /**
+     * Where automatic side margins put a box narrower than its line, or ''
+     * when neither side is automatic.
+     *
+     * @param array<string, string> $box
+     */
+    public static function autoMarginAlignment(array $box): string
+    {
+        $margin = self::sides($box, 'margin', array( '0', '0', '0', '0' ), true);
+
+        return match ( array( 'auto' === ( $margin[3] ?? '' ), 'auto' === ( $margin[1] ?? '' ) ) ) {
             array( true, true ) => 'center',
             array( true, false ) => 'right',
             array( false, true ) => 'left',
             default => '',
         };
-
-        return '' === $packing ? '' : 'justify-content:' . $packing . '!important';
     }
 
     /** @param array{0: string, 1: string, 2: string, 3: string} $sides */
