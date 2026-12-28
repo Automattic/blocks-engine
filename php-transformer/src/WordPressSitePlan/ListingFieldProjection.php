@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use InvalidArgumentException;
 
@@ -127,14 +128,49 @@ final class ListingFieldProjection
         }, $markup) ?? $markup;
     }
 
+    /**
+     * The featured attachment is the fallback for new posts, not a replacement
+     * for a known device's authored renditions. Keep both in the same image box.
+     */
+    public static function capturedImage(string $source, string $fallback, string $key): ?string
+    {
+        $sourceIndex = new BlockMarkupIndex($source);
+        foreach ($sourceIndex->ranges() as $range) {
+            $image = substr($source, $range['offset'], $range['length']);
+            if ('image' !== PostBlocks::sourceBlockName($image)) continue;
+            $selection = PostBlocks::sourceAttributes($image)['metadata']['blocksEngineImageSelection'] ?? array();
+            if (empty($selection['srcset']) && empty($selection['sources'])) return null;
+            $captured = self::whenCaptured($image, $key, true);
+            $markup = preg_replace_callback('/<!-- wp:post-featured-image \{.*?\} \/-->/s', static fn(array $match): string => $captured . self::whenCaptured($match[0], $key, false), $fallback, 1, $count);
+            return 1 === $count ? $markup : null;
+        }
+        return null;
+    }
+
+    private static function whenCaptured(string $markup, string $key, bool $captured): string
+    {
+        return preg_replace_callback('/^<!-- wp:(image|post-featured-image) (\{.*?\}) (\/?)-->/s', static function (array $match) use ($key, $captured): string {
+            $attrs = BlockAttributes::decodeComment('wp:' . $match[1] . ' ' . $match[2]);
+            $attrs['metadata']['blocksEngineCapturedListingImage'] = array('key' => $key, 'captured' => $captured);
+            return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . $match[3] . '-->';
+        }, $markup, 1) ?? $markup;
+    }
+
     public static function optionalBootstrap(): string
     {
         return <<<'PHP'
 add_filter( 'render_block', static function ( string $html, array $block, WP_Block $instance ): string {
-    $key = $block['attrs']['metadata']['blocksEngineOptionalListingField'] ?? null;
-    if ( ! is_string( $key ) ) return $html;
-    // core/group does not request postId; the post template sets the global post.
-    return '0' === get_post_meta( (int) ( $instance->context['postId'] ?? get_the_ID() ), $key, true ) ? '' : $html;
+    $metadata = $block['attrs']['metadata'] ?? array();
+    $capture = $metadata['blocksEngineCapturedListingImage'] ?? null;
+    $key = $metadata['blocksEngineOptionalListingField'] ?? null;
+    if ( null === $capture && ! is_string( $key ) ) return $html;
+    // core/image and core/group do not request postId; the post template sets the global post.
+    $post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
+    if ( is_string( $capture['key'] ?? null ) && is_bool( $capture['captured'] ?? null ) ) {
+        $captured = '1' === get_post_meta( $post_id, $capture['key'], true );
+        return $capture['captured'] === $captured ? $html : '';
+    }
+    return is_string( $key ) && '0' === get_post_meta( $post_id, $key, true ) ? '' : $html;
 }, 10, 3 );
 PHP;
     }
