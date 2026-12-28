@@ -25,7 +25,7 @@ $cards = '';
 foreach (array_keys($posts) as $position => $slug) {
     [$published, $date, $height] = $posts[$slug];
     // The card shows a crop of the picture the article shows whole.
-    $file = '1f7af0babb2141728b115d450c37a8' . $position . '0-mv2';
+    $file = '0123456789abcdef0123456789abcd' . $position . '0-mv2';
     foreach (array('', '-2') as $size) $files[$file . $size . '.png'] = array('content_base64' => $photo, 'mime_type' => 'image/png');
     $title = 'Entry ' . $slug;
     $picture = static fn(string $size): string => '<img src="/' . $file . $size . '.png" alt="" width="320" height="' . $height . '" style="width:320px;height:' . $height . 'px">';
