@@ -98,13 +98,16 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, list<array{condition: string, value: string}>> */
     private array $navigationRowBackgrounds = array();
 
-    /** @var array<string, array{marker: string, declarations: string, conditions: list<string>}> Editor-only inheritance across omitted label boxes. */
+    /** @var array<string, array{marker: string, declarations: string, conditions: list<string>, inLabel: bool}> Editor-only inheritance across omitted label boxes. */
     private array $navigationEditorTypography = array();
 
-    /** @param list<string> $conditions */
-    public function registerNavigationEditorTypography(string $marker, string $declarations, array $conditions = array()): void
+    /**
+     * @param list<string> $conditions
+     * @param bool $inLabel Whether an element inside the link declares the values.
+     */
+    public function registerNavigationEditorTypography(string $marker, string $declarations, array $conditions = array(), bool $inLabel = false): void
     {
-        $this->navigationEditorTypography[$marker . serialize($conditions)] = compact('marker', 'declarations', 'conditions');
+        $this->navigationEditorTypography[$marker . serialize(array($conditions, $inLabel))] = compact('marker', 'declarations', 'conditions', 'inLabel');
     }
 
     /** @var array<string, array{marker: string, declarations: string}> Editor-only resting state of navigation items. */
@@ -160,8 +163,10 @@ final class GeneratedSupportStylesheetState
         foreach ($this->navigationEditorTypographyScopes as $scope) {
             foreach ($this->navigationEditorTypography as $entry) {
                 if (!in_array($entry['marker'], $scope['subjects'], true)) continue;
+                // A label that keeps its own markup is styled by the source's rules.
                 $rule = '.wp-block-navigation.' . $scope['marker'] . ' .wp-block-navigation-item.' . $entry['marker']
-                    . ' .wp-block-navigation-item__content{' . $entry['declarations'] . '}';
+                    . ' .wp-block-navigation-item__content' . ($entry['inLabel'] ? '>.wp-block-navigation-item__label[contenteditable]:not(:has(*))' : '')
+                    . '{' . $entry['declarations'] . '}';
                 foreach (array_reverse($entry['conditions']) as $condition) $rule = $condition . '{' . $rule . '}';
                 $rules[] = $rule;
             }

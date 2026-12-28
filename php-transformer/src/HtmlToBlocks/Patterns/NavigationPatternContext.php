@@ -2061,32 +2061,69 @@ final class NavigationPatternContext
             $marker = $this->navigationSubjectMarker($node, 'box');
             $boxes[] = array('tag' => $tag, 'marker' => $marker, 'style' => SourceDeclarations::attributeText($node->getAttribute('style')), 'className' => SourceDom::mergeClassNames($node->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($node))));
         }
-        // Each box renders again, so the node below it keeps its own box.
-        if (array() !== $boxes) {
-            // These carriers exist only at frontend render time. Resolve the
-            // link's own cascade too, so a link override beats box inheritance.
-            foreach (array_merge(array(array()), $this->styleResolver->typography()->navigationEditorTypographyConditions($anchor)) as $conditions) {
-                $typography = array();
-                foreach (array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align') as $property) {
-                    $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
-                    if ('' !== $value) $typography[$property] = $value;
-                }
-                $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
-                if (array() !== $typography) {
-                    $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
-                        $this->navigationSubjectMarker($anchor, 'anchor'),
-                        $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($typography),
-                        $conditions
-                    );
-                }
-            }
-        }
+        // Each box renders again, so the node below it keeps its own box. These
+        // carriers exist only at frontend render time, so the editor resolves the
+        // link's own cascade: a link override beats box inheritance.
+        if (array() !== $boxes) $this->registerEditorTypography($anchor, $anchor);
+        // A shared saved menu holds plain labels, and each reference restores
+        // its own label markup at render time only.
+        $label = self::soleTextElement($anchor);
+        if (!$label->isSameNode($anchor)) $this->registerEditorTypography($anchor, $label);
         $node = $anchor->parentNode;
         foreach ($boxes as $box) {
             $this->pendingNavigationSubjects[$node->getNodePath() ?? ''] = array('marker' => $box['marker'], 'target' => '.wp-block-navigation .wp-block-navigation-item .' . $box['marker']);
             $node = $node->parentNode;
         }
         return array_reverse($boxes);
+    }
+
+    /** The innermost element that alone holds all of an anchor's text. */
+    private static function soleTextElement(DOMElement $anchor): DOMElement
+    {
+        $element = $anchor;
+        while (1 === $element->childElementCount && $element->firstElementChild instanceof DOMElement
+            && trim($element->textContent) === trim($element->firstElementChild->textContent)) {
+            $element = $element->firstElementChild;
+        }
+
+        return $element;
+    }
+
+    /**
+     * Give the editor the typography `$source` has at every screen condition.
+     * For an element inside the anchor, only the resting values it does not
+     * take from the anchor, on the label: current paint follows the served page.
+     */
+    private function registerEditorTypography(DOMElement $anchor, DOMElement $source): void
+    {
+        $resolver = $this->styleResolver->typography();
+        $inLabel = !$source->isSameNode($anchor);
+        $properties = array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align');
+        if ($inLabel) {
+            $properties = array_filter($properties, function (string $property) use ($resolver, $anchor, $source): bool {
+                $resting = '';
+                for ($box = $source; '' === $resting && $box instanceof DOMElement && !$box->isSameNode($anchor); $box = $box->parentNode) {
+                    $resting = $this->restingDeclaration($box, $property);
+                }
+                return '' !== $resting && CssValueInspector::comparable($resting) === CssValueInspector::comparable($resolver->authoredInheritedPropertyWinner($source, $property, true, array()));
+            });
+        }
+        foreach (array_merge(array(array()), $resolver->navigationEditorTypographyConditions($source)) as $conditions) {
+            $typography = array();
+            foreach ($properties as $property) {
+                $value = $resolver->authoredInheritedPropertyWinner($source, $property, true, $conditions);
+                if ('' === $value || ($inLabel && $value === $resolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions))) continue;
+                $typography[$property] = $value;
+            }
+            $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
+            if (array() === $typography) continue;
+            $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
+                $this->navigationSubjectMarker($anchor, 'anchor'),
+                $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($typography),
+                $conditions,
+                $inLabel
+            );
+        }
     }
 
     /**
