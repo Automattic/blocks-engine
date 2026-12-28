@@ -203,6 +203,13 @@ final class ButtonsPattern
             $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['aria-label'] = $accessibleTitle;
         }
 
+        // The saved id lives on the block wrapper and may be dropped in a
+        // post template. Keep the projected target on that same wrapper.
+        $dialogTarget = trim($button->getAttribute('aria-controls'));
+        if ( '' !== $dialogTarget && SourceDom::isBoundCapturedDialogTrigger($button) ) {
+            $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['aria-controls'] = $dialogTarget;
+        }
+
         if ( $this->staysDisabled($button) ) {
             $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY]['disabled'] = '';
         }
