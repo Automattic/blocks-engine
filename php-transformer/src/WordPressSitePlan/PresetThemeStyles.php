@@ -569,10 +569,11 @@ final class PresetThemeStyles
     private function restatesBodyPaint(string $body): bool
     {
         if (array() === $this->bodyClasses) return false;
-        foreach (PresetValues::declarationPairs($body) as [$property, $literal]) {
+        $declarations = PresetValues::declarationPairs($body);
+        foreach ($declarations as [$property, $literal]) {
             $expected = $this->bodyColorDefaults['background' === $property ? 'background-color' : $property] ?? null;
             if ('background' === $property && null !== $expected && null !== $this->backgroundWithoutColor($literal, $expected)) return true;
-            if (null !== $expected && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($expected)) return true;
+            if (null !== $expected && CssColor::hex($this->values->resolveInRule($literal, $declarations)) === CssColor::hex($expected)) return true;
         }
         return false;
     }
@@ -618,8 +619,8 @@ final class PresetThemeStyles
                 continue;
             }
             $owned = !isset($raised['body'][$property]) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && match ($property) {
-                'color', 'background-color' => isset($this->bodyColorDefaults[$property]) && ('color' === $property || 1 === $backgrounds) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults[$property]),
-                'background' => 1 === $backgrounds && isset($this->bodyColorDefaults['background-color']) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults['background-color']),
+                'color', 'background-color' => isset($this->bodyColorDefaults[$property]) && ('color' === $property || 1 === $backgrounds) && CssColor::hex($this->values->resolveInRule($literal, $declarations)) === CssColor::hex($this->bodyColorDefaults[$property]),
+                'background' => 1 === $backgrounds && isset($this->bodyColorDefaults['background-color']) && CssColor::hex($this->values->resolveInRule($literal, $declarations)) === CssColor::hex($this->bodyColorDefaults['background-color']),
                 'font-family' => $this->rendersDefaultFont('body', $literal),
                 default => false,
             };
