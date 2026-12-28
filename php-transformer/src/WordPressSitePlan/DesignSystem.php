@@ -2370,6 +2370,11 @@ final class DesignSystem
                 if ($weight * 2 > $total) $look[$field] = (string) $value;
             }
         }
+        // Source buttons with no padding above and below take their height from
+        // a box around them. An added button has no such box: as a default the
+        // zero would leave it one text line high, so WordPress's own stays.
+        $sides = preg_split('/\s+(?![^()]*\))/', $look['padding'] ?? '');
+        if (array() === preg_grep('/^0(?:\.0+)?(?:[a-z]+|%)?$/i', array($sides[0], $sides[2] ?? $sides[0]), PREG_GREP_INVERT)) unset($look['padding']);
         ksort($look, SORT_STRING);
         return $look;
     }
