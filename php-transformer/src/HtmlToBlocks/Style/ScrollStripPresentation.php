@@ -34,7 +34,7 @@ final class ScrollStripPresentation
      */
     public function resolve(DOMElement $root, array $images, array $converted): ?array
     {
-        if ( ! $this->scrollsHorizontally($images[0], $root) ) {
+        if ( ! (self::scrollTest($this->styles))($images[0], $root) ) {
             return null;
         }
         $phone = $this->phoneImages($root, $images);
@@ -136,10 +136,20 @@ final class ScrollStripPresentation
         return self::pixels(SourceDeclarations::inline($image)[$property] ?? '');
     }
 
-    private function scrollsHorizontally(DOMElement $image, DOMElement $root): bool
+    /**
+     * Whether the row around an image scrolls sideways within a root.
+     *
+     * @return callable(DOMElement, DOMElement): bool
+     */
+    public static function scrollTest(StyleResolver $styles): callable
+    {
+        return static fn (DOMElement $image, DOMElement $root): bool => self::scrollsHorizontally($styles, $image, $root);
+    }
+
+    private static function scrollsHorizontally(StyleResolver $styles, DOMElement $image, DOMElement $root): bool
     {
         for ( $node = $image->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $declared = $this->styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($node, array('overflow', 'overflow-x'));
+            $declared = $styles->conditionalStyle()->authorDeclaredValuesAtAnyViewport($node, array('overflow', 'overflow-x'));
             foreach ( array_intersect_key(SourceDeclarations::inline($node), array('overflow' => 1, 'overflow-x' => 1)) as $property => $value ) {
                 $declared[$property][] = $value;
             }

@@ -11,7 +11,8 @@ $cases = array(
     'a fixed width with automatic margins' => array('.text{width:900px;margin:0 auto}', '900px'),
     'a relative box in a one-track grid' => array('.strip{display:grid;grid-template-columns:100%}.text{position:relative;grid-area:1/1/2/2;justify-self:start;align-self:start;width:900px;margin:0 0 10px calc((100% - 980px) * 0.5);left:40px}', '900px'),
     'the only item of a flex row' => array('.strip{display:flex;width:980px;margin:0 auto}.text{--share:980;flex:var(--share) 1 0%;width:auto}', '980px'),
-    // No column: the text fills the window, or its row places it unseen.
+    // No column: the text fills the window, or its row places it unseen. A new
+    // page then takes the plain layout, which names no captured width.
     'full width text' => array('.text{width:auto}', null),
     'a capped flex item' => array('.strip{display:flex;justify-content:center}.text{flex:1 1 0%;max-width:50%}', null),
 );
@@ -24,7 +25,7 @@ foreach ($cases as $name => [$css, $expected]) {
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     $authored = array_column($plan['templates'], 'canonical_block_markup', 'slug')['authored-page'] ?? '';
     $actual = 1 === preg_match('/<!-- wp:post-content \{"layout":\{"type":"constrained","contentSize":"([^"]+)"\}\} \/-->/', $authored, $match) ? $match[1] : null;
-    if ($expected !== $actual || (null === $expected && '' !== $authored)) {
+    if ($expected !== $actual || (null === $expected && !str_contains($authored, '"layout":{"type":"constrained","contentSize":"720px"}} --><main'))) {
         fwrite(STDERR, "FAIL: {$name}: expected " . json_encode($expected) . ', got ' . json_encode($actual) . "\n{$authored}\n");
         exit(1);
     }

@@ -2052,7 +2052,7 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
      * @param array<int,string> $archiveSources Source paths of native archives.
-     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,page_main?:true}>,generic_source:?string}
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
      */
     public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array(), array $archiveSources = array()): array
     {
@@ -2288,7 +2288,7 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,string> $archiveSources
-     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,page_main?:true}>,generic_source:?string}
+     * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>,without_main?:array<string,mixed>}>,generic_source:?string}
      */
     private function hoistPageMainFrames(array $pages, array $frames, ?string $genericSource, array $parts, array $declarations, array $archiveSources): array
     {
@@ -2328,7 +2328,7 @@ final class ShellExtraction
                 $wrapper = $wrappers[$index];
                 $frames[$target] = $base;
                 if (null === $wrapper) continue;
-                $frames[$target]['page_main'] = true;
+                $frames[$target]['without_main'] = $base;
                 $frames[$target]['opening'] .= $wrapper['opening'];
                 $frames[$target]['closing'] = $wrapper['closing'] . $base['closing'];
                 $content = $wrapper['content'];
@@ -2339,7 +2339,7 @@ final class ShellExtraction
                 // lend its main to pages authored after the import.
                 if ('front-page' === $target && !isset($groups['page']) && !ShellCandidateDiscovery::containsMainLandmark($frames['page']['opening'] ?? '')) {
                     $frames['page'] ??= $plain;
-                    $frames['page']['page_main'] = true;
+                    $frames['page']['without_main'] = $frames['page'];
                     $frames['page']['opening'] .= $wrapper['opening'];
                     $frames['page']['closing'] = $wrapper['closing'] . $frames['page']['closing'];
                     $genericSource = (string) $pages[$index]['source_path'];

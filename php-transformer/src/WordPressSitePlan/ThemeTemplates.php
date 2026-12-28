@@ -23,8 +23,17 @@ final class ThemeTemplates
      */
     public const AUTHORED_PAGE = 'authored-page';
 
+    /** The main captured pages share, around nothing but the content slot. */
+    private const CAPTURED_MAIN = '~<!-- wp:group [^\n]*"tagName":"main"[^\n]* -->\s*<main[^\n]*>\s*<!-- wp:post-content \{"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"\} /-->\s*</main>\s*<!-- /wp:group -->~';
+
     /** The native title of a generated page. */
     private const PAGE_TITLE = '/<!-- wp:post-title \{"level":1[,}].*?\/-->/s';
+
+    /** The space beside a new entry's text on a phone, where captured pages share none. */
+    private const PLAIN_GUTTER = 20.0;
+
+    /** The width of a new entry's text where neither a captured column nor theme.json states one. */
+    private const PLAIN_CONTENT_SIZE = '720px';
 
     private const LISTING_TEMPLATES = array('index', 'archive', 'search');
 
@@ -48,15 +57,19 @@ final class ThemeTemplates
     }
 
     /**
-     * Whether the new-page template renders a post as single.html would: it
-     * shows the post title over the post content, and no single template is
-     * shipped. ThemeBootstrap then selects it for posts as well as pages.
+     * Whether posts authored after the import render through the new-page
+     * template: it shows the post title over the post content, and either no
+     * single template is shipped or the captured posts gave it no layout of
+     * their own, which leaves it as bare as the page.html they share a shell
+     * with, apart from a main captured pages share. ThemeBootstrap then selects it for those posts as well as pages.
      *
      * @param array<int,array<string,mixed>> $templates
      */
     public static function authoredPageServesPosts(array $templates): bool
     {
-        return !in_array('single', array_column($templates, 'slug'), true) && self::authoredPageShowsTitle($templates);
+        $markup = array_column($templates, 'canonical_block_markup', 'slug');
+        $page = isset($markup['page']) ? preg_replace(self::CAPTURED_MAIN, '<!-- wp:post-content /-->', $markup['page']) : null;
+        return self::authoredPageShowsTitle($templates) && (!isset($markup['single']) || $markup['single'] === $page);
     }
 
     /** @param array<int,array<string,mixed>> $templates */
@@ -415,9 +428,10 @@ final class ThemeTemplates
      * @param array<string,array{page:float,main:float}> $headerClearances Space the content of a generated template needs below an out-of-flow header, by header part slug.
      * @param list<array<string,mixed>> $phoneTexts Where captured pages set their text on a phone ({@see PageGutter}).
      * @param array{attributes:array<string,mixed>,tag:string}|null $pageTitle The look captured page titles share ({@see HeadingElementStyles::pageTitle()}).
+     * @param bool $themeSizesContent Whether theme.json states a content width, which an entry without a measured column takes.
      * @return array<int,array<string,mixed>>
      */
-    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array(), ?array $pageTitle = null): array
+    public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false, array $headerClearances = array(), array $phoneTexts = array(), ?array $pageTitle = null, bool $themeSizesContent = true): array
      {
          $fallbackProseWidth = isset($authoredPage['prose_width']) ? (float) $authoredPage['prose_width'] : null;
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
@@ -451,7 +465,11 @@ final class ThemeTemplates
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle): string {
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $commentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin, $headerClearances, $phoneTexts, $links, $nativeTitle, $notFoundTitle, $themeSizesContent, $documentChrome): string {
+            // A captured main holds sections that bring their own space. An
+            // entry written later has none, so it keeps the page's own column.
+            $mainMoved = isset($frames[$templateSlug]['without_main']);
+            if ($authored && $mainMoved) $frames[$templateSlug] = $frames[$templateSlug]['without_main'];
              $before = ''; $after = '';
              $container = null;
              $clearance = null;
@@ -476,7 +494,7 @@ final class ThemeTemplates
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
                  $clearance ??= $headerClearances[$part['slug']] ?? null;
              }
-             $pageMain = !empty($frames[$templateSlug]['page_main']);
+             $pageMain = $mainMoved && !$authored;
              $framed = $pageMain || !empty($frames[$templateSlug]['shells']);
              // The boxes left open around the content already inset it.
              $around = ($container['opening'] ?? '') . ($framed ? $frames[$templateSlug]['opening'] : '');
@@ -494,8 +512,14 @@ final class ThemeTemplates
                   $content = $main . "\n" . $mainElement . "\n" . $notFoundTitle . "\n" . '<!-- wp:search {"label":"Search","showLabel":false,"buttonText":"Search"} /-->' . "\n" . '</main>' . "\n" . '<!-- /wp:group -->';
              } else {
                  $content = $postTemplates[$templateSlug] ?? (('single' === $templateSlug && is_string($singleContent) && '' !== $singleContent) ? $singleContent : '<!-- wp:post-content /-->');
-                 if ('single' === $templateSlug && !$hasCapturedPosts) {
-                     $content = $main . $mainElement . $nativeTitle . '<!-- wp:post-content /--></main><!-- /wp:group -->';
+                 // Nothing measured says how the site lays out an entry: a new
+                 // one shows its title over its content in the theme's column.
+                 // A captured frame or chrome around the content is a layout.
+                 $plain = $authored && !$framed && null === $container && !isset($documentChrome[$templateSlug]) && '<!-- wp:post-content /-->' === $content && null === $fallbackProseWidth && array() === $fallbackProseColumns;
+                 if (('single' === $templateSlug && !$hasCapturedPosts) || $plain) {
+                     $inset = self::px($gutter > 0 ? $gutter : self::PLAIN_GUTTER);
+                     $entry = array('tagName' => 'main', 'style' => array('spacing' => array('padding' => array('left' => $inset, 'right' => $inset))), 'layout' => array('type' => 'constrained') + ($themeSizesContent ? array() : array('contentSize' => self::PLAIN_CONTENT_SIZE)));
+                     $content = '<!-- wp:group ' . BlockAttributes::encode($entry) . ' --><main class="wp-block-group" style="padding-right:' . $inset . ';padding-left:' . $inset . '">' . $nativeTitle . '<!-- wp:post-content /--></main><!-- /wp:group -->';
                  }
              }
             // Captured pages own their bespoke layout, title included, in
@@ -539,7 +563,7 @@ final class ThemeTemplates
                 // then its left one, down to the gutter captured pages keep, or
                 // a plain one where they share none: text never meets the edge.
                 $one = $first['viewport'] === $last['viewport'];
-                $least = static fn(float $side): string => max(0.0, min($side, $gutter > 0 ? $gutter : 20.0)) . 'px';
+                $least = static fn(float $side): string => max(0.0, min($side, $gutter > 0 ? $gutter : self::PLAIN_GUTTER)) . 'px';
                 $left = $one && $least($start($last)) !== $start($last) . 'px' && $start($last) > 0
                     ? 'clamp(' . $least($start($last)) . ',calc(100% - ' . round($last['width'], 3) . 'px),' . $start($last) . 'px)'
                     : $margin($start($first), $start($last));
@@ -559,7 +583,7 @@ final class ThemeTemplates
             if ($generated && $gutter > 0) $content = $links->bound($content);
             // Keep each lifecycle's native content inside the shared app frame.
             if ($framed) {
-                if ('<!-- wp:post-content /-->' === $content) $content = ($pageMain ? $title : '') . '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
+                if ('<!-- wp:post-content /-->' === $content) $content = ($mainMoved && $authored ? $title : '') . '<!-- wp:post-content {"className":"' . WordPressSitePlan::FRAME_CONTENT_CLASS . '"} /-->';
                 // A frame that is the page's main landmark already holds the
                 // lifecycle content; a document has one main.
                 if (str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')) $content = str_replace(array('<!-- wp:group {"tagName":"main",', '<main class="wp-block-group"', '</main>'), array('<!-- wp:group {', '<div class="wp-block-group"', '</div>'), $content);
@@ -582,11 +606,11 @@ final class ThemeTemplates
         // Captured pages share page.html, so pages authored after the import
         // render through their own template (ThemeBootstrap selects it).
         if ( array() !== $pages && $separateAuthoredPage && ($authoredMarkup = $markup('page', true)) !== $markup('page') ) $templates[] = $make(self::AUTHORED_PAGE, 'templates/' . self::AUTHORED_PAGE . '.html', $authoredMarkup);
-        // Without captured posts, single.html only renders content authored
+        // Without captured entries, single.html only renders content authored
         // after the import: its title over its content, as the new-page
         // template already does. Keep a framed single lifecycle: its shell
         // and content layout need not be the same as the authored page's.
-        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && empty($frames['single']['shells']) && empty($frames['page']['page_main'])) {
+        if (self::authoredPageShowsTitle($templates) && array() === array_filter($pages, static fn(array $page): bool => 'page' !== ($page['post_type'] ?? 'page')) && !$hasCommentForm && !isset($documentChrome['single']) && empty($frames['single']['shells'])) {
             $templates = array_values(array_filter($templates, static fn(array $template): bool => 'single' !== $template['slug']));
         }
         foreach ( $pages as $page ) if ( ! empty($page['entrypoint']) ) { $templates[] = $make('front-page', 'templates/front-page.html', $markup('front-page')); break; }

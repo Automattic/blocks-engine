@@ -77,9 +77,12 @@ foreach ($cases as $case => [$genericAnchor, $routes]) {
         }
         if (1 !== preg_match_all('/<main\b/', $template . $content)) $fail("{$case}/{$path}: expected exactly one main landmark");
     }
-    foreach (array($templates['page'], $templates[ThemeTemplates::AUTHORED_PAGE] ?? $templates['page']) as $template) {
-        if (null === $genericAnchor ? str_contains($template, '<main') : !str_contains($template, 'id="' . $genericAnchor . '"')) $fail("{$case}: unexpected generic or new-page main");
-    }
+    // With one page, page.html only renders pages added after the import.
+    if ('single page' === $case) $templates += array(ThemeTemplates::AUTHORED_PAGE => $templates['page']);
+    elseif (null === $genericAnchor ? str_contains($templates['page'], '<main') : !str_contains($templates['page'], 'id="' . $genericAnchor . '"')) $fail("{$case}: unexpected generic main");
+    // A page added after the import has no sections of its own to space its text.
+    $new = $templates[ThemeTemplates::AUTHORED_PAGE] ?? '';
+    if (null !== $genericAnchor && 'inline shell frame' !== $case && (!str_contains($new, 'wp:post-title') || 1 !== substr_count($new, '<main') || str_contains($new, 'canvas'))) $fail("{$case}: a new page must keep its own titled column: " . $new);
 }
 // Shell extraction may already have shifted the full wrapper's binding.
 $section = '<!-- wp:group {"tagName":"section"} --><section><!-- wp:paragraph --><p>Story</p><!-- /wp:paragraph --></section><!-- /wp:group -->';

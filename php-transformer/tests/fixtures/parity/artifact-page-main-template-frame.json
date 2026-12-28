@@ -26,7 +26,7 @@
     { "path": "source_reports.wordpress_site_plan.pages.0.canonical_block_markup", "assert": "not_contains", "value": "<main" },
     { "path": "source_reports.wordpress_site_plan.pages.0.canonical_block_markup", "assert": "contains", "value": "</section><!-- /wp:group --><!-- wp:group {\"tagName\":\"section\"" },
     { "path": "source_reports.wordpress_site_plan.templates.3.slug", "assert": "equals", "value": "page" },
-    { "path": "source_reports.wordpress_site_plan.templates.3.canonical_block_markup", "assert": "contains", "value": "<main id=\"top\"" },
+    { "path": "source_reports.wordpress_site_plan.templates.3.canonical_block_markup", "assert": "contains", "value": "<!-- wp:post-title {\"level\":1} /-->" },
     { "path": "source_reports.wordpress_site_plan.templates.4.slug", "assert": "equals", "value": "front-page" },
     { "path": "source_reports.wordpress_site_plan.templates.4.canonical_block_markup", "assert": "contains", "value": "<main id=\"top\" class=\"wp-block-group blocks-engine-editor-anchor-top\"><!-- wp:post-content {\"className\":\"blocks-engine-frame-content\"} /--></main>" }
   ]
