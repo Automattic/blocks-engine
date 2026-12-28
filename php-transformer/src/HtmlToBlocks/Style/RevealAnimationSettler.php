@@ -136,9 +136,7 @@ final class RevealAnimationSettler
             }
             $exclusions = array();
             foreach ( $this->animationConfiguration($declarations)['names'] as $name ) {
-                foreach ( $replayedBindings[$name] ?? array() as $stateSelector ) {
-                    $exclusions[$stateSelector] = true;
-                }
+                $exclusions += $replayedBindings[$name] ?? array();
             }
             foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
                 $selector = $this->settleableSelector($selector);
@@ -157,7 +155,7 @@ final class RevealAnimationSettler
                 // A shared author rule can target driven and undriven elements.
                 // Exclude only the replay states that own this animation binding.
                 if ( array() !== $released ) {
-                    $selector .= ':not(:where(' . implode(',', array_keys($released)) . '))';
+                    $selector .= ':not(:where(' . $this->exclusionSelector($released) . '))';
                 }
                 foreach ( $endState as $property => $value ) {
                     $settled[$selector][$property] = $value;
@@ -185,7 +183,7 @@ final class RevealAnimationSettler
      * the exclusion grows with neither the entrance count nor the record size,
      * and undriven matches of the same authored selector are preserved.
      *
-     * @return array{array<string, list<string>>, array<string, array<string, true>>} State selectors by animation name, and by the `:not()` guard their final pose fails.
+     * @return array{array<string, array<string, array{string, string}>>, array<string, array<string, array{string, string}>>} Binding selectors by animation name, and by the `:not()` guard their final pose fails.
      */
     private function replayedBindings(string $html): array
     {
@@ -225,17 +223,39 @@ final class RevealAnimationSettler
                 }
                 foreach ( $records as $record ) {
                     $selector = $this->bindingSelector($record, $name);
-                    if ( '' !== $selector ) {
-                        $bindings[$name][$selector] = true;
+                    if ( null !== $selector ) {
+                        $key = implode('', $selector);
+                        $bindings[$name][$key] = $selector;
                         foreach ( $guards as $guard ) {
-                            $poses[$guard][$selector] = true;
+                            $poses[$guard][$key] = $selector;
                         }
                     }
                 }
             }
         }
 
-        return array( array_map('array_keys', $bindings), $poses );
+        return array( $bindings, $poses );
+    }
+
+    /**
+     * Bindings with the same JSON member spellings share their container tests.
+     * Keep different spellings separate so the union matches exactly the same
+     * records. The enclosing :where() already zeros the guard's specificity.
+     *
+     * @param array<string, array{string, string}> $bindings
+     */
+    private function exclusionSelector(array $bindings): string
+    {
+        $groups = array();
+        foreach ( $bindings as [ $container, $name ] ) {
+            $groups[$container][] = $name;
+        }
+        $arms = array();
+        foreach ( $groups as $container => $names ) {
+            $arms[] = $container . ( count($names) === 1 ? $names[0] : ':is(' . implode(',', $names) . ')' );
+        }
+
+        return implode(',', $arms);
     }
 
     /**
@@ -245,30 +265,29 @@ final class RevealAnimationSettler
      * closing quote keeps a name from matching a longer one. The container
      * members keep out records the replay rejects. In the evidence, only
      * `cssAnimations` entries have a string `name`.
+     *
+     * @return array{string, string}|null Container tests and name test, respectively.
      */
-    private function bindingSelector(string $record, string $name): string
+    private function bindingSelector(string $record, string $name): ?array
     {
         $fragments = array();
         foreach ( array( 'attributes', 'threshold', 'cssAnimations' ) as $member ) {
             if ( 1 !== preg_match('/"' . $member . '"\s*:\s*[\[{]/', $record, $match) ) {
-                return '';
+                return null;
             }
             $fragments[] = $match[0];
         }
         preg_match_all('/"name"\s*:\s*("(?:[^"\\\\]|\\\\.)*+")/', $record, $members, PREG_SET_ORDER);
         foreach ( $members as [ $member, $encodedName ] ) {
             if ( $name === json_decode($encodedName) ) {
-                $fragments[] = $member;
+                $attributeTest = static fn (string $fragment): string => '[' . CaptureEvidence::VIEWPORT_ENTRANCE . "*='"
+                    . strtr($fragment, array( '\\' => '\\\\', "'" => "\\'", '<' => '\\3c ', "\n" => '\\a ', "\r" => '\\d ' )) . "']";
 
-                return implode('', array_map(
-                    static fn (string $fragment): string => '[' . CaptureEvidence::VIEWPORT_ENTRANCE . "*='"
-                        . strtr($fragment, array( '\\' => '\\\\', "'" => "\\'", '<' => '\\3c ', "\n" => '\\a ', "\r" => '\\d ' )) . "']",
-                    $fragments
-                ));
+                return array(implode('', array_map($attributeTest, $fragments)), $attributeTest($member));
             }
         }
 
-        return '';
+        return null;
     }
 
     /**

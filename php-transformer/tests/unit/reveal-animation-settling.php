@@ -259,6 +259,40 @@ foreach ( array(
     $assert(1 === count($rules) && $settles === (bool) ( CssSelectorMatcher::matches($cardDocument->getElementById('card'), $selector)['matches'] ?? false ), $label, implode('', $rules));
 }
 
+// A different device's rule may be released by several recorded bindings.
+// The container tests should not be repeated for every animation name.
+$sharedGuardHtml = '';
+$sharedGuardIds = array('slide', 'glow', 'lift', 'unrelated');
+foreach ( $sharedGuardIds as $binding ) {
+    $record = array(
+        'attributes' => array('data-entered' => array('before' => null, 'after' => 'unrelated' === $binding ? 'seen' : 'done')),
+        'threshold' => array(0.1),
+        'cssAnimations' => array(array('name' => $binding)),
+    );
+    $sharedGuardHtml .= '<p id="' . $binding . '" class="tile" data-blocks-engine-capture-viewport-entrance="'
+        . htmlspecialchars((string) json_encode($record), ENT_QUOTES) . '">Replay tile</p>';
+}
+$sharedGuardResult = ( new HtmlTransformer() )->transform($sharedGuardHtml, array(
+    'static_css' => $revealFrames . '.tile:not([data-entered="done"]){animation:reveal 1s backwards paused}',
+))->toArray();
+$sharedGuardCss = $collect($sharedGuardResult['assets'], static fn (array $asset): bool => 'engine-support' === ($asset['source'] ?? '') && 'after-author' === ($asset['stylesheet_placement'] ?? ''));
+$assert(1 === substr_count($sharedGuardCss, '"cssAnimations":'), 'the repair shares the container tests across differently named bindings');
+$sharedGuardDocument = new DOMDocument();
+$sharedGuardDocument->loadHTML($sharedGuardHtml);
+$sharedGuardMatches = array();
+( new CssStylesheetTransformer() )->visitStyleRules($sharedGuardCss, static function (string $selector, string $body) use ($sharedGuardDocument, $sharedGuardIds, &$sharedGuardMatches): void {
+    if ( ! str_contains($body, 'animation:none!important') || ! str_contains($selector, '"cssAnimations":') ) {
+        return;
+    }
+    $parsed = CssSelectorMatcher::parse($selector);
+    foreach ( $sharedGuardIds as $id ) {
+        if ( CssSelectorMatcher::matches($sharedGuardDocument->getElementById($id), $parsed)['matches'] ?? false ) {
+            $sharedGuardMatches[] = $id;
+        }
+    }
+});
+$assert(array('unrelated') === $sharedGuardMatches, 'the compact guard still excludes all and only the replayed bindings', implode(', ', $sharedGuardMatches));
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "reveal animation settling: {$failures} failed, {$passes} passed\n");
     exit(1);
